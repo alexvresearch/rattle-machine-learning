@@ -1,12 +1,36 @@
 #![dialect(Rust)]
 use dataframe::csv;
-use learning::{ClassifierModel, Matrix, Pipeline};
+use learning::{Classifier, ClassifierModel, Matrix, Pipeline, Regressor, RegressorModel};
+use learning::forest::{RandomForestClassifier, RandomForestRegressor};
 use learning::linear::LogisticRegression;
-use learning::persistence::{load_logistic, save_logistic};
+use learning::persistence::{Snapshot, load_logistic, save_logistic};
 use learning::selection::{FoldPlan, cross_validate_classifier, search_classifier};
 use learning::tree::DecisionTreeClassifier;
 use parallel::Pool;
 use std::fs;
+
+// Use the same immutable input for every tree. The tree index determines
+// the random draws, so scheduling cannot change the fitted model.
+fn parallel_forests(x: &Matrix, y: &[usize]) {
+    let classifier = RandomForestClassifier::new(13).with_seed(42).with_max_depth(4);
+    let regressor = RandomForestRegressor::new(13).with_seed(42).with_max_depth(4);
+    let targets: Vec<_> = (0..x.rows()).map(|i| x.row(i)[0] / x.row(i)[1]).collect();
+    let classes = classifier.fit(x, y).unwrap();
+    let values = regressor.fit(x, &targets).unwrap();
+    for threads in [1usize, 2, 4] {
+        let pool = Pool::with_min_len(threads, 1);
+        let jobs = pool.map_range(0..classifier.n_trees(), |i| classifier.fit_tree(x, y, i));
+        let a = classifier.assemble(jobs).unwrap();
+        assert_eq!(a.predict_proba(x).unwrap(), classes.predict_proba(x).unwrap());
+        assert_eq!(a.to_bytes(), classes.to_bytes());
+
+        let jobs = pool.map_range(0..regressor.n_trees(), |i| regressor.fit_tree(x, &targets, i));
+        let b = regressor.assemble(jobs).unwrap();
+        assert_eq!(b.predict(x).unwrap(), values.predict(x).unwrap());
+        assert_eq!(b.to_bytes(), values.to_bytes());
+    }
+    println!("forest predictions and bytes match with 1, 2 and 4 workers");
+}
 
 fn main() {
     let data = fs::read_to_string("integrations/parts.csv").unwrap();
@@ -22,6 +46,7 @@ fn main() {
         y.push(row[label].parse::<usize>().unwrap());
     }
     let x = Matrix::new(y.len(), columns.len(), features).unwrap();
+    parallel_forests(&x, &y);
     let plan = FoldPlan::stratified(&y, 3, 42).unwrap();
     let candidates = [0.01, 0.1, 1.0].map(|a| {
         Pipeline::new(LogisticRegression::new(a)).standardize()
