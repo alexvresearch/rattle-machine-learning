@@ -1,0 +1,48 @@
+#![dialect(Rust)]
+use dataframe::csv;
+use learning::{ClassifierModel, Matrix, Pipeline};
+use learning::linear::LogisticRegression;
+use learning::persistence::{load_logistic, save_logistic};
+use learning::selection::{FoldPlan, cross_validate_classifier, search_classifier};
+use learning::tree::DecisionTreeClassifier;
+use parallel::Pool;
+use std::fs;
+
+fn main() {
+    let data = fs::read_to_string("integrations/parts.csv").unwrap();
+    let table = csv::parse(&data).unwrap();
+    let columns = ["length", "width"].map(|name| table.column_index(name).unwrap());
+    let label = table.column_index("class").unwrap();
+    let mut features = Vec::new();
+    let mut y = Vec::new();
+    for row in table.rows.rows() {
+        for &j in &columns {
+            features.push(row[j].parse::<f64>().unwrap());
+        }
+        y.push(row[label].parse::<usize>().unwrap());
+    }
+    let x = Matrix::new(y.len(), columns.len(), features).unwrap();
+    let plan = FoldPlan::stratified(&y, 3, 42).unwrap();
+    let candidates = [0.01, 0.1, 1.0].map(|a| {
+        Pipeline::new(LogisticRegression::new(a)).standardize()
+    });
+
+    // Compare two model families on exactly the same validation rows.
+    let pool = Pool::new(2);
+    let (search, tree) = pool.join(
+        || search_classifier(&candidates, &x, &y, &plan).unwrap(),
+        || cross_validate_classifier(&DecisionTreeClassifier::new(3), &x, &y, &plan).unwrap(),
+    );
+    println!("logistic accuracy {:?}", search.mean_scores);
+    println!("tree accuracy {}", tree.mean_score());
+
+    // Save the refitted logistic model with the scaler learned from all rows.
+    let file = "parts.rml";
+    fs::write(file, save_logistic(&search.model)).unwrap();
+    let restored = load_logistic(&fs::read(file).unwrap()).unwrap();
+    let new_parts = Matrix::new(2, 2, vec![11.0, 5.0, 23.0, 9.0]).unwrap();
+    let predicted = restored.predict(&new_parts).unwrap();
+    assert_eq!(predicted, search.model.predict(&new_parts).unwrap());
+    assert_eq!(predicted, vec![0, 1]);
+    println!("restored predictions {predicted:?}");
+}
