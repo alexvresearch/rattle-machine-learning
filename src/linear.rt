@@ -1,0 +1,290 @@
+//! Dense linear estimators. The intercept is separate and never penalized.
+
+use crate::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
+
+#[derive(Debug, Clone)]
+pub struct Ridge {
+    alpha: f64,
+}
+
+impl Ridge {
+    /// Minimize the sum of squared residuals plus alpha times the squared slopes.
+    /// Set alpha to zero for ordinary least squares on a full-rank design.
+    pub fn new(alpha: f64) -> Self {
+        Self { alpha }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RidgeModel {
+    coefficients: Vec<f64>,
+    intercept: f64,
+}
+
+impl RidgeModel {
+    pub fn coefficients(&self) -> &[f64] { &self.coefficients }
+    pub fn intercept(&self) -> f64 { self.intercept }
+
+    /// Reconstruct a fitted predictor without running a solver.
+    pub fn from_parts(coefficients: Vec<f64>, intercept: f64) -> Result<Self, Error> {
+        if coefficients.is_empty() || !intercept.is_finite()
+            || coefficients.iter().any(|v| !v.is_finite())
+        {
+            return Err(Error::InvalidModel);
+        }
+        Ok(Self { coefficients, intercept })
+    }
+
+    fn score(&self, row: &[f64]) -> Result<f64, Error> {
+        let sum = score(self.intercept, &self.coefficients, row);
+        if !sum.is_finite() { return Err(Error::NonFinite); }
+        Ok(sum)
+    }
+}
+
+impl Regressor for Ridge {
+    type Model = RidgeModel;
+
+    fn fit(&self, x: &Matrix, y: &[f64]) -> Result<RidgeModel, Error> {
+        x.check_fit(y.len())?;
+        if y.iter().any(|v| !v.is_finite()) { return Err(Error::NonFinite); }
+        if self.alpha == 0.0 && x.rows() <= x.cols() { return Err(Error::Singular); }
+        let mut qr = LeastSquares::new(x.cols(), self.alpha)?;
+        for (i, &target) in y.iter().enumerate() {
+            qr.add(x.row(i), 1.0, target);
+        }
+        let params = qr.solve(x.rows())?;
+        Ok(RidgeModel { intercept: params[0], coefficients: params[1..].to_vec() })
+    }
+}
+
+impl RegressorModel for RidgeModel {
+    fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
+        x.check_width(self.coefficients.len())?;
+        let mut scores = Vec::with_capacity(x.rows());
+        for i in 0..x.rows() {
+            scores.push(self.score(x.row(i))?);
+        }
+        Ok(scores)
+    }
+}
+
+// Streaming QR. Givens rotations absorb one weighted row at a time into
+// the upper triangle, rotating the response in the last column with it.
+struct LeastSquares {
+    triangle: Vec<Vec<f64>>,
+    row: Vec<f64>,
+}
+
+impl LeastSquares {
+    fn new(features: usize, alpha: f64) -> Result<Self, Error> {
+        if !alpha.is_finite() || alpha < 0.0 { return Err(Error::InvalidParameter); }
+        let n = features + 1;
+        let mut triangle = vec![vec![0.0; n + 1]; n];
+        // Start with sqrt(alpha) times the identity, excluding the intercept.
+        for i in 1..n { triangle[i][i] = alpha.sqrt(); }
+        Ok(Self { triangle, row: vec![0.0; n + 1] })
+    }
+
+    fn add(&mut self, features: &[f64], weight: f64, response: f64) {
+        let n = self.triangle.len();
+        self.row[0] = weight;
+        for (j, &x) in features.iter().enumerate() { self.row[j + 1] = x * weight; }
+        self.row[n] = response;
+        for i in 0..n {
+            let b = self.row[i];
+            if b == 0.0 { continue; }
+            let upper = &mut self.triangle[i];
+            let a = upper[i];
+            let r = a.hypot(b);
+            let (c, s) = (a / r, b / r);
+            upper[i] = r;
+            for j in i + 1..=n {
+                let u = upper[j];
+                let v = self.row[j];
+                upper[j] = c * u + s * v;
+                self.row[j] = c * v - s * u;
+            }
+        }
+    }
+
+    fn solve(&self, rows: usize) -> Result<Vec<f64>, Error> {
+        let n = self.triangle.len();
+        let mut params = vec![0.0; n];
+        let tol = f64::EPSILON * rows.max(n) as f64;
+        for i in (0..n).rev() {
+            let mut scale = 0.0f64;
+            for j in 0..=i {
+                let val = self.triangle[j][i];
+                if !val.is_finite() { return Err(Error::NonFinite); }
+                scale = scale.max(val.abs());
+            }
+            let row = &self.triangle[i];
+            if row[i].abs() <= tol * scale { return Err(Error::Singular); }
+            let mut rhs = row[n];
+            for j in i + 1..n { rhs -= row[j] * params[j]; }
+            params[i] = rhs / row[i];
+            if !params[i].is_finite() { return Err(Error::NonFinite); }
+        }
+        Ok(params)
+    }
+}
+
+fn score(intercept: f64, coefficients: &[f64], row: &[f64]) -> f64 {
+    let mut sum = intercept;
+    for (x, coefficient) in row.iter().zip(coefficients) {
+        sum += x * coefficient;
+    }
+    sum
+}
+
+/// Binary logistic regression with an L2 penalty on the slopes.
+#[derive(Debug, Clone)]
+pub struct LogisticRegression {
+    alpha: f64,
+    max_iter: usize,
+    tolerance: f64,
+}
+
+impl LogisticRegression {
+    /// Minimize summed binary log loss plus alpha/2 times the squared slopes.
+    pub fn new(alpha: f64) -> Self {
+        Self { alpha, max_iter: 100, tolerance: 1e-8 }
+    }
+
+    /// Stop when every component of the gradient is within tolerance.
+    pub fn with_solver(mut self, max_iter: usize, tolerance: f64) -> Self {
+        self.max_iter = max_iter;
+        self.tolerance = tolerance;
+        self
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct LogisticModel {
+    linear: RidgeModel,
+    classes: [usize; 2],
+    training: Option<(usize, bool)>,
+}
+
+impl LogisticModel {
+    pub fn coefficients(&self) -> &[f64] { self.linear.coefficients() }
+    pub fn intercept(&self) -> f64 { self.linear.intercept() }
+    pub fn classes(&self) -> [usize; 2] { self.classes }
+
+    /// Imported predictors have no training history.
+    pub fn iterations(&self) -> Option<usize> { self.training.map(|s| s.0) }
+    pub fn converged(&self) -> Option<bool> { self.training.map(|s| s.1) }
+
+    pub fn from_parts(
+        coefficients: Vec<f64>, intercept: f64, classes: [usize; 2],
+    ) -> Result<Self, Error> {
+        if classes[0] >= classes[1] { return Err(Error::InvalidModel); }
+        let linear = RidgeModel::from_parts(coefficients, intercept)?;
+        Ok(Self { linear, classes, training: None })
+    }
+
+    /// Probability of the larger class label for each row.
+    pub fn predict_proba(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
+        let mut scores = self.linear.predict(x)?;
+        for z in &mut scores { *z = sigmoid(*z); }
+        Ok(scores)
+    }
+}
+
+impl ClassifierModel for LogisticModel {
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
+        x.check_width(self.coefficients().len())?;
+        let mut labels = Vec::with_capacity(x.rows());
+        for i in 0..x.rows() {
+            let z = self.linear.score(x.row(i))?;
+            labels.push(if z > 0.0 { self.classes[1] } else { self.classes[0] });
+        }
+        Ok(labels)
+    }
+}
+
+fn sigmoid(z: f64) -> f64 {
+    let tail = (-z.abs()).exp();
+    if z < 0.0 { tail / (1.0 + tail) } else { 1.0 / (1.0 + tail) }
+}
+
+fn loss(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64) -> f64 {
+    let mut total = 0.0;
+    for &w in &params[1..] { total += (0.5 * alpha * w) * w; }
+    for (i, &label) in y.iter().enumerate() {
+        let z = score(params[0], &params[1..], x.row(i));
+        let margin = if label == positive { z } else { -z };
+        total += (-margin).max(0.0) + (-margin.abs()).exp().ln_1p();
+    }
+    total
+}
+
+impl Classifier for LogisticRegression {
+    type Model = LogisticModel;
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<LogisticModel, Error> {
+        x.check_fit(y.len())?;
+        if !self.alpha.is_finite() || self.alpha < 0.0 || self.max_iter == 0
+            || !self.tolerance.is_finite() || self.tolerance <= 0.0
+        {
+            return Err(Error::InvalidParameter);
+        }
+        let lo = *y.iter().min().unwrap();
+        let hi = *y.iter().max().unwrap();
+        if lo == hi || y.iter().any(|&label| label != lo && label != hi) {
+            return Err(Error::InvalidLabel);
+        }
+
+        let mut params = vec![0.0; x.cols() + 1];
+        let mut objective = loss(x, y, hi, &params, self.alpha);
+        let mut rounds = 0;
+        let mut converged = false;
+        loop {
+            // Each Newton step is a penalized weighted least-squares fit.
+            let mut qr = LeastSquares::new(x.cols(), self.alpha)?;
+            let mut grad = params.clone();
+            grad[0] = 0.0;
+            for v in &mut grad[1..] { *v *= self.alpha; }
+            for (i, &label) in y.iter().enumerate() {
+                let row = x.row(i);
+                let z = score(params[0], &params[1..], row);
+                if !z.is_finite() { return Err(Error::NonFinite); }
+                let p = sigmoid(z);
+                let q = sigmoid(-z);
+                let residual = if label == hi { q } else { -p };
+                grad[0] -= residual;
+                for j in 0..x.cols() { grad[j + 1] -= row[j] * residual; }
+                // Bound the working response when a predicted probability saturates.
+                let weight = (p * q).max(f64::EPSILON).sqrt();
+                qr.add(row, weight, z * weight + residual / weight);
+            }
+            if grad.iter().any(|v| !v.is_finite()) { return Err(Error::NonFinite); }
+            if grad.iter().all(|v| v.abs() <= self.tolerance) {
+                converged = true;
+                break;
+            }
+            if rounds == self.max_iter { break; }
+            let mut candidate = qr.solve(x.rows())?;
+            let mut next = loss(x, y, hi, &candidate, self.alpha);
+            // Summing one term per row can hide a tiny improvement at the
+            // optimum. Leave room for rounding, then check the gradient again.
+            let terms = (x.rows() + params.len()) as f64;
+            let bound = objective + 2.0 * f64::EPSILON * terms * objective;
+            for _ in 0..40 {
+                if next.is_finite() && next <= bound { break; }
+                for j in 0..params.len() {
+                    candidate[j] = 0.5 * params[j] + 0.5 * candidate[j];
+                }
+                next = loss(x, y, hi, &candidate, self.alpha);
+            }
+            if !next.is_finite() { return Err(Error::NonFinite); }
+            if next > bound { break; }
+            params = candidate;
+            objective = next;
+            rounds += 1;
+        }
+        let linear = RidgeModel { coefficients: params[1..].to_vec(), intercept: params[0] };
+        Ok(LogisticModel { linear, classes: [lo, hi], training: Some((rounds, converged)) })
+    }
+}
