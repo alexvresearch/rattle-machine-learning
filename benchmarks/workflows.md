@@ -10,13 +10,19 @@ work idle.
 ```sh
 ./run benchmark --workflows --smoke
 ./run benchmark --workflows > workflows.json
-./run benchmark --workflows --size 8192 --rounds 9 --cases forest regression > forests.json
+./run benchmark --workflows --size 16384 --skewed > skewed.json
 ```
 
 The smoke check uses 512 training rows and one round. A full run defaults
 to 4,096 training rows and seven rounds. Choose 512 to 1,000,000 rows and
 at least five rounds. Each case evaluates the same 256 held-out rows per
 round using the [shared data generator](protocol.md#data).
+
+The optional `--skewed` input squares column 0, rounds column 1 down to a
+multiple of 1/8 and sets column 3 to 0.25 for every row whose index is
+not divisible by five. Those rows also get category `g0` before introducing
+the unknown test labels. Both generators recompute the numeric and binary
+targets from the changed columns. This adds ties and a frequent category.
 
 ## Workloads
 
@@ -69,7 +75,7 @@ excludes startup, data generation, split construction, row slicing,
 output formatting and validation. For each measured phase the report
 gives all samples, median, minimum and maximum in nanoseconds.
 
-The worker command `.work/bench/workflows CASE N` prints two lines, warmup
+The worker command `.work/bench/workflows CASE N [--skewed]` prints two lines, warmup
 first. Each contains two positive durations in nanoseconds, the snapshot
 byte count (zero for other cases) and 256 predictions in row order.
 

@@ -54,7 +54,20 @@ def check_sample(case, sample):
         raise ValueError(f"{case} predicted labels outside the training classes")
 
 
-def prepare(case, n, rows, target, labels):
+def workflow_data(n, skewed):
+    rows, _, target, labels = dataset(n + HELD_OUT)
+    if skewed:
+        import numpy as np
+        rows[:, 0] *= rows[:, 0]
+        rows[:, 1] = np.floor(8 * rows[:, 1]) / 8
+        rows[np.arange(len(rows)) % 5 != 0, 3] = 0.25
+        a, b, c, d, e = rows[:, :5].T
+        target = 1.5 + 3 * a - 2 * b + 0.5 * c + d * e
+        labels = (a + 0.5 * b > c).astype(np.int64)
+    return rows, target, labels
+
+
+def prepare(case, n, rows, target, labels, skewed):
     """Materialize each split once, outside the measured operations."""
     import numpy as np
     from sklearn.model_selection import TimeSeriesSplit
@@ -70,6 +83,8 @@ def prepare(case, n, rows, target, labels):
         table = np.empty((len(rows), 3), dtype=object)
         table[:, :2] = rows[:, :2]
         table[:, 2] = [f"g{i % 7}" for i in range(len(rows))]
+        if skewed:
+            table[np.arange(len(rows)) % 5 != 0, 2] = "g0"
         table[n::11, 2] = "unknown"
         rows = table
     y = labels if case in ("forest", "snapshot") else target
@@ -164,8 +179,11 @@ def validate(case, truth, rattle, sklearn):
     }
 
 
-def compare(case, n, rounds, rows, target, labels):
-    batches, truth = prepare(case, n, rows, target, labels)
+def compare(case, n, rounds, rows, target, labels, skewed):
+    batches, truth = prepare(case, n, rows, target, labels, skewed)
+    cmd = [WORKER, case, str(n)]
+    if skewed:
+        cmd.append("--skewed")
     timed = {"rattle": [], "sklearn": []}
     baseline = {}
     for index in range(rounds):
@@ -173,7 +191,7 @@ def compare(case, n, rounds, rows, target, labels):
         for engine in order:
             if engine == "rattle":
                 run = subprocess.run(
-                    [WORKER, case, str(n)], text=True, stdout=subprocess.PIPE,
+                    cmd, text=True, stdout=subprocess.PIPE,
                     check=True, timeout=180,
                 )
                 pair = parse_worker(run.stdout)
@@ -204,6 +222,7 @@ def compare(case, n, rounds, rows, target, labels):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--skewed", action="store_true", help="add feature ties and uneven category frequencies")
     parser.add_argument("--size", type=int, default=4096)
     parser.add_argument("--rounds", type=int, default=7)
     parser.add_argument("--cases", choices=CASES, nargs="+", default=CASES)
@@ -246,11 +265,10 @@ def main():
         "cpu_max": quota.read_text().strip() if quota.is_file() else None,
         "load_before": os.getloadavg(),
     }
-    # Ask the shared generator for targets and labels up through the test rows.
-    rows, _, target, labels = dataset(args.size + HELD_OUT)
+    rows, target, labels = workflow_data(args.size, args.skewed)
     results = []
     for case in args.cases:
-        row = compare(case, args.size, args.rounds, rows, target, labels)
+        row = compare(case, args.size, args.rounds, rows, target, labels, args.skewed)
         results.append(row)
         print(f"{case} checked {row['values_compared']} values", file=sys.stderr)
 

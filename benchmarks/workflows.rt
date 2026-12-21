@@ -8,21 +8,28 @@ use learning::selection::TimePlan;
 use learning::tree::{ClassificationTree, DecisionTreeClassifier};
 use std::time::Instant;
 
-fn features(start: usize, rows: usize) -> Matrix {
+fn features(start: usize, rows: usize, skewed: bool) -> Matrix {
     let mut values = Vec::with_capacity(rows * 6);
     for i in start..start + rows {
         for j in 0..6 {
             let value = (i * (37 + 13 * j) + 17 * j * j + (i * i % 101) * (j + 3)) % 997;
-            values.push(value as f64 / 997.0);
+            let mut x = value as f64 / 997.0;
+            if skewed {
+                if j == 0 { x *= x; }
+                if j == 1 { x = (8.0 * x).floor() / 8.0; }
+                if j == 3 && i % 5 != 0 { x = 0.25; }
+            }
+            values.push(x);
         }
     }
     Matrix::new(rows, 6, values).unwrap()
 }
 
-fn table(x: &Matrix, start: usize) -> Table {
+fn table(x: &Matrix, start: usize, skewed: bool) -> Table {
     let numbers = |j: usize| Column::Numeric((0..x.rows()).map(|i| x.row(i)[j]).collect());
     let groups = (0..x.rows()).map(|i| {
         if start != 0 && i % 11 == 0 { String::from("unknown") }
+        else if skewed && (i + start) % 5 != 0 { String::from("g0") }
         else { format!("g{}", (i + start) % 7) }
     }).collect();
     Table::new(vec![("a", numbers(0)), ("b", numbers(1)), ("group", Column::Categorical(groups))]).unwrap()
@@ -69,7 +76,8 @@ fn main() {
     let args: Vec<_> = std::env::args().collect();
     let n = args[2].parse::<usize>().unwrap();
     let case = args[1].as_str();
-    let x = features(0, if case == "time" { n + 256 } else { n });
+    let skewed = args.len() == 4 && args[3] == "--skewed";
+    let x = features(0, if case == "time" { n + 256 } else { n }, skewed);
     let mut y = Vec::new();
     let mut labels = Vec::new();
     for i in 0..x.rows() {
@@ -78,8 +86,8 @@ fn main() {
         labels.push(if v[0] + 0.5 * v[1] > v[2] { 1usize } else { 0usize });
     }
     if case == "time" { return rolling(n, &x, &y); }
-    let test = features(n, 256);
-    let tables = if case == "mixed" { Some((table(&x, 0), table(&test, n))) } else { None };
+    let test = features(n, 256, skewed);
+    let tables = if case == "mixed" { Some((table(&x, 0, skewed), table(&test, n, skewed))) } else { None };
     for _ in 0..2 {
         match case {
             "forest" => {
