@@ -1,0 +1,41 @@
+#![dialect(Rust)]
+use learning::{Classifier, ClassifierModel, RegressorModel, Matrix, Pipeline, Error};
+use learning::selection::{FoldPlan, cross_validate_classifier, cross_validate_regressor,
+                          search_classifier, search_regressor};
+use learning::neighbors::KNeighborsClassifier;
+use learning::linear::Ridge;
+use learning::metrics::accuracy;
+
+fn main() {
+    let x = Matrix::new(12, 1, (0..12).map(|i| i as f64).collect()).unwrap();
+    let classes: Vec<usize> = (0..12).map(|i| if i < 6 { 2 } else { 8 }).collect();
+    let plan = FoldPlan::stratified(&classes, 3, 142).unwrap();
+    let make = |k| Pipeline::new(KNeighborsClassifier::new(k)).standardize();
+    let result = cross_validate_classifier(&make(1), &x, &classes, &plan).unwrap();
+    for fold in 0..3 {
+        let split = plan.fold(fold).unwrap();
+        let train = x.select(split.train()).unwrap();
+        let y: Vec<_> = split.train().iter().map(|&i| classes[i]).collect();
+        let model = make(1).fit(&train, &y).unwrap();
+        let test = x.select(split.test()).unwrap();
+        let actual = model.predict(&test).unwrap();
+        for (j, &i) in split.test().iter().enumerate() {
+            assert_eq!(result.predictions[i], actual[j]);
+        }
+    }
+    assert!(accuracy(&classes, &result.predictions).unwrap() >= 0.75);
+    let best = search_classifier(&[make(8), make(1), make(1)], &x, &classes, &plan).unwrap();
+    assert_eq!(best.best_index, 1);
+    assert_eq!(best.model.predict(&x).unwrap(), classes);
+    assert_eq!(cross_validate_classifier(&make(1), &x, &classes[..3], &plan).unwrap_err(), Error::LengthMismatch);
+    assert_eq!(cross_validate_classifier(&make(1), &x, &classes, &FoldPlan::k_fold(9, 2).unwrap()).unwrap_err(), Error::InvalidSplit);
+
+    let y: Vec<_> = (0..12).map(|i| 4.0 * i as f64 + 1.0).collect();
+    let eval = cross_validate_regressor(&Ridge::new(0.0), &x, &y, &plan).unwrap();
+    assert!(eval.mean_score() < 1e-22);
+    let winner = search_regressor(&[Ridge::new(10.0),Ridge::new(0.0)], &x, &y, &plan).unwrap();
+    assert_eq!(winner.best_index, 1);
+    assert!((winner.model.predict(&x).unwrap()[7] - 29.0).abs() < 1e-10);
+    assert!(search_regressor::<Ridge>(&[], &x, &y, &plan).is_err());
+    println!("out-of-fold predictions and refitting ok");
+}

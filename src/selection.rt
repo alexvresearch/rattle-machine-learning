@@ -81,3 +81,111 @@ impl FoldPlan {
         Ok(Split::interval(&self.order, start, stop))
     }
 }
+
+use crate::{Classifier, ClassifierModel, Matrix, Regressor, RegressorModel, metrics};
+
+/// Each row has exactly one prediction from a fit that excluded it.
+#[derive(Debug, Clone)]
+pub struct Validation<T> {
+    pub scores: Vec<f64>,
+    pub predictions: Vec<T>,
+}
+
+impl<T> Validation<T> {
+    /// Arithmetic mean of the per-fold scores, with equal weight per fold.
+    pub fn mean_score(&self) -> f64 {
+        self.scores.iter().map(|v| v / self.scores.len() as f64).sum()
+    }
+}
+
+fn evaluate<T, F, S>(x: &Matrix, y: &[T], plan: &FoldPlan, fit_predict: F, score: S)
+    -> Result<Validation<T>, Error>
+where
+    T: Copy,
+    F: Fn(&Matrix, &[T], &Matrix) -> Result<Vec<T>, Error>,
+    S: Fn(&[T], &[T]) -> Result<f64, Error>,
+{
+    if y.len() != x.rows() { return Err(Error::LengthMismatch); }
+    if plan.rows() != x.rows() { return Err(Error::InvalidSplit); }
+    let mut scores = Vec::with_capacity(plan.len());
+    let mut predictions = vec![None; x.rows()];
+    for i in 0..plan.len() {
+        let split = plan.fold(i)?;
+        let labels: Vec<_> = split.train.iter().map(|&r| y[r]).collect();
+        let train = x.select(&split.train)?;
+        let test = x.select(&split.test)?;
+        let outputs = fit_predict(&train, &labels, &test)?;
+        let actual: Vec<_> = split.test.iter().map(|&r| y[r]).collect();
+        scores.push(score(&actual, &outputs)?);
+        for (&index, value) in split.test.iter().zip(outputs) {
+            predictions[index] = Some(value);
+        }
+    }
+    let values = predictions.into_iter().collect::<Option<Vec<_>>>().ok_or(Error::InvalidSplit)?;
+    Ok(Validation { scores, predictions: values })
+}
+
+/// Fit each fold independently. Each score is classification accuracy.
+pub fn cross_validate_classifier<E: Classifier>(estimator: &E, x: &Matrix, y: &[usize], plan: &FoldPlan)
+    -> Result<Validation<usize>, Error>
+{
+    evaluate(x, y, plan, |train, labels, test| {
+        estimator.fit(train, labels)?.predict(test)
+    }, metrics::accuracy)
+}
+
+/// Per-fold scores are mean squared errors. Smaller values are better.
+pub fn cross_validate_regressor<E: Regressor>(estimator: &E, x: &Matrix, y: &[f64], plan: &FoldPlan)
+    -> Result<Validation<f64>, Error>
+{
+    evaluate(x, y, plan, |train, labels, test| {
+        estimator.fit(train, labels)?.predict(test)
+    }, metrics::mean_squared_error)
+}
+
+#[derive(Debug, Clone)]
+pub struct SearchResult<M> {
+    pub best_index: usize,
+    pub mean_scores: Vec<f64>,
+    pub model: M,
+}
+
+fn choose<E, M, F, G>(candidates: &[E], evaluate: F, fit: G, maximize: bool)
+    -> Result<SearchResult<M>, Error>
+where
+    F: Fn(&E) -> Result<f64, Error>,
+    G: FnOnce(&E) -> Result<M, Error>,
+{
+    if candidates.is_empty() { return Err(Error::Empty); }
+    let mut best_index = 0;
+    let mut mean_scores = Vec::with_capacity(candidates.len());
+    for (i, candidate) in candidates.iter().enumerate() {
+        let score = evaluate(candidate)?;
+        if !score.is_finite() { return Err(Error::NonFinite); }
+        mean_scores.push(score);
+        let best = mean_scores[best_index];
+        if (maximize && score > best) || (!maximize && score < best) {
+            best_index = i;
+        }
+    }
+    let model = fit(&candidates[best_index])?;
+    Ok(SearchResult { best_index, mean_scores, model })
+}
+
+/// Maximize mean fold accuracy. Refit the first winner on all supplied rows.
+pub fn search_classifier<E: Classifier>(candidates: &[E], x: &Matrix, y: &[usize], plan: &FoldPlan)
+    -> Result<SearchResult<E::Model>, Error>
+{
+    choose(candidates,
+        |e| Ok(cross_validate_classifier(e, x, y, plan)?.mean_score()),
+        |e| e.fit(x, y), true)
+}
+
+/// Minimize mean fold MSE. Refit the first winner on all supplied rows.
+pub fn search_regressor<E: Regressor>(candidates: &[E], x: &Matrix, y: &[f64], plan: &FoldPlan)
+    -> Result<SearchResult<E::Model>, Error>
+{
+    choose(candidates,
+        |e| Ok(cross_validate_regressor(e, x, y, plan)?.mean_score()),
+        |e| e.fit(x, y), false)
+}
