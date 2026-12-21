@@ -1,0 +1,47 @@
+#![dialect(Rust)]
+use learning::{Classifier, Matrix, Regressor};
+use learning::forest::{RandomForestClassifier, RandomForestRegressor};
+use learning::persistence::Snapshot;
+
+// Training the whole forest must honor the same draws, stable feature ties,
+// regression arithmetic and class order as independently fitted trees.
+fn compare(rows: usize, width: usize, seed: u64, bootstrap: bool) {
+    let mut data = Vec::new();
+    let mut classes = Vec::new();
+    let mut values = Vec::new();
+    for i in 0..rows {
+        let j = (i * 7919 + 17) % rows;
+        for col in 0..width {
+            let value = match col % 6 {
+                0 => 3.0,
+                1 => if i % 2 == 0 { -0.0 } else { 0.0 },
+                2 => (j % 7) as f64 - 3.0,
+                3 => f64::from_bits(1.0f64.to_bits() + (j % 5) as u64),
+                4 => j as f64,
+                _ => ((i * i + 73 * j) % 997) as f64,
+            };
+            data.push(value);
+        }
+        classes.push([3usize, 81, usize::MAX][(j + i / 7) % 3]);
+        values.push(1.0 + (j % 9) as f64 * f64::EPSILON);
+    }
+    let x = Matrix::new(rows, width, data).unwrap();
+    let c = RandomForestClassifier::new(7).with_max_features(2).with_max_depth(6)
+        .with_seed(seed).with_bootstrap(bootstrap).with_min_samples_leaf(2);
+    let r = RandomForestRegressor::new(7).with_max_features(3).with_max_depth(6)
+        .with_seed(seed).with_bootstrap(bootstrap).with_min_samples_leaf(2);
+    let jobs = (0..c.n_trees()).rev().map(|i| c.fit_tree(&x, &classes, i)).collect();
+    let expected = c.assemble(jobs).unwrap();
+    assert_eq!(c.fit(&x, &classes).unwrap().to_bytes(), expected.to_bytes());
+    let jobs = (0..r.n_trees()).rev().map(|i| r.fit_tree(&x, &values, i)).collect();
+    let expected = r.assemble(jobs).unwrap();
+    assert_eq!(r.fit(&x, &values).unwrap().to_bytes(), expected.to_bytes());
+}
+
+fn main() {
+    compare(16, 4, 0, true);
+    compare(511, 5, 123, false);
+    compare(4096, 6, 761, true);
+    compare(2053, 16, u64::MAX, false);
+    println!("batch and indexed forest snapshots agree with tied and continuous features");
+}
