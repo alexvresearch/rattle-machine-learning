@@ -6,12 +6,12 @@ image=ghcr.io/rattle-tools/rattle@sha256:63a26ab8cb51849f2247d9e47f4b2af3a6fcb78
 compile() {
     case "$1" in
         */../*|*/./*) exit 2 ;;
-        tests/*.rt|examples/*.rt|benchmarks/*.rt) ;;
+        tests/*.rt|examples/*.rt|benchmarks/*.rt|holdout/tests/main.rt) ;;
         *) echo "expected an example, test or benchmark" >&2; exit 2 ;;
     esac
     test -f "$1" || { echo "missing file $1" >&2; exit 2; }
     echo "Compiling $1" >&2
-    COPYFILE_DISABLE=1 tar -cf - src "$1" |
+    COPYFILE_DISABLE=1 tar -cf - src holdout/src "$1" |
         docker run --rm -i --network none --cap-drop ALL --platform linux/amd64 "$image" sh -ec '
             tar --no-same-owner --warning=no-unknown-keyword -xf -
             main=$1
@@ -22,17 +22,28 @@ compile() {
             for dep in core os access heap global alloc std; do
                 set -- "$@" "$dep=$RATTLE_HOME/lib/std/$dep/$dep.rti"
             done
-            rattle "$@" "learning=$PWD/src/lib.rt,core,os,std" \
-                "app=$PWD/$main,core,os,std,learning" >&2
+            rattle "$@" "holdout=$PWD/holdout/src/lib.rt,core,os,std" \
+                "learning=$PWD/src/lib.rt,core,os,std,holdout" \
+                "app=$PWD/$main,core,os,std,learning,holdout" >&2
             if test "$mode" = release; then exec cat /tmp/app; fi
-            exec /tmp/app
+            exec timeout -k 3s 120s /tmp/app
         ' sh "$1" "$2"
 }
 
 case "${1-example}" in
     example) compile examples/quickstart.rt debug ;;
-    test) for file in tests/*.rt; do compile "$file" debug; done ;;
-    check) ./run test; for file in examples/*.rt; do compile "$file" debug; done ;;
+    test) for file in holdout/tests/main.rt tests/*.rt; do compile "$file" debug; done ;;
+    prove)
+        COPYFILE_DISABLE=1 tar -cf - MODULE.bazel holdout BUILD.bazel src |
+            docker run --rm -i --network none --cap-drop ALL --platform linux/amd64 "$image" sh -ec '
+                work=$(mktemp -d)
+                cd "$work"
+                tar --no-same-owner --warning=no-unknown-keyword -xf -
+                cp "$RATTLE_HOME/cache/MODULE.bazel.lock" .
+                exec bazel --batch build --override_module=rattle="$RATTLE_HOME/rattle" //holdout:holdout //:learning
+            '
+        ;;
+    check) ./run test; for file in examples/*.rt; do compile "$file" debug; done; exec ./run prove ;;
     *.rt) compile "$1" debug ;;
-    *) echo "usage: ./run [example|test|check|examples/file.rt|tests/file.rt]" >&2; exit 2 ;;
+    *) echo "usage: ./run [example|test|check|prove|examples/file.rt|tests/file.rt]" >&2; exit 2 ;;
 esac
