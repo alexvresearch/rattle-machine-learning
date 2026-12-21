@@ -1,0 +1,19 @@
+#![dialect(Rust)]
+use learning::{Matrix, Pipeline, RegressorModel};
+use learning::linear::Ridge;
+use learning::persistence::{load_ridge, save_ridge};
+use learning::selection::{FoldPlan, search_regressor};
+
+fn main() {
+    let train = Matrix::new(8, 1, (1..9).map(|i| i as f64).collect()).unwrap();
+    let targets = [3.0, 5.0, 7.0, 9.0, 11.0, 13.0, 15.0, 17.0];
+    let folds = FoldPlan::shuffled(8, 4, 42).unwrap();
+    let models = [0.0, 0.1, 1.0].map(|a| Pipeline::new(Ridge::new(a)).standardize());
+    let best = search_regressor(&models, &train, &targets, &folds).unwrap();
+    let restored = load_ridge(&save_ridge(&best.model)).unwrap();
+    let next = Matrix::new(1, 1, vec![9.0]).unwrap();
+    let forecast = restored.predict(&next).unwrap();
+    assert_eq!(best.best_index, 0);
+    assert!((forecast[0] - 19.0).abs() < 1e-10);
+    println!("selected candidate {}, prediction {:.2}", best.best_index, forecast[0]);
+}
