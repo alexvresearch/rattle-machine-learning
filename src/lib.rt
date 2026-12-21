@@ -1,0 +1,101 @@
+#![dialect(Rust)]
+
+//! Classical machine learning with independently fitted estimators.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Shape,
+    Empty,
+    NonFinite,
+    LengthMismatch,
+    FeatureMismatch,
+    InvalidParameter,
+    InvalidLabel,
+    Singular,
+    InvalidSplit,
+    InvalidModel,
+    UnknownCategory,
+    MissingColumn,
+}
+
+/// A dense, row-major feature table. NaN represents a missing measurement.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Matrix {
+    height: usize,
+    width: usize,
+    values: Vec<f64>,
+}
+
+impl Matrix {
+    pub fn new(rows: usize, cols: usize, data: Vec<f64>) -> Result<Self, Error> {
+        if cols == 0 || rows.checked_mul(cols) != Some(data.len()) {
+            return Err(Error::Shape);
+        }
+        if data.iter().any(|v| v.is_infinite()) {
+            return Err(Error::NonFinite);
+        }
+        Ok(Self { height: rows, width: cols, values: data })
+    }
+
+    pub fn rows(&self) -> usize { self.height }
+    pub fn cols(&self) -> usize { self.width }
+    pub fn data(&self) -> &[f64] { &self.values }
+
+    /// As with slice indexing, i must be less than rows().
+    pub fn row(&self, i: usize) -> &[f64] {
+        assert!(i < self.height);
+        let start = i * self.width;
+        &self.values[start..start + self.width]
+    }
+
+    pub fn select(&self, indices: &[usize]) -> Result<Self, Error> {
+        let n = indices.len().checked_mul(self.width).ok_or(Error::Shape)?;
+        if indices.iter().any(|i| *i >= self.height) {
+            return Err(Error::InvalidSplit);
+        }
+        let mut values = Vec::with_capacity(n);
+        for &i in indices {
+            values.extend_from_slice(self.row(i));
+        }
+        Ok(Self { height: indices.len(), width: self.width, values })
+    }
+
+    pub fn validate(&self) -> Result<(), Error> {
+        if self.values.iter().any(|x| !x.is_finite()) {
+            return Err(Error::NonFinite);
+        }
+        Ok(())
+    }
+
+    pub fn check_width(&self, expected: usize) -> Result<(), Error> {
+        if self.width != expected { return Err(Error::FeatureMismatch); }
+        self.validate()
+    }
+
+    pub fn check_fit(&self, len: usize) -> Result<(), Error> {
+        if self.height == 0 { return Err(Error::Empty); }
+        if self.height != len { return Err(Error::LengthMismatch); }
+        self.validate()
+    }
+}
+
+pub trait Classifier {
+    type Model: ClassifierModel;
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<Self::Model, Error>;
+}
+
+pub trait ClassifierModel {
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error>;
+}
+
+pub trait Regressor {
+    type Model: RegressorModel;
+    fn fit(&self, x: &Matrix, y: &[f64]) -> Result<Self::Model, Error>;
+}
+
+pub trait RegressorModel {
+    fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error>;
+}
+
+mod preprocessing;
+pub use preprocessing::StandardScaler;

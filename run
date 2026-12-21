@@ -1,0 +1,38 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+image=ghcr.io/rattle-tools/rattle@sha256:63a26ab8cb51849f2247d9e47f4b2af3a6fcb786e558e908f761bcdba9cdddc8
+
+compile() {
+    case "$1" in
+        */../*|*/./*) exit 2 ;;
+        tests/*.rt|examples/*.rt|benchmarks/*.rt) ;;
+        *) echo "expected an example, test or benchmark" >&2; exit 2 ;;
+    esac
+    test -f "$1" || { echo "missing file $1" >&2; exit 2; }
+    echo "Compiling $1" >&2
+    COPYFILE_DISABLE=1 tar -cf - src "$1" |
+        docker run --rm -i --network none --cap-drop ALL --platform linux/amd64 "$image" sh -ec '
+            tar --no-same-owner --warning=no-unknown-keyword -xf -
+            main=$1
+            mode=$2
+            set -- build --unproved --crate-name app --output /tmp/app \
+                --library-crates core,os,access,heap,global,alloc,std
+            if test "$mode" = release; then set -- "$@" -O3; fi
+            for dep in core os access heap global alloc std; do
+                set -- "$@" "$dep=$RATTLE_HOME/lib/std/$dep/$dep.rti"
+            done
+            rattle "$@" "learning=$PWD/src/lib.rt,core,os,std" \
+                "app=$PWD/$main,core,os,std,learning" >&2
+            if test "$mode" = release; then exec cat /tmp/app; fi
+            exec /tmp/app
+        ' sh "$1" "$2"
+}
+
+case "${1-example}" in
+    example) compile examples/quickstart.rt debug ;;
+    test) for file in tests/*.rt; do compile "$file" debug; done ;;
+    check) ./run test; for file in examples/*.rt; do compile "$file" debug; done ;;
+    *.rt) compile "$1" debug ;;
+    *) echo "usage: ./run [example|test|check|examples/file.rt|tests/file.rt]" >&2; exit 2 ;;
+esac

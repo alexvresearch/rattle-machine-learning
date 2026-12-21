@@ -1,0 +1,42 @@
+use crate::{Error, Matrix};
+
+#[derive(Clone, Debug)]
+pub struct StandardScaler {
+    means: Vec<f64>,
+    scales: Vec<f64>,
+}
+
+impl StandardScaler {
+    pub fn fit(x: &Matrix) -> Result<Self, Error> {
+        x.check_fit(x.rows())?;
+        let mut means = vec![0.0; x.cols()];
+        let mut scales = vec![0.0; x.cols()];
+        for i in 0..x.rows() {
+            for (j, &value) in x.row(i).iter().enumerate() {
+                let delta = value - means[j];
+                means[j] += delta / ((i + 1) as f64);
+                scales[j] += delta * (value - means[j]);
+            }
+        }
+        for s in &mut scales {
+            *s = (*s / x.rows() as f64).sqrt();
+            if *s == 0.0 { *s = 1.0; }
+            if !s.is_finite() { return Err(Error::NonFinite); }
+        }
+        Ok(Self { means, scales })
+    }
+
+    pub fn means(&self) -> &[f64] { &self.means }
+    pub fn scales(&self) -> &[f64] { &self.scales }
+
+    pub fn transform(&self, x: &Matrix) -> Result<Matrix, Error> {
+        x.check_width(self.means.len())?;
+        let data = x.data().iter().enumerate().map(|(i, &v)| {
+            let j = i % x.cols();
+            (v - self.means[j]) / self.scales[j]
+        }).collect();
+        let output = Matrix::new(x.rows(), x.cols(), data)?;
+        output.validate()?;
+        Ok(output)
+    }
+}
