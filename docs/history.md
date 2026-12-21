@@ -25,3 +25,24 @@ Each link points to the commit that introduced or changed a capability.
 - [Model snapshots](https://github.com/alexvresearch/rattle-machine-learning/commit/806cf56b0f6563a25d0fb4cf51e5cc0e2b9f0c6b) added byte-level persistence for fitted linear pipelines.
 - [The CSV workflow](https://github.com/alexvresearch/rattle-machine-learning/commit/b9acd8a19942e4f5cb2cab7f0edefa697b53d981) combined DataFrame, Parallel and Machine Learning.
 - [Runnable examples](https://github.com/alexvresearch/rattle-machine-learning/commit/55575404a5e7a13e959419c6e6e85c0022322688) and [the benchmark results](https://github.com/alexvresearch/rattle-machine-learning/commit/d076d9765d4e8f467578aa5be03b9f7d2fc9864b) demonstrate the public interfaces.
+
+## Forests and named features
+
+- [Mixed pipelines](https://github.com/alexvresearch/rattle-machine-learning/commit/a02b3860c5dc1b8f3eab2a5a5a70388a23dc8b8a) fit numeric steps and category dictionaries inside each fold.
+  [Saved schemas](https://github.com/alexvresearch/rattle-machine-learning/commit/3649b3f24492705a9c975744a2613694862f55a0) preserve column names, order and the policy for unknown categories.
+- [Random forests](https://github.com/alexvresearch/rattle-machine-learning/commit/6d2533a0081ec75b2fc71836b15ea1fe0e490b7e) added seeded bootstrap classification and regression.
+  [Parallel training](https://github.com/alexvresearch/rattle-machine-learning/commit/03abc4e416b5af7775fda33f51ee79fd28d21344) checks that worker counts leave predictions and snapshots unchanged.
+  [Probability tie handling](https://github.com/alexvresearch/rattle-machine-learning/commit/d0f37e8966c6c27fb6fb299578f18e24aafc3d15) makes label selection agree with the returned probability matrix.
+
+## Validation and prediction
+
+- [Balanced fold contracts](https://github.com/alexvresearch/rattle-machine-learning/commit/86b2bdcbe270dd959df8f8eb8dfed98f43d5dde4) specify block boundaries and inverse positions.
+  [Row assignments](https://github.com/alexvresearch/rattle-machine-learning/commit/45193cbff389d59626fb1ec37094bfa502826180) expose validation fold IDs in input order.
+- [Grouped folds and time windows](https://github.com/alexvresearch/rattle-machine-learning/commit/68d5b08dedae6f4b370e0c0a426ce62b4d0abe74) keep related observations together and support forward-only search.
+  [Mixed backtests](https://github.com/alexvresearch/rattle-machine-learning/commit/c0b786902c14373f507323e151a9691d6ea748aa) learn preprocessing from the eligible history.
+  [Scaled score averaging](https://github.com/alexvresearch/rattle-machine-learning/commit/30aea527e4fc42c4a185871cd4c7d6e6ba332600) keeps perfect accuracy exact and avoids overflowing the sum of large errors.
+- [Typed snapshots](https://github.com/alexvresearch/rattle-machine-learning/commit/4dfb1d8cf39082e133839d0d6135c14b7ff1ed00) kept the linear readers and added a common interface for fitted pipelines.
+  [K-means and neighbor models](https://github.com/alexvresearch/rattle-machine-learning/commit/7980a8b7718bc2e135b59c0044b31dc4a63d73fd), [trees](https://github.com/alexvresearch/rattle-machine-learning/commit/fdcaf1eb606bb5d495725704228c220c1927403c) and [forests](https://github.com/alexvresearch/rattle-machine-learning/commit/516521ba54856bfa7488b16c32fbd55cf7b3803c) can be restored from bytes.
+- [The forecast and alarm examples](https://github.com/alexvresearch/rattle-machine-learning/commit/49e6b17fb5efab7c3d17aee518352d310b9bb6ec) show how to apply the new interfaces.
+  [Workflow benchmarks](https://github.com/alexvresearch/rattle-machine-learning/commit/e0267d9f7d46a38eb972d67ca350747d4163b424) time fitting and prediction separately and measure snapshot size and latency.
+  [Skewed inputs](https://github.com/alexvresearch/rattle-machine-learning/commit/5467c30f13281e5bed3e9fdb0eb0b9167b4ff7e2) introduce repeated values and uneven category frequencies.
