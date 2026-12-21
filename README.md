@@ -1,11 +1,84 @@
-# Machine learning for Rattle
+<p align="center">
+  <img src="assets/learning.svg" width="96" alt="">
+</p>
+<h1 align="center">Machine learning for Rattle</h1>
+<p align="center">
+  <strong><a href="docs/README.md">Documentation</a></strong> ·
+  <a href="API.md">API reference</a> ·
+  <a href="examples/">Examples</a> ·
+  <a href="benchmarks/README.md">Benchmarks</a> ·
+  <a href="ROADMAP.md">Roadmap</a> ·
+  <a href="docs/history.md">Project history</a>
+</p>
 
-**rattle-machine-learning** brings classical machine learning workflows to
-[Rattle](https://github.com/anthropics/rattle). Use the `learning` crate to
-prepare dense feature matrices and fit transformations on training rows.
+**rattle-machine-learning** brings familiar [scikit-learn](https://scikit-learn.org/)
+workflows to [Rattle](https://github.com/anthropics/rattle). Train classifiers
+and regressors, cluster observations, compare models with cross-validation
+and save fitted linear pipelines. Training and prediction run in Rattle.
 
-Run `./run` for the [quick start](examples/quickstart.rt) or `./run check`
-for runtime tests and examples. Docker must support x86-64 Linux with AVX2.
+Use the `learning` crate on its own or [read a CSV and compare models in parallel](integrations/train.rt)
+with [Rattle DataFrame](https://github.com/alexvresearch/rattle-dataframe)
+and [Rattle Parallel](https://github.com/alexvresearch/rattle-parallel).
+
+## Installation
+
+[Add the library to a Rattle project](docs/install.md#add-the-library-to-a-rattle-project)
+or try it with Docker on Linux x86-64 with AVX2.
+
+```sh
+git clone https://github.com/alexvresearch/rattle-machine-learning.git
+cd rattle-machine-learning
+./run
+```
+
+## Quick start
+
+The [example](examples/quickstart.rt) learns two classes of parts from
+six measurements. It scales the new measurements using the training
+statistics and takes a vote among the three nearest examples.
+
+```rust
+#![dialect(Rust)]
+
+use learning::{Classifier, ClassifierModel, Matrix, Pipeline};
+use learning::neighbors::KNeighborsClassifier;
+
+fn main() {
+    // Each row contains the length and width of a part in millimeters.
+    let x = Matrix::new(6, 2, vec![
+        10.0, 4.0,   12.0, 5.0,   11.0, 4.0,
+        25.0, 9.0,   22.0, 8.0,   24.0, 9.0,
+    ]).unwrap();
+    let labels = [0, 0, 0, 1, 1, 1];
+
+    let pipeline = Pipeline::new(KNeighborsClassifier::new(3)).standardize();
+    let model = pipeline.fit(&x, &labels).unwrap();
+    let parts = Matrix::new(2, 2, vec![11.0, 5.0, 23.0, 9.0]).unwrap();
+    let predictions = model.predict(&parts).unwrap();
+    assert_eq!(predictions, vec![0, 1]);
+    println!("{predictions:?}");
+}
+```
+
+```text
+[0, 1]
+```
+
+## Documentation
+
+Start with the [guide](docs/README.md) or go straight to
+[preprocessing](API.md#features), [linear models](API.md#linear-models),
+[decision trees](API.md#decision-trees), [nearest neighbors](API.md#nearest-neighbors),
+[clustering](API.md#clustering), [model selection](API.md#selection)
+or [metrics](API.md#metrics).
+
+See [proof coverage](CONTRIBUTING.md#proof-coverage) for the checked
+holdout guarantee and [benchmarks](benchmarks/README.md) for fit times,
+prediction agreement and raw samples.
+
+## Contributing
+
+See the [contribution guide](CONTRIBUTING.md) for local checks and pull requests.
 
 ## License
 
