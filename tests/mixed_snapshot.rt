@@ -1,0 +1,42 @@
+#![dialect(Rust)]
+use learning::mixed::{Column, FittedMixed, MixedPipeline, Table};
+use learning::linear::{LogisticModel, LogisticRegression};
+use learning::persistence::Snapshot;
+use learning::Error;
+
+fn main() {
+    let train = Table::new(vec![
+        ("site", Column::categorical(&["Québec", "", "Québec", "Oslo", "Oslo", ""])),
+        ("mass", Column::Numeric(vec![2.0, 4.0, 2.0, 9.0, f64::NAN, 7.0])),
+    ]).unwrap();
+    let fit = MixedPipeline::new(LogisticRegression::new(1.0))
+        .impute().standardize().ignore_unknown()
+        .fit_classifier(&train, &[3, 3, 3, 8, 8, 8]).unwrap();
+    let bytes = fit.to_bytes();
+    let loaded = FittedMixed::<LogisticModel>::from_bytes(&bytes).unwrap();
+    assert_eq!(loaded.input_width(), 2);
+    assert_eq!(loaded.schema().width(), 4);
+    assert_eq!(loaded.schema().names(), train.names());
+    assert_eq!(loaded.schema().vocabularies(), fit.schema().vocabularies());
+    assert_eq!(loaded.to_bytes(), bytes);
+    let test = Table::new(vec![
+        ("site", Column::categorical(&["Oslo", "Lima"])),
+        ("mass", Column::Numeric(vec![f64::NAN, 5.0])),
+    ]).unwrap();
+    assert_eq!(loaded.transform(&test).unwrap(), fit.transform(&test).unwrap());
+    assert_eq!(loaded.predict_classifier(&test).unwrap(), fit.predict_classifier(&test).unwrap());
+    let wrong = Table::new(vec![
+        ("mass", Column::Numeric(vec![1.0])),
+        ("site", Column::categorical(&["Oslo"])),
+    ]).unwrap();
+    assert_eq!(loaded.predict_classifier(&wrong).unwrap_err(), Error::FeatureMismatch);
+    for i in 0..bytes.len() {
+        assert!(FittedMixed::<LogisticModel>::from_bytes(&bytes[..i]).is_err());
+    }
+    for i in [0usize, 4, 5, 13, 21] {
+        let mut bad = bytes.clone();
+        bad[i] = 255;
+        assert!(FittedMixed::<LogisticModel>::from_bytes(&bad).is_err());
+    }
+    println!("names, vocabularies, unknowns and numeric state round-trip");
+}
