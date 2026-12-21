@@ -1,0 +1,38 @@
+#![dialect(Rust)]
+use learning::{Classifier, ClassifierModel, Error, Matrix, Pipeline, Regressor, RegressorModel};
+use learning::linear::{LogisticRegression, Ridge};
+use learning::persistence::{load_logistic, load_ridge, save_logistic, save_ridge};
+
+fn main() {
+    let x = Matrix::new(4, 2, vec![1.0, 3.0, 2.0, 4.0, f64::NAN, 9.0, 4.0, 10.0]).unwrap();
+    let y = [3.0, 2.0, 9.0, 13.0];
+    let test = Matrix::new(2, 2, vec![f64::NAN, 4.0, 7.0, 16.0]).unwrap();
+    let ridge = Pipeline::new(Ridge::new(0.05)).impute().standardize().fit(&x, &y).unwrap();
+    let bytes = save_ridge(&ridge);
+    assert_eq!(load_ridge(&bytes).unwrap().predict(&test).unwrap(), ridge.predict(&test).unwrap());
+    for end in 0..bytes.len() {
+        assert_eq!(load_ridge(&bytes[..end]).unwrap_err(), Error::InvalidModel);
+    }
+    let mut junk = bytes.clone();
+    junk.push(0);
+    assert!(load_ridge(&junk).is_err());
+    let mut bad_width = bytes.clone();
+    bad_width[8..16].fill(255);
+    assert!(load_ridge(&bad_width).is_err());
+    let mut bad_coef = bytes.clone();
+    let n = bad_coef.len();
+    bad_coef[n-8..].copy_from_slice(&f64::NAN.to_le_bytes());
+    assert!(load_ridge(&bad_coef).is_err());
+    assert!(load_logistic(&bytes).is_err());
+
+    let y = [5usize,5,17,17];
+    let logistic = Pipeline::new(LogisticRegression::new(0.5)).impute().fit(&x, &y).unwrap();
+    let other = save_logistic(&logistic);
+    let model = load_logistic(&other).unwrap();
+    assert_eq!(model.predict(&test).unwrap(), logistic.predict(&test).unwrap());
+    assert_eq!(model.estimator().classes(), [5, 17]);
+    assert_eq!(save_logistic(&model), other);
+    assert!(load_ridge(&other).is_err());
+    assert!(load_logistic(&other[..other.len()-1]).is_err());
+    println!("model snapshots round-trip with preprocessing");
+}
