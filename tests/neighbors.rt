@@ -64,6 +64,15 @@ fn compare_to_full_sort() {
 }
 
 fn limits() {
+    // Squaring each coordinate directly can underflow or overflow before
+    // the representable norm is computed.
+    let zero = Matrix::new(1, 2, vec![0.0, 0.0]).unwrap();
+    for scale in [1e-200, 1e-160, 1.0, 1e160, 1e200] {
+        let pair = Matrix::new(2, 2, vec![3.0 * scale, 4.0 * scale, scale, 0.0]).unwrap();
+        let hits = NearestNeighbors::fit(&pair, 2).unwrap().kneighbors(&zero).unwrap();
+        assert_eq!(hits[0][0].index, 1);
+        assert!((hits[0][1].distance / scale - 5.0).abs() < 1e-12);
+    }
     let extremes = Matrix::new(2, 1, vec![1e200, 1e-200]).unwrap();
     let origin = Matrix::new(1, 1, vec![0.0]).unwrap();
     let near = NearestNeighbors::fit(&extremes, 2).unwrap().kneighbors(&origin).unwrap();
