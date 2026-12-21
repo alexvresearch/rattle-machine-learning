@@ -1,0 +1,73 @@
+#![dialect(Rust)]
+use learning::{Classifier, ClassifierModel, Matrix, Regressor, RegressorModel, StandardScaler};
+use learning::linear::Ridge;
+use learning::neighbors::KNeighborsClassifier;
+use learning::cluster::KMeans;
+use std::time::Instant;
+
+fn features(start: usize, rows: usize) -> Matrix {
+    let mut values = Vec::with_capacity(rows * 6);
+    for i in start..start + rows {
+        for j in 0..6 {
+            let value = (i * (37 + 13 * j) + 17 * j * j + (i * i % 101) * (j + 3)) % 997;
+            values.push(value as f64 / 997.0);
+        }
+    }
+    Matrix::new(rows, 6, values).unwrap()
+}
+
+fn main() {
+    let args: Vec<_> = std::env::args().collect();
+    let n = args[2].parse::<usize>().unwrap();
+    let x = features(0, n);
+    let test = features(n, 256);
+    let centers = x.select(&[0, 1, 2]).unwrap();
+    let mut y = Vec::new();
+    let mut classes = Vec::new();
+    for i in 0..n {
+        let v = x.row(i);
+        y.push(1.5 + 3.0 * v[0] - 2.0 * v[1] + 0.5 * v[2] + v[3] * v[4]);
+        classes.push(if v[0] + 0.5 * v[1] > v[2] { 1usize } else { 0usize });
+    }
+    for _ in 0..2 {
+        match args[1].as_str() {
+            "ridge" => {
+                let estimator = Ridge::new(1.0);
+                let t = Instant::now();
+                let model = estimator.fit(&x, &y).unwrap();
+                let output = model.predict(&test).unwrap();
+                let ns = t.elapsed().as_nanos();
+                print!("{ns}");
+                for value in output { print!(" {value:.17}"); }
+            }
+            "scale" => {
+                let t = Instant::now();
+                let model = StandardScaler::fit(&x).unwrap();
+                let output = model.transform(&test).unwrap();
+                let ns = t.elapsed().as_nanos();
+                print!("{ns}");
+                for i in 0..test.rows() { print!(" {:.17}", output.row(i)[0]); }
+            }
+            "neighbors" => {
+                let estimator = KNeighborsClassifier::new(5);
+                let t = Instant::now();
+                let model = estimator.fit(&x, &classes).unwrap();
+                let output = model.predict(&test).unwrap();
+                let ns = t.elapsed().as_nanos();
+                print!("{ns}");
+                for label in output { print!(" {label}"); }
+            }
+            "cluster" => {
+                let estimator = KMeans::new(3).with_tol(0.0);
+                let t = Instant::now();
+                let model = estimator.fit_from(&x, &centers).unwrap();
+                let output = model.predict(&test).unwrap();
+                let ns = t.elapsed().as_nanos();
+                print!("{ns}");
+                for label in output { print!(" {label}"); }
+            }
+            _ => panic!("unknown workload"),
+        }
+        println!();
+    }
+}

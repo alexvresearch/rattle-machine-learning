@@ -33,6 +33,15 @@ compile() {
 case "${1-example}" in
     example) compile examples/quickstart.rt debug ;;
     test) for file in holdout/tests/main.rt tests/*.rt; do compile "$file" debug; done ;;
+    benchmark) shift; exec sh benchmarks/local.sh "$@" ;;
+    build-benchmark)
+        mkdir -p .work/bench
+        binary=$(mktemp .work/bench/learn.XXXXXX)
+        trap 'rm -f "$binary"' EXIT
+        compile benchmarks/worker.rt release > "$binary"
+        chmod +x "$binary"
+        mv "$binary" .work/bench/learn
+        ;;
     prove)
         COPYFILE_DISABLE=1 tar -cf - MODULE.bazel holdout BUILD.bazel src |
             docker run --rm -i --network none --cap-drop ALL --platform linux/amd64 "$image" sh -ec '
@@ -45,5 +54,5 @@ case "${1-example}" in
         ;;
     check) ./run test; for file in examples/*.rt; do compile "$file" debug; done; exec ./run prove ;;
     *.rt) compile "$1" debug ;;
-    *) echo "usage: ./run [example|test|check|prove|examples/file.rt|tests/file.rt]" >&2; exit 2 ;;
+    *) echo "usage: ./run [example|test|check|prove|benchmark|examples/file.rt|tests/file.rt]" >&2; exit 2 ;;
 esac
