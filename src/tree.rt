@@ -57,7 +57,7 @@ impl Search {
             if value == next || i < self.min_leaf || sorted.len() - i < self.min_leaf {
                 continue;
             }
-            // Visit features and thresholds in ascending order. The first tie wins.
+            // The first candidate wins ties. Plain trees visit columns in order.
             if let Some(previous) = self.best {
                 if gain <= previous.gain { continue; }
             }
@@ -76,10 +76,56 @@ trait Criterion {
     fn score(&mut self, search: &mut Search, feature: usize, sorted: &[(f64, usize)]);
 }
 
+// A separate stream per tree makes the result independent of fitting order.
+struct Draws(u64);
+
+impl Draws {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
+        let mut n = self.0;
+        n = (n ^ (n >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        n = (n ^ (n >> 27)).wrapping_mul(0x94d049bb133111eb);
+        n ^ (n >> 31)
+    }
+
+    // Keep a multiple of bound possible values before reducing to an index.
+    fn index(&mut self, bound: usize) -> usize {
+        let n = bound as u64;
+        let skip = (u64::MAX - n + 1) % n;
+        loop {
+            let draw = self.next();
+            if draw >= skip { return (draw % n) as usize; }
+        }
+    }
+}
+
+pub(crate) struct Sample {
+    rows: Vec<usize>,
+    max_features: usize,
+    draws: Draws,
+}
+
+impl Sample {
+    fn all(x: &Matrix) -> Self {
+        Self { rows: (0..x.rows()).collect(), max_features: x.cols(), draws: Draws(0) }
+    }
+
+    pub(crate) fn new(x: &Matrix, seed: u64, index: usize, bootstrap: bool, max_features: usize) -> Self {
+        let mut stream = Draws(seed ^ (index as u64).wrapping_mul(0xd1b54a32d192ed03));
+        let mut draws = Draws(stream.next());
+        let rows = if bootstrap {
+            (0..x.rows()).map(|_| draws.index(x.rows())).collect()
+        } else {
+            (0..x.rows()).collect()
+        };
+        Self { rows, max_features, draws }
+    }
+}
+
 fn grow<C: Criterion>(
-    x: &Matrix, max_depth: usize, min_leaf: usize, mut target: C,
+    x: &Matrix, max_depth: usize, min_leaf: usize, mut sample: Sample, mut target: C,
 ) -> Tree<C::Leaf> {
-    let mut order: Vec<_> = (0..x.rows()).collect();
+    let mut columns: Vec<_> = (0..x.cols()).collect();
     let mut sorted: Vec<(f64, usize)> = Vec::with_capacity(x.rows());
     let mut importances = vec![0.0; x.cols()];
     let mut nodes = Vec::new();
@@ -89,10 +135,18 @@ fn grow<C: Criterion>(
     while nodes.len() < pending.len() {
         let (start, stop, level) = pending[nodes.len()];
         depth = depth.max(level);
-        let rows = &mut order[start..stop];
+        let rows = &mut sample.rows[start..stop];
         let mut search = Search { min_leaf, best: None };
         if level < max_depth && rows.len() / 2 >= min_leaf && !target.pure(rows) {
-            for feature in 0..x.cols() {
+            // Draw columns without replacement at each node. If the requested
+            // columns give no legal cut, try the rest until a split is possible.
+            for j in 0..columns.len() {
+                if j >= sample.max_features && search.best.is_some() { break; }
+                if sample.max_features < columns.len() {
+                    let other = j + sample.draws.index(columns.len() - j);
+                    columns.swap(j, other);
+                }
+                let feature = columns[j];
                 sorted.clear();
                 for &id in rows.iter() {
                     sorted.push((x.row(id)[feature], id));
@@ -221,6 +275,13 @@ impl Classifier for DecisionTreeClassifier {
     fn fit(&self, x: &Matrix, y: &[usize]) -> Result<ClassificationTree, Error> {
         x.check_fit(y.len())?;
         if self.min_leaf == 0 { return Err(Error::InvalidParameter); }
+        Ok(self.fit_sample(x, y, Sample::all(x)))
+    }
+}
+
+impl DecisionTreeClassifier {
+    pub(crate) fn fit_sample(&self, x: &Matrix, y: &[usize], sample: Sample) -> ClassificationTree {
+        // Keep the full class vocabulary even if a bootstrap draw omits a class.
         let mut classes = y.to_vec();
         classes.sort();
         classes.dedup();
@@ -229,8 +290,8 @@ impl Classifier for DecisionTreeClassifier {
             left: vec![0; classes.len()],
             right: vec![0; classes.len()],
         };
-        let tree = grow(x, self.max_depth, self.min_leaf, counts);
-        Ok(ClassificationTree { tree, classes })
+        let tree = grow(x, self.max_depth, self.min_leaf, sample, counts);
+        ClassificationTree { tree, classes }
     }
 }
 
@@ -247,6 +308,12 @@ impl ClassificationTree {
     pub fn feature_importances(&self) -> &[f64] { &self.tree.importances }
     pub fn classes(&self) -> &[usize] { &self.classes }
 
+    pub(crate) fn add_probabilities(&self, row: &[f64], values: &mut [f64]) {
+        for &(label, probability) in &self.tree.lookup(row).probabilities {
+            values[label] += probability;
+        }
+    }
+
     /// Per-leaf class frequencies. Columns correspond to classes() in ascending order.
     pub fn predict_proba(&self, x: &Matrix) -> Result<Matrix, Error> {
         x.check_width(self.tree.importances.len())?;
@@ -254,9 +321,7 @@ impl ClassificationTree {
         let n = x.rows().checked_mul(width).ok_or(Error::Shape)?;
         let mut data = vec![0.0; n];
         for i in 0..x.rows() {
-            for &(label, probability) in &self.tree.lookup(x.row(i)).probabilities {
-                data[i * width + label] = probability;
-            }
+            self.add_probabilities(x.row(i), &mut data[i * width..(i + 1) * width]);
         }
         Matrix::new(x.rows(), width, data)
     }
@@ -285,12 +350,13 @@ struct SquaredError<'a> {
 }
 
 impl<'a> SquaredError<'a> {
-    fn new(targets: &'a [f64]) -> Self {
+    fn new(targets: &'a [f64], rows: &[usize]) -> Self {
         // A common shift and scale keep squared differences finite and preserve
         // the relative impurity decreases used for feature importances.
-        let mut low = targets[0];
-        let mut high = targets[0];
-        for &y in targets {
+        let mut low = targets[rows[0]];
+        let mut high = targets[rows[0]];
+        for &i in rows {
+            let y = targets[i];
             low = low.min(y);
             high = high.max(y);
         }
@@ -354,8 +420,15 @@ impl Regressor for DecisionTreeRegressor {
         x.check_fit(y.len())?;
         if self.min_leaf == 0 { return Err(Error::InvalidParameter); }
         if y.iter().any(|v| !v.is_finite()) { return Err(Error::NonFinite); }
-        let tree = grow(x, self.max_depth, self.min_leaf, SquaredError::new(y));
-        Ok(RegressionTree { tree })
+        Ok(self.fit_sample(x, y, Sample::all(x)))
+    }
+}
+
+impl DecisionTreeRegressor {
+    pub(crate) fn fit_sample(&self, x: &Matrix, y: &[f64], sample: Sample) -> RegressionTree {
+        let target = SquaredError::new(y, &sample.rows);
+        let tree = grow(x, self.max_depth, self.min_leaf, sample, target);
+        RegressionTree { tree }
     }
 }
 
@@ -367,6 +440,7 @@ impl RegressorModel for RegressionTree {
 }
 
 impl RegressionTree {
+    pub(crate) fn value(&self, row: &[f64]) -> f64 { *self.tree.lookup(row) }
     pub fn depth(&self) -> usize { self.tree.depth }
     pub fn leaf_count(&self) -> usize { self.tree.nodes.len() / 2 + 1 }
     pub fn feature_importances(&self) -> &[f64] { &self.tree.importances }

@@ -1,0 +1,133 @@
+#![dialect(Rust)]
+use learning::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
+use learning::forest::{RandomForestClassifier, RandomForestRegressor};
+
+fn classification() {
+    let x = Matrix::new(4, 2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0]).unwrap();
+    let y = [5usize, 9, 9, 5];
+    let fit = RandomForestClassifier::new(3).with_bootstrap(false)
+        .with_max_features(1).with_max_depth(2).with_seed(4).fit(&x, &y).unwrap();
+    assert_eq!(fit.trees().len(), 3);
+    for tree in fit.trees() {
+        // Each branch must be able to select a different feature than at the root.
+        assert_eq!(tree.predict(&x).unwrap(), y.to_vec());
+    }
+    assert_eq!(fit.predict(&x).unwrap(), y.to_vec());
+    assert_eq!(fit.classes(), &[5, 9]);
+    let prob = fit.predict_proba(&x).unwrap();
+    assert_eq!(prob.row(0), &[1.0, 0.0]);
+    assert_eq!(prob.row(2), &[0.0, 1.0]);
+}
+
+fn regression() {
+    let x = Matrix::new(6, 2, vec![0.0, 1.0, 1.0, 1.0, 2.0, 1.0,
+                                   3.0, 1.0, 4.0, 1.0, 5.0, 1.0]).unwrap();
+    let y = [0.0, 1.0, 1.5, 8.0, 9.5, 10.0];
+    let config = RandomForestRegressor::new(17).with_seed(99)
+        .with_min_samples_leaf(2).with_max_depth(3);
+    let fit = config.fit(&x, &y).unwrap();
+    assert_eq!(fit.feature_importances(), &[1.0, 0.0]);
+    let mut average = vec![0.0; x.rows()];
+    for tree in fit.trees() {
+        assert!(tree.depth() <= 3);
+        let estimates = tree.predict(&x).unwrap();
+        for i in 0..x.rows() { average[i] += estimates[i] / 17.0; }
+    }
+    let predictions = fit.predict(&x).unwrap();
+    for i in 0..x.rows() { assert!((average[i] - predictions[i]).abs() < 1e-12); }
+    let jobs = (0..config.n_trees()).rev().map(|i| config.fit_tree(&x, &y, i)).collect();
+    assert_eq!(config.assemble(jobs).unwrap().predict(&x).unwrap(), predictions);
+    let all = config.with_bootstrap(false).with_max_features(1)
+        .with_min_samples_leaf(1).with_max_depth(10);
+    assert_eq!(all.fit(&x, &y).unwrap().predict(&x).unwrap(), y.to_vec());
+    assert_eq!(fit.predict(&Matrix::new(0, 2, vec![]).unwrap()).unwrap(), vec![]);
+    let big = config.fit(&x, &[f64::MAX; 6]).unwrap();
+    assert_eq!(big.predict(&x).unwrap(), vec![f64::MAX; 6]);
+    assert_eq!(big.feature_importances(), &[0.0, 0.0]);
+    assert_eq!(config.fit(&x, &[f64::NAN; 6]).unwrap_err(), Error::NonFinite);
+}
+
+fn bootstrap() {
+    let x = Matrix::new(3, 1, vec![0.0, 1.0, 2.0]).unwrap();
+    let y = [usize::MAX, 17, 17];
+    let config = RandomForestClassifier::new(31).with_seed(314).with_max_depth(0);
+    let fit = config.fit(&x, &y).unwrap();
+    let mut missing = 0;
+    let mut rare_mass = 0.0;
+    for tree in fit.trees() {
+        assert_eq!(tree.classes(), &[17, usize::MAX]);
+        let p = tree.predict_proba(&x).unwrap();
+        if p.row(0)[1] == 0.0 { missing += 1; }
+        rare_mass += p.row(0)[1];
+    }
+    assert!(missing > 0 && missing < fit.trees().len());
+    let probabilities = fit.predict_proba(&x).unwrap();
+    assert!((probabilities.row(0)[1] - rare_mass / 31.0).abs() < 1e-14);
+    assert!((probabilities.row(0).iter().sum::<f64>() - 1.0).abs() < 1e-14);
+    assert_eq!(fit.feature_importances(), &[0.0]);
+    let repeat = config.fit(&x, &y).unwrap();
+    assert_eq!(repeat.predict_proba(&x).unwrap(), probabilities);
+    let changed = config.with_seed(2718).fit(&x, &y).unwrap();
+    assert_ne!(changed.predict_proba(&x).unwrap(), probabilities);
+    let reversed = (0..config.n_trees()).rev().map(|i| config.fit_tree(&x, &y, i)).collect();
+    assert_eq!(config.assemble(reversed).unwrap().predict_proba(&x).unwrap(), probabilities);
+
+    let ties = Matrix::new(2, 1, vec![0.0, 2.0]).unwrap();
+    let tied = config.with_bootstrap(false).fit(&ties, &[900, 17]).unwrap();
+    assert_eq!(tied.predict(&ties).unwrap(), vec![17, 17]);
+    assert_eq!(tied.predict_proba(&ties).unwrap().row(0), &[0.5, 0.5]);
+    let empty = Matrix::new(0, 1, vec![]).unwrap();
+    assert!(tied.predict(&empty).unwrap().is_empty());
+    assert_eq!(tied.predict_proba(&empty).unwrap().cols(), 2);
+}
+
+fn select_features() {
+    // Two identical features make the chosen column visible in the importances.
+    let x = Matrix::new(4, 2, vec![0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0]).unwrap();
+    let y = [1usize, 1, 7, 7];
+    let forest = RandomForestClassifier::new(32).with_bootstrap(false);
+    let sampled = forest.with_max_features(1).fit(&x, &y).unwrap();
+    let gains = sampled.feature_importances();
+    assert!(gains[0] > 0.0 && gains[1] > 0.0);
+    assert!((gains[0] + gains[1] - 1.0).abs() < 1e-14);
+    let all = forest.with_max_features(2).fit(&x, &y).unwrap();
+    assert_eq!(all.feature_importances(), &[1.0, 0.0]);
+    let large = forest.with_min_samples_leaf(3).fit(&x, &y).unwrap();
+    assert!(large.trees().iter().all(|tree| tree.leaf_count() == 1));
+}
+
+fn invalid() {
+    let config = RandomForestClassifier::new(2);
+    let x = Matrix::new(2, 1, vec![1.0, 2.0]).unwrap();
+    let y = [1usize, 2];
+    let wide = Matrix::new(2, 2, vec![1.0; 4]).unwrap();
+    let missing = Matrix::new(2, 1, vec![f64::NAN, 1.0]).unwrap();
+    for wrong in [config.with_max_features(0), config.with_max_features(2),
+                  config.with_min_samples_leaf(0), RandomForestClassifier::new(0)] {
+        assert_eq!(wrong.fit(&x, &y).unwrap_err(), Error::InvalidParameter);
+    }
+    assert_eq!(config.fit(&x, &[1]).unwrap_err(), Error::LengthMismatch);
+    assert_eq!(config.fit(&missing, &y).unwrap_err(), Error::NonFinite);
+    assert_eq!(config.fit_tree(&x, &y, 2).unwrap_err(), Error::InvalidParameter);
+    let fit = config.fit(&x, &y).unwrap();
+    assert_eq!(fit.predict(&wide).unwrap_err(), Error::FeatureMismatch);
+    assert_eq!(fit.predict_proba(&missing).unwrap_err(), Error::NonFinite);
+    let job = |i| config.fit_tree(&x, &y, i);
+    assert_eq!(config.assemble(vec![job(1)]).unwrap_err(), Error::LengthMismatch);
+    assert_eq!(config.assemble(vec![job(0), job(0)]).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(config.assemble(vec![job(0), config.with_seed(42).fit_tree(&x, &y, 1)])
+        .unwrap_err(), Error::InvalidParameter);
+    assert_eq!(config.assemble(vec![job(0), config.fit_tree(&x, &[1, 7], 1)])
+        .unwrap_err(), Error::InvalidModel);
+    assert_eq!(config.assemble(vec![job(0), config.fit_tree(&wide, &y, 1)])
+        .unwrap_err(), Error::InvalidModel);
+}
+
+fn main() {
+    classification();
+    regression();
+    bootstrap();
+    select_features();
+    invalid();
+    println!("random forests ok");
+}

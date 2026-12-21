@@ -1,0 +1,239 @@
+//! Seeded forests. Tree indices determine draws and aggregation order.
+use crate::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
+use crate::tree::{ClassificationTree, DecisionTreeClassifier, DecisionTreeRegressor, RegressionTree, Sample};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Options {
+    n: usize,
+    seed: u64,
+    depth: usize,
+    leaf: usize,
+    features: Option<usize>,
+    bootstrap: bool,
+}
+
+impl Options {
+    fn new(n: usize) -> Self {
+        Self { n, seed: 0, depth: usize::MAX, leaf: 1, features: None, bootstrap: true }
+    }
+
+    fn sample(&self, x: &Matrix, index: usize, default_features: usize) -> Result<Sample, Error> {
+        let features = self.features.unwrap_or(default_features);
+        if index >= self.n || self.leaf == 0 || features == 0 || features > x.cols() {
+            return Err(Error::InvalidParameter);
+        }
+        Ok(Sample::new(x, self.seed, index, self.bootstrap, features))
+    }
+
+    fn ordered<T>(&self, jobs: Vec<Result<IndexedTree<T>, Error>>) -> Result<Vec<T>, Error> {
+        if self.n == 0 { return Err(Error::InvalidParameter); }
+        if jobs.len() != self.n { return Err(Error::LengthMismatch); }
+        let mut trees = jobs.into_iter().collect::<Result<Vec<_>, _>>()?;
+        trees.sort_by_key(|job| job.index);
+        for (index, job) in trees.iter().enumerate() {
+            if job.index != index || job.options != *self { return Err(Error::InvalidParameter); }
+        }
+        Ok(trees.into_iter().map(|job| job.tree).collect())
+    }
+}
+
+/// The result of independently fitting one tree. Keep the same data for every job.
+#[derive(Debug)]
+pub struct IndexedTree<T> {
+    options: Options,
+    index: usize,
+    tree: T,
+}
+
+fn importances<'a>(mut members: impl Iterator<Item = &'a [f64]>) -> Result<Vec<f64>, Error> {
+    let mut sum = members.next().ok_or(Error::InvalidModel)?.to_vec();
+    for row in members {
+        if row.len() != sum.len() { return Err(Error::InvalidModel); }
+        for (value, &gain) in sum.iter_mut().zip(row) { *value += gain; }
+    }
+    let total = sum.iter().sum::<f64>();
+    if !total.is_finite() { return Err(Error::InvalidModel); }
+    if total > 0.0 {
+        for value in &mut sum { *value /= total; }
+    }
+    Ok(sum)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RandomForestClassifier(Options);
+
+impl RandomForestClassifier {
+    pub fn new(n_trees: usize) -> Self { Self(Options::new(n_trees)) }
+    pub fn n_trees(&self) -> usize { self.0.n }
+    pub fn with_seed(mut self, seed: u64) -> Self { self.0.seed = seed; self }
+    pub fn with_max_depth(mut self, depth: usize) -> Self { self.0.depth = depth; self }
+    pub fn with_min_samples_leaf(mut self, n: usize) -> Self { self.0.leaf = n; self }
+    pub fn with_max_features(mut self, n: usize) -> Self { self.0.features = Some(n); self }
+    pub fn with_bootstrap(mut self, enabled: bool) -> Self { self.0.bootstrap = enabled; self }
+
+    /// Fit one independent member, with a zero-based index in 0..n_trees().
+    pub fn fit_tree(&self, x: &Matrix, y: &[usize], index: usize)
+        -> Result<IndexedTree<ClassificationTree>, Error>
+    {
+        x.check_fit(y.len())?;
+        let sample = self.0.sample(x, index, (x.cols() as f64).sqrt() as usize)?;
+        let tree = DecisionTreeClassifier::new(self.0.depth)
+            .with_min_samples_leaf(self.0.leaf).fit_sample(x, y, sample);
+        Ok(IndexedTree { options: self.0, index, tree })
+    }
+
+    /// Assemble one matching job per tree index, in any completion order.
+    pub fn assemble(&self, jobs: Vec<Result<IndexedTree<ClassificationTree>, Error>>)
+        -> Result<ClassificationForest, Error>
+    {
+        ClassificationForest::from_trees(self.0.ordered(jobs)?)
+    }
+}
+
+impl Classifier for RandomForestClassifier {
+    type Model = ClassificationForest;
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<Self::Model, Error> {
+        if self.n_trees() == 0 { return Err(Error::InvalidParameter); }
+        let trees = (0..self.n_trees()).map(|i| self.fit_tree(x, y, i).map(|job| job.tree))
+            .collect::<Result<Vec<_>, _>>()?;
+        ClassificationForest::from_trees(trees)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ClassificationForest {
+    trees: Vec<ClassificationTree>,
+    importances: Vec<f64>,
+}
+
+impl ClassificationForest {
+    pub(crate) fn from_trees(trees: Vec<ClassificationTree>) -> Result<Self, Error> {
+        let importances = importances(trees.iter().map(|t| t.feature_importances()))?;
+        if trees.iter().any(|t| t.classes() != trees[0].classes()) {
+            return Err(Error::InvalidModel);
+        }
+        Ok(Self { trees, importances })
+    }
+
+    pub fn trees(&self) -> &[ClassificationTree] { &self.trees }
+    pub fn classes(&self) -> &[usize] { self.trees[0].classes() }
+    pub fn feature_importances(&self) -> &[f64] { &self.importances }
+
+    fn votes(&self, row: &[f64], votes: &mut [f64]) {
+        for tree in &self.trees { tree.add_probabilities(row, votes); }
+    }
+
+    /// Average leaf probabilities in ascending class order.
+    pub fn predict_proba(&self, x: &Matrix) -> Result<Matrix, Error> {
+        x.check_width(self.importances.len())?;
+        let width = self.classes().len();
+        let mut data = vec![0.0; x.rows().checked_mul(width).ok_or(Error::Shape)?];
+        for (i, values) in data.chunks_mut(width).enumerate() {
+            self.votes(x.row(i), values);
+            for value in values { *value /= self.trees.len() as f64; }
+        }
+        Matrix::new(x.rows(), width, data)
+    }
+}
+
+impl ClassifierModel for ClassificationForest {
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
+        x.check_width(self.importances.len())?;
+        let classes = self.classes();
+        let mut votes = vec![0.0; classes.len()];
+        let mut labels = Vec::with_capacity(x.rows());
+        for i in 0..x.rows() {
+            votes.fill(0.0);
+            self.votes(x.row(i), &mut votes);
+            let mut best = 0;
+            for j in 1..votes.len() {
+                if votes[j] > votes[best] { best = j; }
+            }
+            labels.push(classes[best]);
+        }
+        Ok(labels)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RandomForestRegressor(Options);
+
+impl RandomForestRegressor {
+    pub fn new(n_trees: usize) -> Self { Self(Options::new(n_trees)) }
+    pub fn n_trees(&self) -> usize { self.0.n }
+    pub fn with_seed(mut self, seed: u64) -> Self { self.0.seed = seed; self }
+    pub fn with_max_depth(mut self, depth: usize) -> Self { self.0.depth = depth; self }
+    pub fn with_min_samples_leaf(mut self, n: usize) -> Self { self.0.leaf = n; self }
+    pub fn with_max_features(mut self, n: usize) -> Self { self.0.features = Some(n); self }
+    pub fn with_bootstrap(mut self, enabled: bool) -> Self { self.0.bootstrap = enabled; self }
+
+    /// Fit one independent member, with a zero-based index in 0..n_trees().
+    pub fn fit_tree(&self, x: &Matrix, y: &[f64], index: usize)
+        -> Result<IndexedTree<RegressionTree>, Error>
+    {
+        x.check_fit(y.len())?;
+        if y.iter().any(|v| !v.is_finite()) { return Err(Error::NonFinite); }
+        let sample = self.0.sample(x, index, x.cols())?;
+        let tree = DecisionTreeRegressor::new(self.0.depth)
+            .with_min_samples_leaf(self.0.leaf).fit_sample(x, y, sample);
+        Ok(IndexedTree { options: self.0, index, tree })
+    }
+
+    /// Assemble one matching job per tree index, in any completion order.
+    pub fn assemble(&self, jobs: Vec<Result<IndexedTree<RegressionTree>, Error>>)
+        -> Result<RegressionForest, Error>
+    {
+        RegressionForest::from_trees(self.0.ordered(jobs)?)
+    }
+}
+
+impl Regressor for RandomForestRegressor {
+    type Model = RegressionForest;
+
+    fn fit(&self, x: &Matrix, y: &[f64]) -> Result<Self::Model, Error> {
+        if self.n_trees() == 0 { return Err(Error::InvalidParameter); }
+        let trees = (0..self.n_trees()).map(|i| self.fit_tree(x, y, i).map(|job| job.tree))
+            .collect::<Result<Vec<_>, _>>()?;
+        RegressionForest::from_trees(trees)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct RegressionForest {
+    trees: Vec<RegressionTree>,
+    importances: Vec<f64>,
+}
+
+impl RegressionForest {
+    pub(crate) fn from_trees(trees: Vec<RegressionTree>) -> Result<Self, Error> {
+        let importances = importances(trees.iter().map(|t| t.feature_importances()))?;
+        Ok(Self { trees, importances })
+    }
+
+    pub fn trees(&self) -> &[RegressionTree] { &self.trees }
+    pub fn feature_importances(&self) -> &[f64] { &self.importances }
+}
+
+impl RegressorModel for RegressionForest {
+    fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
+        x.check_width(self.importances.len())?;
+        let mut out = Vec::with_capacity(x.rows());
+        for i in 0..x.rows() {
+            let row = x.row(i);
+            let mut mean = self.trees[0].value(row);
+            for j in 1..self.trees.len() {
+                let value = self.trees[j].value(row);
+                let weight = 1.0 / (j + 1) as f64;
+                let diff = value - mean;
+                if diff.is_finite() {
+                    mean += weight * diff;
+                } else {
+                    mean = (1.0 - weight) * mean + weight * value;
+                }
+            }
+            out.push(mean);
+        }
+        Ok(out)
+    }
+}
