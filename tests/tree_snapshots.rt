@@ -1,0 +1,142 @@
+#![dialect(Rust)]
+use learning::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
+use learning::tree::{DecisionTreeClassifier, DecisionTreeRegressor};
+use learning::tree::{ClassificationTree, RegressionTree};
+use learning::{FittedPipeline, Pipeline};
+use learning::persistence::Snapshot;
+
+fn classification() {
+    // Include a tied leaf with sparse, out-of-order class IDs.
+    let x = Matrix::new(6, 1, vec![1.0, 1.0, 1.0, 1.0, 7.0, 7.0]).unwrap();
+    let labels = [usize::MAX, 11, 11, usize::MAX, 17, 17];
+    let fitted = DecisionTreeClassifier::new(4).fit(&x, &labels).unwrap();
+    let bytes = fitted.to_bytes();
+    let restored = ClassificationTree::from_bytes(&bytes).unwrap();
+    let q = Matrix::new(3, 1, vec![1.0, 4.0, 9.0]).unwrap();
+    assert_eq!(restored.predict(&q).unwrap(), vec![11, 11, 17]);
+    assert_eq!(restored.predict_proba(&q).unwrap(), fitted.predict_proba(&q).unwrap());
+    assert_eq!(restored.classes(), fitted.classes());
+    assert_eq!(restored.feature_importances(), fitted.feature_importances());
+    assert_eq!(restored.depth(), fitted.depth());
+    assert_eq!(restored.leaf_count(), fitted.leaf_count());
+    assert_eq!(restored.to_bytes(), bytes);
+    assert_eq!(RegressionTree::from_bytes(&bytes).unwrap_err(), Error::InvalidModel);
+    for stop in 0..bytes.len() {
+        assert_eq!(ClassificationTree::from_bytes(&bytes[..stop]).unwrap_err(), Error::InvalidModel);
+    }
+}
+
+fn regression() {
+    let x = Matrix::new(8, 2, vec![
+        -1.0, 1.0, 0.0, 1.0, 2.0, 3.0, 2.0, 9.0,
+        4.0, 1.0, 4.0, 3.0, 8.0, 2.0, 9.0, 9.0,
+    ]).unwrap();
+    let labels = [-3.25, 0.0, 20.0, 4.0, 5.5, 1.0, 11.0, 3.0];
+    for depth in [0usize, 1, 2, 3, 8] {
+        let fitted = DecisionTreeRegressor::new(depth).fit(&x, &labels).unwrap();
+        let bytes = fitted.to_bytes();
+        let restored = RegressionTree::from_bytes(&bytes).unwrap();
+        assert_eq!(restored.predict(&x).unwrap(), fitted.predict(&x).unwrap());
+        assert_eq!(restored.feature_importances(), fitted.feature_importances());
+        assert_eq!(restored.depth(), fitted.depth());
+        assert_eq!(restored.leaf_count(), fitted.leaf_count());
+        assert_eq!(restored.to_bytes(), bytes);
+        assert_eq!(ClassificationTree::from_bytes(&bytes).unwrap_err(), Error::InvalidModel);
+        for stop in 0..bytes.len() {
+            assert_eq!(RegressionTree::from_bytes(&bytes[..stop]).unwrap_err(), Error::InvalidModel);
+        }
+    }
+}
+
+fn change(bytes: &[u8], offset: usize, word: u64) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    out[offset..offset + 8].copy_from_slice(&word.to_le_bytes());
+    out
+}
+
+fn malformed_votes() {
+    // A one-feature, two-class constant tree has two sparse probability records.
+    let x = Matrix::new(2, 1, vec![1.0, 2.0]).unwrap();
+    let tree = DecisionTreeClassifier::new(0).fit(&x, &[7, 2]).unwrap();
+    let bytes = tree.to_bytes();
+    let loaded = ClassificationTree::from_bytes(&bytes).unwrap();
+    assert_eq!(loaded.predict(&x).unwrap(), vec![2, 2]);
+    for (offset, word) in [
+        (4usize, 0u64), (4, u64::MAX), (12, u64::MAX),
+        (28, 2), (28, 1),                       // Duplicate or unsorted labels.
+        (36, 1.0f64.to_bits()),                 // Unused feature importance.
+        (45, 0), (45, 3), (45, u64::MAX),        // Invalid sparse lengths.
+        (53, 2), (69, 0),                       // Missing or duplicate columns.
+        (61, f64::NAN.to_bits()), (61, 0), (61, (-1.0f64).to_bits()),
+        (77, 0.125f64.to_bits()),               // Sum differs from one.
+    ] {
+        assert_eq!(ClassificationTree::from_bytes(&change(&bytes, offset, word)).unwrap_err(), Error::InvalidModel);
+    }
+    let mut newer = bytes.clone();
+    newer[3] = b'2';
+    assert_eq!(ClassificationTree::from_bytes(&newer).unwrap_err(), Error::InvalidModel);
+}
+
+fn malformed_splits() {
+    // One feature and one split. Every split requires exactly two children.
+    let x = Matrix::new(2, 1, vec![1.0, 2.0]).unwrap();
+    let tree = DecisionTreeRegressor::new(1).fit(&x, &[1.0, 9.0]).unwrap();
+    let bytes = tree.to_bytes();
+    for (offset, word) in [
+        (20usize, f64::INFINITY.to_bits()), (20, 0.125f64.to_bits()),
+        (29, 1), (29, u64::MAX),
+        (37, f64::NAN.to_bits()), (37, f64::INFINITY.to_bits()),
+        (46, f64::INFINITY.to_bits()), (55, f64::NAN.to_bits()),
+    ] {
+        assert_eq!(RegressionTree::from_bytes(&change(&bytes, offset, word)).unwrap_err(), Error::InvalidModel);
+    }
+    let mut invalid = bytes.clone();
+    invalid[28] = 2;
+    assert_eq!(RegressionTree::from_bytes(&invalid).unwrap_err(), Error::InvalidModel);
+    let mut trailing = bytes.clone();
+    trailing.extend_from_slice(&bytes[54..]);
+    assert_eq!(RegressionTree::from_bytes(&trailing).unwrap_err(), Error::InvalidModel);
+    let mut missing = bytes.clone();
+    missing[45] = 1;
+    assert_eq!(RegressionTree::from_bytes(&missing).unwrap_err(), Error::InvalidModel);
+}
+
+fn deep_tree() {
+    // One long right branch. At level i the left leaf predicts i.
+    let depth = 4096usize;
+    let mut bytes = b"RMT1".to_vec();
+    bytes.extend_from_slice(&1u64.to_le_bytes());
+    bytes.extend_from_slice(&0u64.to_le_bytes());
+    bytes.extend_from_slice(&1.0f64.to_le_bytes());
+    for i in 0..depth {
+        bytes.push(1);
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.extend_from_slice(&(i as f64).to_le_bytes());
+        bytes.push(0);
+        bytes.extend_from_slice(&(i as f64).to_le_bytes());
+    }
+    bytes.push(0);
+    bytes.extend_from_slice(&(depth as f64).to_le_bytes());
+    let tree = RegressionTree::from_bytes(&bytes).unwrap();
+    assert_eq!(tree.depth(), depth);
+    let x = Matrix::new(3, 1, vec![0.0, 1.0, 5000.0]).unwrap();
+    assert_eq!(tree.predict(&x).unwrap(), vec![0.0, 1.0, 4096.0]);
+    assert_eq!(tree.to_bytes(), bytes);
+    // A right child splitting at the same value as its parent cannot go left.
+    assert!(RegressionTree::from_bytes(&change(&bytes, 63, 0)).is_err());
+    assert!(RegressionTree::from_bytes(&change(&bytes, 37, f64::MAX.to_bits())).is_err());
+}
+
+fn main() {
+    let x = Matrix::new(4, 1, vec![0.0, f64::NAN, 4.0, 5.0]).unwrap();
+    let model = Pipeline::new(DecisionTreeClassifier::new(2)).impute().standardize()
+        .fit(&x, &[2, 2, 9, 9]).unwrap();
+    let loaded = FittedPipeline::<ClassificationTree>::from_bytes(&model.to_bytes()).unwrap();
+    assert_eq!(model.predict(&x).unwrap(), loaded.predict(&x).unwrap());
+    classification();
+    regression();
+    malformed_votes();
+    malformed_splits();
+    deep_tree();
+    println!("tree snapshots ok");
+}
