@@ -112,7 +112,30 @@ fn backtests() {
     assert_eq!(grouped.predictions[8..], [70.0, 70.0]);
 }
 
+fn bounded_scores() {
+    let times: Vec<_> = (0..18).collect();
+    let x = Matrix::new(18, 1, vec![0.0; 18]).unwrap();
+    let plan = TimePlan::new(&times, 9, 1, 0, Some(1)).unwrap();
+    let labels = [3usize; 18];
+    let classifier = KNeighborsClassifier::new(1);
+    let perfect = backtest_classifier(&classifier, &x, &labels, &plan).unwrap();
+    assert_eq!(perfect.mean_score(), 1.0);
+    let folds = FoldPlan::k_fold(18, 9).unwrap();
+    let cv = learning::selection::cross_validate_classifier(&classifier, &x, &labels, &folds).unwrap();
+    assert_eq!(cv.mean_score(), 1.0);
+
+    let high = f64::MAX.sqrt();
+    let targets: Vec<_> = (0..18).map(|i| if i % 2 == 0 { 0.0 } else { high }).collect();
+    let windows = TimePlan::new(&times, 17, 1, 0, Some(1)).unwrap();
+    let candidate = KNeighborsRegressor::new(1);
+    let large = backtest_regressor(&candidate, &x, &targets, &windows).unwrap();
+    assert_eq!(large.mean_score(), high * high);
+    let result = search_time_regressor(&[candidate], &x, &targets, &windows).unwrap();
+    assert_eq!(result.mean_scores, vec![high * high]);
+}
+
 fn main() {
+    bounded_scores();
     groups();
     windows();
     backtests();

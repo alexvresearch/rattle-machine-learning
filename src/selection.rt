@@ -218,10 +218,19 @@ pub struct Validation<T> {
     pub predictions: Vec<T>,
 }
 
+// Scale before summing. Constant scores stay exact and even the largest
+// finite per-window error can be averaged without overflowing the sum.
+fn score_mean(scores: &[f64]) -> f64 {
+    let scale = scores.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+    if scale == 0.0 { return scores.iter().sum(); }
+    let sum: f64 = scores.iter().map(|v| v / scale).sum();
+    scale * (sum / scores.len() as f64)
+}
+
 impl<T> Validation<T> {
     /// Arithmetic mean of the per-fold scores, with equal weight per fold.
     pub fn mean_score(&self) -> f64 {
-        self.scores.iter().map(|v| v / self.scores.len() as f64).sum()
+        score_mean(&self.scores)
     }
 }
 
@@ -304,7 +313,7 @@ pub struct TimeValidation<T> {
 impl<T> TimeValidation<T> {
     /// Give each test window equal weight even when timestamps repeat.
     pub fn mean_score(&self) -> f64 {
-        self.scores.iter().map(|v| v / self.scores.len() as f64).sum()
+        score_mean(&self.scores)
     }
 }
 
