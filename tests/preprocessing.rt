@@ -1,0 +1,32 @@
+#![dialect(Rust)]
+
+use learning::{Error, Matrix, MeanImputer, OneHotEncoder, StandardScaler};
+
+fn main() {
+    assert_eq!(Matrix::new(1, 2, vec![]).unwrap_err(), Error::Shape);
+    assert_eq!(Matrix::new(usize::MAX, 2, vec![]).unwrap_err(), Error::Shape);
+    let x = Matrix::new(3, 2, vec![2.0, f64::NAN, 4.0, 8.0, 6.0, 4.0]).unwrap();
+    assert_eq!(StandardScaler::fit(&x).unwrap_err(), Error::NonFinite);
+    let fill = MeanImputer::fit(&x).unwrap();
+    assert_eq!(fill.means(), &[4.0, 6.0]);
+    let unseen = Matrix::new(1, 2, vec![f64::NAN, 10.0]).unwrap();
+    assert_eq!(fill.transform(&unseen).unwrap().data(), &[4.0, 10.0]);
+    assert_eq!(MeanImputer::fit(&x.select(&[0]).unwrap()).unwrap_err(), Error::MissingColumn);
+    assert_eq!(x.select(&[3]).unwrap_err(), Error::InvalidSplit);
+    let filled = fill.transform(&x).unwrap();
+    let scale = StandardScaler::fit(&filled).unwrap();
+    let original = scale.inverse_transform(&scale.transform(&filled).unwrap()).unwrap();
+    for (a,b) in original.data().iter().zip(filled.data()) {
+        assert!((a - b).abs() < 1e-12);
+    }
+
+    let enc = OneHotEncoder::fit(&["west", "east", "east"]).unwrap();
+    assert_eq!(enc.categories().len(), 2);
+    assert_eq!(enc.transform(&["west", "east"]).unwrap().data(), &[0.0, 1.0, 1.0, 0.0]);
+    assert_eq!(enc.transform(&["new"]).unwrap_err(), Error::UnknownCategory);
+    assert_eq!(enc.transform_or_zero(&["new"]).unwrap().data(), &[0.0, 0.0]);
+    let joined = filled.hstack(&enc.transform(&["east", "west", "west"]).unwrap()).unwrap();
+    assert_eq!(joined.row(0), &[2.0, 6.0, 1.0, 0.0]);
+    assert_eq!(joined.row(2), &[6.0, 4.0, 0.0, 1.0]);
+    println!("missing values, inverse scaling and categorical features ok");
+}

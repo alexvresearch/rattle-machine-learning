@@ -40,3 +40,102 @@ impl StandardScaler {
         Ok(output)
     }
 }
+
+impl StandardScaler {
+    pub fn inverse_transform(&self, x: &Matrix) -> Result<Matrix, Error> {
+        x.check_width(self.means.len())?;
+        let data = x.data().iter().enumerate().map(|(i, &v)| {
+            let j = i % x.cols();
+            v * self.scales[j] + self.means[j]
+        }).collect();
+        let output = Matrix::new(x.rows(), x.cols(), data)?;
+        output.validate()?;
+        Ok(output)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct MeanImputer {
+    means: Vec<f64>,
+}
+
+impl MeanImputer {
+    pub fn fit(x: &Matrix) -> Result<Self, Error> {
+        if x.rows() == 0 { return Err(Error::Empty); }
+        let mut sums = vec![0.0; x.cols()];
+        let mut counts = vec![0usize; x.cols()];
+        for (i, &value) in x.data().iter().enumerate() {
+            if value.is_nan() { continue; }
+            let j = i % x.cols();
+            counts[j] += 1;
+            sums[j] += (value - sums[j]) / counts[j] as f64;
+            if !sums[j].is_finite() { return Err(Error::NonFinite); }
+        }
+        if counts.contains(&0) { return Err(Error::MissingColumn); }
+        Ok(Self { means: sums })
+    }
+
+    pub fn means(&self) -> &[f64] { &self.means }
+
+    pub fn transform(&self, x: &Matrix) -> Result<Matrix, Error> {
+        if x.cols() != self.means.len() { return Err(Error::FeatureMismatch); }
+        let data = x.data().iter().enumerate().map(|(i, &v)| {
+            if v.is_nan() { self.means[i % x.cols()] } else { v }
+        }).collect();
+        Matrix::new(x.rows(), x.cols(), data)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct OneHotEncoder {
+    categories: Vec<String>,
+}
+
+impl OneHotEncoder {
+    pub fn fit(labels: &[&str]) -> Result<Self, Error> {
+        if labels.is_empty() { return Err(Error::Empty); }
+        let mut categories: Vec<_> = labels.iter().map(|s| s.to_string()).collect();
+        categories.sort();
+        categories.dedup();
+        Ok(Self { categories })
+    }
+
+    pub fn categories(&self) -> &[String] { &self.categories }
+
+    pub fn transform(&self, labels: &[&str]) -> Result<Matrix, Error> {
+        self.encode(labels, false)
+    }
+
+    pub fn transform_or_zero(&self, labels: &[&str]) -> Result<Matrix, Error> {
+        self.encode(labels, true)
+    }
+
+    fn encode(&self, labels: &[&str], ignore: bool) -> Result<Matrix, Error> {
+        let width = self.categories.len();
+        let n = width.checked_mul(labels.len()).ok_or(Error::Shape)?;
+        let mut values = vec![0.0; n];
+        for (i, &label) in labels.iter().enumerate() {
+            match self.categories.binary_search_by(|name| name.as_str().cmp(label)) {
+                Ok(j) => values[i * width + j] = 1.0,
+                Err(_) if !ignore => return Err(Error::UnknownCategory),
+                Err(_) => {}
+            }
+        }
+        Matrix::new(labels.len(), width, values)
+    }
+}
+
+impl Matrix {
+    /// Append feature columns in row order.
+    pub fn hstack(&self, other: &Matrix) -> Result<Matrix, Error> {
+        if self.rows() != other.rows() { return Err(Error::LengthMismatch); }
+        let cols = self.cols().checked_add(other.cols()).ok_or(Error::Shape)?;
+        let n = cols.checked_mul(self.rows()).ok_or(Error::Shape)?;
+        let mut data = Vec::with_capacity(n);
+        for i in 0..self.rows() {
+            data.extend_from_slice(self.row(i));
+            data.extend_from_slice(other.row(i));
+        }
+        Matrix::new(self.rows(), cols, data)
+    }
+}
