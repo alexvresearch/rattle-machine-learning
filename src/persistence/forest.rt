@@ -1,0 +1,44 @@
+use super::{put_size, Reader, Snapshot};
+use crate::forest::{ClassificationForest, RegressionForest};
+use crate::Error;
+
+fn encode<M: Snapshot>(tag: &[u8; 4], trees: &[M]) -> Vec<u8> {
+    let mut bytes = tag.to_vec();
+    put_size(&mut bytes, trees.len());
+    for tree in trees {
+        let data = tree.to_bytes();
+        put_size(&mut bytes, data.len());
+        bytes.extend_from_slice(&data);
+    }
+    bytes
+}
+
+fn decode<M: Snapshot>(tag: &[u8; 4], bytes: &[u8]) -> Result<Vec<M>, Error> {
+    let mut r = Reader { data: bytes };
+    if r.take(4)? != tag { return Err(Error::InvalidModel); }
+    let count = r.size()?;
+    if count == 0 || count > r.data.len() / 8 { return Err(Error::InvalidModel); }
+    let mut trees = Vec::new();
+    for _ in 0..count {
+        let len = r.size()?;
+        trees.push(M::from_bytes(r.take(len)?)?);
+    }
+    if !r.data.is_empty() { return Err(Error::InvalidModel); }
+    Ok(trees)
+}
+
+impl Snapshot for ClassificationForest {
+    fn input_width(&self) -> usize { self.feature_importances().len() }
+    fn to_bytes(&self) -> Vec<u8> { encode(b"RFC1", self.trees()) }
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        Self::from_trees(decode(b"RFC1", bytes)?)
+    }
+}
+
+impl Snapshot for RegressionForest {
+    fn input_width(&self) -> usize { self.feature_importances().len() }
+    fn to_bytes(&self) -> Vec<u8> { encode(b"RFR1", self.trees()) }
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        Self::from_trees(decode(b"RFR1", bytes)?)
+    }
+}

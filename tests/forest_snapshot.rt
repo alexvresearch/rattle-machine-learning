@@ -1,0 +1,69 @@
+#![dialect(Rust)]
+use learning::{Classifier, ClassifierModel, Matrix, Regressor, RegressorModel};
+use learning::mixed::{Column, FittedMixed, MixedPipeline, Table};
+use learning::forest::{ClassificationForest, RegressionForest, RandomForestClassifier, RandomForestRegressor};
+use learning::persistence::Snapshot;
+
+fn invalid<M: Snapshot>(bytes: &[u8]) {
+    for end in 0..bytes.len() { assert!(M::from_bytes(&bytes[..end]).is_err()); }
+    let mut trailing = bytes.to_vec();
+    trailing.push(0);
+    assert!(M::from_bytes(&trailing).is_err());
+    for start in [4usize, 12] {
+        for value in [0u64, u64::MAX] {
+            let mut bad = bytes.to_vec();
+            bad[start..start + 8].copy_from_slice(&value.to_le_bytes());
+            assert!(M::from_bytes(&bad).is_err());
+        }
+    }
+}
+
+fn main() {
+    let x = Matrix::new(5, 2, vec![1.0, 2.0, 2.0, 5.0, 3.0, 1.0, 9.0, 2.0, 5.0, 1.0]).unwrap();
+    let c = RandomForestClassifier::new(5).with_seed(53);
+    let y = [2, 2, 93, 42, 2];
+    let forest = c.fit(&x, &y).unwrap();
+    let bytes = forest.to_bytes();
+    let loaded = ClassificationForest::from_bytes(&bytes).unwrap();
+    assert_eq!(loaded.to_bytes(), bytes);
+    assert_eq!(loaded.input_width(), 2);
+    assert_eq!(loaded.classes(), forest.classes());
+    assert_eq!(loaded.predict_proba(&x).unwrap(), forest.predict_proba(&x).unwrap());
+    assert_eq!(loaded.predict(&x).unwrap(), forest.predict(&x).unwrap());
+    assert_eq!(loaded.feature_importances(), forest.feature_importances());
+    invalid::<ClassificationForest>(&bytes);
+    assert!(RegressionForest::from_bytes(&bytes).is_err());
+
+    // Join two individually valid trees with incompatible class vocabularies or input widths.
+    let alt = c.fit(&x, &[2, 2, 94, 42, 2]).unwrap();
+    let narrow = c.fit(&Matrix::new(5, 1, vec![1.0; 5]).unwrap(), &y).unwrap();
+    for wrong in [&alt, &narrow] {
+        let mut bad = bytes[..4].to_vec();
+        bad.extend_from_slice(&2u64.to_le_bytes());
+        for model in [&forest, wrong] {
+            let data = model.trees()[0].to_bytes();
+            bad.extend_from_slice(&(data.len() as u64).to_le_bytes());
+            bad.extend_from_slice(&data);
+        }
+        assert!(ClassificationForest::from_bytes(&bad).is_err());
+    }
+
+    let reg = RandomForestRegressor::new(3).with_seed(92)
+        .fit(&x, &[0.0, 5.5, 1.0, 4.0, 7.0]).unwrap();
+    let data = reg.to_bytes();
+    let restored = RegressionForest::from_bytes(&data).unwrap();
+    assert_eq!(restored.to_bytes(), data);
+    assert_eq!(reg.predict(&x).unwrap(), restored.predict(&x).unwrap());
+    assert_eq!(reg.feature_importances(), restored.feature_importances());
+    invalid::<RegressionForest>(&data);
+    assert!(ClassificationForest::from_bytes(&data).is_err());
+
+    let table = Table::new(vec![("region", Column::categorical(&["A","B","C","D","A"]))]).unwrap();
+    let model = MixedPipeline::new(c).fit_classifier(&table, &y).unwrap();
+    let copy = FittedMixed::<ClassificationForest>::from_bytes(&model.to_bytes()).unwrap();
+    assert_eq!(copy.schema().names(), table.names());
+    assert_eq!(copy.predict_classifier(&table).unwrap(), model.predict_classifier(&table).unwrap());
+    let unknown = Table::new(vec![("region", Column::categorical(&["E"]))]).unwrap();
+    assert_eq!(copy.predict_classifier(&unknown).unwrap_err(), learning::Error::UnknownCategory);
+    println!("forest snapshots preserve class order, probabilities, importances and schemas");
+}
