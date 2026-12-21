@@ -120,8 +120,10 @@ impl ClassificationForest {
     pub fn classes(&self) -> &[usize] { self.trees[0].classes() }
     pub fn feature_importances(&self) -> &[f64] { &self.importances }
 
-    fn votes(&self, row: &[f64], votes: &mut [f64]) {
+    fn probabilities(&self, row: &[f64], votes: &mut [f64]) {
         for tree in &self.trees { tree.add_probabilities(row, votes); }
+        // Compare the same rounded probabilities that predict_proba reports.
+        for value in votes { *value /= self.trees.len() as f64; }
     }
 
     /// Average leaf probabilities in ascending class order.
@@ -130,8 +132,7 @@ impl ClassificationForest {
         let width = self.classes().len();
         let mut data = vec![0.0; x.rows().checked_mul(width).ok_or(Error::Shape)?];
         for (i, values) in data.chunks_mut(width).enumerate() {
-            self.votes(x.row(i), values);
-            for value in values { *value /= self.trees.len() as f64; }
+            self.probabilities(x.row(i), values);
         }
         Matrix::new(x.rows(), width, data)
     }
@@ -145,7 +146,7 @@ impl ClassifierModel for ClassificationForest {
         let mut labels = Vec::with_capacity(x.rows());
         for i in 0..x.rows() {
             votes.fill(0.0);
-            self.votes(x.row(i), &mut votes);
+            self.probabilities(x.row(i), &mut votes);
             let mut best = 0;
             for j in 1..votes.len() {
                 if votes[j] > votes[best] { best = j; }
