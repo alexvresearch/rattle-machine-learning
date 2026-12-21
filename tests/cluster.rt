@@ -1,0 +1,145 @@
+#![dialect(Rust)]
+use learning::{Error, Matrix};
+use learning::cluster::{KMeans, silhouette_score};
+
+fn square_pairs() {
+    let x = Matrix::new(4, 2, vec![0.0, 0.0, 0.0, 2.0, 6.0, 0.0, 6.0, 2.0]).unwrap();
+    let first = x.select(&[2, 0]).unwrap();
+    let model = KMeans::new(2).with_tol(0.0).fit_from(&x, &first).unwrap();
+    assert_eq!(model.centers().row(0), &[6.0, 1.0]);
+    assert_eq!(model.centers().row(1), &[0.0, 1.0]);
+    assert_eq!(model.labels(), &[1, 1, 0, 0]);
+    assert_eq!(model.inertia(), 4.0);
+    assert_eq!(model.iterations(), 2);
+    assert!(model.converged());
+    let test = Matrix::new(3, 2, vec![1.0, 1.0, 3.0, 1.0, 5.0, 1.0]).unwrap();
+    assert_eq!(model.predict(&test).unwrap(), vec![1, 0, 0]);
+}
+
+fn farthest_first() {
+    let x = Matrix::new(6, 1, vec![0.0, 1.0, 2.0, 10.0, 11.0, 12.0]).unwrap();
+    let kmeans = KMeans::new(2);
+    let model = kmeans.fit(&x).unwrap();
+    assert_eq!(model.labels(), &[0, 0, 0, 1, 1, 1]);
+    assert_eq!(model.centers().data(), &[1.0, 11.0]);
+    assert_eq!(model.inertia(), 4.0);
+    assert_eq!(kmeans.fit(&x).unwrap().centers(), model.centers());
+    let one = KMeans::new(1).fit(&x).unwrap();
+    assert_eq!(one.centers().data(), &[6.0]);
+    assert_eq!(one.inertia(), 154.0);
+
+    // Same distance to both outer rows. The earlier one is chosen second.
+    let ties = Matrix::new(3, 1, vec![0.0, 1.0, -1.0]).unwrap();
+    let exact = KMeans::new(3).fit(&ties).unwrap();
+    assert_eq!(exact.labels(), &[0, 1, 2]);
+    assert_eq!(exact.inertia(), 0.0);
+}
+
+fn stopping() {
+    let x = Matrix::new(6, 1, vec![0.0, 1.0, 2.0, 10.0, 11.0, 12.0]).unwrap();
+    let seeds = x.select(&[0, 1]).unwrap();
+    let capped = KMeans::new(2).with_max_iter(1).fit_from(&x, &seeds).unwrap();
+    assert_eq!(capped.iterations(), 1);
+    assert!(!capped.converged());
+    assert_eq!(capped.labels(), &[0, 0, 0, 1, 1, 1]);
+    assert_eq!(capped.labels(), capped.predict(&x).unwrap().as_slice());
+    assert!((capped.inertia() - 50.32).abs() < 1e-10);
+    let loose = KMeans::new(2).with_tol(6.3).fit_from(&x, &seeds).unwrap();
+    assert_eq!(loose.iterations(), 1);
+    assert!(loose.converged());
+    let full = KMeans::new(2).with_tol(0.0).fit_from(&x, &seeds).unwrap();
+    assert_eq!(full.iterations(), 3);
+    assert_eq!(full.inertia(), 4.0);
+    assert_eq!(seeds.data(), &[0.0, 1.0]);
+}
+
+fn duplicate_centers() {
+    let x = Matrix::new(6, 1, vec![0.0, 0.0, 0.0, 9.0, 9.0, 9.0]).unwrap();
+    let seeds = x.select(&[0, 1]).unwrap();
+    let model = KMeans::new(2).fit_from(&x, &seeds).unwrap();
+    assert_eq!(model.centers().data(), &[0.0, 9.0]);
+    assert_eq!(model.inertia(), 0.0);
+    let duplicates = KMeans::new(3).fit(&x).unwrap();
+    assert_eq!(duplicates.labels(), &[0, 0, 0, 1, 1, 1]);
+    assert_eq!(duplicates.inertia(), 0.0);
+    let identical = Matrix::new(4, 1, vec![1e308; 4]).unwrap();
+    let all = KMeans::new(4).fit(&identical).unwrap();
+    assert_eq!(all.labels(), &[0, 0, 0, 0]);
+    assert_eq!(all.centers(), &identical);
+}
+
+fn invalid() {
+    let empty = Matrix::new(0, 2, vec![]).unwrap();
+    let x = Matrix::new(2, 2, vec![1.0, 1.0, 3.0, 3.0]).unwrap();
+    let bad = Matrix::new(1, 2, vec![f64::NAN, 0.0]).unwrap();
+    let narrow = Matrix::new(1, 1, vec![3.0]).unwrap();
+    let k = KMeans::new(1);
+    assert_eq!(k.fit(&empty).unwrap_err(), Error::Empty);
+    assert_eq!(k.fit(&bad).unwrap_err(), Error::NonFinite);
+    assert_eq!(k.fit_from(&x, &x).unwrap_err(), Error::Shape);
+    assert_eq!(k.fit_from(&x, &narrow).unwrap_err(), Error::FeatureMismatch);
+    assert_eq!(k.fit_from(&x, &bad).unwrap_err(), Error::NonFinite);
+    for invalid in [KMeans::new(0), KMeans::new(3), KMeans::new(1).with_max_iter(0),
+                    KMeans::new(1).with_tol(-1.0), KMeans::new(1).with_tol(f64::NAN),
+                    KMeans::new(1).with_tol(f64::INFINITY)] {
+        assert_eq!(invalid.fit(&x).unwrap_err(), Error::InvalidParameter);
+    }
+    let model = k.fit(&x).unwrap();
+    assert!(model.predict(&empty).unwrap().is_empty());
+    assert_eq!(model.predict(&bad).unwrap_err(), Error::NonFinite);
+    assert_eq!(model.predict(&narrow).unwrap_err(), Error::FeatureMismatch);
+    let extremes = Matrix::new(2, 1, vec![-1e308, 1e308]).unwrap();
+    assert_eq!(k.fit(&extremes).unwrap_err(), Error::NonFinite);
+}
+
+fn silhouettes() {
+    // Within-cluster distance is 2. The other mean distances are 11, 9, 9, 11.
+    let x = Matrix::new(4, 1, vec![0.0, 2.0, 10.0, 12.0]).unwrap();
+    let score = silhouette_score(&x, &[33, 33, usize::MAX, usize::MAX]).unwrap();
+    assert!((score - 79.0 / 99.0).abs() < 1e-12);
+    let singleton = x.select(&[0, 1, 2]).unwrap();
+    let score = silhouette_score(&singleton, &[1, 1, 2]).unwrap();
+    assert!((score - 31.0 / 60.0).abs() < 1e-12);
+    let same = Matrix::new(4, 1, vec![1.0; 4]).unwrap();
+    assert_eq!(silhouette_score(&same, &[0, 0, 1, 1]).unwrap(), 0.0);
+    assert_eq!(silhouette_score(&x, &[1, 1]).unwrap_err(), Error::LengthMismatch);
+    assert_eq!(silhouette_score(&x, &[1, 1, 1, 1]).unwrap_err(), Error::InvalidLabel);
+    assert_eq!(silhouette_score(&x, &[1, 2, 3, 4]).unwrap_err(), Error::InvalidLabel);
+}
+
+fn three_clouds() {
+    // Each translated cloud is a full 5-by-7 grid, with a known exact mean.
+    let mut values = Vec::new();
+    for i in 0..35 {
+        for c in 0..3 {
+            values.push((i % 5) as f64 - 2.0 + 40.0 * c as f64);
+            values.push((i / 5) as f64 - 3.0 - 20.0 * c as f64);
+        }
+    }
+    let x = Matrix::new(105, 2, values).unwrap();
+    let starts = x.select(&[0, 1, 2]).unwrap();
+    let model = KMeans::new(3).with_tol(0.0).fit_from(&x, &starts).unwrap();
+    assert!(model.converged());
+    assert_eq!(model.iterations(), 2);
+    assert_eq!(model.labels(), model.predict(&x).unwrap().as_slice());
+    for i in 0..x.rows() {
+        assert_eq!(model.labels()[i], i % 3);
+    }
+    for c in 0..3 {
+        assert!((model.centers().row(c)[0] - 40.0 * c as f64).abs() < 1e-10);
+        assert!((model.centers().row(c)[1] + 20.0 * c as f64).abs() < 1e-10);
+    }
+    // Each grid contributes 7 * 10 + 5 * 28 = 210 squared units.
+    assert!((model.inertia() - 630.0).abs() < 1e-9);
+}
+
+fn main() {
+    square_pairs();
+    farthest_first();
+    stopping();
+    duplicate_centers();
+    silhouettes();
+    three_clouds();
+    invalid();
+    println!("cluster tests passed");
+}
