@@ -1,0 +1,83 @@
+use crate::Error;
+
+/// Indices into the original input. Both slices are nonempty and disjoint.
+#[derive(Debug, Clone)]
+pub struct Split {
+    train: Vec<usize>,
+    test: Vec<usize>,
+}
+
+impl Split {
+    pub fn train(&self) -> &[usize] { &self.train }
+    pub fn test(&self) -> &[usize] { &self.test }
+
+    fn interval(order: &[usize], start: usize, stop: usize) -> Self {
+        let n = order.len();
+        let train = (0..n - (stop - start))
+            .map(|i| order[holdout::train_index(n, start, stop, i)])
+            .collect();
+        Self { train, test: order[start..stop].to_vec() }
+    }
+}
+
+// One reproducible Fisher-Yates permutation per plan.
+fn shuffle(order: &mut [usize], seed: u64) {
+    let mut state = seed;
+    for i in (1..order.len()).rev() {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let j = ((state >> 16) as usize) % (i + 1);
+        order.swap(i, j);
+    }
+}
+
+pub fn train_test_split(rows: usize, test_rows: usize, seed: u64) -> Result<Split, Error> {
+    if test_rows == 0 || test_rows >= rows { return Err(Error::InvalidSplit); }
+    let mut order: Vec<_> = (0..rows).collect();
+    shuffle(&mut order, seed);
+    Ok(Split::interval(&order, 0, test_rows))
+}
+
+/// Store one ordering of all rows. Only materialize the requested fold.
+#[derive(Clone, Debug)]
+pub struct FoldPlan {
+    order: Vec<usize>,
+    count: usize,
+}
+
+impl FoldPlan {
+    pub fn k_fold(rows: usize, k: usize) -> Result<Self, Error> {
+        if k < 2 || k > rows { return Err(Error::InvalidSplit); }
+        Ok(Self { order: (0..rows).collect(), count: k })
+    }
+
+    pub fn shuffled(rows: usize, k: usize, seed: u64) -> Result<Self, Error> {
+        let mut plan = Self::k_fold(rows, k)?;
+        shuffle(&mut plan.order, seed);
+        Ok(plan)
+    }
+
+    /// Consecutive rows of each class cycle through all folds. Carrying the
+    /// offset across classes also balances total fold lengths.
+    pub fn stratified(y: &[usize], k: usize, seed: u64) -> Result<Self, Error> {
+        let mut plan = Self::shuffled(y.len(), k, seed)?;
+        plan.order.sort_by_key(|&i| y[i]);
+        let mut grouped = Vec::with_capacity(y.len());
+        for offset in 0..k {
+            grouped.extend(plan.order.iter().skip(offset).step_by(k).copied());
+        }
+        plan.order = grouped;
+        Ok(plan)
+    }
+
+    pub fn len(&self) -> usize { self.count }
+    pub fn rows(&self) -> usize { self.order.len() }
+
+    pub fn fold(&self, i: usize) -> Result<Split, Error> {
+        if i >= self.count { return Err(Error::InvalidSplit); }
+        let small = self.rows() / self.count;
+        let extra = self.rows() % self.count;
+        let start = small * i + i.min(extra);
+        let stop = start + small + if i < extra { 1 } else { 0 };
+        Ok(Split::interval(&self.order, start, stop))
+    }
+}
