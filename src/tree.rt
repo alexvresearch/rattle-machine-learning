@@ -1,4 +1,5 @@
 //! Classification and regression trees over dense numeric features.
+use crate::random::Draws;
 use crate::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
 
 #[derive(Clone, Debug)]
@@ -76,29 +77,6 @@ trait Criterion {
     fn score(&mut self, search: &mut Search, feature: usize, sorted: &[(f64, usize)]);
 }
 
-// A separate stream per tree makes the result independent of fitting order.
-struct Draws(u64);
-
-impl Draws {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
-        let mut n = self.0;
-        n = (n ^ (n >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-        n = (n ^ (n >> 27)).wrapping_mul(0x94d049bb133111eb);
-        n ^ (n >> 31)
-    }
-
-    // Keep a multiple of bound possible values before reducing to an index.
-    fn index(&mut self, bound: usize) -> usize {
-        let n = bound as u64;
-        let skip = (u64::MAX - n + 1) % n;
-        loop {
-            let draw = self.next();
-            if draw >= skip { return (draw % n) as usize; }
-        }
-    }
-}
-
 pub(crate) struct Sample {
     rows: Vec<usize>,
     max_features: usize,
@@ -107,12 +85,13 @@ pub(crate) struct Sample {
 
 impl Sample {
     fn all(x: &Matrix) -> Self {
-        Self { rows: (0..x.rows()).collect(), max_features: x.cols(), draws: Draws(0) }
+        Self { rows: (0..x.rows()).collect(), max_features: x.cols(), draws: Draws::new(0) }
     }
 
     pub(crate) fn new(x: &Matrix, seed: u64, index: usize, bootstrap: bool, max_features: usize) -> Self {
-        let mut stream = Draws(seed ^ (index as u64).wrapping_mul(0xd1b54a32d192ed03));
-        let mut draws = Draws(stream.next());
+        // Each tree uses its own stream regardless of scheduling.
+        let mut stream = Draws::new(seed ^ (index as u64).wrapping_mul(0xd1b54a32d192ed03));
+        let mut draws = Draws::new(stream.next());
         let rows = if bootstrap {
             (0..x.rows()).map(|_| draws.index(x.rows())).collect()
         } else {
