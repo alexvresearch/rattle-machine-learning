@@ -1,0 +1,248 @@
+//! Scores for classification, binary decisions and regression.
+use crate::Error;
+
+fn paired(n: usize, m: usize) -> Result<(), Error> {
+    if n != m { return Err(Error::LengthMismatch); }
+    if n == 0 { return Err(Error::Empty); }
+    Ok(())
+}
+
+/// Fraction of predictions equal to the observed label.
+pub fn accuracy(actual: &[usize], predicted: &[usize]) -> Result<f64, Error> {
+    paired(actual.len(), predicted.len())?;
+    let hits = actual.iter().zip(predicted).filter(|(a, p)| a == p).count();
+    Ok(hits as f64 / actual.len() as f64)
+}
+
+/// Shared axis labels in ascending order, with actual labels on rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfusionMatrix {
+    pub labels: Vec<usize>,
+    pub counts: Vec<Vec<usize>>,
+}
+
+fn labels(actual: &[usize], predicted: &[usize]) -> Result<Vec<usize>, Error> {
+    paired(actual.len(), predicted.len())?;
+    let mut values = actual.to_vec();
+    values.extend_from_slice(predicted);
+    values.sort();
+    values.dedup();
+    Ok(values)
+}
+
+/// Store one cell per pair of distinct labels. Use classification_report
+/// for per-class metrics without allocating a square matrix.
+pub fn confusion_matrix(actual: &[usize], predicted: &[usize]) -> Result<ConfusionMatrix, Error> {
+    let labels = labels(actual, predicted)?;
+    let mut counts = vec![vec![0usize; labels.len()]; labels.len()];
+    for (&a, &p) in actual.iter().zip(predicted) {
+        let i = labels.binary_search(&a).unwrap();
+        let j = labels.binary_search(&p).unwrap();
+        counts[i][j] += 1;
+    }
+    Ok(ConfusionMatrix { labels, counts })
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClassScores {
+    pub label: usize,
+    pub support: usize,
+    pub precision: f64,
+    pub recall: f64,
+    pub f1: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClassificationReport {
+    pub classes: Vec<ClassScores>,
+    pub macro_precision: f64,
+    pub macro_recall: f64,
+    pub macro_f1: f64,
+}
+
+#[derive(Clone, Default)]
+struct Counts {
+    support: usize,
+    predicted: usize,
+    hits: usize,
+}
+
+impl Counts {
+    fn scores(&self, label: usize) -> ClassScores {
+        let hits = self.hits as f64;
+        ClassScores {
+            label,
+            support: self.support,
+            precision: hits / self.predicted.max(1) as f64,
+            recall: hits / self.support.max(1) as f64,
+            f1: 2.0 * hits / (self.support + self.predicted).max(1) as f64,
+        }
+    }
+}
+
+fn positive_scores(actual: &[usize], predicted: &[usize], label: usize) -> Result<ClassScores, Error> {
+    paired(actual.len(), predicted.len())?;
+    let mut counts = Counts::default();
+    for (&a, &p) in actual.iter().zip(predicted) {
+        if a == label { counts.support += 1; }
+        if p == label {
+            counts.predicted += 1;
+            if a == label { counts.hits += 1; }
+        }
+    }
+    Ok(counts.scores(label))
+}
+
+/// One-vs-rest precision, zero if no rows were predicted as `label`.
+pub fn precision(actual: &[usize], predicted: &[usize], label: usize) -> Result<f64, Error> {
+    Ok(positive_scores(actual, predicted, label)?.precision)
+}
+
+/// One-vs-rest recall, zero if no rows have true class `label`.
+pub fn recall(actual: &[usize], predicted: &[usize], label: usize) -> Result<f64, Error> {
+    Ok(positive_scores(actual, predicted, label)?.recall)
+}
+
+/// One-vs-rest F1, zero if `label` occurs in neither input.
+pub fn f1_score(actual: &[usize], predicted: &[usize], label: usize) -> Result<f64, Error> {
+    Ok(positive_scores(actual, predicted, label)?.f1)
+}
+
+/// Count every observed or predicted class once in each macro average.
+/// A score with zero denominator contributes zero to the average.
+pub fn classification_report(actual: &[usize], predicted: &[usize]) -> Result<ClassificationReport, Error> {
+    let labels = labels(actual, predicted)?;
+    let mut counts = vec![Counts::default(); labels.len()];
+    for (&a, &p) in actual.iter().zip(predicted) {
+        let i = labels.binary_search(&a).unwrap();
+        let j = labels.binary_search(&p).unwrap();
+        counts[i].support += 1;
+        counts[j].predicted += 1;
+        if i == j { counts[i].hits += 1; }
+    }
+    let n = labels.len() as f64;
+    let classes: Vec<_> = counts.iter().zip(labels).map(|(c, label)| c.scores(label)).collect();
+    Ok(ClassificationReport {
+        macro_precision: classes.iter().map(|s| s.precision).sum::<f64>() / n,
+        macro_recall: classes.iter().map(|s| s.recall).sum::<f64>() / n,
+        macro_f1: classes.iter().map(|s| s.f1).sum::<f64>() / n,
+        classes,
+    })
+}
+
+fn positive_label(actual: &[usize], score: &[f64]) -> Result<usize, Error> {
+    paired(actual.len(), score.len())?;
+    if score.iter().any(|v| !v.is_finite()) {
+        return Err(Error::NonFinite);
+    }
+    let first = actual[0];
+    let mut second = None;
+    for &label in actual {
+        if label == first { continue; }
+        if let Some(other) = second {
+            if label != other { return Err(Error::InvalidLabel); }
+        }
+        second = Some(label);
+    }
+    Ok(first.max(second.ok_or(Error::InvalidLabel)?))
+}
+
+/// Binary ROC AUC. Larger labels are positive. A tied pair scores one half.
+/// Scores may be probabilities or unbounded finite decision values.
+pub fn roc_auc_score(actual: &[usize], scores: &[f64]) -> Result<f64, Error> {
+    let positive = positive_label(actual, scores)?;
+    let mut order: Vec<_> = (0..scores.len()).collect();
+    order.sort_by(|&i, &j| scores[i].partial_cmp(&scores[j]).unwrap());
+
+    // Each positive beats all lower-scoring negatives. Count equal scores
+    // together so the order of tied labels cannot change the result.
+    let mut wins = 0.0;
+    let mut negatives = 0usize;
+    let mut i = 0usize;
+    while i < order.len() {
+        let start = i;
+        let mut hits = 0usize;
+        while i < order.len() && scores[order[i]] == scores[order[start]] {
+            if actual[order[i]] == positive { hits += 1; }
+            i += 1;
+        }
+        let misses = i - start - hits;
+        wins += hits as f64 * (negatives as f64 + 0.5 * misses as f64);
+        negatives += misses;
+    }
+    Ok(wins / (negatives as f64 * (actual.len() - negatives) as f64))
+}
+
+/// Binary mean negative log likelihood for probabilities of the larger
+/// class. Require two labels and clip endpoints to f64 machine precision.
+pub fn log_loss(actual: &[usize], probabilities: &[f64]) -> Result<f64, Error> {
+    let positive = positive_label(actual, probabilities)?;
+    let mut loss = 0.0;
+    for (&label, &value) in actual.iter().zip(probabilities) {
+        if value < 0.0 || value > 1.0 { return Err(Error::InvalidParameter); }
+        let p = value.max(f64::EPSILON).min(1.0 - f64::EPSILON);
+        loss -= if label == positive { p.ln() } else { (-p).ln_1p() };
+    }
+    Ok(loss / actual.len() as f64)
+}
+
+fn finite(value: f64) -> Result<f64, Error> {
+    if !value.is_finite() { return Err(Error::NonFinite); }
+    Ok(value)
+}
+
+// Normalize by the largest absolute value before taking powers. This
+// keeps an RMS representable even when the unscaled squares overflow.
+fn scaled_mean<F: Fn(usize) -> f64>(n: usize, squared: bool, value: F) -> Result<(f64, f64), Error> {
+    let mut scale = 0.0f64;
+    for i in 0..n {
+        scale = scale.max(finite(value(i))?.abs());
+    }
+    if scale == 0.0 { return Ok((0.0, 0.0)); }
+    let mut sum = 0.0;
+    for i in 0..n {
+        let z = value(i) / scale;
+        sum += if squared { z * z } else { z.abs() };
+    }
+    Ok((scale, sum / n as f64))
+}
+
+pub fn mean_absolute_error(actual: &[f64], predicted: &[f64]) -> Result<f64, Error> {
+    paired(actual.len(), predicted.len())?;
+    let (scale, mean) = scaled_mean(actual.len(), false, |i| actual[i] - predicted[i])?;
+    Ok(scale * mean)
+}
+
+pub fn mean_squared_error(actual: &[f64], predicted: &[f64]) -> Result<f64, Error> {
+    paired(actual.len(), predicted.len())?;
+    let (scale, mean) = scaled_mean(actual.len(), true, |i| actual[i] - predicted[i])?;
+    finite(scale * (mean * scale))
+}
+
+pub fn root_mean_squared_error(actual: &[f64], predicted: &[f64]) -> Result<f64, Error> {
+    paired(actual.len(), predicted.len())?;
+    let (scale, mean) = scaled_mean(actual.len(), true, |i| actual[i] - predicted[i])?;
+    Ok(scale * mean.sqrt())
+}
+
+/// Coefficient of determination for at least two observations. Constant
+/// targets score one for perfect predictions and zero otherwise.
+pub fn r2_score(actual: &[f64], predicted: &[f64]) -> Result<f64, Error> {
+    paired(actual.len(), predicted.len())?;
+    let n = actual.len();
+    if n < 2 { return Err(Error::InvalidParameter); }
+    let (error_scale, error_mean) = scaled_mean(n, true, |i| actual[i] - predicted[i])?;
+    if error_scale == 0.0 { return Ok(1.0); }
+
+    // Center at an observation before computing the mean. Constant targets
+    // then have exactly zero variance even when summing would round.
+    let origin = actual[0];
+    let mut offset = 0.0;
+    for &value in actual {
+        offset += (value - origin) / n as f64;
+    }
+    let (scale, mean) = scaled_mean(n, true, |i| (actual[i] - origin) - offset)?;
+    if scale == 0.0 { return Ok(0.0); }
+    let ratio = error_scale / scale;
+    finite(1.0 - (ratio * (error_mean / mean)) * ratio)
+}

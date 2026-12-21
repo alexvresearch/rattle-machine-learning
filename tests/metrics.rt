@@ -1,0 +1,81 @@
+#![dialect(Rust)]
+use learning::Error;
+use learning::metrics::*;
+
+fn close(x: f64, y: f64) {
+    assert!((x - y).abs() < 1e-12, "{x} differs from {y}");
+}
+
+fn classification() {
+    let y = [10, 10, 20, 20, 30];
+    let pred = [10, 20, 20, 40, 40];
+    let matrix = confusion_matrix(&y, &pred).unwrap();
+    assert_eq!(matrix.labels, vec![10, 20, 30, 40]);
+    assert_eq!(matrix.counts, vec![
+        vec![1, 1, 0, 0], vec![0, 1, 0, 1], vec![0, 0, 0, 1], vec![0, 0, 0, 0]
+    ]);
+    let report = classification_report(&y, &pred).unwrap();
+    assert_eq!(report.classes[1].label, 20);
+    assert_eq!(report.classes[1].support, 2);
+    assert_eq!(report.classes[2].precision, 0.0);
+    assert_eq!(report.classes[3].recall, 0.0);
+    close(report.macro_precision, 0.375);
+    close(report.macro_recall, 0.25);
+    close(report.macro_f1, 7.0 / 24.0);
+
+    assert_eq!(precision(&y, &pred, 10), Ok(1.0));
+    assert_eq!(recall(&y, &pred, 10), Ok(0.5));
+    close(f1_score(&y, &pred, 10).unwrap(), 2.0 / 3.0);
+    assert_eq!(f1_score(&y, &pred, 99), Ok(0.0));
+    let extremes = confusion_matrix(&[usize::MAX, 0], &[0, 0]).unwrap();
+    assert_eq!(extremes.labels, vec![0, usize::MAX]);
+    assert_eq!(extremes.counts, vec![vec![1, 0], vec![1, 0]]);
+}
+
+fn binary() {
+    let y = [10, 20, 10, 20];
+    close(roc_auc_score(&y, &[0.1, 0.9, 0.5, 0.5]).unwrap(), 0.875);
+    close(roc_auc_score(&y, &[-0.0, 0.0, 0.0, -0.0]).unwrap(), 0.5);
+    close(roc_auc_score(&y, &[3.0, -2.0, 1.0, -1.0]).unwrap(), 0.0);
+    close(roc_auc_score(&[2, 1], &[0.9, 0.3]).unwrap(), 1.0);
+    assert_eq!(roc_auc_score(&[0, 0], &[1.0, 2.0]), Err(Error::InvalidLabel));
+    assert_eq!(roc_auc_score(&[1, 2, 3], &[1.0, 2.0, 3.0]), Err(Error::InvalidLabel));
+    assert_eq!(roc_auc_score(&[0, 1], &[f64::NAN, 0.0]), Err(Error::NonFinite));
+
+    close(log_loss(&y, &[0.25, 0.75, 0.25, 0.75]).unwrap(), 0.2876820724517809);
+    close(log_loss(&[0, 1], &[1.0, 0.0]).unwrap(), 36.04365338911715);
+    close(log_loss(&[0, 1], &[0.0, 1.0]).unwrap(), f64::EPSILON);
+    assert_eq!(log_loss(&[0, 1], &[0.2, 1.1]), Err(Error::InvalidParameter));
+    assert_eq!(log_loss(&[0, 1], &[0.2]), Err(Error::LengthMismatch));
+}
+
+fn regression() {
+    let y = [3.0, -0.5, 2.0, 7.0];
+    let p = [2.5, 0.0, 2.0, 8.0];
+    close(mean_absolute_error(&y, &p).unwrap(), 0.5);
+    close(mean_squared_error(&y, &p).unwrap(), 0.375);
+    close(root_mean_squared_error(&y, &p).unwrap(), 0.6123724356957945);
+    close(r2_score(&y, &p).unwrap(), 443.0 / 467.0);
+    assert_eq!(r2_score(&[0.1, 0.1, 0.1], &[0.1, 0.1, 0.1]), Ok(1.0));
+    assert_eq!(r2_score(&[0.1, 0.1, 0.1], &[0.1, 0.2, 0.1]), Ok(0.0));
+    assert_eq!(r2_score(&[0.0], &[0.0]), Err(Error::InvalidParameter));
+    assert_eq!(mean_squared_error(&[1.0], &[f64::INFINITY]), Err(Error::NonFinite));
+    assert_eq!(root_mean_squared_error(&[], &[]), Err(Error::Empty));
+    assert_eq!(mean_absolute_error(&[1.0, 2.0], &[1.0]), Err(Error::LengthMismatch));
+
+    // The individual squares overflow, yet the RMS and R² are representable.
+    close(root_mean_squared_error(&[1e200, -1e200], &[0.0, 0.0]).unwrap() / 1e200, 1.0);
+    close(r2_score(&[1e200, -1e200], &[0.0, 0.0]).unwrap(), 0.0);
+    assert_eq!(mean_squared_error(&[1e200], &[0.0]), Err(Error::NonFinite));
+    close(r2_score(&[1e-200, -1e-200], &[0.0, 0.0]).unwrap(), 0.0);
+}
+
+fn main() {
+    regression();
+    binary();
+    classification();
+    assert_eq!(accuracy(&[10, 20, 30, 10], &[10, 30, 30, 10]), Ok(0.75));
+    assert_eq!(accuracy(&[], &[]), Err(Error::Empty));
+    assert_eq!(accuracy(&[1], &[]), Err(Error::LengthMismatch));
+    println!("classification, ranking and regression metrics passed");
+}
