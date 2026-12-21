@@ -1,0 +1,153 @@
+# API reference
+
+Import from `learning`. See the [guide](docs/README.md) for a workflow,
+or go directly to [features](#features), [estimators](#estimators),
+[selection](#selection), [metrics](#metrics) or [persistence](#persistence).
+
+## Features
+
+[Matrix](src/lib.rt) stores double-precision values in row-major order.
+
+| Call | Result |
+| --- | --- |
+| `Matrix::new(rows, cols, data)` | Consume a `Vec<f64>`. Require a positive width and exactly `rows * cols` values. Infinity is invalid. NaN denotes missing data. |
+| `rows()`, `cols()`, `data()` | Dimensions and a borrowed flat slice. |
+| `row(i)` | Borrow the zero-based row. An out-of-range index panics. |
+| `select(indices)` | Copy rows in the requested order. Repeated indices are allowed. |
+| `hstack(other)` | Append columns. Both matrices must have the same row count. |
+| `validate()`, `check_width(cols)`, `check_fit(len)` | Require finite values. The last two also check prediction width or nonempty training data and target length. |
+
+[Preprocessing](src/preprocessing.rt) functions return fitted objects.
+
+| Fit | Apply |
+| --- | --- |
+| `MeanImputer::fit(x)` | `transform(x)` replaces NaNs with training column means. Inspect `means()`. |
+| `StandardScaler::fit(x)` | `transform(x)` centers and scales. `inverse_transform(x)` reverses it. Inspect `means()` and `scales()`. Variances use the population denominator. |
+| `OneHotEncoder::fit(labels)` | Fit one `&[&str]` column. `categories()` gives output order. `transform(labels)` rejects unknowns. `transform_or_zero(labels)` encodes an unknown as a row of zeros. |
+
+## Estimators
+
+`Classifier` and `Regressor` expose `fit(&x, &y)`. Import `ClassifierModel`
+or `RegressorModel` for `predict(&x)` on the returned model. Class IDs
+are `usize`. Regression targets are finite `f64`. Prediction returns a
+vector in input order. Empty prediction batches retain the training width.
+
+### Linear models
+
+Import from [learning::linear](src/linear.rt). Both estimators include
+an unpenalized intercept. Each fitted model has `coefficients()` and
+`intercept()`. Use a finite, nonnegative penalty.
+
+- `Ridge::new(alpha)` minimizes summed squared residuals plus
+  `alpha * sum(weight²)`. Zero selects ordinary least squares. Rank-deficient
+  unregularized problems can return `Error::Singular`. Use
+  `RidgeModel::from_parts(weights, intercept)` for an existing predictor.
+- `LogisticRegression::new(alpha)` minimizes summed binary log loss plus
+  `alpha / 2 * sum(weight²)`. It requires exactly two distinct labels.
+  `with_solver(max_iter, tolerance)` controls the iteration limit and the
+  largest absolute gradient component. Defaults are 100 and `1e-8`.
+  Check `converged()` and `iterations()` after fitting. A limit can yield
+  a usable but unconverged predictor. Imported predictors return `None`.
+- `LogisticModel::classes()` returns sorted labels. `predict_proba(x)` gives
+  one probability per row for the larger label. A tie selects the smaller
+  label. `LogisticModel::from_parts(weights, intercept, classes)` needs two
+  increasing label IDs.
+
+### Decision trees
+
+[learning::tree](src/tree.rt) exports `DecisionTreeClassifier::new(max_depth)`
+and `DecisionTreeRegressor::new(max_depth)`. Both accept
+`with_min_samples_leaf(n)` with a default of one. Depth zero produces a
+single leaf. Classification uses Gini impurity. Regression uses squared error.
+
+`ClassificationTree` and `RegressionTree` expose `depth()`, `leaf_count()`
+and `feature_importances()`. Importances are normalized impurity decreases
+or all zeros for a constant tree. Classifier probabilities from
+`predict_proba(x)` follow the sorted `classes()` order.
+
+### Nearest neighbors
+
+[learning::neighbors](src/neighbors.rt) uses exact Euclidean search.
+`NearestNeighbors::fit(x, k)` stores the training rows.
+`kneighbors(x)` returns one list of `Neighbor { index, distance }` per
+query. Distance ties favor earlier training rows. Choose `1 <= k <= rows`.
+
+`KNeighborsClassifier::new(k)` and `KNeighborsRegressor::new(k)` default to
+`Weights::Uniform`. With `with_weights(Weights::Distance)`, exact matches
+share all the weight when present. Otherwise each vote is proportional to
+inverse distance. Both models expose `kneighbors(x)`. The classifier exposes
+`classes()` and `predict_proba(x)`. Tied votes select the smallest label.
+
+### Clustering
+
+[learning::cluster](src/cluster.rt) exports `KMeans::new(k)`.
+`fit(x)` takes the first row and then the farthest remaining points as seeds.
+`fit_from(x, initial)` accepts a matrix of `k` initial centers.
+`with_max_iter(n)` defaults to 300. `with_tol(t)` defaults to `1e-4` and
+compares absolute Euclidean movement of each center with the threshold.
+
+`KMeansModel` exposes `centers()`, `labels()`, `inertia()`, `iterations()`,
+`converged()` and `predict(x)`. Ties select the lowest center index.
+Duplicates can leave fewer than `k` distinct occupied clusters.
+`silhouette_score(x, labels)` measures Euclidean separation and needs
+between two and `rows - 1` occupied clusters. It takes quadratic time in
+the number of rows.
+
+## Selection
+
+Wrap an estimator with [`Pipeline::new(estimator)`](src/pipeline.rt).
+`impute()` and `standardize()` are opt-in. Imputation runs first regardless
+of call order. A `FittedPipeline` provides `predict(x)`, `transform(x)`,
+`estimator()`, `imputer()` and `scaler()`. To inspect probabilities, pass
+the transformed matrix to the underlying estimator's `predict_proba`.
+
+The [learning::selection](src/selection.rt) functions operate on the original
+row order. A seed determines the permutation for reproducible comparisons.
+
+| Call | Behavior |
+| --- | --- |
+| `train_test_split(rows, test_rows, seed)` | Create a shuffled `Split` with nonempty `train()` and `test()` index slices. |
+| `FoldPlan::k_fold(rows, k)` | Form consecutive validation blocks, with the first blocks receiving any extra row. Requires two or more folds and at least one row per fold. |
+| `FoldPlan::shuffled(rows, k, seed)` | Permute the row order before splitting. |
+| `FoldPlan::stratified(labels, k, seed)` | Distribute each class as evenly as possible. Rare classes can be absent in a fold. |
+| `plan.rows()`, `plan.len()`, `plan.fold(i)` | Read the row count, fold count and zero-based split. |
+| `cross_validate_classifier(estimator, x, y, plan)` | Fit once per fold. Record accuracy and out-of-fold class IDs. |
+| `cross_validate_regressor(estimator, x, y, plan)` | Fit once per fold. Record mean squared error and out-of-fold predictions. |
+| `search_classifier(candidates, x, y, plan)` | Choose the highest mean accuracy. |
+| `search_regressor(candidates, x, y, plan)` | Choose the lowest mean squared error. |
+
+`Validation` contains `scores` and `predictions`. `mean_score()` weights
+folds equally. `SearchResult` contains `best_index`, `mean_scores` and the
+refitted `model`. Search stops on error and resolves ties by input order.
+
+## Metrics
+
+[learning::metrics](src/metrics.rt) takes observed values first, then
+predictions or scores. Both inputs must have the same nonzero length.
+
+- `accuracy`, `confusion_matrix` and `classification_report` accept class IDs.
+  The matrix uses sorted labels and `counts[actual][predicted]`. The report
+  provides per-class support and scores plus unweighted macro averages.
+- `precision`, `recall` and `f1_score` take the positive label as the third
+  argument. Undefined ratios return zero.
+- `roc_auc_score` and `log_loss` require two actual classes. The larger label
+  is positive. Equal scores receive half credit for AUC. Log loss validates
+  probabilities in `[0, 1]` and clips the endpoints at machine epsilon.
+- `mean_absolute_error`, `mean_squared_error`, `root_mean_squared_error`
+  and `r2_score` accept numeric targets. R² requires at least two rows.
+  Constant targets score 1 for exact predictions and 0 otherwise.
+
+## Persistence
+
+[learning::persistence](src/persistence.rt) provides `save_ridge`,
+`load_ridge`, `save_logistic` and `load_logistic` for fitted pipelines.
+Save returns bytes. Load validates the version, model type, dimensions,
+lengths and finite parameters. See the [file example](integrations/train.rt).
+
+## Errors
+
+Fallible operations return `Result<_, learning::Error>`. Matrix and data
+errors include `Shape`, `Empty`, `NonFinite`, `LengthMismatch`,
+`FeatureMismatch`, `MissingColumn` and `UnknownCategory`. Training and
+evaluation can return `InvalidParameter`, `InvalidLabel`, `Singular` or
+`InvalidSplit`. Invalid model snapshots return `InvalidModel`.
