@@ -25,6 +25,32 @@ or go directly to [features](#features), [estimators](#estimators),
 | `StandardScaler::fit(x)` | `transform(x)` centers and scales. `inverse_transform(x)` reverses it. Inspect `means()` and `scales()`. Variances use the population denominator. |
 | `OneHotEncoder::fit(labels)` | Fit one `&[&str]` column. `categories()` gives output order. `transform(labels)` rejects unknowns. `transform_or_zero(labels)` encodes an unknown as a row of zeros. |
 
+### Mixed columns
+
+Import [learning::mixed](src/mixed.rt). `Table::new(fields)` takes a
+`Vec<(&str, Column)>` with unique, nonempty names and equal column lengths.
+Use `Column::Numeric(Vec<f64>)`, `Column::Categorical(Vec<String>)` or the
+shortcut `Column::categorical(&[&str])`. Tables support `rows()`, `cols()`,
+`names()` and `select(indices)`.
+
+| Call | Behavior |
+| --- | --- |
+| `MixedPipeline::new(estimator)` | Set up one-hot encoding for string columns. Numeric columns pass through by default. |
+| `impute()`, `standardize()` | Fit the requested numeric steps in that order. Categorical columns keep their indicator values. |
+| `ignore_unknown()` | Encode an unseen string as zeros for its column only. The default returns `UnknownCategory`. |
+| `fit_classifier(table, y)`, `fit_regressor(table, y)` | Learn preprocessing and fit the estimator. Return a `FittedMixed` model. |
+| `cross_validate_classifier(table, y, plan)`, `cross_validate_regressor(table, y, plan)` | Fit a fresh schema per `FoldPlan` split. Return `Validation`. |
+| `backtest_classifier(table, y, plan)`, `backtest_regressor(table, y, plan)` | Fit a fresh schema per `TimePlan` window. Return `TimeValidation`. |
+| `predict_classifier(table)`, `predict_regressor(table)` | Apply the fitted schema and predict. Input names, order and types must match training. |
+
+`FittedMixed` exposes `schema()`, `estimator()` and `transform(table)`.
+The `MixedSchema` can also `transform(table)` independently. Its `names()`
+and `vocabularies()` follow input order. Numeric entries are `None` and
+each string column has a sorted vocabulary. Each numeric column contributes
+one feature and each category contributes one indicator. `width()` gives the
+encoded width. Inspect `imputer()`, `scaler()` and `ignores_unknown()` for
+the stored policy and statistics. See [an end-to-end example](examples/forest.rt).
+
 ## Estimators
 
 `Classifier` and `Regressor` expose `fit(&x, &y)`. Import `ClassifierModel`
@@ -64,6 +90,36 @@ single leaf. Classification uses Gini impurity. Regression uses squared error.
 and `feature_importances()`. Importances are normalized impurity decreases
 or all zeros for a constant tree. Classifier probabilities from
 `predict_proba(x)` follow the sorted `classes()` order.
+
+### Random forests
+
+[learning::forest](src/forest.rt) exports `RandomForestClassifier::new(n)`
+and `RandomForestRegressor::new(n)`. Use a positive tree count. Each tree
+uses a separate stream of random draws derived from its index and the seed.
+
+| Option | Default |
+| --- | --- |
+| `with_seed(seed)` | 0 |
+| `with_max_depth(depth)` | Unlimited. Depth 0 gives a single leaf. |
+| `with_min_samples_leaf(n)` | 1. Counts bootstrap occurrences. |
+| `with_bootstrap(enabled)` | True. Draw as many rows as the training set contains, with replacement. False uses all rows once. |
+| `with_max_features(n)` | Floor of the square root of the width for classification, all features for regression. Choose 1 through the input width. |
+
+Each node samples features without replacement. If none of the selected
+features can split the node, the search continues until it finds a legal
+cut or exhausts the features. Both `ClassificationForest` and
+`RegressionForest` expose `trees()` and `feature_importances()`. The
+forest sums tree importances and normalizes the result when nonzero.
+Regression averages tree predictions. Classification averages leaf
+probabilities in sorted `classes()` order, including zero for a class
+absent from a bootstrap sample. `predict_proba(x)` returns the full matrix.
+Ties select the lowest class ID.
+
+For [parallel fitting](integrations/train.rt), map `fit_tree(x, y, i)` over
+`0..estimator.n_trees()` and pass the resulting vector of `Result<IndexedTree<_>, Error>`
+to `assemble(jobs)`. Use the same training rows and targets for every job.
+Assembly checks options, indices, feature widths and class alignment, then
+combines trees in index order. It cannot verify that the data were identical.
 
 ### Nearest neighbors
 
@@ -110,6 +166,8 @@ row order. A seed determines the permutation for reproducible comparisons.
 | `FoldPlan::k_fold(rows, k)` | Form consecutive validation blocks, with the first blocks receiving any extra row. Requires two or more folds and at least one row per fold. |
 | `FoldPlan::shuffled(rows, k, seed)` | Permute the row order before splitting. |
 | `FoldPlan::stratified(labels, k, seed)` | Distribute each class as evenly as possible. Rare classes can be absent in a fold. |
+| `FoldPlan::grouped(groups, k)` | Keep each `usize` group ID in a single validation fold. Requires at least `k` distinct IDs. Place the largest groups first in the least populated fold. Ties favor smaller group IDs, then smaller fold indices. |
+| `plan.assignments()` | Return each original row's zero-based validation fold in a `Vec<usize>`. |
 | `plan.rows()`, `plan.len()`, `plan.fold(i)` | Read the row count, fold count and zero-based split. |
 | `cross_validate_classifier(estimator, x, y, plan)` | Fit once per fold. Record accuracy and out-of-fold class IDs. |
 | `cross_validate_regressor(estimator, x, y, plan)` | Fit once per fold. Record mean squared error and out-of-fold predictions. |
@@ -119,6 +177,31 @@ row order. A seed determines the permutation for reproducible comparisons.
 `Validation` contains `scores` and `predictions`. `mean_score()` weights
 folds equally. `SearchResult` contains `best_index`, `mean_scores` and the
 refitted `model`. Search stops on error and resolves ties by input order.
+
+### Time windows
+
+`TimePlan::new(timestamps, k, horizon, gap, max_train)` accepts a
+nondecreasing slice of ordered timestamps. It reserves the last
+`k * horizon` distinct timestamps for consecutive validation windows.
+Use at least two windows, a positive horizon and enough earlier timestamps
+for the gap and at least one training observation.
+
+All lengths count **distinct timestamps**. Ties stay together. `gap` skips
+the most recent timestamps before each test window. `None` uses expanding
+history and `Some(n)` caps it at the last `n > 0` eligible timestamps.
+Inspect `rows()`, `len()` and `fold(i)` as for a fold plan.
+
+| Call in `learning::selection` | Behavior |
+| --- | --- |
+| `backtest_classifier(estimator, x, y, plan)` | Fit on the past and score accuracy per window. |
+| `backtest_regressor(estimator, x, y, plan)` | Fit on the past and score mean squared error per window. |
+| `search_time_classifier(candidates, x, y, plan)` | Maximize mean window accuracy and refit on all supplied rows. |
+| `search_time_regressor(candidates, x, y, plan)` | Minimize mean window squared error and refit on all supplied rows. |
+
+`TimeValidation` contains `scores`, `indices` and `predictions`. Pair
+`indices[i]` with `predictions[i]`. Only validation rows appear.
+`mean_score()` gives each window equal weight. The two search functions
+return `SearchResult`. See the [forecast example](examples/forecast.rt).
 
 ## Metrics
 
@@ -139,10 +222,28 @@ predictions or scores. Both inputs must have the same nonzero length.
 
 ## Persistence
 
-[learning::persistence](src/persistence.rt) provides `save_ridge`,
-`load_ridge`, `save_logistic` and `load_logistic` for fitted pipelines.
-Save returns bytes. Load validates the version, model type, dimensions,
-lengths and finite parameters. See the [file example](integrations/train.rt).
+Import [learning::persistence::Snapshot](src/persistence.rt). Use
+`model.to_bytes()` for a `Vec<u8>` and `ModelType::from_bytes(&bytes)`
+to restore the same fitted type. `input_width()` counts original input
+columns. For a mixed pipeline, use `schema().width()` for the number of
+features after encoding.
+
+| Fitted type | Tag | Contents |
+| --- | --- | --- |
+| `RidgeModel`, `LogisticModel` | `RML1` | Coefficients, intercept and logistic class IDs. Solver history is omitted. |
+| `FittedPipeline<M>` | `RMP1` | Numeric transforms and a nested snapshot of `M`. |
+| [`FittedMixed<M>`](src/persistence/mixed.rt) | `RMC1` | Names, column order, string vocabularies, unknown handling, numeric transforms and estimator. |
+| [`ClassificationTree`, `RegressionTree`](src/tree/snapshot.rt) | `RMT1` | Breadth-first nodes, feature importances, split thresholds and leaf values or class probabilities. |
+| [`ClassificationForest`, `RegressionForest`](src/persistence/forest.rt) | `RFC1`, `RFR1` | Trees in prediction order. Importances are recomputed on load. |
+| [`KMeansModel`](src/cluster/snapshot.rt) | `RKM1` | Centers, training assignments, inertia, iteration count and convergence. |
+| [`NearestNeighbors`, `KNeighborsClassifierModel`, `KNeighborsRegressorModel`](src/neighbors/snapshot.rt) | `RNS1`, `RNC1`, `RNR1` | **Training rows in order**, neighbor count, weights and any supervised targets. |
+
+The original `save_ridge`, `load_ridge`, `save_logistic` and `load_logistic`
+functions still write and read `RML1` linear pipelines including fitted
+steps. Use those loaders for those files. A bare linear estimator rejects
+files that require preprocessing. Use the typed `FittedPipeline` loader for
+new `RMP1` files. All readers check type, format version, shapes, lengths
+and finite parameters. See [mixed model file I/O](examples/forest.rt).
 
 ## Errors
 
