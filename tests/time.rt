@@ -1,0 +1,120 @@
+#![dialect(Rust)]
+use learning::{ClassifierModel, Error, Matrix, Pipeline, RegressorModel};
+use learning::neighbors::{KNeighborsClassifier, KNeighborsRegressor};
+use learning::selection::{
+    FoldPlan, TimePlan, backtest_classifier, backtest_regressor, cross_validate_regressor,
+    search_time_classifier, search_time_regressor,
+};
+
+fn groups() {
+    let ids = [1usize, 9, 3, 9, 1, 5, 3, 1, 2, 9, 2, 1];
+    let plan = FoldPlan::grouped(&ids, 3).unwrap();
+    assert_eq!(plan.rows(), ids.len());
+    assert_eq!(plan.len(), 3);
+    assert_eq!(plan.fold(0).unwrap().test(), &[0, 4, 7, 11]);
+    assert_eq!(plan.fold(1).unwrap().test(), &[1, 3, 5, 9]);
+    assert_eq!(plan.fold(2).unwrap().test(), &[2, 6, 8, 10]);
+    let mut seen = vec![0; ids.len()];
+    for fold in 0..plan.len() {
+        let split = plan.fold(fold).unwrap();
+        assert_eq!(split.train().len() + split.test().len(), ids.len());
+        assert!(split.train().windows(2).all(|pair| pair[0] < pair[1]));
+        for &i in split.test() {
+            seen[i] += 1;
+            assert!(split.train().iter().all(|&j| ids[j] != ids[i]));
+        }
+    }
+    assert!(seen.iter().all(|count| *count == 1));
+    assert_eq!(plan.fold(3).unwrap_err(), Error::InvalidSplit);
+    for k in [0usize, 1, 6, usize::MAX] {
+        assert_eq!(FoldPlan::grouped(&ids, k).unwrap_err(), Error::InvalidSplit);
+    }
+    assert!(FoldPlan::grouped(&[], 2).is_err());
+    assert!(FoldPlan::grouped(&[7, 7], 2).is_err());
+    let sparse = FoldPlan::grouped(&[usize::MAX, 0, usize::MAX], 2).unwrap();
+    assert_eq!(sparse.fold(0).unwrap().test(), &[0, 2]);
+}
+
+fn windows() {
+    let time: Vec<usize> = (0..12).collect();
+    let plan = TimePlan::new(&time, 3, 2, 2, None).unwrap();
+    assert_eq!(plan.len(), 3);
+    assert_eq!(plan.rows(), 12);
+    assert_eq!(plan.fold(0).unwrap().train(), &[0, 1, 2, 3]);
+    assert_eq!(plan.fold(0).unwrap().test(), &[6, 7]);
+    assert_eq!(plan.fold(1).unwrap().train(), &[0, 1, 2, 3, 4, 5]);
+    assert_eq!(plan.fold(1).unwrap().test(), &[8, 9]);
+    assert_eq!(plan.fold(2).unwrap().train(), &[0, 1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(plan.fold(2).unwrap().test(), &[10, 11]);
+    assert_eq!(plan.fold(3).unwrap_err(), Error::InvalidSplit);
+
+    // Two timestamps per training window, one excluded timestamp, then
+    // one test timestamp. Every observation at a timestamp stays together.
+    let times = [-8i64, -5, -5, 0, 1, 1, 4, 4, 4, 9];
+    let rolling = TimePlan::new(&times, 2, 1, 1, Some(2)).unwrap();
+    assert_eq!(rolling.fold(0).unwrap().train(), &[1, 2, 3]);
+    assert_eq!(rolling.fold(0).unwrap().test(), &[6, 7, 8]);
+    assert_eq!(rolling.fold(1).unwrap().train(), &[3, 4, 5]);
+    assert_eq!(rolling.fold(1).unwrap().test(), &[9]);
+
+    let minimal = TimePlan::new(&[1, 2, 3], 2, 1, 0, Some(usize::MAX)).unwrap();
+    assert_eq!(minimal.fold(0).unwrap().train(), &[0]);
+    assert_eq!(minimal.fold(1).unwrap().train(), &[0, 1]);
+    assert_eq!(minimal.fold(1).unwrap().test(), &[2]);
+
+    assert!(TimePlan::new(&[2, 3, 1], 2, 1, 0, None).is_err());
+    assert!(TimePlan::new(&[1, 1, 2, 2], 2, 1, 0, None).is_err());
+    assert!(TimePlan::new(&time[..0], 2, 1, 0, None).is_err());
+    assert!(TimePlan::new(&time, 1, 1, 0, None).is_err());
+    assert!(TimePlan::new(&time, 2, 0, 0, None).is_err());
+    assert!(TimePlan::new(&time, 2, 1, 0, Some(0)).is_err());
+    assert!(TimePlan::new(&time, 2, 5, 2, None).is_err());
+    assert!(TimePlan::new(&time, usize::MAX, 2, 1, None).is_err());
+    assert!(TimePlan::new(&time, 2, usize::MAX, 1, None).is_err());
+    assert!(TimePlan::new(&time, 2, 1, usize::MAX, None).is_err());
+}
+
+fn backtests() {
+    let times: Vec<usize> = (0..10).collect();
+    let x = Matrix::new(10, 1, (0..10).map(|i| i as f64).collect()).unwrap();
+    let y: Vec<_> = (0..10).map(|i| i as f64 * 10.0).collect();
+    let labels = [0usize, 0, 1, 0, 1, 1, 1, 1, 1, 1];
+    let plan = TimePlan::new(&times, 3, 2, 1, Some(3)).unwrap();
+    let reg = |k| Pipeline::new(KNeighborsRegressor::new(k)).standardize();
+    let cls = |k| Pipeline::new(KNeighborsClassifier::new(k)).standardize();
+
+    // The nearest row is the last eligible training observation each time.
+    let result = backtest_regressor(&reg(1), &x, &y, &plan).unwrap();
+    assert_eq!(result.indices, vec![4, 5, 6, 7, 8, 9]);
+    assert_eq!(result.predictions, vec![20.0, 20.0, 40.0, 40.0, 60.0, 60.0]);
+    for score in result.scores { assert!((score - 650.0).abs() < 1e-10); }
+    let classified = backtest_classifier(&cls(1), &x, &labels, &plan).unwrap();
+    assert_eq!(classified.indices, result.indices);
+    assert_eq!(classified.predictions, labels[4..].to_vec());
+    assert_eq!(classified.mean_score(), 1.0);
+    let other = TimePlan::new(&times[..9], 3, 1, 1, None).unwrap();
+    assert_eq!(backtest_classifier(&cls(1), &x, &labels, &other).unwrap_err(), Error::InvalidSplit);
+    assert_eq!(backtest_regressor(&reg(1), &x, &y[..9], &plan).unwrap_err(), Error::LengthMismatch);
+    assert!(backtest_regressor(&reg(4), &x, &y, &plan).is_err());
+
+    let classes = search_time_classifier(&[cls(2), cls(1), cls(1)], &x, &labels, &plan).unwrap();
+    assert_eq!(classes.best_index, 1);
+    assert_eq!(classes.model.scaler().unwrap().means(), &[4.5]);
+    assert_eq!(classes.model.predict(&x).unwrap(), labels.to_vec());
+    let values = search_time_regressor(&[reg(2), reg(1)], &x, &y, &plan).unwrap();
+    assert_eq!(values.best_index, 1);
+    assert_eq!(values.model.predict(&x).unwrap(), y);
+    assert_eq!(search_time_regressor::<KNeighborsRegressor>(&[], &x, &y, &plan).unwrap_err(), Error::Empty);
+
+    let by_entity = FoldPlan::grouped(&[0,0,1,1,2,2,3,3,4,4], 5).unwrap();
+    let grouped = cross_validate_regressor(&reg(1), &x, &y, &by_entity).unwrap();
+    assert_eq!(grouped.predictions[..2], [20.0, 20.0]);
+    assert_eq!(grouped.predictions[8..], [70.0, 70.0]);
+}
+
+fn main() {
+    groups();
+    windows();
+    backtests();
+    println!("entity and timestamp isolation ok");
+}

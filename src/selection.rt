@@ -1,4 +1,6 @@
 use crate::Error;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
 /// Indices into the original input. Both slices are nonempty and disjoint.
 #[derive(Debug, Clone)]
@@ -37,45 +39,159 @@ pub fn train_test_split(rows: usize, test_rows: usize, seed: u64) -> Result<Spli
     Ok(Split::interval(&order, 0, test_rows))
 }
 
-/// Store one ordering of all rows. Only materialize the requested fold.
+#[derive(Clone, Debug)]
+enum FoldRows {
+    // Positions in this permutation form consecutive, balanced test blocks.
+    Ordered(Vec<usize>),
+    // One fold ID per original row. Keeping whole groups can make sizes uneven.
+    Grouped(Vec<usize>),
+}
+
+/// Store a single index vector. Only materialize the requested fold.
 #[derive(Clone, Debug)]
 pub struct FoldPlan {
-    order: Vec<usize>,
+    rows: FoldRows,
     count: usize,
+}
+
+fn row_order(rows: usize, k: usize, seed: Option<u64>) -> Result<Vec<usize>, Error> {
+    if k < 2 || k > rows { return Err(Error::InvalidSplit); }
+    let mut order: Vec<_> = (0..rows).collect();
+    if let Some(seed) = seed { shuffle(&mut order, seed); }
+    Ok(order)
 }
 
 impl FoldPlan {
     pub fn k_fold(rows: usize, k: usize) -> Result<Self, Error> {
-        if k < 2 || k > rows { return Err(Error::InvalidSplit); }
-        Ok(Self { order: (0..rows).collect(), count: k })
+        let order = row_order(rows, k, None)?;
+        Ok(Self { rows: FoldRows::Ordered(order), count: k })
     }
 
     pub fn shuffled(rows: usize, k: usize, seed: u64) -> Result<Self, Error> {
-        let mut plan = Self::k_fold(rows, k)?;
-        shuffle(&mut plan.order, seed);
-        Ok(plan)
+        let order = row_order(rows, k, Some(seed))?;
+        Ok(Self { rows: FoldRows::Ordered(order), count: k })
     }
 
     /// Consecutive rows of each class cycle through all folds. Carrying the
     /// offset across classes also balances total fold lengths.
     pub fn stratified(y: &[usize], k: usize, seed: u64) -> Result<Self, Error> {
-        let mut plan = Self::shuffled(y.len(), k, seed)?;
-        plan.order.sort_by_key(|&i| y[i]);
+        let mut order = row_order(y.len(), k, Some(seed))?;
+        order.sort_by_key(|&i| y[i]);
         let mut grouped = Vec::with_capacity(y.len());
         for offset in 0..k {
-            grouped.extend(plan.order.iter().skip(offset).step_by(k).copied());
+            grouped.extend(order.iter().skip(offset).step_by(k).copied());
         }
-        plan.order = grouped;
-        Ok(plan)
+        Ok(Self { rows: FoldRows::Ordered(grouped), count: k })
+    }
+
+    /// Assign whole groups, largest first, to the least populated fold.
+    /// Ties favor smaller group IDs, then smaller fold numbers.
+    pub fn grouped(groups: &[usize], k: usize) -> Result<Self, Error> {
+        let mut order = row_order(groups.len(), k, None)?;
+        order.sort_by_key(|&i| groups[i]);
+        let mut ranges = Vec::new();
+        let mut start = 0;
+        for end in 1..=order.len() {
+            if end == order.len() || groups[order[end]] != groups[order[start]] {
+                ranges.push((start, end));
+                start = end;
+            }
+        }
+        if k > ranges.len() { return Err(Error::InvalidSplit); }
+        ranges.sort_by_key(|&(lo, hi)| Reverse(hi - lo));
+        let mut loads = BinaryHeap::new();
+        for id in 0..k { loads.push(Reverse((0usize, id))); }
+        let mut assignment = vec![0usize; groups.len()];
+        for (lo, hi) in ranges {
+            let Reverse((size, id)) = loads.pop().unwrap();
+            for &row in &order[lo..hi] { assignment[row] = id; }
+            loads.push(Reverse((size + (hi - lo), id)));
+        }
+        Ok(Self { rows: FoldRows::Grouped(assignment), count: k })
     }
 
     pub fn len(&self) -> usize { self.count }
-    pub fn rows(&self) -> usize { self.order.len() }
+
+    pub fn rows(&self) -> usize {
+        match &self.rows {
+            FoldRows::Ordered(order) => order.len(),
+            FoldRows::Grouped(ids) => ids.len(),
+        }
+    }
 
     pub fn fold(&self, i: usize) -> Result<Split, Error> {
         if i >= self.count { return Err(Error::InvalidSplit); }
-        let (start, stop) = holdout::fold_bounds(self.rows(), self.count, i);
-        Ok(Split::interval(&self.order, start, stop))
+        match &self.rows {
+            FoldRows::Ordered(order) => {
+                let (start, stop) = holdout::fold_bounds(order.len(), self.count, i);
+                Ok(Split::interval(order, start, stop))
+            }
+            FoldRows::Grouped(ids) => {
+                let (test, train) = (0..ids.len()).partition(|&row| ids[row] == i);
+                Ok(Split { train, test })
+            }
+        }
+    }
+}
+
+/// Consecutive validation windows anchored at the last supplied timestamp.
+/// Equal timestamps always belong to the same window.
+#[derive(Clone, Debug)]
+pub struct TimePlan {
+    rows: usize,
+    windows: Vec<Window>,
+}
+
+#[derive(Clone, Debug)]
+struct Window {
+    train: std::ops::Range<usize>,
+    test: std::ops::Range<usize>,
+}
+
+impl TimePlan {
+    /// Supply nondecreasing timestamps. Horizon, gap and maximum training
+    /// length count distinct timestamps, even when bucket sizes differ.
+    /// Use None for an expanding training window.
+    pub fn new<T: Ord>(
+        timestamps: &[T], k: usize, horizon: usize, gap: usize, max_train: Option<usize>,
+    ) -> Result<Self, Error> {
+        let held = k.checked_mul(horizon).ok_or(Error::InvalidSplit)?;
+        if k < 2 || horizon == 0 || held >= timestamps.len() || max_train == Some(0) {
+            return Err(Error::InvalidSplit);
+        }
+
+        let mut starts = vec![0usize];
+        for i in 1..timestamps.len() {
+            if timestamps[i] < timestamps[i - 1] { return Err(Error::InvalidSplit); }
+            if timestamps[i] != timestamps[i - 1] { starts.push(i); }
+        }
+        // Keep at least one training timestamp before the first gap.
+        let first = starts.len().checked_sub(held).ok_or(Error::InvalidSplit)?;
+        if first <= gap { return Err(Error::InvalidSplit); }
+        starts.push(timestamps.len());
+
+        let mut windows = Vec::with_capacity(k);
+        for i in 0..k {
+            let test = first + i * horizon;
+            let stop = test - gap;
+            let begin = stop.saturating_sub(max_train.unwrap_or(stop));
+            windows.push(Window {
+                train: starts[begin]..starts[stop],
+                test: starts[test]..starts[test + horizon],
+            });
+        }
+        Ok(Self { rows: timestamps.len(), windows })
+    }
+
+    pub fn len(&self) -> usize { self.windows.len() }
+    pub fn rows(&self) -> usize { self.rows }
+
+    pub fn fold(&self, i: usize) -> Result<Split, Error> {
+        let window = self.windows.get(i).ok_or(Error::InvalidSplit)?;
+        Ok(Split {
+            train: window.train.clone().collect(),
+            test: window.test.clone().collect(),
+        })
     }
 }
 
@@ -95,6 +211,21 @@ impl<T> Validation<T> {
     }
 }
 
+fn score_fold<T, F, S>(x: &Matrix, y: &[T], split: &Split, fit_predict: &F, score: &S)
+    -> Result<(f64, Vec<T>), Error>
+where
+    T: Copy,
+    F: Fn(&Matrix, &[T], &Matrix) -> Result<Vec<T>, Error>,
+    S: Fn(&[T], &[T]) -> Result<f64, Error>,
+{
+    let labels: Vec<_> = split.train.iter().map(|&r| y[r]).collect();
+    let train = x.select(&split.train)?;
+    let test = x.select(&split.test)?;
+    let outputs = fit_predict(&train, &labels, &test)?;
+    let actual: Vec<_> = split.test.iter().map(|&r| y[r]).collect();
+    Ok((score(&actual, &outputs)?, outputs))
+}
+
 fn evaluate<T, F, S>(x: &Matrix, y: &[T], plan: &FoldPlan, fit_predict: F, score: S)
     -> Result<Validation<T>, Error>
 where
@@ -108,12 +239,8 @@ where
     let mut predictions = vec![None; x.rows()];
     for i in 0..plan.len() {
         let split = plan.fold(i)?;
-        let labels: Vec<_> = split.train.iter().map(|&r| y[r]).collect();
-        let train = x.select(&split.train)?;
-        let test = x.select(&split.test)?;
-        let outputs = fit_predict(&train, &labels, &test)?;
-        let actual: Vec<_> = split.test.iter().map(|&r| y[r]).collect();
-        scores.push(score(&actual, &outputs)?);
+        let (value, outputs) = score_fold(x, y, &split, &fit_predict, &score)?;
+        scores.push(value);
         for (&index, value) in split.test.iter().zip(outputs) {
             predictions[index] = Some(value);
         }
@@ -136,6 +263,62 @@ pub fn cross_validate_regressor<E: Regressor>(estimator: &E, x: &Matrix, y: &[f6
     -> Result<Validation<f64>, Error>
 {
     evaluate(x, y, plan, |train, labels, test| {
+        estimator.fit(train, labels)?.predict(test)
+    }, metrics::mean_squared_error)
+}
+
+/// Predictions from a forward-only evaluation. For every j, predictions[j]
+/// belongs to the original row indices[j]. Initial history has no prediction.
+#[derive(Debug, Clone)]
+pub struct TimeValidation<T> {
+    pub scores: Vec<f64>,
+    pub indices: Vec<usize>,
+    pub predictions: Vec<T>,
+}
+
+impl<T> TimeValidation<T> {
+    /// Give each test window equal weight even when timestamps repeat.
+    pub fn mean_score(&self) -> f64 {
+        self.scores.iter().map(|v| v / self.scores.len() as f64).sum()
+    }
+}
+
+fn backtest<T, F, S>(x: &Matrix, y: &[T], plan: &TimePlan, fit_predict: F, score: S)
+    -> Result<TimeValidation<T>, Error>
+where
+    T: Copy,
+    F: Fn(&Matrix, &[T], &Matrix) -> Result<Vec<T>, Error>,
+    S: Fn(&[T], &[T]) -> Result<f64, Error>,
+{
+    if y.len() != x.rows() { return Err(Error::LengthMismatch); }
+    if plan.rows() != x.rows() { return Err(Error::InvalidSplit); }
+    let mut scores = Vec::with_capacity(plan.len());
+    let mut indices = Vec::new();
+    let mut predictions = Vec::new();
+    for i in 0..plan.len() {
+        let split = plan.fold(i)?;
+        let (value, outputs) = score_fold(x, y, &split, &fit_predict, &score)?;
+        scores.push(value);
+        indices.extend(split.test);
+        predictions.extend(outputs);
+    }
+    Ok(TimeValidation { scores, indices, predictions })
+}
+
+/// Train using past rows and score classification accuracy on each test window.
+pub fn backtest_classifier<E: Classifier>(estimator: &E, x: &Matrix, y: &[usize], plan: &TimePlan)
+    -> Result<TimeValidation<usize>, Error>
+{
+    backtest(x, y, plan, |train, labels, test| {
+        estimator.fit(train, labels)?.predict(test)
+    }, metrics::accuracy)
+}
+
+/// Train using past rows and score mean squared error on each test window.
+pub fn backtest_regressor<E: Regressor>(estimator: &E, x: &Matrix, y: &[f64], plan: &TimePlan)
+    -> Result<TimeValidation<f64>, Error>
+{
+    backtest(x, y, plan, |train, labels, test| {
         estimator.fit(train, labels)?.predict(test)
     }, metrics::mean_squared_error)
 }
@@ -184,5 +367,23 @@ pub fn search_regressor<E: Regressor>(candidates: &[E], x: &Matrix, y: &[f64], p
 {
     choose(candidates,
         |e| Ok(cross_validate_regressor(e, x, y, plan)?.mean_score()),
+        |e| e.fit(x, y), false)
+}
+
+/// Maximize mean forward accuracy. Refit the first winner on all supplied rows.
+pub fn search_time_classifier<E: Classifier>(
+    candidates: &[E], x: &Matrix, y: &[usize], plan: &TimePlan,
+) -> Result<SearchResult<E::Model>, Error> {
+    choose(candidates,
+        |e| Ok(backtest_classifier(e, x, y, plan)?.mean_score()),
+        |e| e.fit(x, y), true)
+}
+
+/// Minimize mean forward MSE. Refit the first winner on all supplied rows.
+pub fn search_time_regressor<E: Regressor>(
+    candidates: &[E], x: &Matrix, y: &[f64], plan: &TimePlan,
+) -> Result<SearchResult<E::Model>, Error> {
+    choose(candidates,
+        |e| Ok(backtest_regressor(e, x, y, plan)?.mean_score()),
         |e| e.fit(x, y), false)
 }
