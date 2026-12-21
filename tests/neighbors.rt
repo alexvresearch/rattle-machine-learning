@@ -1,0 +1,120 @@
+#![dialect(Rust)]
+use learning::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
+use learning::neighbors::{KNeighborsClassifier, KNeighborsRegressor, NearestNeighbors, Neighbor, Weights};
+
+fn search() {
+    let train = Matrix::new(4, 2, vec![3.0, 4.0, 5.0, 0.0, 0.0, 1.0, 0.0, 5.0]).unwrap();
+    let query = Matrix::new(2, 2, vec![0.0, 0.0, 3.0, 4.0]).unwrap();
+    let index = NearestNeighbors::fit(&train, 2).unwrap();
+    let hits = index.kneighbors(&query).unwrap();
+    assert_eq!(hits[0], vec![Neighbor { index: 2, distance: 1.0 }, Neighbor { index: 0, distance: 5.0 }]);
+    assert_eq!(hits[1][0], Neighbor { index: 0, distance: 0.0 });
+    assert_eq!(hits[1][1].index, 3);
+    assert!((hits[1][1].distance - 3.1622776601683795).abs() < 1e-12);
+}
+
+fn classify() {
+    let x = Matrix::new(4, 1, vec![0.0, 0.0, 2.0, 4.0]).unwrap();
+    let y = [70usize, 10, 70, 30];
+    let test = Matrix::new(2, 1, vec![0.0, 3.75]).unwrap();
+    let uniform = KNeighborsClassifier::new(4).fit(&x, &y).unwrap();
+    assert_eq!(uniform.predict(&test).unwrap(), vec![70, 70]);
+    let weighted = KNeighborsClassifier::new(4).with_weights(Weights::Distance).fit(&x, &y).unwrap();
+    assert_eq!(weighted.predict(&test).unwrap(), vec![10, 30]);
+    assert_eq!(weighted.classes(), &[10, 30, 70]);
+    let p = weighted.predict_proba(&test).unwrap();
+    assert_eq!(p.row(0), &[0.5, 0.0, 0.5]);
+    assert!((p.row(1).iter().sum::<f64>() - 1.0).abs() < 1e-12);
+    assert_eq!(weighted.kneighbors(&test).unwrap()[1][0].index, 3);
+}
+
+fn regress() {
+    let x = Matrix::new(4, 1, vec![0.0, 0.0, 2.0, 6.0]).unwrap();
+    let y = [1.0, 3.0, 5.0, 9.0];
+    let test = Matrix::new(2, 1, vec![0.0, 3.0]).unwrap();
+    let model = KNeighborsRegressor::new(4).fit(&x, &y).unwrap();
+    assert_eq!(model.predict(&test).unwrap(), vec![4.5, 4.5]);
+    let weighted = KNeighborsRegressor::new(4).with_weights(Weights::Distance).fit(&x, &y).unwrap();
+    let predictions = weighted.predict(&test).unwrap();
+    assert_eq!(predictions[0], 2.0);
+    // Distances from 3 are 3, 3, 1, 3. Relative weights are 1, 1, 3, 1.
+    assert!((predictions[1] - 28.0 / 6.0).abs() < 1e-12);
+    assert_eq!(weighted.kneighbors(&test).unwrap()[1][0].index, 2);
+}
+
+fn compare_to_full_sort() {
+    let train: Vec<usize> = (0..83).map(|i| i * 37 % 29).collect();
+    let x = Matrix::new(train.len(), 1, train.iter().map(|&i| i as f64).collect()).unwrap();
+    let queries = Matrix::new(31, 1, (0..31).map(|i| i as f64).collect()).unwrap();
+    for k in [1usize, 2, 5, 41, 83] {
+        let actual = NearestNeighbors::fit(&x, k).unwrap().kneighbors(&queries).unwrap();
+        for i in 0..queries.rows() {
+            let mut expected: Vec<_> = (0..train.len()).map(|j| {
+                let d = if train[j] < i { i - train[j] } else { train[j] - i };
+                (d, j)
+            }).collect();
+            expected.sort();
+            assert_eq!(actual[i].len(), k);
+            for j in 0..k {
+                assert_eq!(actual[i][j].index, expected[j].1);
+                assert_eq!(actual[i][j].distance, expected[j].0 as f64);
+            }
+        }
+    }
+}
+
+fn limits() {
+    let extremes = Matrix::new(2, 1, vec![1e200, 1e-200]).unwrap();
+    let origin = Matrix::new(1, 1, vec![0.0]).unwrap();
+    let near = NearestNeighbors::fit(&extremes, 2).unwrap().kneighbors(&origin).unwrap();
+    assert_eq!(near[0][0].distance, 1e-200);
+    assert_eq!(near[0][1].distance, 1e200);
+
+    let reg = KNeighborsRegressor::new(2);
+    let same = reg.fit(&extremes, &[f64::MAX, f64::MAX]).unwrap();
+    assert_eq!(same.predict(&origin).unwrap(), vec![f64::MAX]);
+    let opposite = reg.fit(&extremes, &[f64::MAX, -f64::MAX]).unwrap();
+    assert_eq!(opposite.predict(&origin).unwrap(), vec![0.0]);
+
+    // A very distant row can fall outside the representable range even
+    // when the result for k=1 is an exact match.
+    let ends = Matrix::new(2, 1, vec![-f64::MAX, f64::MAX]).unwrap();
+    let high = ends.select(&[1]).unwrap();
+    let exact = NearestNeighbors::fit(&ends, 1).unwrap().kneighbors(&high).unwrap();
+    assert_eq!(exact[0][0], Neighbor { index: 1, distance: 0.0 });
+    assert_eq!(NearestNeighbors::fit(&ends, 2).unwrap().kneighbors(&high).unwrap_err(), Error::NonFinite);
+
+    let x = Matrix::new(2, 1, vec![-1.0, 1.0]).unwrap();
+    let model = KNeighborsClassifier::new(2).fit(&x, &[usize::MAX, 2]).unwrap();
+    assert_eq!(model.predict(&origin).unwrap(), vec![2]);
+    let one = KNeighborsClassifier::new(1).fit(&x, &[usize::MAX, 2]).unwrap();
+    assert_eq!(one.predict(&origin).unwrap(), vec![usize::MAX]);
+}
+
+fn validation() {
+    let x = Matrix::new(2, 1, vec![-1.0, 1.0]).unwrap();
+    let empty = Matrix::new(0, 1, vec![]).unwrap();
+    let missing = Matrix::new(1, 1, vec![f64::NAN]).unwrap();
+    let wide = Matrix::new(1, 2, vec![0.0, 0.0]).unwrap();
+    assert_eq!(NearestNeighbors::fit(&empty, 1).unwrap_err(), Error::Empty);
+    assert_eq!(NearestNeighbors::fit(&missing, 1).unwrap_err(), Error::NonFinite);
+    assert_eq!(NearestNeighbors::fit(&x, 0).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(KNeighborsRegressor::new(3).fit(&x, &[2.0, 4.0]).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(KNeighborsRegressor::new(1).fit(&x, &[1.0, f64::NAN]).unwrap_err(), Error::NonFinite);
+    assert_eq!(KNeighborsClassifier::new(1).fit(&x, &[0]).unwrap_err(), Error::LengthMismatch);
+    let m = KNeighborsClassifier::new(2).fit(&x, &[0, 1]).unwrap();
+    assert_eq!(m.predict(&missing).unwrap_err(), Error::NonFinite);
+    assert_eq!(m.kneighbors(&wide).unwrap_err(), Error::FeatureMismatch);
+    assert!(m.predict(&empty).unwrap().is_empty());
+    assert_eq!(m.predict_proba(&empty).unwrap().rows(), 0);
+}
+
+fn main() {
+    search();
+    classify();
+    regress();
+    compare_to_full_sort();
+    limits();
+    validation();
+    println!("nearest neighbors ok");
+}

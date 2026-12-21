@@ -1,0 +1,260 @@
+//! Exact search and prediction by Euclidean distance.
+use crate::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
+use std::collections::BinaryHeap;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Neighbor {
+    /// Zero-based row in the training matrix.
+    pub index: usize,
+    pub distance: f64,
+}
+
+/// Exact brute-force search with at most k candidates per query row.
+#[derive(Clone, Debug)]
+pub struct NearestNeighbors {
+    train: Matrix,
+    k: usize,
+}
+
+impl NearestNeighbors {
+    pub fn fit(x: &Matrix, k: usize) -> Result<Self, Error> {
+        Self::build(x, k, x.rows())
+    }
+
+    fn build(x: &Matrix, k: usize, targets: usize) -> Result<Self, Error> {
+        x.check_fit(targets)?;
+        if k == 0 || k > x.rows() {
+            return Err(Error::InvalidParameter);
+        }
+        Ok(Self { train: x.clone(), k })
+    }
+
+    /// Results follow query order. Distance ties prefer the earlier training row.
+    /// Returns NonFinite if fewer than k distances fit in an f64.
+    pub fn kneighbors(&self, x: &Matrix) -> Result<Vec<Vec<Neighbor>>, Error> {
+        self.query(x, |neighbors| neighbors)
+    }
+
+    fn query<T>(&self, x: &Matrix, reduce: impl Fn(Vec<Neighbor>) -> T) -> Result<Vec<T>, Error> {
+        x.check_width(self.train.cols())?;
+        let mut out = Vec::with_capacity(x.rows());
+        for i in 0..x.rows() {
+            out.push(reduce(self.nearest(x.row(i))?));
+        }
+        Ok(out)
+    }
+
+    fn nearest(&self, row: &[f64]) -> Result<Vec<Neighbor>, Error> {
+        let mut heap = BinaryHeap::with_capacity(self.k);
+        for index in 0..self.train.rows() {
+            let distance = euclidean(row, self.train.row(index));
+            if !distance.is_finite() {
+                // An unrepresentable distance is farther than any finite neighbor.
+                continue;
+            }
+            // Nonnegative finite distances have the same order as their bit patterns.
+            let key = (distance.to_bits(), index);
+            if heap.len() == self.k {
+                if key >= *heap.peek().unwrap() {
+                    continue;
+                }
+                heap.pop();
+            }
+            heap.push(key);
+        }
+        if heap.len() < self.k {
+            return Err(Error::NonFinite);
+        }
+        Ok(heap.into_sorted_vec().into_iter().map(|(bits, index)| {
+            Neighbor { index, distance: f64::from_bits(bits) }
+        }).collect())
+    }
+}
+
+fn euclidean(a: &[f64], b: &[f64]) -> f64 {
+    let mut sum = 0.0f64;
+    let mut scale = 0.0f64;
+    for i in 0..a.len() {
+        let d = (a[i] - b[i]).abs();
+        if d > scale {
+            let ratio = scale / d;
+            sum = 1.0 + sum * ratio * ratio;
+            scale = d;
+        } else if d > 0.0 {
+            let ratio = d / scale;
+            sum += ratio * ratio;
+        }
+    }
+    scale * sum.sqrt()
+}
+
+/// Distance weighting uses inverse Euclidean distances. If exact matches
+/// occur in the chosen k, only those matches contribute, with equal weight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weights {
+    Uniform,
+    Distance,
+}
+
+impl Weights {
+    fn weight(self, nearest: f64, distance: f64) -> f64 {
+        match self {
+            Self::Uniform => 1.0,
+            Self::Distance if distance == 0.0 => 1.0,
+            // Scaling each inverse distance by the same factor prevents overflow.
+            Self::Distance => nearest / distance,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct KNeighborsClassifier {
+    k: usize,
+    weights: Weights,
+}
+
+impl KNeighborsClassifier {
+    pub fn new(k: usize) -> Self {
+        Self { k, weights: Weights::Uniform }
+    }
+
+    pub fn with_weights(mut self, weights: Weights) -> Self {
+        self.weights = weights;
+        self
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct KNeighborsClassifierModel {
+    search: NearestNeighbors,
+    weights: Weights,
+    classes: Vec<usize>,
+    targets: Vec<usize>,
+}
+
+impl Classifier for KNeighborsClassifier {
+    type Model = KNeighborsClassifierModel;
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<Self::Model, Error> {
+        let search = NearestNeighbors::build(x, self.k, y.len())?;
+        let mut classes = y.to_vec();
+        classes.sort();
+        classes.dedup();
+        let targets = y.iter().map(|label| classes.binary_search(label).unwrap()).collect();
+        Ok(KNeighborsClassifierModel { search, weights: self.weights, classes, targets })
+    }
+}
+
+impl KNeighborsClassifierModel {
+    pub fn classes(&self) -> &[usize] {
+        &self.classes
+    }
+
+    pub fn kneighbors(&self, x: &Matrix) -> Result<Vec<Vec<Neighbor>>, Error> {
+        self.search.kneighbors(x)
+    }
+
+    fn votes(&self, hits: &[Neighbor]) -> Vec<f64> {
+        let mut votes = vec![0.0; self.classes.len()];
+        for hit in hits {
+            votes[self.targets[hit.index]] += self.weights.weight(hits[0].distance, hit.distance);
+        }
+        votes
+    }
+
+    /// One probability per class, in ascending label order.
+    pub fn predict_proba(&self, x: &Matrix) -> Result<Matrix, Error> {
+        x.check_width(self.search.train.cols())?;
+        let width = self.classes.len();
+        let mut data = Vec::with_capacity(x.rows().checked_mul(width).ok_or(Error::Shape)?);
+        for row in 0..x.rows() {
+            let votes = self.votes(&self.search.nearest(x.row(row))?);
+            let total = votes.iter().sum::<f64>();
+            data.extend(votes.into_iter().map(|v| v / total));
+        }
+        Matrix::new(x.rows(), width, data)
+    }
+}
+
+impl ClassifierModel for KNeighborsClassifierModel {
+    /// Equal votes select the smallest class label.
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
+        self.search.query(x, |hits| {
+            let votes = self.votes(&hits);
+            let mut best = 0;
+            for i in 1..votes.len() {
+                if votes[i] > votes[best] {
+                    best = i;
+                }
+            }
+            self.classes[best]
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct KNeighborsRegressor {
+    k: usize,
+    weights: Weights,
+}
+
+impl KNeighborsRegressor {
+    pub fn new(k: usize) -> Self {
+        Self { k, weights: Weights::Uniform }
+    }
+
+    pub fn with_weights(mut self, weights: Weights) -> Self {
+        self.weights = weights;
+        self
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct KNeighborsRegressorModel {
+    search: NearestNeighbors,
+    weights: Weights,
+    targets: Vec<f64>,
+}
+
+impl Regressor for KNeighborsRegressor {
+    type Model = KNeighborsRegressorModel;
+
+    fn fit(&self, x: &Matrix, y: &[f64]) -> Result<Self::Model, Error> {
+        let search = NearestNeighbors::build(x, self.k, y.len())?;
+        if y.iter().any(|v| !v.is_finite()) {
+            return Err(Error::NonFinite);
+        }
+        Ok(KNeighborsRegressorModel { search, weights: self.weights, targets: y.to_vec() })
+    }
+}
+
+impl KNeighborsRegressorModel {
+    pub fn kneighbors(&self, x: &Matrix) -> Result<Vec<Vec<Neighbor>>, Error> {
+        self.search.kneighbors(x)
+    }
+}
+
+impl RegressorModel for KNeighborsRegressorModel {
+    fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
+        self.search.query(x, |hits| {
+            let mut mean = 0.0f64;
+            let mut total = 0.0f64;
+            for hit in &hits {
+                let weight = self.weights.weight(hits[0].distance, hit.distance);
+                if weight == 0.0 {
+                    continue;
+                }
+                let value = self.targets[hit.index];
+                total += weight;
+                let fraction = weight / total;
+                // A difference of large values of opposite sign could overflow.
+                if (mean < 0.0) != (value < 0.0) {
+                    mean = mean * (1.0 - fraction) + value * fraction;
+                } else {
+                    mean += (value - mean) * fraction;
+                }
+            }
+            mean
+        })
+    }
+}
