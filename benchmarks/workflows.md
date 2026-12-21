@@ -1,5 +1,7 @@
 # Workflow benchmarks
 
+[Measured results](workflow-results.md) · [Raw samples](workflows.json) · [Skewed input](skewed.json)
+
 Measure training and batch prediction separately for two forests, a mixed
 table and a rolling evaluation. A fifth case measures how much space a
 fitted tree takes and how long it takes to save and reload in memory.
@@ -9,8 +11,8 @@ work idle.
 
 ```sh
 ./run benchmark --workflows --smoke
-./run benchmark --workflows > workflows.json
-./run benchmark --workflows --size 16384 --skewed > skewed.json
+./run benchmark --workflows > /tmp/workflows.json
+./run benchmark --workflows --size 16384 --skewed > /tmp/skewed.json
 ```
 
 The smoke check uses 512 training rows and one round. A full run defaults

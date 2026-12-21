@@ -1,6 +1,23 @@
 # Training and prediction benchmarks
 
-On this single-CPU Linux Docker run, Rattle had lower median times for
+## Workflow results
+
+[Compare training, batch prediction and snapshots](workflow-results.md)
+on 4,096 rows and 16,384 rows with skewed features. The comparison includes
+classification and regression forests, a mixed numeric and categorical
+pipeline, rolling evaluation and tree serialization. It reports prediction
+differences and model sizes alongside timings.
+
+At the larger size, Rattle predicted 256 rows in 0.101 ms for the forest
+classifier and scikit-learn took 0.885 ms. Training those models took
+83.24 ms and 75.68 ms respectively. Both measurements are medians of
+seven rounds on a single guest CPU under Rosetta.
+
+[Workflow protocol](workflows.md) · [Standard input](workflows.json) · [Skewed input](skewed.json)
+
+## Original workloads
+
+On the earlier single-CPU Linux Docker run, Rattle had lower median times for
 standard scaling and ridge regression. Scikit-learn had lower medians for
 five-neighbor classification and K-means. Timings include a fresh fit on
 4,096 rows and prediction or transformation of 256 held-out rows. Each
@@ -70,7 +87,10 @@ container runs offline.
 
 ```sh
 ./run benchmark --smoke
-./run benchmark > results.json
+./run benchmark > /tmp/results.json
+./run benchmark --workflows --smoke
+./run benchmark --workflows > /tmp/workflows.json
+./run benchmark --workflows --size 16384 --skewed > /tmp/skewed.json
 ```
 
 See [the Rattle worker](worker.rt), [the Python driver](compare.py)
