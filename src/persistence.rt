@@ -1,30 +1,42 @@
-//! Versioned binary snapshots for a linear predictor and its fitted transforms.
+//! Versioned snapshots for typed predictors and their fitted transforms.
 use crate::{Error, FittedPipeline, MeanImputer, StandardScaler};
 use crate::linear::{LogisticModel, RidgeModel};
 
 const RIDGE: u8 = 1;
 const LOGISTIC: u8 = 2;
 
-fn floats(bytes: &mut Vec<u8>, values: &[f64]) {
+/// Encode a fitted estimator or a numeric pipeline. Decoding is type-specific.
+pub trait Snapshot: Sized {
+    fn input_width(&self) -> usize;
+    fn to_bytes(&self) -> Vec<u8>;
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error>;
+}
+
+pub(crate) fn put_size(bytes: &mut Vec<u8>, value: usize) {
+    bytes.extend_from_slice(&(value as u64).to_le_bytes());
+}
+
+pub(crate) fn floats(bytes: &mut Vec<u8>, values: &[f64]) {
     for value in values {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
 }
 
-fn encode<M>(fitted: &FittedPipeline<M>, classes: Option<[usize; 2]>, intercept: f64,
+fn encode(imputer: Option<&MeanImputer>, scaler: Option<&StandardScaler>,
+          classes: Option<[usize; 2]>, intercept: f64,
              weights: &[f64]) -> Vec<u8> {
     let kind = if classes.is_some() { LOGISTIC } else { RIDGE };
     let mut bytes = b"RML1".to_vec();
     bytes.push(kind);
-    bytes.push(fitted.imputer().is_some() as u8);
-    bytes.push(fitted.scaler().is_some() as u8);
+    bytes.push(imputer.is_some() as u8);
+    bytes.push(scaler.is_some() as u8);
     bytes.push(0);
     bytes.extend_from_slice(&(weights.len() as u64).to_le_bytes());
     if let Some(labels) = classes {
         for label in labels { bytes.extend_from_slice(&(label as u64).to_le_bytes()); }
     }
-    if let Some(fill) = fitted.imputer() { floats(&mut bytes, fill.means()); }
-    if let Some(scale) = fitted.scaler() {
+    if let Some(fill) = imputer { floats(&mut bytes, fill.means()); }
+    if let Some(scale) = scaler {
         floats(&mut bytes, scale.means());
         floats(&mut bytes, scale.scales());
     }
@@ -35,35 +47,40 @@ fn encode<M>(fitted: &FittedPipeline<M>, classes: Option<[usize; 2]>, intercept:
 
 pub fn save_ridge(fitted: &FittedPipeline<RidgeModel>) -> Vec<u8> {
     let m = fitted.estimator();
-    encode(fitted, None, m.intercept(), m.coefficients())
+    encode(fitted.imputer(), fitted.scaler(), None, m.intercept(), m.coefficients())
 }
 
 pub fn save_logistic(fitted: &FittedPipeline<LogisticModel>) -> Vec<u8> {
     let m = fitted.estimator();
-    encode(fitted, Some(m.classes()), m.intercept(), m.coefficients())
+    encode(fitted.imputer(), fitted.scaler(), Some(m.classes()), m.intercept(), m.coefficients())
 }
 
-struct Reader<'a> { data: &'a [u8] }
+pub(crate) struct Reader<'a> { pub(crate) data: &'a [u8] }
 
 impl<'a> Reader<'a> {
-    fn word(&mut self) -> Result<[u8; 8], Error> {
-        if self.data.len() < 8 { return Err(Error::InvalidModel); }
-        let value = self.data[..8].try_into().map_err(|_| Error::InvalidModel)?;
-        self.data = &self.data[8..];
-        Ok(value)
+    pub(crate) fn take(&mut self, len: usize) -> Result<&'a [u8], Error> {
+        if self.data.len() < len { return Err(Error::InvalidModel); }
+        let (head, rest) = self.data.split_at(len);
+        self.data = rest;
+        Ok(head)
     }
 
-    fn size(&mut self) -> Result<usize, Error> {
+    pub(crate) fn word(&mut self) -> Result<[u8; 8], Error> {
+        self.take(8)?.try_into().map_err(|_| Error::InvalidModel)
+    }
+
+    pub(crate) fn size(&mut self) -> Result<usize, Error> {
         usize::try_from(u64::from_le_bytes(self.word()?)).map_err(|_| Error::InvalidModel)
     }
 
-    fn number(&mut self) -> Result<f64, Error> {
+    pub(crate) fn number(&mut self) -> Result<f64, Error> {
         let v = f64::from_le_bytes(self.word()?);
         if !v.is_finite() { return Err(Error::InvalidModel); }
         Ok(v)
     }
 
-    fn vector(&mut self, width: usize) -> Result<Vec<f64>, Error> {
+    pub(crate) fn vector(&mut self, width: usize) -> Result<Vec<f64>, Error> {
+        if width > self.data.len() / 8 { return Err(Error::InvalidModel); }
         (0..width).map(|_| self.number()).collect()
     }
 }
@@ -82,15 +99,7 @@ where F: FnOnce(Vec<f64>, f64, [usize; 2]) -> Result<M, Error> {
     if width == 0 || r.data.len() < 8 || width.checked_mul(8 * per_column) != Some(r.data.len() - 8) {
         return Err(Error::InvalidModel);
     }
-    let imputer = if bytes[5] == 1 {
-        Some(MeanImputer { means: r.vector(width)? })
-    } else { None };
-    let scaler = if bytes[6] == 1 {
-        let means = r.vector(width)?;
-        let scales = r.vector(width)?;
-        if scales.iter().any(|s| *s <= 0.0) { return Err(Error::InvalidModel); }
-        Some(StandardScaler { means, scales })
-    } else { None };
+    let (imputer, scaler) = read_steps(&mut r, width, &bytes[5..7])?;
     let intercept = r.number()?;
     let estimator = build(r.vector(width)?, intercept, labels)?;
     Ok(FittedPipeline { estimator, imputer, scaler })
@@ -102,4 +111,81 @@ pub fn load_ridge(bytes: &[u8]) -> Result<FittedPipeline<RidgeModel>, Error> {
 
 pub fn load_logistic(bytes: &[u8]) -> Result<FittedPipeline<LogisticModel>, Error> {
     decode(bytes, LOGISTIC, LogisticModel::from_parts)
+}
+
+impl Snapshot for RidgeModel {
+    fn input_width(&self) -> usize { self.coefficients().len() }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        encode(None, None, None, self.intercept(), self.coefficients())
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let pipeline = load_ridge(bytes)?;
+        if pipeline.scaler.is_some() || pipeline.imputer.is_some() { return Err(Error::InvalidModel); }
+        Ok(pipeline.estimator)
+    }
+}
+
+impl Snapshot for LogisticModel {
+    fn input_width(&self) -> usize { self.coefficients().len() }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        encode(None, None, Some(self.classes()), self.intercept(), self.coefficients())
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let pipeline = load_logistic(bytes)?;
+        if pipeline.scaler.is_some() || pipeline.imputer.is_some() { return Err(Error::InvalidModel); }
+        Ok(pipeline.estimator)
+    }
+}
+
+fn write_steps(bytes: &mut Vec<u8>, imputer: Option<&MeanImputer>, scaler: Option<&StandardScaler>) {
+    bytes.push(imputer.is_some() as u8);
+    bytes.push(scaler.is_some() as u8);
+    if let Some(step) = imputer { floats(bytes, step.means()); }
+    if let Some(step) = scaler {
+        floats(bytes, step.means());
+        floats(bytes, step.scales());
+    }
+}
+
+fn read_steps(r: &mut Reader, width: usize, flags: &[u8])
+    -> Result<(Option<MeanImputer>, Option<StandardScaler>), Error>
+{
+    if flags[0] > 1 || flags[1] > 1 { return Err(Error::InvalidModel); }
+    let imputer = if flags[0] == 1 {
+        Some(MeanImputer { means: r.vector(width)? })
+    } else { None };
+    let scaler = if flags[1] == 1 {
+        let means = r.vector(width)?;
+        let scales = r.vector(width)?;
+        if scales.iter().any(|s| *s <= 0.0) { return Err(Error::InvalidModel); }
+        Some(StandardScaler { means, scales })
+    } else { None };
+    Ok((imputer, scaler))
+}
+
+impl<M: Snapshot> Snapshot for FittedPipeline<M> {
+    fn input_width(&self) -> usize { self.estimator.input_width() }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut out = b"RMP1".to_vec();
+        put_size(&mut out, self.input_width());
+        write_steps(&mut out, self.imputer(), self.scaler());
+        out.extend_from_slice(&self.estimator.to_bytes());
+        out
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader { data: bytes };
+        if r.take(4)? != b"RMP1" { return Err(Error::InvalidModel); }
+        let width = r.size()?;
+        let flags = r.take(2)?;
+        let (imputer, scaler) = read_steps(&mut r, width, flags)?;
+        let estimator = M::from_bytes(r.data)?;
+        if width == 0 || width != estimator.input_width() { return Err(Error::InvalidModel); }
+        Ok(FittedPipeline { estimator, imputer, scaler })
+    }
 }
