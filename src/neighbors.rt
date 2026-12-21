@@ -1,6 +1,7 @@
 //! Exact search and prediction by Euclidean distance.
 use crate::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
 use std::collections::BinaryHeap;
+mod snapshot;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Neighbor {
@@ -147,15 +148,19 @@ impl Classifier for KNeighborsClassifier {
 
     fn fit(&self, x: &Matrix, y: &[usize]) -> Result<Self::Model, Error> {
         let search = NearestNeighbors::build(x, self.k, y.len())?;
-        let mut classes = y.to_vec();
-        classes.sort();
-        classes.dedup();
-        let targets = y.iter().map(|label| classes.binary_search(label).unwrap()).collect();
-        Ok(KNeighborsClassifierModel { search, weights: self.weights, classes, targets })
+        Ok(KNeighborsClassifierModel::from_search(search, self.weights, y))
     }
 }
 
 impl KNeighborsClassifierModel {
+    fn from_search(search: NearestNeighbors, weights: Weights, y: &[usize]) -> Self {
+        let mut classes = y.to_vec();
+        classes.sort();
+        classes.dedup();
+        let targets = y.iter().map(|label| classes.binary_search(label).unwrap()).collect();
+        Self { search, weights, classes, targets }
+    }
+
     pub fn classes(&self) -> &[usize] {
         &self.classes
     }

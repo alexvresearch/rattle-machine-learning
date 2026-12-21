@@ -1,0 +1,87 @@
+//! Neighbor prediction needs the original feature rows, including their
+//! order for ties. Treat these snapshots as copies of the training data.
+use super::{Error, KNeighborsClassifierModel, KNeighborsRegressorModel, Matrix, NearestNeighbors, Weights};
+use crate::persistence::{floats, put_size, Reader, Snapshot};
+
+const SEARCH: &[u8; 4] = b"RNS1";
+const CLASSIFIER: &[u8; 4] = b"RNC1";
+const REGRESSOR: &[u8; 4] = b"RNR1";
+
+fn encode(kind: &[u8; 4], search: &NearestNeighbors, weights: Weights) -> Vec<u8> {
+    let mut bytes = kind.to_vec();
+    bytes.push(match weights { Weights::Uniform => 0, Weights::Distance => 1 });
+    put_size(&mut bytes, search.train.rows());
+    put_size(&mut bytes, search.train.cols());
+    put_size(&mut bytes, search.k);
+    floats(&mut bytes, search.train.data());
+    bytes
+}
+
+fn decode<'a>(kind: &[u8; 4], bytes: &'a [u8])
+    -> Result<(NearestNeighbors, Weights, Reader<'a>), Error>
+{
+    let mut r = Reader { data: bytes };
+    if r.take(4)? != kind { return Err(Error::InvalidModel); }
+    let weights = match r.take(1)?[0] {
+        0 => Weights::Uniform,
+        1 if kind != SEARCH => Weights::Distance,
+        _ => return Err(Error::InvalidModel),
+    };
+    let rows = r.size()?;
+    let cols = r.size()?;
+    let k = r.size()?;
+    let cells = rows.checked_mul(cols).ok_or(Error::InvalidModel)?;
+    // Both supervised formats append one 8-byte target per training row.
+    let targets = if kind == SEARCH { 0 } else { rows };
+    let size = cells.checked_add(targets).and_then(|words| words.checked_mul(8));
+    if cols == 0 || k == 0 || k > rows || size != Some(r.data.len()) {
+        return Err(Error::InvalidModel);
+    }
+    let train = Matrix::new(rows, cols, r.vector(cells)?).map_err(|_| Error::InvalidModel)?;
+    Ok((NearestNeighbors { train, k }, weights, r))
+}
+
+impl Snapshot for NearestNeighbors {
+    fn input_width(&self) -> usize { self.train.cols() }
+
+    fn to_bytes(&self) -> Vec<u8> { encode(SEARCH, self, Weights::Uniform) }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        Ok(decode(SEARCH, bytes)?.0)
+    }
+}
+
+impl Snapshot for KNeighborsClassifierModel {
+    fn input_width(&self) -> usize { self.search.input_width() }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = encode(CLASSIFIER, &self.search, self.weights);
+        // Store original labels so the class table cannot disagree with them.
+        for &target in &self.targets {
+            put_size(&mut bytes, self.classes[target]);
+        }
+        bytes
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let (search, weights, mut r) = decode(CLASSIFIER, bytes)?;
+        let labels = (0..search.train.rows()).map(|_| r.size()).collect::<Result<Vec<_>, Error>>()?;
+        Ok(Self::from_search(search, weights, &labels))
+    }
+}
+
+impl Snapshot for KNeighborsRegressorModel {
+    fn input_width(&self) -> usize { self.search.input_width() }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = encode(REGRESSOR, &self.search, self.weights);
+        floats(&mut bytes, &self.targets);
+        bytes
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let (search, weights, mut r) = decode(REGRESSOR, bytes)?;
+        let targets = r.vector(search.train.rows())?;
+        Ok(Self { search, weights, targets })
+    }
+}

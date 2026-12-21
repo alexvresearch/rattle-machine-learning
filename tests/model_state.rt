@@ -1,0 +1,133 @@
+#![dialect(Rust)]
+use learning::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
+use learning::cluster::{KMeans, KMeansModel};
+use learning::neighbors::{KNeighborsClassifier, KNeighborsClassifierModel,
+    KNeighborsRegressor, KNeighborsRegressorModel, NearestNeighbors, Weights};
+use learning::persistence::Snapshot;
+
+fn invalid<M: Snapshot>(bytes: &[u8]) {
+    assert!(matches!(M::from_bytes(bytes), Err(Error::InvalidModel)));
+}
+
+fn round_trip<M: Snapshot>(model: &M) -> M {
+    let bytes = model.to_bytes();
+    let restored = M::from_bytes(&bytes).unwrap();
+    assert_eq!(model.input_width(), restored.input_width());
+    assert_eq!(restored.to_bytes(), bytes);
+    for end in 0..bytes.len() {
+        invalid::<M>(&bytes[..end]);
+    }
+    let mut bad = bytes.clone();
+    bad[0] ^= 1;
+    invalid::<M>(&bad);
+    let mut extra = bytes;
+    extra.push(0);
+    invalid::<M>(&extra);
+    restored
+}
+
+fn clustering() {
+    let x = Matrix::new(4, 2, vec![1.0, 3.0, 11.0, 13.0, 10.0, 12.0, 2.0, 2.0]).unwrap();
+    for limit in [1usize, 300] {
+        let m = KMeans::new(2).with_max_iter(limit).fit(&x).unwrap();
+        assert_eq!(m.input_width(), 2);
+        let saved = round_trip(&m);
+        assert_eq!(saved.centers(), m.centers());
+        assert_eq!(saved.labels(), m.labels());
+        assert_eq!(saved.inertia(), m.inertia());
+        assert_eq!(saved.iterations(), m.iterations());
+        assert_eq!(saved.converged(), m.converged());
+        assert_eq!(saved.predict(&x).unwrap(), m.predict(&x).unwrap());
+    }
+    let model = KMeans::new(2).fit(&x).unwrap();
+    let bytes = model.to_bytes();
+    // The four counts, inertia, flag, first center and final assignment.
+    for offset in [4usize, 12, 20, 28] {
+        let mut bad = bytes.clone();
+        bad[offset..offset + 8].fill(0);
+        invalid::<KMeansModel>(&bad);
+        if offset != 28 {
+            bad[offset..offset + 8].fill(255);
+            invalid::<KMeansModel>(&bad);
+        }
+    }
+    for value in [-1.0, f64::INFINITY, f64::NAN] {
+        let mut bad = bytes.clone();
+        bad[36..44].copy_from_slice(&value.to_le_bytes());
+        invalid::<KMeansModel>(&bad);
+    }
+    let mut bad = bytes.clone();
+    bad[44] = 2;
+    invalid::<KMeansModel>(&bad);
+    let mut bad = bytes.clone();
+    bad[45..53].copy_from_slice(&f64::NAN.to_le_bytes());
+    invalid::<KMeansModel>(&bad);
+    let mut bad = bytes;
+    let tail = bad.len() - 8;
+    bad[tail..].copy_from_slice(&2u64.to_le_bytes());
+    invalid::<KMeansModel>(&bad);
+}
+
+fn search() {
+    let x = Matrix::new(4, 1, vec![2.0, 1.0, 3.0, 3.0]).unwrap();
+    let q = Matrix::new(2, 1, vec![2.5, 0.0]).unwrap();
+    let m = NearestNeighbors::fit(&x, 2).unwrap();
+    let restored = round_trip(&m);
+    let hits = restored.kneighbors(&q).unwrap();
+    assert_eq!(hits, m.kneighbors(&q).unwrap());
+    assert_eq!(hits[0][0].index, 0);
+    assert_eq!(hits[0][1].index, 2);
+    invalid::<KMeansModel>(&m.to_bytes());
+    let bytes = m.to_bytes();
+    for offset in [5usize, 13, 21] {
+        let mut bad = bytes.clone();
+        bad[offset..offset + 8].fill(0);
+        invalid::<NearestNeighbors>(&bad);
+        bad[offset..offset + 8].fill(255);
+        invalid::<NearestNeighbors>(&bad);
+    }
+    let mut bad = bytes.clone();
+    bad[4] = 1;
+    invalid::<NearestNeighbors>(&bad);
+    let mut bad = bytes;
+    bad[29..37].copy_from_slice(&f64::NAN.to_le_bytes());
+    invalid::<NearestNeighbors>(&bad);
+}
+
+fn supervised() {
+    let x = Matrix::new(5, 2, vec![0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 10.0, 10.0, 1.5, 9.0]).unwrap();
+    let q = Matrix::new(3, 2, vec![0.0, 0.0, 0.0, 2.75, 10.0, 12.0]).unwrap();
+    for weights in [Weights::Uniform, Weights::Distance] {
+        let classifier = KNeighborsClassifier::new(3).with_weights(weights)
+            .fit(&x, &[usize::MAX, 4, 4, 10, 10]).unwrap();
+        let restored = round_trip(&classifier);
+        assert_eq!(restored.input_width(), 2);
+        assert_eq!(restored.classes(), &[4, 10, usize::MAX]);
+        assert_eq!(restored.kneighbors(&q).unwrap(), classifier.kneighbors(&q).unwrap());
+        assert_eq!(restored.predict_proba(&q).unwrap(), classifier.predict_proba(&q).unwrap());
+        assert_eq!(restored.predict(&q).unwrap(), classifier.predict(&q).unwrap());
+
+        let regressor = KNeighborsRegressor::new(3).with_weights(weights)
+            .fit(&x, &[1.0, 5.0, 12.0, -0.0, -3.0]).unwrap();
+        let restored = round_trip(&regressor);
+        assert_eq!(restored.kneighbors(&q).unwrap(), regressor.kneighbors(&q).unwrap());
+        assert_eq!(restored.predict(&q).unwrap(), regressor.predict(&q).unwrap());
+        invalid::<KNeighborsClassifierModel>(&regressor.to_bytes());
+        invalid::<KNeighborsRegressorModel>(&classifier.to_bytes());
+        invalid::<NearestNeighbors>(&regressor.to_bytes());
+        let mut bad = classifier.to_bytes();
+        bad[4] = 9;
+        invalid::<KNeighborsClassifierModel>(&bad);
+        let mut bad = regressor.to_bytes();
+        let tail = bad.len() - 8;
+        bad[tail..].copy_from_slice(&f64::INFINITY.to_le_bytes());
+        invalid::<KNeighborsRegressorModel>(&bad);
+    }
+}
+
+fn main() {
+    clustering();
+    search();
+    supervised();
+    println!("model snapshots ok");
+}
