@@ -37,11 +37,17 @@ case "${1-example}" in
     benchmark) shift; exec sh benchmarks/local.sh "$@" ;;
     build-benchmark)
         mkdir -p .work/bench
-        binary=$(mktemp .work/bench/learn.XXXXXX)
+        name=${2-learn}
+        case "$name" in
+            learn) file=benchmarks/worker.rt ;;
+            workflows) file=benchmarks/workflows.rt ;;
+            *) exit 2 ;;
+        esac
+        binary=$(mktemp ".work/bench/$name.XXXXXX")
         trap 'rm -f "$binary"' EXIT
-        compile benchmarks/worker.rt release > "$binary"
+        compile "$file" release > "$binary"
         chmod +x "$binary"
-        mv "$binary" .work/bench/learn
+        mv "$binary" ".work/bench/$name"
         ;;
     prove)
         COPYFILE_DISABLE=1 tar -cf - MODULE.bazel holdout BUILD.bazel src |

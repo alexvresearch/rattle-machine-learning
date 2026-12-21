@@ -14,7 +14,14 @@ case "$(uname -s)" in
     Linux) cpu=$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -n1) ;;
     *) cpu=$(uname -m) ;;
 esac
-./run build-benchmark >&2
+worker=learn
+driver=compare
+if test "${1-}" = --workflows; then
+    shift
+    worker=workflows
+    driver=workflows
+fi
+./run build-benchmark "$worker" >&2
 docker run --rm -i --platform linux/amd64 --cap-drop ALL -v "$deps:/deps" "$image" sh -ec '
     cat > /tmp/requirements.txt
     if test ! -f /deps/ready; then
@@ -23,11 +30,11 @@ docker run --rm -i --platform linux/amd64 --cap-drop ALL -v "$deps:/deps" "$imag
         touch /deps/ready
     fi
 ' < benchmarks/requirements.txt >&2
-tar -cf - .work/bench/learn benchmarks/compare.py |
+tar -cf - ".work/bench/$worker" benchmarks/compare.py benchmarks/workflows.py |
     docker run --rm -i --platform linux/amd64 --network none --cap-drop ALL \
         -v "$deps:/deps:ro" -e PYTHONPATH=/deps -e HOST_CPU="$cpu" -w /src \
-        -e PYTHON_IMAGE="$image" -e RATTLE_IMAGE="$rattle" -e REVISION="$rev" \
+        -e PYTHON_IMAGE="$image" -e RATTLE_IMAGE="$rattle" -e REVISION="$rev" -e DRIVER="$driver" \
         "$image" sh -ec '
             tar --no-same-owner --warning=no-unknown-keyword -xf -
-            exec python -B benchmarks/compare.py "$@"
+            exec python -B "benchmarks/$DRIVER.py" "$@"
         ' sh "$@"

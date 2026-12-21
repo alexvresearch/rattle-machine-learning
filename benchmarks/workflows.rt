@@ -1,0 +1,130 @@
+#![dialect(Rust)]
+use learning::{Classifier, ClassifierModel, Matrix, Regressor, RegressorModel};
+use learning::forest::{RandomForestClassifier, RandomForestRegressor};
+use learning::linear::Ridge;
+use learning::mixed::{Column, MixedPipeline, Table};
+use learning::persistence::Snapshot;
+use learning::selection::TimePlan;
+use learning::tree::{ClassificationTree, DecisionTreeClassifier};
+use std::time::Instant;
+
+fn features(start: usize, rows: usize) -> Matrix {
+    let mut values = Vec::with_capacity(rows * 6);
+    for i in start..start + rows {
+        for j in 0..6 {
+            let value = (i * (37 + 13 * j) + 17 * j * j + (i * i % 101) * (j + 3)) % 997;
+            values.push(value as f64 / 997.0);
+        }
+    }
+    Matrix::new(rows, 6, values).unwrap()
+}
+
+fn table(x: &Matrix, start: usize) -> Table {
+    let numbers = |j: usize| Column::Numeric((0..x.rows()).map(|i| x.row(i)[j]).collect());
+    let groups = (0..x.rows()).map(|i| {
+        if start != 0 && i % 11 == 0 { String::from("unknown") }
+        else { format!("g{}", (i + start) % 7) }
+    }).collect();
+    Table::new(vec![("a", numbers(0)), ("b", numbers(1)), ("group", Column::Categorical(groups))]).unwrap()
+}
+
+fn report(first: u128, second: u128, bytes: usize, predictions: Vec<f64>) {
+    assert_eq!(predictions.len(), 256);
+    print!("{first} {second} {bytes}");
+    for value in predictions { print!(" {value:.17}"); }
+    println!();
+}
+
+fn rolling(n: usize, x: &Matrix, y: &[f64]) {
+    let times: Vec<_> = (0..x.rows()).collect();
+    let plan = TimePlan::new(&times, 4, 64, 3, Some(n / 2)).unwrap();
+    let mut batches = Vec::new();
+    for i in 0..plan.len() {
+        let split = plan.fold(i).unwrap();
+        assert_eq!(split.test()[0], n + 64 * i);
+        assert_eq!(split.train().len(), n / 2);
+        assert_eq!(split.train()[0], n + 64 * i - 3 - n / 2);
+        let targets: Vec<_> = split.train().iter().map(|&r| y[r]).collect();
+        batches.push((x.select(split.train()).unwrap(), targets, x.select(split.test()).unwrap()));
+    }
+    for _ in 0..2 {
+        let mut fit = 0;
+        let mut predict = 0;
+        let mut output = Vec::new();
+        for (train, target, test) in &batches {
+            let estimator = Ridge::new(1.0);
+            let start = Instant::now();
+            let model = estimator.fit(train, target).unwrap();
+            let fitted = Instant::now();
+            let result = model.predict(test).unwrap();
+            predict += fitted.elapsed().as_nanos();
+            fit += fitted.duration_since(start).as_nanos();
+            output.extend(result);
+        }
+        report(fit, predict, 0, output);
+    }
+}
+
+fn main() {
+    let args: Vec<_> = std::env::args().collect();
+    let n = args[2].parse::<usize>().unwrap();
+    let case = args[1].as_str();
+    let x = features(0, if case == "time" { n + 256 } else { n });
+    let mut y = Vec::new();
+    let mut labels = Vec::new();
+    for i in 0..x.rows() {
+        let v = x.row(i);
+        y.push(1.5 + 3.0 * v[0] - 2.0 * v[1] + 0.5 * v[2] + v[3] * v[4]);
+        labels.push(if v[0] + 0.5 * v[1] > v[2] { 1usize } else { 0usize });
+    }
+    if case == "time" { return rolling(n, &x, &y); }
+    let test = features(n, 256);
+    let tables = if case == "mixed" { Some((table(&x, 0), table(&test, n))) } else { None };
+    for _ in 0..2 {
+        match case {
+            "forest" => {
+                let estimator = RandomForestClassifier::new(11).with_seed(42).with_max_depth(7).with_max_features(2);
+                let start = Instant::now();
+                let model = estimator.fit(&x, &labels).unwrap();
+                let fitted = Instant::now();
+                let result = model.predict(&test).unwrap();
+                let elapsed = fitted.elapsed().as_nanos();
+                report(fitted.duration_since(start).as_nanos(), elapsed, 0,
+                    result.into_iter().map(|v| v as f64).collect());
+            }
+            "regression" => {
+                let estimator = RandomForestRegressor::new(11).with_seed(42).with_max_depth(7).with_max_features(3);
+                let start = Instant::now();
+                let model = estimator.fit(&x, &y).unwrap();
+                let fitted = Instant::now();
+                let result = model.predict(&test).unwrap();
+                let elapsed = fitted.elapsed().as_nanos();
+                report(fitted.duration_since(start).as_nanos(), elapsed, 0, result);
+            }
+            "mixed" => {
+                let (train, query) = tables.as_ref().unwrap();
+                let estimator = MixedPipeline::new(Ridge::new(1.0)).standardize().ignore_unknown();
+                let start = Instant::now();
+                let model = estimator.fit_regressor(train, &y).unwrap();
+                let fitted = Instant::now();
+                let result = model.predict_regressor(query).unwrap();
+                let elapsed = fitted.elapsed().as_nanos();
+                report(fitted.duration_since(start).as_nanos(), elapsed, 0, result);
+            }
+            "snapshot" => {
+                let model = DecisionTreeClassifier::new(7).fit(&x, &labels).unwrap();
+                let expected = model.predict(&test).unwrap();
+                let start = Instant::now();
+                let data = model.to_bytes();
+                let saved = Instant::now();
+                let restored = ClassificationTree::from_bytes(&data).unwrap();
+                let elapsed = saved.elapsed().as_nanos();
+                let result = restored.predict(&test).unwrap();
+                assert_eq!(result, expected);
+                report(saved.duration_since(start).as_nanos(), elapsed, data.len(),
+                    result.into_iter().map(|v| v as f64).collect());
+            }
+            _ => panic!("unknown workload"),
+        }
+    }
+}
