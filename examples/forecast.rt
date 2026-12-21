@@ -1,0 +1,30 @@
+#![dialect(Rust)]
+
+use learning::linear::Ridge;
+use learning::mixed::{Column, MixedPipeline, Table};
+use learning::selection::TimePlan;
+
+fn main() {
+    // Forecast daily orders. Day 6 has two locations and must stay together.
+    let days = [1, 2, 3, 4, 5, 6, 6, 7];
+    let x = Table::new(vec![
+        ("open_hours", Column::Numeric(vec![6.0, 8.0, 7.0, 6.0, 9.0, 7.0, 5.0, 8.0])),
+        ("location", Column::categorical(&[
+            "park", "park", "port", "park", "port", "park", "hill", "hill",
+        ])),
+    ]).unwrap();
+    let orders = [42.0, 53.0, 51.0, 44.0, 67.0, 49.0, 38.0, 60.0];
+
+    // Two one-day forecasts. Allow a day for labels to arrive.
+    let plan = TimePlan::new(&days, 2, 1, 1, Some(3)).unwrap();
+    let first = plan.fold(0).unwrap();
+    assert_eq!(first.train(), &[1, 2, 3]);
+    assert_eq!(first.test(), &[5, 6]);
+    let recipe = MixedPipeline::new(Ridge::new(1.0)).standardize().ignore_unknown();
+    let out = recipe.backtest_regressor(&x, &orders, &plan).unwrap();
+    assert_eq!(out.indices, vec![5, 6, 7]);
+    for (&row, &prediction) in out.indices.iter().zip(&out.predictions) {
+        println!("day {} actual {} forecast {:.1}", days[row], orders[row], prediction);
+    }
+    println!("mean daily squared error {:.2}", out.mean_score());
+}

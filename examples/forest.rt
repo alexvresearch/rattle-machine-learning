@@ -1,0 +1,42 @@
+#![dialect(Rust)]
+
+use learning::forest::{ClassificationForest, RandomForestClassifier};
+use learning::mixed::{Column, FittedMixed, MixedPipeline, Table};
+use learning::persistence::Snapshot;
+use learning::selection::FoldPlan;
+use std::fs;
+
+fn main() {
+    // Measurements from the same machine stay together during validation.
+    let machines = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5];
+    let x = Table::new(vec![
+        ("temperature", Column::Numeric(vec![
+            25.0, 31.0, 68.0, 70.0, 28.0, f64::NAN,
+            69.0, 76.0, 23.0, 29.0, 74.0, 72.0,
+        ])),
+        ("site", Column::categorical(&[
+            "west", "west", "east", "east", "west", "west",
+            "north", "north", "east", "east", "north", "north",
+        ])),
+    ]).unwrap();
+    let alarm = [0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1];
+    let folds = FoldPlan::grouped(&machines, 3).unwrap();
+    let forest = RandomForestClassifier::new(31).with_seed(7).with_max_depth(4);
+    let recipe = MixedPipeline::new(forest).impute().ignore_unknown();
+    let validation = recipe.cross_validate_classifier(&x, &alarm, &folds).unwrap();
+    println!("accuracy per fold {:?}", validation.scores);
+
+    // Refit once using all observations, then reload the whole pipeline.
+    let model = recipe.fit_classifier(&x, &alarm).unwrap();
+    fs::write("alarm.rmc", model.to_bytes()).unwrap();
+    let bytes = fs::read("alarm.rmc").unwrap();
+    let loaded = FittedMixed::<ClassificationForest>::from_bytes(&bytes).unwrap();
+    let next = Table::new(vec![
+        ("temperature", Column::Numeric(vec![26.0, 71.0])),
+        ("site", Column::categorical(&["south", "east"])),
+    ]).unwrap();
+    let predictions = loaded.predict_classifier(&next).unwrap();
+    assert_eq!(predictions, model.predict_classifier(&next).unwrap());
+    assert_eq!(predictions, vec![0, 1]);
+    println!("alarm predictions {predictions:?}");
+}
