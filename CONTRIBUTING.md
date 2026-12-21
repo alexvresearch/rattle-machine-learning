@@ -11,7 +11,9 @@ does not require a shared host directory.
 | `./run prove` | Build the library and check the AnTT holdout proof |
 | `./run check` | Run the suites, all standalone examples and the proof build |
 | `./run workflow` | Run the optional CSV, parallel fitting and file round trip |
-| `./run benchmark --smoke` | Validate held-out outputs against scikit-learn |
+| `./run benchmark --smoke` | Check the original four workloads against scikit-learn |
+| `./run benchmark --workflows --smoke` | Check both forests, a mixed pipeline, rolling predictions and a tree snapshot |
+| `./run benchmark --workflows --smoke --skewed` | Repeat with tied features and a frequent category |
 
 ## Change a model
 
@@ -24,19 +26,28 @@ does not require a shared host directory.
    a test and verify the training state stays fixed.
 4. Update [the API reference](API.md) and run `./run check`. Include the
    command and its result in a pull request. For performance changes,
-   follow the [benchmark protocol](benchmarks/protocol.md) on both revisions.
+   run the [original](benchmarks/protocol.md) or [workflow](benchmarks/workflows.md)
+   benchmarks on both revisions. Keep other CPU-intensive work idle.
 
 ## Proof coverage
 
-The [holdout function](holdout/src/lib.rt) is total. Its
-[eight postconditions](holdout/proofs/Lib.antt) specify how to map the
-training position `i` past a contiguous validation interval. They include
-bounds and exclusion from the interval, and a sentinel for invalid input.
-[Boundary tests](holdout/tests/main.rt) exercise empty intervals, oversized
-indices and machine-width limits.
+The [holdout module](holdout/src/lib.rt) uses `#![total]` and the
+[AnTT default tactic](holdout/proofs/Lib.antt). `./run prove` checks
+23 postconditions across three functions.
 
-[FoldPlan](src/selection.rt) uses the function to index an ordering of rows.
-Shuffling, stratification, the construction of that ordering, fitted
-statistics, numerical algorithms and full pipelines have runtime tests.
-The [learning target](BUILD.bazel) uses `proved = False`. The example
-runner compiles with `--unproved`.
+| Function | Clauses | What they cover |
+| --- | ---: | --- |
+| `train_index` | 8 | Map a training position past the excluded interval. Check bounds, exclusion and the invalid-input sentinel. |
+| `fold_bounds` | 9 | Specify the endpoints of each balanced validation block, including the first and last boundaries, nonempty valid blocks and invalid requests. |
+| `fold_for_row` | 6 | Map a valid position to a fold whose endpoints contain it, and use a sentinel for invalid inputs. |
+
+The proof concerns positions in an ordering. [Boundary tests](holdout/tests/main.rt)
+also check the functions at machine-width limits. [Split tests](tests/split.rt)
+compare `assignments()` with actual train and validation indices in the
+original row order.
+
+Shuffling, stratification, group assignment, timestamp windows, fitted
+transforms, numerical algorithms and the full pipelines have runtime tests.
+The [learning target](BUILD.bazel) uses `proved = False`. Example and
+benchmark binaries compile with `--unproved`. See [time and group tests](tests/time.rt),
+[mixed backtests](tests/mixed_time.rt) and the [worker-count checks](integrations/train.rt).

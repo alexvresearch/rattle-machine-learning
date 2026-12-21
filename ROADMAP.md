@@ -9,29 +9,30 @@ and separately fitted models.
 
 | Workflow | What works today | Current limit |
 | --- | --- | --- |
-| [Features](API.md#features) | Dense matrices, mean imputation, one-hot encoding, standard scaling | Category fitting is a manual step. |
-| [Classification and regression](API.md#estimators) | Linear and logistic models, decision trees, exact nearest neighbors | Logistic regression requires two labels. Trees and neighbors support multiple classes. |
-| [Unsupervised learning](API.md#clustering) | K-means, inertia, silhouette scoring | Dense Euclidean data only. |
-| [Model selection](API.md#selection) | Reusable folds, out-of-fold predictions and candidate refitting | Built-in search scores are accuracy and mean squared error. |
-| [Persistence](API.md#persistence) | Fitted ridge and logistic pipelines | Feature names and external encoders stay with the caller. |
-| [Integration](docs/README.md#use-all-three-libraries) | Optional CSV and parallel evaluation with two sibling libraries | The core fit methods are sequential. |
+| [Features](API.md#mixed-columns) | Numeric imputation and scaling, named columns and one-hot vocabularies learned inside each split | A dense indicator matrix can be expensive for high-cardinality data. |
+| [Classification and regression](API.md#estimators) | Ridge, binary logistic regression, exact neighbors, decision trees and seeded random forests | Logistic regression requires two labels. Forests, trees and neighbors support multiple classes. |
+| [Clustering](API.md#clustering) | K-means, inertia, silhouette scoring | Dense Euclidean data only. |
+| [Validation](API.md#selection) | Ordered, shuffled, stratified and grouped folds, forward-only evaluation with expanding or rolling windows | Groups and time are separate constraints. |
+| [Model selection](API.md#time-windows) | Accuracy or mean squared error, predictions with row indices and candidate refitting | Automated search uses numeric matrices and same-type candidates. |
+| [Persistence](API.md#persistence) | Linear, tree, forest, neighbor and clustering models, fitted numeric and mixed pipelines | Inference snapshots omit training recipes. Neighbor files include training data. |
+| [Integration](docs/README.md#use-all-three-libraries) | Optional CSV input, parallel evaluation and per-tree parallel training | Core fits run sequentially. Use the optional Parallel workflow for multiple workers. |
 
 ## Next
 
-1. Fit mixed numeric and categorical columns inside each fold. Save feature
-   names, order and category vocabularies alongside the trained model.
-2. Add group-aware and forward-only splits. Test repeated entities and
-   timestamps explicitly. Extend the [holdout proof](CONTRIBUTING.md#proof-coverage)
-   to cover how a plan assigns each row to validation.
-3. Assemble trees into random forests. Check seeded bootstrap samples,
-   feature subsampling and prediction agreement across worker counts.
-4. Add fitted tree snapshots and benchmark batch prediction separately
-   from training. Include native x86-64 and larger, less uniform datasets.
+1. Add sparse feature storage and support high-cardinality one-hot inputs
+   without allocating a dense matrix for every training fold.
+2. Extend candidate search to named tables and caller-provided scores.
+   Support combining group boundaries with chronological windows.
+3. Add multiclass linear classification and metrics for class imbalance.
+4. Measure forest fitting and batch prediction on native x86-64 hardware
+   and real datasets. Compare parallel fits under matched CPU budgets.
+   Current [benchmarks](benchmarks/README.md) use translated Linux x86-64.
 
 ## Later
 
-- Sparse inputs, dimensionality reduction and multiclass linear models.
-- User-selected metrics, class weights and probability calibration.
-- Indexed neighbor search and incremental training on batches.
+- Probability calibration, class weights and out-of-bag estimates for forests.
+- Dimensionality reduction, indexed neighbor search and incremental training.
+- Extend the [holdout proofs](CONTRIBUTING.md#proof-coverage) to more of
+  the row ordering and split construction.
 
 See [project history](docs/history.md) for completed work.
