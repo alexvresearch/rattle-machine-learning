@@ -12,9 +12,10 @@
 </p>
 
 **rattle-machine-learning** brings familiar [scikit-learn](https://scikit-learn.org/)
-workflows to [Rattle](https://github.com/anthropics/rattle). Train classifiers
-and regressors, cluster observations, compare models with cross-validation
-and save fitted linear pipelines. Training and prediction run in Rattle.
+workflows to [Rattle](https://github.com/anthropics/rattle). Train classifiers,
+regressors and random forests on numeric and categorical data. Cluster
+observations, compare models on held-out rows and save fitted pipelines.
+Training and prediction run in Rattle.
 
 Use the `learning` crate on its own or [read a CSV and compare models in parallel](integrations/train.rt)
 with [Rattle DataFrame](https://github.com/alexvresearch/rattle-dataframe)
@@ -66,15 +67,17 @@ fn main() {
 
 ## Documentation
 
-Start with the [guide](docs/README.md) or go straight to
-[preprocessing](API.md#features), [linear models](API.md#linear-models),
+Start with the [guide](docs/README.md), [train and reload a forest](examples/forest.rt)
+or [forecast daily orders](examples/forecast.rt). The API reference covers
+[preprocessing](API.md#features), [mixed columns](API.md#mixed-columns),
+[linear models](API.md#linear-models), [random forests](API.md#random-forests),
 [decision trees](API.md#decision-trees), [nearest neighbors](API.md#nearest-neighbors),
-[clustering](API.md#clustering), [model selection](API.md#selection)
-or [metrics](API.md#metrics).
+[clustering](API.md#clustering), [model selection](API.md#selection),
+[time windows](API.md#time-windows), [metrics](API.md#metrics) and [persistence](API.md#persistence).
 
 See [proof coverage](CONTRIBUTING.md#proof-coverage) for the checked
-holdout guarantee and [benchmarks](benchmarks/README.md) for fit times,
-prediction agreement and raw samples.
+fold calculations and [benchmarks](benchmarks/README.md) for training,
+batch prediction, snapshot timings and raw samples.
 
 ## Contributing
 
