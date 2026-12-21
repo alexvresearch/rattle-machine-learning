@@ -1,6 +1,38 @@
 #![dialect(Rust)]
 
-use holdout::train_index;
+use holdout::{fold_bounds, fold_for_row, train_index};
+
+fn check_folds(rows: usize, k: usize) {
+    let mut cursor = 0;
+    for fold in 0..k {
+        let (start, stop) = fold_bounds(rows, k, fold);
+        if k < 2 || rows < k {
+            assert_eq!((start, stop), (rows, rows));
+            continue;
+        }
+        assert_eq!(cursor, start);
+        assert_eq!(stop - start, rows / k + if fold < rows % k { 1 } else { 0 });
+        for pos in start..stop {
+            assert_eq!(fold_for_row(rows, k, pos), fold);
+            cursor += 1;
+        }
+        for i in 0..rows - (stop - start) {
+            let train = train_index(rows, start, stop, i);
+            assert!(train < rows);
+            assert_ne!(fold_for_row(rows, k, train), fold);
+        }
+    }
+    if k >= 2 && k <= rows {
+        assert_eq!(cursor, rows);
+    } else {
+        for pos in 0..rows {
+            assert_eq!(fold_for_row(rows, k, pos), k);
+        }
+    }
+    assert_eq!(fold_bounds(rows, k, k), (rows, rows));
+    assert_eq!(fold_for_row(rows, k, rows), k);
+    assert_eq!(fold_for_row(rows, k, usize::MAX), k);
+}
 
 fn check(len: usize, start: usize, stop: usize) {
     let mut i = 0;
@@ -20,6 +52,11 @@ fn check(len: usize, start: usize, stop: usize) {
 }
 
 fn main() {
+    for rows in 0usize..=48 {
+        for k in 0..=rows + 1 {
+            check_folds(rows, k);
+        }
+    }
     for len in 0usize..=48 {
         for start in 0..=len + 1 {
             for stop in 0..=len + 1 {
@@ -30,6 +67,17 @@ fn main() {
 
     // Exercise arithmetic at the index limit without allocating a large table.
     let m = usize::MAX;
+    assert_eq!(fold_bounds(m, m, m - 1), (m - 1, m));
+    assert_eq!(fold_bounds(m, m - 1, 0), (0, 2));
+    assert_eq!(fold_bounds(m, 2, 0), (0, m / 2 + 1));
+    assert_eq!(fold_bounds(m, 2, 1), (m / 2 + 1, m));
+    assert_eq!(fold_bounds(m, 1, 0), (m, m));
+    assert_eq!(fold_for_row(m, 2, m / 2), 0);
+    assert_eq!(fold_for_row(m, 2, m / 2 + 1), 1);
+    assert_eq!(fold_for_row(m, m, m - 1), m - 1);
+    assert_eq!(fold_for_row(m, m - 1, m - 1), m - 2);
+    assert_eq!(fold_for_row(m, m, m), m);
+    assert_eq!(fold_for_row(m, 1, 0), 1);
     assert_eq!(train_index(m, m - 3, m - 1, m - 4), m - 4);
     assert_eq!(train_index(m, m - 3, m - 1, m - 3), m - 1);
     assert_eq!(train_index(m, m - 3, m - 1, m - 2), m);

@@ -26,3 +26,49 @@ pub fn train_index(len: usize, start: usize, stop: usize, i: usize) -> usize
     }
     stop + offset
 }
+
+/// Half-open validation block of a balanced k-fold plan. The first
+/// rows % k blocks get one extra row. Invalid requests return (rows, rows).
+pub fn fold_bounds(rows: usize, k: usize, fold: usize) -> (usize, usize)
+    ensures bounded { (result.0 ≤ result.1) × (result.1 ≤ rows) }
+    ensures too_few { k < 2 → (result.0 ≡ rows) × (result.1 ≡ rows) }
+    ensures too_many { rows < k → (result.0 ≡ rows) × (result.1 ≡ rows) }
+    ensures outside { k ≤ fold → (result.0 ≡ rows) × (result.1 ≡ rows) }
+    ensures nonempty { 2 ≤ k → k ≤ rows → fold < k → result.0 < result.1 }
+    ensures first { 2 ≤ k → k ≤ rows → fold ≡ 0 → result.0 ≡ 0 }
+    ensures last { 2 ≤ k → k ≤ rows → fold + 1 ≡ k → result.1 ≡ rows }
+    ensures start { 2 ≤ k → k ≤ rows → fold < k → result.0 ≡ fold * (rows / k) + min fold (rows % k) }
+    ensures stop { 2 ≤ k → k ≤ rows → fold < k → result.1 ≡ (fold + 1) * (rows / k) + min (fold + 1) (rows % k) }
+{
+    if k < 2 || rows < k || fold >= k {
+        return (rows, rows);
+    }
+    let small = rows / k;
+    let extra = rows % k;
+    let start = fold * small + fold.min(extra);
+    let stop = start + small + if fold < extra { 1 } else { 0 };
+    (start, stop)
+}
+
+/// Index of the unique validation block containing a position in the
+/// plan's ordering. Return k for an invalid plan or a missing position.
+pub fn fold_for_row(rows: usize, k: usize, position: usize) -> usize
+    ensures too_few { k < 2 → result ≡ k }
+    ensures too_many { rows < k → result ≡ k }
+    ensures outside { rows ≤ position → result ≡ k }
+    ensures valid { 2 ≤ k → k ≤ rows → position < rows → result < k }
+    ensures start { 2 ≤ k → k ≤ rows → position < rows → result * (rows / k) + min result (rows % k) ≤ position }
+    ensures stop { 2 ≤ k → k ≤ rows → position < rows → position < (result + 1) * (rows / k) + min (result + 1) (rows % k) }
+{
+    if k < 2 || rows < k || position >= rows {
+        return k;
+    }
+    let small = rows / k;
+    let extra = rows % k;
+    let long_rows = extra * (small + 1);
+    if position < long_rows {
+        position / (small + 1)
+    } else {
+        extra + (position - long_rows) / small
+    }
+}
