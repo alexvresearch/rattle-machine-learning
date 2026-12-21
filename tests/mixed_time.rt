@@ -1,0 +1,38 @@
+#![dialect(Rust)]
+use learning::mixed::{Column, Table, MixedPipeline};
+use learning::selection::TimePlan;
+use learning::linear::Ridge;
+use learning::tree::DecisionTreeClassifier;
+use learning::Error;
+
+fn main() {
+    let times = [1, 2, 3, 4, 5, 5, 6];
+    let plan = TimePlan::new(&times, 2, 1, 1, Some(3)).unwrap();
+    let table = Table::new(vec![
+        ("city", Column::categorical(&["A", "A", "B", "A", "New", "B", "New"])),
+        ("x", Column::Numeric(vec![1.0, f64::NAN, 2.0, 1.0e6, 3.0, -7.0, 0.0])),
+    ]).unwrap();
+    let y = [1.0, 1.1, 2.3, 2.7, 3.1, 0.4, 0.2];
+    let estimator = MixedPipeline::new(Ridge::new(1.0)).impute().standardize();
+    // "New" occurs only in the test window and later in the gap.
+    assert_eq!(estimator.backtest_regressor(&table, &y, &plan).unwrap_err(), Error::UnknownCategory);
+    let estimator = estimator.ignore_unknown();
+    let out = estimator.backtest_regressor(&table, &y, &plan).unwrap();
+    assert_eq!(out.indices, vec![4, 5, 6]);
+    assert_eq!(out.scores.len(), 2);
+    let mut manual = Vec::new();
+    for (rows, test) in [(&[0usize,1,2][..], &[4usize,5][..]), (&[1,2,3][..], &[6][..])] {
+        let train = table.select(rows).unwrap();
+        let target: Vec<_> = rows.iter().map(|&i| y[i]).collect();
+        let fit = estimator.fit_regressor(&train, &target).unwrap();
+        manual.extend(fit.predict_regressor(&table.select(test).unwrap()).unwrap());
+    }
+    assert_eq!(out.predictions, manual);
+    assert!(estimator.backtest_regressor(&table, &y[..6], &plan).is_err());
+    let clf = MixedPipeline::new(DecisionTreeClassifier::new(3)).impute().ignore_unknown();
+    let out = clf.backtest_classifier(&table, &[2, 9, 2, 2, 2, 9, 9], &plan).unwrap();
+    assert_eq!(out.indices, vec![4, 5, 6]);
+    assert_eq!(out.predictions.len(), 3);
+    assert!((0.0..=1.0).contains(&out.mean_score()));
+    println!("mixed backtests use historical numeric and categorical data only");
+}

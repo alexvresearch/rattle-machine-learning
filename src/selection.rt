@@ -225,32 +225,43 @@ impl<T> Validation<T> {
     }
 }
 
-fn score_fold<T, F, S>(x: &Matrix, y: &[T], split: &Split, fit_predict: &F, score: &S)
+// Keep fold scoring and output placement identical for dense and named data.
+pub(crate) trait Samples: Sized {
+    fn row_count(&self) -> usize;
+    fn subset(&self, rows: &[usize]) -> Result<Self, Error>;
+}
+
+impl Samples for Matrix {
+    fn row_count(&self) -> usize { self.rows() }
+    fn subset(&self, rows: &[usize]) -> Result<Self, Error> { self.select(rows) }
+}
+
+fn score_fold<X: Samples, T, F, S>(x: &X, y: &[T], split: &Split, fit_predict: &F, score: &S)
     -> Result<(f64, Vec<T>), Error>
 where
     T: Copy,
-    F: Fn(&Matrix, &[T], &Matrix) -> Result<Vec<T>, Error>,
+    F: Fn(&X, &[T], &X) -> Result<Vec<T>, Error>,
     S: Fn(&[T], &[T]) -> Result<f64, Error>,
 {
     let labels: Vec<_> = split.train.iter().map(|&r| y[r]).collect();
-    let train = x.select(&split.train)?;
-    let test = x.select(&split.test)?;
+    let train = x.subset(&split.train)?;
+    let test = x.subset(&split.test)?;
     let outputs = fit_predict(&train, &labels, &test)?;
     let actual: Vec<_> = split.test.iter().map(|&r| y[r]).collect();
     Ok((score(&actual, &outputs)?, outputs))
 }
 
-fn evaluate<T, F, S>(x: &Matrix, y: &[T], plan: &FoldPlan, fit_predict: F, score: S)
+pub(crate) fn evaluate<X: Samples, T, F, S>(x: &X, y: &[T], plan: &FoldPlan, fit_predict: F, score: S)
     -> Result<Validation<T>, Error>
 where
     T: Copy,
-    F: Fn(&Matrix, &[T], &Matrix) -> Result<Vec<T>, Error>,
+    F: Fn(&X, &[T], &X) -> Result<Vec<T>, Error>,
     S: Fn(&[T], &[T]) -> Result<f64, Error>,
 {
-    if y.len() != x.rows() { return Err(Error::LengthMismatch); }
-    if plan.rows() != x.rows() { return Err(Error::InvalidSplit); }
+    if y.len() != x.row_count() { return Err(Error::LengthMismatch); }
+    if plan.rows() != x.row_count() { return Err(Error::InvalidSplit); }
     let mut scores = Vec::with_capacity(plan.len());
-    let mut predictions = vec![None; x.rows()];
+    let mut predictions = vec![None; x.row_count()];
     for i in 0..plan.len() {
         let split = plan.fold(i)?;
         let (value, outputs) = score_fold(x, y, &split, &fit_predict, &score)?;
@@ -297,15 +308,15 @@ impl<T> TimeValidation<T> {
     }
 }
 
-fn backtest<T, F, S>(x: &Matrix, y: &[T], plan: &TimePlan, fit_predict: F, score: S)
+pub(crate) fn backtest<X: Samples, T, F, S>(x: &X, y: &[T], plan: &TimePlan, fit_predict: F, score: S)
     -> Result<TimeValidation<T>, Error>
 where
     T: Copy,
-    F: Fn(&Matrix, &[T], &Matrix) -> Result<Vec<T>, Error>,
+    F: Fn(&X, &[T], &X) -> Result<Vec<T>, Error>,
     S: Fn(&[T], &[T]) -> Result<f64, Error>,
 {
-    if y.len() != x.rows() { return Err(Error::LengthMismatch); }
-    if plan.rows() != x.rows() { return Err(Error::InvalidSplit); }
+    if y.len() != x.row_count() { return Err(Error::LengthMismatch); }
+    if plan.rows() != x.row_count() { return Err(Error::InvalidSplit); }
     let mut scores = Vec::with_capacity(plan.len());
     let mut indices = Vec::new();
     let mut predictions = Vec::new();

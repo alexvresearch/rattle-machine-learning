@@ -1,7 +1,7 @@
 //! Named numeric and categorical columns with a vocabulary learned at fit time.
 use crate::{Classifier, ClassifierModel, Error, Matrix, MeanImputer, OneHotEncoder,
             Regressor, RegressorModel, StandardScaler, metrics};
-use crate::selection::{FoldPlan, Validation};
+use crate::selection::{FoldPlan, Validation, TimePlan, TimeValidation, Samples, evaluate, backtest};
 
 #[derive(Clone, Debug)]
 pub enum Column {
@@ -262,31 +262,9 @@ impl<M> FittedMixed<M> {
     }
 }
 
-fn validate<T, F, S>(x: &Table, y: &[T], plan: &FoldPlan, fit_predict: F, score: S)
-    -> Result<Validation<T>, Error>
-where
-    T: Copy,
-    F: Fn(&Table, &[T], &Table) -> Result<Vec<T>, Error>,
-    S: Fn(&[T], &[T]) -> Result<f64, Error>,
-{
-    if x.rows() != y.len() { return Err(Error::LengthMismatch); }
-    if x.rows() != plan.rows() { return Err(Error::InvalidSplit); }
-    let mut scores = Vec::with_capacity(plan.len());
-    let mut predictions = vec![None; x.rows()];
-    for i in 0..plan.len() {
-        let split = plan.fold(i)?;
-        let train = x.select(split.train())?;
-        let test = x.select(split.test())?;
-        let labels: Vec<_> = split.train().iter().map(|&i| y[i]).collect();
-        let output = fit_predict(&train, &labels, &test)?;
-        let actual: Vec<_> = split.test().iter().map(|&i| y[i]).collect();
-        scores.push(score(&actual, &output)?);
-        for (&i, value) in split.test().iter().zip(output) {
-            predictions[i] = Some(value);
-        }
-    }
-    let predictions = predictions.into_iter().collect::<Option<Vec<_>>>().ok_or(Error::InvalidSplit)?;
-    Ok(Validation { scores, predictions })
+impl Samples for Table {
+    fn row_count(&self) -> usize { self.rows() }
+    fn subset(&self, rows: &[usize]) -> Result<Self, Error> { self.select(rows) }
 }
 
 impl<E: Classifier> MixedPipeline<E> {
@@ -298,7 +276,16 @@ impl<E: Classifier> MixedPipeline<E> {
     pub fn cross_validate_classifier(&self, x: &Table, y: &[usize], plan: &FoldPlan)
         -> Result<Validation<usize>, Error>
     {
-        validate(x, y, plan, |train, labels, test| {
+        evaluate(x, y, plan, |train, labels, test| {
+            self.fit_classifier(train, labels)?.predict_classifier(test)
+        }, metrics::accuracy)
+    }
+
+    /// Fit each window using only past rows, including the preprocessing steps.
+    pub fn backtest_classifier(&self, x: &Table, y: &[usize], plan: &TimePlan)
+        -> Result<TimeValidation<usize>, Error>
+    {
+        backtest(x, y, plan, |train, labels, test| {
             self.fit_classifier(train, labels)?.predict_classifier(test)
         }, metrics::accuracy)
     }
@@ -319,7 +306,16 @@ impl<E: Regressor> MixedPipeline<E> {
     pub fn cross_validate_regressor(&self, x: &Table, y: &[f64], plan: &FoldPlan)
         -> Result<Validation<f64>, Error>
     {
-        validate(x, y, plan, |train, labels, test| {
+        evaluate(x, y, plan, |train, labels, test| {
+            self.fit_regressor(train, labels)?.predict_regressor(test)
+        }, metrics::mean_squared_error)
+    }
+
+    /// Fit each window using only past rows, including the preprocessing steps.
+    pub fn backtest_regressor(&self, x: &Table, y: &[f64], plan: &TimePlan)
+        -> Result<TimeValidation<f64>, Error>
+    {
+        backtest(x, y, plan, |train, labels, test| {
             self.fit_regressor(train, labels)?.predict_regressor(test)
         }, metrics::mean_squared_error)
     }
