@@ -6,7 +6,7 @@
   <strong><a href="docs/README.md">Documentation</a></strong> ·
   <a href="API.md">API reference</a> ·
   <a href="examples/">Examples</a> ·
-  <a href="benchmarks/README.md">Benchmarks</a> ·
+  <a href="#compare-with-scikit-learn">Benchmarks</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
   <a href="docs/history.md">Project history</a>
 </p>
@@ -15,7 +15,12 @@
 workflows to [Rattle](https://github.com/anthropics/rattle). Train classifiers,
 regressors and random forests on numeric and categorical data. Cluster
 observations, compare models on held-out rows and save fitted pipelines.
-Training and prediction run in Rattle.
+
+A [mixed pipeline](docs/README.md#fit-numeric-and-categorical-columns-together)
+learns scaling statistics and categories from the training rows. Fit it
+inside each validation fold to keep held-out rows out of preprocessing.
+Then [save the fitted pipeline](docs/README.md#save-a-model) and reuse it
+in a Rattle application without Python.
 
 Use the `learning` crate on its own or [read a CSV and compare models in parallel](integrations/train.rt)
 with [Rattle DataFrame](https://github.com/alexvresearch/rattle-dataframe)
@@ -64,6 +69,68 @@ fn main() {
 ```text
 [0, 1]
 ```
+
+## Compare with scikit-learn
+
+These are **median milliseconds** for a fresh fit and 256 predictions or
+transformations. Lower is faster. Both libraries used the same synthetic
+inputs. The last column compares outputs on held-out rows.
+
+| Workload | Rattle | scikit-learn 1.8.0 | Held-out results |
+| --- | ---: | ---: | --- |
+| Standard scaling | 0.058 | 0.609 | First column within 5.33 × 10⁻¹⁵ |
+| Ridge regression | 0.483 | 0.525 | Predictions within 2.40 × 10⁻¹⁴ |
+| Five-neighbor classification | 9.783 | 4.014 | Same labels |
+| K-means, fixed centers | 4.849 | 2.745 | Same assignments |
+| Random forest classification | 11.508 | 33.083 | Both classified 256 of 256 correctly |
+| Random forest regression | 23.251 | 41.429 | RMSE of 0.1041 vs 0.0827 |
+| One-hot encoding, scaling and ridge | 1.213 | 4.415 | Predictions within 1.85 × 10⁻¹⁴ |
+| Ridge, four rolling windows | 0.939 | 1.808 | Predictions within 1.43 × 10⁻¹⁴ |
+
+Scikit-learn finished the nearest-neighbor and fixed-center K-means
+workloads sooner. Rattle trained and ran both forests in less time.
+For regression, scikit-learn's forest had lower root mean squared error
+(RMSE). The two libraries can draw different bootstrap samples from
+the same seed.
+
+Each run used 4,096 training rows, except for rolling validation, which
+used four 2,048-row windows and 64 predictions per window. We ran seven
+rounds on one Linux x86-64 Docker CPU under Rosetta on an Apple M4 Pro.
+Translation can affect the two libraries differently. See the
+[timing ranges and method](benchmarks/README.md#fit-and-predict-on-4096-rows)
+and [raw samples](benchmarks/comparison.json).
+
+## K-means with outliers
+
+The timing above uses the same three starting centers for both libraries.
+When you omit the centers, Rattle starts at the first row and picks
+the farthest points next. A distant outlier can take a center that would
+otherwise represent a dense group.
+
+Use `KMeans::new(4).with_kmeans_plus_plus(42, 10).fit(&points)` to try
+ten initializations with seed 42. The fit keeps the lowest inertia, the
+sum of squared distances to the assigned centers. In the
+[example with 2,000 points and eight outliers](examples/cluster_starts.rt),
+inertia fell from 408,810.99 to 12,807.85 and all four groups were recovered.
+
+```sh
+./run examples/cluster_starts.rt
+```
+
+In a separate test with four grids and four outliers, a successful fit
+kept each grid together and assigned it a distinct cluster. Fit times
+include initialization and all restarts. The randomized runs measured
+time at seed 0 and checked recovery across seeds 0 through 19.
+
+| Initialization | Rattle fit | scikit-learn fit | Rattle recovery | scikit-learn recovery |
+| --- | ---: | ---: | ---: | ---: |
+| Farthest first | 0.029 ms | 0.675 ms | 0/1 | 0/1 |
+| Greedy k-means++, one start | 0.051 ms | 0.887 ms | 19/20 | 20/20 |
+| Greedy k-means++, ten starts | 0.512 ms | 3.836 ms | 20/20 | 20/20 |
+
+Farthest first is deterministic. The Python benchmark supplied an
+equivalent NumPy initializer for that row. The [seeding protocol](benchmarks/seeding.md)
+explains the 404-point dataset and the recovery check.
 
 ## Documentation
 
