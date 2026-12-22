@@ -15,6 +15,12 @@ seven rounds on a single guest CPU under Rosetta.
 
 [Workflow protocol](workflows.md) · [Standard input](workflows.json) · [Skewed input](skewed.json)
 
+## K-means seeding
+
+[Compare three initialization settings](seeding.md) on four grids with
+outliers. The test checks inertia and cluster membership over 20 seeds,
+and measures the time spent fitting from one or ten starts.
+
 ## Original workloads
 
 On the earlier single-CPU Linux Docker run, Rattle had lower median times for
