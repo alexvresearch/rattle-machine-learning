@@ -16,6 +16,8 @@ case "$(uname -s)" in
 esac
 worker=learn
 driver=compare
+baseline=
+extra=
 if test "${1-}" = --workflows; then
     shift
     worker=workflows
@@ -24,6 +26,26 @@ elif test "${1-}" = --seeding; then
     shift
     worker=seeding
     driver=seeding
+elif test "${1-}" = --forests; then
+    shift
+    worker=workflows
+    driver=forests
+    baseline=e41030a8b76519f60ea68ec150daa83f6b0cc81d
+    if ! git cat-file -e "$baseline^{commit}" 2>/dev/null; then
+        echo "Missing the baseline. Run git fetch --depth=1 origin $baseline" >&2
+        exit 2
+    fi
+    # Use today's worker for both source revisions.
+    mkdir -p .work/bench
+    old=$(mktemp -d .work/bench/baseline.XXXXXX)
+    trap 'rm -rf "$old"' EXIT
+    git archive "$baseline" src holdout/src | tar -xf - -C "$old"
+    mkdir "$old/benchmarks"
+    cp run "$old/"
+    cp benchmarks/workflows.rt "$old/benchmarks/"
+    "$old/run" build-benchmark workflows >&2
+    extra=.work/bench/baseline
+    mv "$old/.work/bench/workflows" "$extra"
 fi
 ./run build-benchmark "$worker" >&2
 docker run --rm -i --platform linux/amd64 --cap-drop ALL -v "$deps:/deps" "$image" sh -ec '
@@ -34,10 +56,11 @@ docker run --rm -i --platform linux/amd64 --cap-drop ALL -v "$deps:/deps" "$imag
         touch /deps/ready
     fi
 ' < benchmarks/requirements.txt >&2
-tar -cf - ".work/bench/$worker" benchmarks/compare.py benchmarks/workflows.py benchmarks/timing.py benchmarks/seeding.py |
+tar -cf - ".work/bench/$worker" ${extra:+"$extra"} benchmarks/compare.py benchmarks/workflows.py \
+    benchmarks/timing.py benchmarks/seeding.py benchmarks/forests.py |
     docker run --rm -i --platform linux/amd64 --network none --cap-drop ALL \
         -v "$deps:/deps:ro" -e PYTHONPATH=/deps -e HOST_CPU="$cpu" -w /src \
-        -e PYTHON_IMAGE="$image" -e RATTLE_IMAGE="$rattle" -e REVISION="$rev" -e DRIVER="$driver" \
+        -e PYTHON_IMAGE="$image" -e RATTLE_IMAGE="$rattle" -e REVISION="$rev" -e DRIVER="$driver" -e BASELINE="$baseline" \
         "$image" sh -ec '
             tar --no-same-owner --warning=no-unknown-keyword -xf -
             exec python -B "benchmarks/$DRIVER.py" "$@"

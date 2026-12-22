@@ -8,12 +8,16 @@ use learning::selection::TimePlan;
 use learning::tree::{ClassificationTree, DecisionTreeClassifier};
 use std::time::Instant;
 
-fn features(start: usize, rows: usize, skewed: bool) -> Matrix {
+fn features(start: usize, rows: usize, skewed: bool, distinct: bool) -> Matrix {
     let mut values = Vec::with_capacity(rows * 6);
     for i in start..start + rows {
         for j in 0..6 {
             let value = (i * (37 + 13 * j) + 17 * j * j + (i * i % 101) * (j + 3)) % 997;
             let mut x = value as f64 / 997.0;
+            if distinct {
+                // Give every row a different offset inside its original bin.
+                x += ((i * 7907 + 23 * j) % 1048576) as f64 / (1048576.0 * 997.0);
+            }
             if skewed {
                 if j == 0 { x *= x; }
                 if j == 1 { x = (8.0 * x).floor() / 8.0; }
@@ -76,8 +80,10 @@ fn main() {
     let args: Vec<_> = std::env::args().collect();
     let n = args[2].parse::<usize>().unwrap();
     let case = args[1].as_str();
-    let skewed = args.len() == 4 && args[3] == "--skewed";
-    let x = features(0, if case == "time" { n + 256 } else { n }, skewed);
+    let skewed = args.iter().any(|s| s == "--skewed");
+    let distinct = args.iter().any(|s| s == "--distinct");
+    let dump = args.iter().any(|s| s == "--bytes");
+    let x = features(0, if case == "time" { n + 256 } else { n }, skewed, distinct);
     let mut y = Vec::new();
     let mut labels = Vec::new();
     for i in 0..x.rows() {
@@ -86,7 +92,7 @@ fn main() {
         labels.push(if v[0] + 0.5 * v[1] > v[2] { 1usize } else { 0usize });
     }
     if case == "time" { return rolling(n, &x, &y); }
-    let test = features(n, 256, skewed);
+    let test = features(n, 256, skewed, distinct);
     let tables = if case == "mixed" { Some((table(&x, 0, skewed), table(&test, n, skewed))) } else { None };
     for _ in 0..2 {
         match case {
@@ -97,6 +103,7 @@ fn main() {
                 let fitted = Instant::now();
                 let result = model.predict(&test).unwrap();
                 let elapsed = fitted.elapsed().as_nanos();
+                if dump { println!("{:?}", model.to_bytes()); return; }
                 report(fitted.duration_since(start).as_nanos(), elapsed, 0,
                     result.into_iter().map(|v| v as f64).collect());
             }
@@ -107,6 +114,7 @@ fn main() {
                 let fitted = Instant::now();
                 let result = model.predict(&test).unwrap();
                 let elapsed = fitted.elapsed().as_nanos();
+                if dump { println!("{:?}", model.to_bytes()); return; }
                 report(fitted.duration_since(start).as_nanos(), elapsed, 0, result);
             }
             "mixed" => {
