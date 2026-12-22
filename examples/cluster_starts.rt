@@ -1,0 +1,30 @@
+#![dialect(Rust)]
+use learning::Matrix;
+use learning::cluster::KMeans;
+
+fn main() {
+    // Four 25 by 20 grids with 500 points each, followed by eight outliers.
+    let mut data = Vec::new();
+    for i in 0..2000 {
+        let (cell, group) = (i / 4, i % 4);
+        data.push((cell % 25) as f64 * 0.1 + (group % 2) as f64 * 20.0);
+        data.push((cell / 25) as f64 * 0.1 + (group / 2) as f64 * 20.0);
+    }
+    data.extend_from_slice(&[
+        -30.0, -30.0, 50.0, -30.0, -30.0, 50.0, 50.0, 50.0,
+        -30.0, 10.0, 50.0, 10.0, 10.0, -30.0, 10.0, 50.0,
+    ]);
+    let points = Matrix::new(2008, 2, data).unwrap();
+    let default = KMeans::new(4).fit(&points).unwrap();
+    let model = KMeans::new(4).with_kmeans_plus_plus(42, 10).fit(&points).unwrap();
+
+    // Check membership without relying on a particular numbering of clusters.
+    let labels = model.labels();
+    for i in 0..2000 { assert_eq!(labels[i], labels[i % 4]); }
+    for i in 0..4 {
+        for j in 0..i { assert!(labels[i] != labels[j]); }
+    }
+    assert!(model.inertia() < default.inertia());
+    println!("Farthest-first inertia {:.2}", default.inertia());
+    println!("Ten-start inertia {:.2}", model.inertia());
+}
