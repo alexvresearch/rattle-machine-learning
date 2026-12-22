@@ -1,0 +1,326 @@
+//! Multiclass trees with Gini impurity.
+
+use crate::grow::{grow, Answer, Sample, Search, Target, Tree};
+use crate::order::Orders;
+use crate::{count, float, Float};
+use numeric::plain;
+use tables::{Classifier, ClassifierModel, Error, Matrix};
+use wire::{put_size, Reader};
+
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌ };
+ghost { from Rattle.numeric.types use Leaf };
+ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from native.List use get_elem?, length };
+ghost { from std.Path use ◌≡◌ };
+
+/// Multiclass tree using Gini impurity. A depth of zero fits a constant model.
+#[derive(Clone, Copy, Debug, Drop)]
+pub struct DecisionTreeClassifier {
+    max_depth: usize,
+    min_leaf: usize,
+}
+
+/// The most common class of a leaf, and the share of each class in it.
+#[derive(Clone, Debug, Drop)]
+pub(crate) struct Vote {
+    pub(crate) winner: usize,
+    pub(crate) probabilities: Vec<(usize, f64)>,
+}
+
+impl Answer for Vote {
+    ghost fits = { λ classes it. (it.winner < classes) × specs.Labels classes it.probabilities };
+
+    fn write(&self, out: &mut Vec<u8>) {
+        let mut entries = self.probabilities.clone();
+        entries.sort_by_key(|pair| pair.0);
+        put_size(out, entries.len());
+        let mut i = 0usize;
+        while i < entries.len() {
+            put_size(out, entries[i].0);
+            wire::floats(out, &[entries[i].1]);
+            i += 1;
+        }
+    }
+
+    fn read(r: &mut Reader, classes: usize) -> Result<Self, Error> {
+        let n = r.size()?;
+        if n == 0 || n > classes || n > r.left.len() / 16 { return Err(Error::InvalidModel); }
+        let mut probabilities = Vec::with_capacity(n);
+        let mut winner = 0usize;
+        let mut best = 0.0;
+        let mut sum = float(0.0);
+        let mut first = 0usize;
+        while probabilities.len() < n {
+            let column = r.size()?;
+            let p = r.number()?;
+            if column < first || column >= classes || p <= 0.0 || p > 1.0 {
+                return Err(Error::InvalidModel);
+            }
+            // Ascending column order resolves ties in favor of the smaller label.
+            first = column + 1;
+            if p > best {
+                winner = column;
+                best = p;
+            }
+            probabilities.push((column, p));
+            sum = sum + float(p);
+        }
+        if !crate::saved::normalized(plain(sum), n) { return Err(Error::InvalidModel); }
+        Ok(Vote { winner, probabilities })
+    }
+}
+
+/// The classes, and the place of each target among them. A bootstrap draw
+/// may miss a class. Encoding all targets once keeps the full list for every
+/// member, even where the votes of its leaves are sparse.
+#[derive(Drop)]
+pub(crate) struct Labels {
+    classes: Vec<usize>,
+    encoded: Vec<usize>,
+    ghost named: { specs.Below (length classes) encoded },
+}
+
+impl Labels {
+    pub(crate) fn new(y: &[usize]) -> Self
+        ensures { length result.encoded ≡ length y.now }
+    {
+        let (classes, encoded) = counting::encode(y);
+        Labels { classes, encoded }
+    }
+}
+
+/// Both lists of counts are zero between calls.
+#[derive(Drop)]
+struct Gini<'a> {
+    labels: &'a [usize],
+    left: Vec<Float>,
+    right: Vec<Float>,
+    ghost paired: { length right ≡ length left },
+    ghost named: { specs.Below (length left) labels.now },
+}
+
+impl<'a> Target for Gini<'a> {
+    type Leaf = Vote;
+    ghost size = { λ it. length it.labels.now };
+    ghost groups = { λ it. length it.left };
+
+    fn pure(&self, rows: &[usize]) -> bool {
+        let first = self.labels[rows[0]];
+        let mut i = 1usize;
+        while i < rows.len() {
+            if self.labels[rows[i]] != first { return false; }
+            i += 1;
+        }
+        true
+    }
+
+    fn leaf(&mut self, rows: &[usize]) -> Vote {
+        let zero = float(0.0);
+        let one = float(1.0);
+        let mut winner = self.labels[rows[0]];
+        let mut i = 0usize;
+        while i < rows.len() {
+            let label = self.labels[rows[i]];
+            let votes = self.left[label] + one;
+            self.left[label] = votes;
+            let most = self.left[winner];
+            if votes > most || (votes == most && label < winner) { winner = label; }
+            i += 1;
+        }
+        // Store only classes represented in this leaf.
+        let mut probabilities = Vec::new();
+        let mut i = 0usize;
+        while i < rows.len() {
+            let label = self.labels[rows[i]];
+            if self.left[label] > zero {
+                probabilities.push((label, plain(self.left[label] / count(rows.len()))));
+                self.left[label] = zero;
+            }
+            i += 1;
+        }
+        Vote { winner, probabilities }
+    }
+
+    fn score(&mut self, search: &mut Search, feature: usize, sorted: &[(f64, usize)]) {
+        // The counts and their squares are whole numbers. Floats hold them
+        // exactly up to 2^53, so to 2^26 rows with only two classes.
+        if self.left.len() == 2 && sorted.len() <= 67108864 {
+            two(self.labels, search, feature, sorted);
+            return;
+        }
+        // The weighted Gini cost is n - sum(counts squared) / n.
+        // Increment and decrement those sums in constant time per row.
+        let one = float(1.0);
+        let twice = float(2.0);
+        let n = sorted.len();
+        let mut right_sq = float(0.0);
+        let mut i = 0usize;
+        while i < n {
+            let label = self.labels[sorted[i].1];
+            let held = self.right[label];
+            right_sq = right_sq + (twice * held + one);
+            self.right[label] = held + one;
+            i += 1;
+        }
+        let mut left_sq = float(0.0);
+        let before = right_sq / count(n);
+        let mut i = 1usize;
+        while i < n {
+            let label = self.labels[sorted[i - 1].1];
+            let (left, right) = (self.left[label], self.right[label]);
+            left_sq = left_sq + (twice * left + one);
+            right_sq = right_sq - (twice * right - one);
+            self.left[label] = left + one;
+            self.right[label] = right - one;
+            search.consider(feature, sorted, i, left_sq / count(i) + right_sq / count(n - i) - before);
+            i += 1;
+        }
+        let zero = float(0.0);
+        let mut i = 0usize;
+        while i < n {
+            let label = self.labels[sorted[i].1];
+            self.left[label] = zero;
+            self.right[label] = zero;
+            i += 1;
+        }
+    }
+}
+
+/// The same with two classes, holding all four counts in registers.
+fn two(labels: &[usize], search: &mut Search, feature: usize, sorted: &[(f64, usize)])
+    requires column { feature < search.old.width }
+    requires named { specs.Named (length labels.now) sorted.now }
+    ensures { search.new.width ≡ search.old.width }
+{
+    let n = sorted.len();
+    let mut ones = float(0.0);
+    let mut i = 0usize;
+    while i < n {
+        ones = ones + count(labels[sorted[i].1]);
+        i += 1;
+    }
+    let zeros = count(n) - ones;
+    let before = (ones * ones + zeros * zeros) / count(n);
+    let mut left = float(0.0);
+    let mut i = 1usize;
+    while i < n {
+        left = left + count(labels[sorted[i - 1].1]);
+        let right = ones - left;
+        let other_left = count(i) - left;
+        let other_right = zeros - other_left;
+        let a = left * left + other_left * other_left;
+        let b = right * right + other_right * other_right;
+        search.consider(feature, sorted, i, a / count(i) + b / count(n - i) - before);
+        i += 1;
+    }
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct ClassificationTree {
+    pub(crate) tree: Tree<Vote>,
+    pub(crate) classes: Vec<usize>,
+    ghost some: { 0 < length classes },
+    ghost shape: { numbers.IsTree (length tree.importances) tree.nodes },
+    ghost named: {
+        (i : ℕ) (it : _) → get_elem? tree.nodes i ≡ Some (Leaf it)
+          → (it.winner < length classes) × specs.Labels (length classes) it.probabilities
+    },
+}
+
+impl DecisionTreeClassifier {
+    pub fn new(max_depth: usize) -> Self { DecisionTreeClassifier { max_depth, min_leaf: 1 } }
+
+    pub fn with_min_samples_leaf(mut self, size: usize) -> Self {
+        self.min_leaf = size;
+        self
+    }
+
+    pub(crate) fn fit_sample(&self, x: &Matrix, y: &Labels, sample: Sample, orders: &mut Orders) -> ClassificationTree
+        requires some { 0 < x.now.height }
+        requires each { length sample.rows ≡ x.now.height }
+        requires paired { length y.now.encoded ≡ x.now.height }
+        ensures wide { length result.tree.importances ≡ x.now.width }
+        ensures classes { result.classes ≡ y.now.classes }
+    {
+        let mut target = Gini {
+            labels: &y.encoded,
+            left: vec![float(0.0); y.classes.len()],
+            right: vec![float(0.0); y.classes.len()],
+        };
+        let tree = grow(x, self.max_depth, self.min_leaf, sample, &mut target, orders);
+        ClassificationTree { tree, classes: y.classes.clone() }
+    }
+}
+
+impl Classifier for DecisionTreeClassifier {
+    type Model = ClassificationTree;
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<ClassificationTree, Error> {
+        x.check_fit(y.len())?;
+        if self.min_leaf == 0 { return Err(Error::InvalidParameter); }
+        Ok(self.fit_sample(x, &Labels::new(y), Sample::all(x), &mut Orders::single()))
+    }
+}
+
+impl ClassifierModel for ClassificationTree {
+    /// Each row gets the winning class of the leaf that it reaches.
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
+        x.check_width(self.tree.importances.len())?;
+        let mut labels = Vec::with_capacity(x.rows());
+        let mut i = 0usize;
+        while i < x.rows() {
+            labels.push(self.classes[self.tree.lookup(x.row(i)).winner]);
+            i += 1;
+        }
+        Ok(labels)
+    }
+}
+
+impl ClassificationTree {
+    pub fn depth(&self) -> usize { self.tree.depth }
+    pub fn leaf_count(&self) -> usize { self.tree.leaf_count() }
+
+    pub fn feature_importances(&self) -> &[f64]
+        ensures { result.now ≡ self.now.tree.importances }
+    { &self.tree.importances }
+
+    pub fn classes(&self) -> &[usize]
+        ensures { result.now ≡ self.now.classes }
+    { &self.classes }
+
+    pub(crate) fn add_probabilities(&self, row: &[f64], values: &mut [f64])
+        requires wide { length row.now ≡ length self.now.tree.importances }
+        requires each { length values.old ≡ length self.now.classes }
+        ensures { length values.new ≡ length values.old }
+    {
+        let shares = &self.tree.lookup(row).probabilities;
+        let mut i = 0usize;
+        while i < shares.len() {
+            let (label, share) = shares[i];
+            values[label] = plain(float(values[label]) + float(share));
+            i += 1;
+        }
+    }
+
+    /// Per-leaf class frequencies. Columns correspond to classes() in ascending order.
+    pub fn predict_proba(&self, x: &Matrix) -> Result<Matrix, Error>
+        ensures shape {
+            (it : _) → result ≡ Ok it → (it.height ≡ x.now.height) × (it.width ≡ length self.now.classes)
+        }
+    {
+        x.check_width(self.tree.importances.len())?;
+        let width = self.classes.len();
+        let Some(cells) = x.rows().checked_mul(width) else { return Err(Error::Shape); };
+        let mut data = Vec::with_capacity(cells);
+        let mut votes = vec![0.0; width];
+        let mut i = 0usize;
+        while i < x.rows() {
+            votes.fill(0.0);
+            self.add_probabilities(x.row(i), &mut votes);
+            data.extend_from_slice(&votes);
+            i += 1;
+        }
+        Matrix::new(x.rows(), width, data)
+    }
+}

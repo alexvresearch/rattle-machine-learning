@@ -1,0 +1,108 @@
+//! Preprocessing that is learned together with an estimator.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod saved;
+mod steps;
+
+pub use saved::{load_logistic, load_ridge, save_logistic, save_ridge};
+pub use steps::Steps;
+
+use scaling::{MeanImputer, StandardScaler};
+use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
+
+ghost { from RattleGenerated.Prelude use Ok };
+
+/// Configure a training recipe. Each fit learns new statistics from its input.
+#[derive(Clone, Debug, Drop)]
+pub struct Pipeline<E> {
+    estimator: E,
+    fill: bool,
+    scale: bool,
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct FittedPipeline<M> {
+    pub(crate) estimator: M,
+    pub(crate) steps: Steps,
+}
+
+impl<E> Pipeline<E> {
+    pub fn new(estimator: E) -> Self {
+        Pipeline { estimator, fill: false, scale: false }
+    }
+
+    pub fn impute(mut self) -> Self {
+        self.fill = true;
+        self
+    }
+
+    pub fn standardize(mut self) -> Self {
+        self.scale = true;
+        self
+    }
+}
+
+impl<M> FittedPipeline<M> {
+    pub fn estimator(&self) -> &M
+        ensures { result.now ≡ self.now.estimator }
+    { &self.estimator }
+
+    pub fn imputer(&self) -> Option<&MeanImputer> { self.steps.imputer() }
+    pub fn scaler(&self) -> Option<&StandardScaler> { self.steps.scaler() }
+
+    /// Apply the stored steps without learning from new rows.
+    pub fn transform(&self, x: &Matrix) -> Result<Matrix, Error>
+        ensures size { (it : _) → result ≡ Ok it → (it.height ≡ x.now.height) × (it.width ≡ x.now.width) }
+    {
+        match self.steps.apply(x)? {
+            Some(values) => Ok(values),
+            None => Ok(x.clone()),
+        }
+    }
+}
+
+impl<E: Classifier> Classifier for Pipeline<E> {
+    type Model = FittedPipeline<E::Model>;
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<Self::Model, Error> {
+        let (steps, values) = Steps::fit(self.fill, self.scale, x)?;
+        let estimator = match &values {
+            Some(values) => self.estimator.fit(values, y)?,
+            None => self.estimator.fit(x, y)?,
+        };
+        Ok(FittedPipeline { estimator, steps })
+    }
+}
+
+impl<E: Regressor> Regressor for Pipeline<E> {
+    type Model = FittedPipeline<E::Model>;
+
+    fn fit(&self, x: &Matrix, y: &[f64]) -> Result<Self::Model, Error> {
+        let (steps, values) = Steps::fit(self.fill, self.scale, x)?;
+        let estimator = match &values {
+            Some(values) => self.estimator.fit(values, y)?,
+            None => self.estimator.fit(x, y)?,
+        };
+        Ok(FittedPipeline { estimator, steps })
+    }
+}
+
+impl<M: ClassifierModel> ClassifierModel for FittedPipeline<M> {
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
+        match &self.steps.apply(x)? {
+            Some(values) => self.estimator.predict(values),
+            None => self.estimator.predict(x),
+        }
+    }
+}
+
+impl<M: RegressorModel> RegressorModel for FittedPipeline<M> {
+    fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
+        match &self.steps.apply(x)? {
+            Some(values) => self.estimator.predict(values),
+            None => self.estimator.predict(x),
+        }
+    }
+}

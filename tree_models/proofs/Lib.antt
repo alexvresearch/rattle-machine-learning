@@ -1,0 +1,953 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.tree_models.crate.needs {𝓁} as goal
+use Rattle.tree_models.specs as specs
+use Rattle.tree_models.types as types
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+use Rattle.tree_models.contracts {𝓁} as contracts
+use Rattle.core.contracts {𝓁} as float-copies
+from Rattle.core.specs.Traits.Clone use all_equal, AreClones, IsEquality, or_itself, same as same-number
+pub mod Lists
+pub mod Tallies
+pub mod Growing
+from Rattle.tree_models.crate.proofs.Lists use at-below, codes-below, drop-next, drop-set, each-none, each-set, each-snoc, nones, read, snoc-long, Each, each-drop, each-take, lists-same, sorted-under
+from Rattle.tree_models.crate.proofs.Growing use
+    between-below, leaf-leaves, leaf-splits, no-leaves, no-splits, reached, split-leaves, split-splits
+from Rattle.tree_models.crate.proofs.Tallies use
+    sum-bump, tally-most, tally-some, tally-step, zeros-below, zeros-long, zeros-read, zeros-sum
+from RattleGenerated.Prelude use Option, Some
+from native.Bits use bit_and-two-pow-sub-one, two-pow-lt-two-pow, two-pow-pos
+from RattleLanguage.Target use address_space
+from Prim.Native.Nat use bit_and
+from native.List use get_elem?-eq-get_or, drop, drop_of_length-le, get_elem?, get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length, length-set, replicate, set, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌, Perm
+from std.Logic use inl, inr, ◌⊎◌
+from RattleLanguage.Options use is_some
+from RattleIeee.Float use Float
+from std.Option use none, some
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub ruleset default_tactic = (auto)
+
+-- ---- Ordering
+
+narrow : (bits : ℕ) → bits < 32 → (1 * 2 ^ bits) % 2 ^ 64 ≡ 2 ^ bits
+narrow bits small =
+    let below : 2 ^ bits < 2 ^ 64 = two-pow-lt-two-pow bits 64 (omega only small) in omega only below
+
+none-some : {A : Type 0} {it : A} → ◌≡◌ {A = Option A} none (Some it) → ⊥
+none-some same = absurd (grind only same)
+
+suc-next : (i : ℕ) → i + 1 ≡ suc i
+suc-next i = omega
+
+pub order-digit-overflow_sub-result : goal.order-digit-overflow_sub-result-goal
+order-digit-overflow_sub-result known =
+    let one = narrow known.args.bits known.requires in
+    let some : 0 < 2 ^ known.args.bits = two-pow-pos known.args.bits in
+    let all = known.wide_words.address_space in
+    rw all (omega only (one, some))
+
+pub order-digit-returns : goal.order-digit-returns-goal
+order-digit-returns known = elim known.if-high.branch [
+    | inl way ↦ way.value-is ∙ ap (λ it. it / 2 ^ known.args.bits) known.rank.is
+        ∙ sym (ap (λ it. cond it (known.args.rank / 2 ^ known.args.bits) (known.args.rank % 2 ^ known.args.bits)) way.if-high.is)
+    | inr way ↦
+        let mask : (1 * 2 ^ known.args.bits) % address_space known.target ≡ 2 ^ known.args.bits =
+          rw known.wide_words.address_space (narrow known.args.bits known.requires) in
+        way.value-is ∙ ap (λ it. bit_and known.rank.result (it - 1)) mask
+          ∙ bit_and-two-pow-sub-one known.args.bits known.rank.result
+          ∙ ap (λ it. it % 2 ^ known.args.bits) known.rank.is
+          ∙ sym (ap (λ it. cond it (known.args.rank / 2 ^ known.args.bits) (known.args.rank % 2 ^ known.args.bits)) way.if-high.is)
+    ]
+
+cloned-zeros : (len : ℕ) (clones : List ℕ) (is_clone : ℕ → ℕ → Type 0) → ((a b : ℕ) → is_clone a b → b ≡ a)
+    → AreClones (or_itself is_clone) (replicate len 0) clones → clones ≡ specs.zeros len
+unfolding replicate
+cloned-zeros zero [] is_clone law same = refl
+cloned-zeros zero (_ ∷ _) is_clone law same = absurd same
+cloned-zeros (suc len) [] is_clone law same = absurd same
+cloned-zeros (suc len) (first ∷ rest) is_clone law same =
+    let one : first ≡ 0 = elim same.0 [ | inl is ↦ is | inr is ↦ law 0 first is ] in
+    ap (λ it. it ∷ rest) one ∙ ap (λ it. 0 ∷ it) (cloned-zeros len rest is_clone law same.1)
+
+pub order-clear-returns : goal.order-clear-returns-goal
+order-clear-returns known =
+    let grown = known.resize.ensures.value in
+    let empty = known.clear.ensures.empties in
+    let nothing : take known.args.len known.borrow-clear.new ≡ [] = ap (take known.args.len) empty ∙ grind in
+    let missing : known.args.len - length known.borrow-clear.new ≡ known.args.len = ap (λ (it : List ℕ). known.args.len - length it) empty ∙ omega in
+    let same = subst (λ it. AreClones _ (replicate it 0) grown.0) missing grown.1 in
+    grown.2 ∙ ap (λ it. it ++ grown.0) nothing ∙ cloned-zeros known.args.len grown.0 _ (λ a b is. is) same
+
+counted : {counts old new last : List ℕ} {place value : ℕ} → old ≡ counts → new ≡ last → new ≡ set old place (value + 1)
+    → get_elem? old place ≡ Some value → last ≡ set counts place (get_or counts place 0 + 1)
+counted {counts} {place = place} {value = value} before after done at =
+    let held = read counts place value 0 (ap (λ it. get_elem? it place) (sym before) ∙ at) in
+    sym after ∙ done ∙ ap (λ it. set it place (value + 1)) before ∙ ap (λ it. set counts place (it + 1)) (sym held)
+
+pub order-starts-loop-i-init : goal.order-starts-loop-i-init-goal
+order-starts-loop-i-init known =
+    let is = known.clear.ensures.value in
+    record {
+      inside = omega;
+      long = ap length is ∙ zeros-long known.args.buckets;
+      counted = λ d. let none = ap (λ it. get_or it d 0) is ∙ zeros-read known.args.buckets d in omega only none;
+      sum = ap specs.sum is ∙ zeros-sum known.args.buckets;
+    }
+
+pub order-starts-overflow_add-deref_mut : goal.order-starts-overflow_add-deref_mut-goal
+order-starts-overflow_add-deref_mut known =
+    let place = known.digit.result in
+    let held = read known.loop-i.out place known.element-value.value 0
+      (ap (λ it. get_elem? it place) (sym known.deref_mut.ensures.before) ∙ known.element-value.is) in
+    let before = known.loop-i.invariant.counted place in
+    let most = tally-most known.args.ranks.now known.args.bits known.args.high place known.args.rows.now in
+    let short = known.ranges.rows-length in
+    let some = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    omega only (held, before, most, short, some, long)
+
+pub order-starts-loop-i-preserved : goal.order-starts-loop-i-preserved-goal
+order-starts-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let place = known.digit.result in
+    let ranks = known.args.ranks.now in
+    let moved = counted known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value.is in
+    let is : specs.digit known.args.bits known.args.high (get_or ranks known.element-rows.value 0) ≡ place =
+      ap (specs.digit known.args.bits known.args.high)
+        (read ranks known.element-rows.value known.element-ranks.value 0 known.element-ranks.is) ∙ sym known.digit.ensures.value in
+    let inside : place < length known.loop-i.out =
+      let there = at_bound known.deref_mut.result.old place known.element-value.is in
+      let same = ap length known.deref_mut.ensures.before in omega only (there, same) in
+    record {
+      inside = omega only (at_bound known.args.rows.now known.loop-i.i known.element-rows.is, next);
+      long = ap length moved ∙ length-set known.loop-i.out place _ ∙ before.long;
+      counted = λ d. rw (moved, next, suc-next known.loop-i.i)
+        (tally-step ranks known.args.rows.now known.loop-i.out known.args.bits known.args.high known.loop-i.i
+            known.element-rows.value place known.element-rows.is is inside d ∙ before.counted d);
+      sum = ap specs.sum moved ∙ sum-bump known.loop-i.out place inside ∙ ap (◌+ 1) before.sum ∙ sym next;
+    }
+
+pub order-starts-loop-d-init : goal.order-starts-loop-d-init-goal
+order-starts-loop-d-init known =
+    let before = known.loop-i.invariant in
+    let inside = before.inside in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let all : known.loop-i.i ≡ length known.args.rows.now = omega only (inside, test, long) in
+    let none : drop known.loop-i.i known.args.rows.now ≡ [] =
+      drop_of_length-le known.args.rows.now {i = known.loop-i.i} (omega only all) in
+    record {
+      inside = omega;
+      long = before.long;
+      before = λ d never. absurd (omega only never);
+      after = λ d _.
+        let counted = before.counted d in
+        let rest = ap (specs.tally known.args.ranks.now known.args.bits known.args.high d) none in
+        omega only (counted, rest);
+      sum = let sum = before.sum in omega only (sum, all);
+    }
+
+pub order-starts-overflow_add-next : goal.order-starts-overflow_add-next-goal
+order-starts-overflow_add-next known =
+    let at = ap (λ it. get_elem? it known.loop-d.d) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let split = ap specs.sum (drop-next known.loop-d.out known.loop-d.d known.element-value.value at) in
+    let sum = known.loop-d.invariant.sum in
+    let short = known.ranges.rows-length in
+    omega only (split, sum, short)
+
+pub order-starts-loop-d-preserved : goal.order-starts-loop-d-preserved-goal
+order-starts-loop-d-preserved known =
+    let before = known.loop-d.invariant in
+    let d = known.loop-d.d in
+    let start = known.loop-d.start in
+    let next = known.d.is in
+    let at = ap (λ it. get_elem? it d) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let held = read known.loop-d.out d known.element-value.value 0 at in
+    let split = ap specs.sum (drop-next known.loop-d.out d known.element-value.value at) in
+    let sum = before.sum in
+    let moved : known.borrow-deref_mut-2.new ≡ set known.loop-d.out d start =
+      sym known.deref_mut-2.ensures.after ∙ known.end-value ∙ ap (λ it. set it d start) known.deref_mut-2.ensures.before in
+    let inside = at_bound known.loop-d.out d at in
+    record {
+      inside = let same = ap length moved ∙ length-set known.loop-d.out d start in omega only (inside, next, same);
+      long = ap length moved ∙ length-set known.loop-d.out d start ∙ before.long;
+      before = λ e under. elim (same_or_not e d) [
+          | inl same ↦
+              let here : get_or known.borrow-deref_mut-2.new e 0 ≡ start =
+                ap (λ it. get_or it e 0) moved
+                  ∙ subst (λ it. get_or (set known.loop-d.out d start) it 0 ≡ start) (sym same)
+                      (get_or-set_same known.loop-d.out d start 0 inside) in
+              let all : known.element-value.value ≡ specs.tally known.args.ranks.now known.args.bits known.args.high e known.args.rows.now =
+                sym held ∙ before.after d (omega) ∙ ap (λ it. specs.tally known.args.ranks.now known.args.bits known.args.high it known.args.rows.now) (sym same) in
+              omega only (here, all, split, sum)
+          | inr apart ↦
+              let here = ap (λ it. get_or it e 0) moved ∙ get_or-set-ne known.loop-d.out d e start 0 (λ same. apart (sym same)) in
+              let old = before.before e (omega only (under, next, apart)) in
+              omega only (here, old)
+          ];
+      after = λ e over.
+          ap (λ it. get_or it e 0) moved
+            ∙ get_or-set-ne known.loop-d.out d e start 0 (λ same. omega only (same, over, next))
+            ∙ before.after e (omega only (over, next));
+      sum =
+        let ahead-one : known.d.result ≡ suc d = omega only next in
+        let kept : specs.sum (drop known.d.result known.borrow-deref_mut-2.new) ≡ specs.sum (drop (suc d) known.loop-d.out) =
+          ap (λ it. specs.sum (drop known.d.result it)) moved
+            ∙ ap (λ it. specs.sum (drop it (set known.loop-d.out d start))) ahead-one
+            ∙ ap specs.sum (drop-set known.loop-d.out d start) in
+        let ahead = known.next.is in
+        omega only (kept, ahead, split, sum);
+    }
+
+pub order-starts-returns-clause-room : goal.order-starts-returns-clause-room-goal
+order-starts-returns-clause-room known d =
+    let before = known.loop-d.invariant in
+    let is = ap (λ it. get_or it d 0) known.end-out in
+    let test = known.loop-d-test.is in
+    let long = known.len-2.ensures.value in
+    let either : (d < known.loop-d.d) ⊎ (known.loop-d.d ≤ d) = omega in
+    elim either [
+      | inl under ↦ let old = before.before d under in omega only (is, old)
+      | inr over ↦
+          let none = get_or-eq_default known.loop-d.out 0 {n = d} (omega only (over, test, long)) in
+          let most = tally-most known.args.ranks.now known.args.bits known.args.high d known.args.rows.now in
+          omega only (is, none, most)
+      ]
+
+pub order-pass-loop-i-init : goal.order-pass-loop-i-init-goal
+order-pass-loop-i-init known =
+    let is = known.clear.ensures.value in
+    record {
+      inside = omega;
+      counts = known.starts.ensures.long;
+      long = ap length is ∙ zeros-long known.len.result ∙ known.len.ensures.value;
+      room = known.starts.ensures.room;
+      named = λ i item at.
+        let old = ap (λ it. get_elem? it i) (sym is) ∙ at in
+        -- A place exists only if there is a row, and a row names a rank.
+        let there = at_bound (specs.zeros known.len.result) i old in
+        let long = zeros-long known.len.result ∙ known.len.ensures.value in
+        let inside : i < length known.args.rows.now = omega only (there, long) in
+        let row = known.requires.named i (get_or known.args.rows.now i 0) (get_elem?-eq-get_or known.args.rows.now 0 inside) in
+        zeros-below known.len.result (length known.args.ranks.now) (omega only row) i item old;
+    }
+
+pub order-pass-in_bounds-value-2 : goal.order-pass-in_bounds-value-2-goal
+order-pass-in_bounds-value-2 known =
+    let place = known.digit-d.result in
+    let ranks = known.args.ranks.now in
+    let held = read known.loop-i.counts place known.element-value.value 0
+      (ap (λ it. get_elem? it place) (sym known.deref.ensures.value) ∙ known.element-value.is) in
+    let is : specs.digit known.args.bits known.args.high (get_or ranks known.element-rows.value 0) ≡ place =
+      ap (specs.digit known.args.bits known.args.high)
+        (read ranks known.element-rows.value known.element-ranks.value 0 known.element-ranks.is) ∙ sym known.digit-d.ensures.value in
+    let some = tally-some ranks known.args.rows.now known.args.bits known.args.high known.loop-i.i known.element-rows.value place
+      known.element-rows.is is in
+    let room = known.loop-i.invariant.room place in
+    let long = known.loop-i.invariant.long in
+    let same = ap length known.deref_mut.ensures.before in
+    omega only (held, some, room, long, same)
+
+pub order-pass-overflow_add-deref_mut : goal.order-pass-overflow_add-deref_mut-goal
+order-pass-overflow_add-deref_mut known =
+    let place = known.digit-d.result in
+    let held = read known.loop-i.counts place known.element-value-3.value 0
+      (ap (λ it. get_elem? it place) (sym known.deref_mut-2.ensures.before) ∙ known.element-value-3.is) in
+    let room = known.loop-i.invariant.room place in
+    let short = known.ranges.rows-length in
+    let some = known.loop-i-test.is in
+    let long = known.len-2.ensures.value in
+    omega only (held, room, short, some, long)
+
+pub order-pass-loop-i-preserved : goal.order-pass-loop-i-preserved-goal
+order-pass-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let place = known.digit-d.result in
+    let row = known.element-rows.value in
+    let ranks = known.args.ranks.now in
+    let moved = counted known.deref_mut-2.ensures.before known.deref_mut-2.ensures.after known.end-value-2 known.element-value-3.is in
+    let put : known.borrow-deref_mut.new ≡ set known.loop-i.out known.element-value.value row =
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it known.element-value.value row) known.deref_mut.ensures.before in
+    let is : specs.digit known.args.bits known.args.high (get_or ranks row 0) ≡ place =
+      ap (specs.digit known.args.bits known.args.high) (read ranks row known.element-ranks.value 0 known.element-ranks.is)
+        ∙ sym known.digit-d.ensures.value in
+    let inside : place < length known.loop-i.counts =
+      let there = at_bound known.deref_mut-2.result.old place known.element-value-3.is in
+      let same = ap length known.deref_mut-2.ensures.before in omega only (there, same) in
+    record {
+      inside = omega only (at_bound known.args.rows.now known.loop-i.i known.element-rows.is, next);
+      counts = ap length moved ∙ length-set known.loop-i.counts place _ ∙ before.counts;
+      long = ap length put ∙ length-set known.loop-i.out known.element-value.value row ∙ before.long;
+      room = λ d.
+        let step = tally-step ranks known.args.rows.now known.loop-i.counts known.args.bits known.args.high known.loop-i.i row place
+          known.element-rows.is is inside d in
+        let old = before.room d in
+        rw (moved, next, suc-next known.loop-i.i) (omega only (step, old));
+      named = subst (specs.Below (length ranks)) (sym put)
+        (each-set {P = λ it. it < length ranks} known.loop-i.out known.element-value.value row
+          (at_bound ranks row known.element-ranks.is) before.named);
+    }
+
+pub order-pairs-loop-i-preserved : goal.order-pairs-loop-i-preserved-goal
+order-pairs-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let pushed = known.push.ensures.value in
+    let row = known.element-rows.value in
+    ( omega only (at_bound known.args.rows.now known.loop-i.i known.element-rows.is, next)
+    , ap length pushed ∙ snoc-long known.loop-i.out _ ∙ ap (◌+ 1) before.1 ∙ sym next
+    , subst (specs.Named known.args.x.now.height) (sym pushed)
+        (each-snoc {P = λ it. it.1 < known.args.x.now.height} known.loop-i.out _
+          (known.requires.named known.loop-i.i row known.element-rows.is) before.2) )
+
+pub order-impl-Orders-sort-build-requires-clause-some : goal.order-impl-Orders-sort-build-requires-clause-some-goal
+order-impl-Orders-sort-build-requires-clause-some known =
+    let long = known.len.ensures.value in
+    let many = known.if-len-ge128.is in
+    let inside : 0 < length known.args.rows.now = omega only (long, many) in
+    let row = known.requires.named 0 (get_or known.args.rows.now 0 0) (get_elem?-eq-get_or known.args.rows.now 0 inside) in
+    omega only row
+
+pub order-impl-Orders-sort-returns-clause-named : goal.order-impl-Orders-sort-returns-clause-named-goal
+order-impl-Orders-sort-returns-clause-named known =
+    let named = subst (specs.Named known.args.x.now.height) (sym known.deref_mut-2.ensures.before) known.pairs-2.ensures.named in
+    subst (specs.Named known.args.x.now.height) known.deref_mut-2.ensures.after
+      (sorted-under known.deref_mut-2.result.old known.deref_mut-2.result.new known.sort_by.ensures.permutes named)
+
+pub order-impl-Ranks-build-loop-i-preserved : goal.order-impl-Ranks-build-loop-i-preserved-goal
+order-impl-Ranks-build-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let pushed = known.push.ensures.value in
+    let height = known.rows-2.ensures.value in
+    let test = known.loop-i-test.is in
+    ( omega only (height, test, next)
+    , ap length pushed ∙ snoc-long known.loop-i.pairs _ ∙ ap (◌+ 1) before.1 ∙ sym next
+    , subst (specs.Named known.args.x.now.height) (sym pushed)
+        (each-snoc {P = λ it. it.1 < known.args.x.now.height} known.loop-i.pairs _ (omega only (height, test)) before.2) )
+
+pub order-impl-Ranks-build-loop-i-2-init : goal.order-impl-Ranks-build-loop-i-2-init-goal
+order-impl-Ranks-build-loop-i-2-init known = record {
+    inside = omega;
+    long = known.vec!from_zero-by_row.ensures.len ∙ known.vec!rows.ensures.value;
+    few = omega;
+    first = λ _. refl;
+    under = λ never. never;
+    named = λ i item at.
+      let old = ap (λ it. get_elem? it i) (sym known.vec!from_zero-by_row.ensures.elements) ∙ at in
+      let zero-there = read (replicate known.vec!rows.result 0) i item 0 old in
+      let none = nones known.vec!rows.result i in
+      omega only (zero-there, none);
+  }
+
+pub order-impl-Ranks-build-in_bounds-value-5 : goal.order-impl-Ranks-build-in_bounds-value-5-goal
+order-impl-Ranks-build-in_bounds-value-5 known =
+    let named = subst (specs.Named known.args.x.now.height) known.deref_mut.ensures.after
+      (sorted-under known.deref_mut.result.old known.deref_mut.result.new known.sort_unstable_by.ensures.permutes
+        (subst (specs.Named known.args.x.now.height) (sym known.deref_mut.ensures.before) known.loop-i.invariant.2)) in
+    let at = ap (λ it. get_elem? it known.loop-i-2.i) (sym known.deref-2.ensures.value) ∙ known.element-value.is in
+    let small = named known.loop-i-2.i known.element-value.value at in
+    let long = known.loop-i-2.invariant.long in
+    let same = ap length known.deref_mut-2.ensures.before in
+    omega only (small, long, same)
+
+pub order-impl-Ranks-build-loop-i-2-preserved : goal.order-impl-Ranks-build-loop-i-2-preserved-goal
+order-impl-Ranks-build-loop-i-2-preserved known =
+    let before = known.loop-i-2.invariant in
+    let next = known.i.is in
+    let few = before.few in
+    let first = before.first in
+    let under = before.under in
+    let level = known.after-if-i-gt0.level in
+    let old = known.loop-i-2.level in
+    let bounds : (old ≤ level) × (level < known.loop-i-2.i + 1) = elim known.after-if-i-gt0.branch [
+        | inl way ↦
+            let is = way.level-is in let up = way.level.is in let less = under way.if-i-gt0.is in omega only (is, up, less)
+        | inr way ↦ let is = way.level-is in omega only (is, few)
+        ] in
+    let place = known.element-value.value.1 in
+    let moved : known.borrow-deref_mut-2.new ≡ set known.loop-i-2.by_row place level =
+      sym known.deref_mut-2.ensures.after ∙ known.end-value ∙ ap (λ it. set it place level) known.deref_mut-2.ensures.before in
+    let test = known.loop-i-2-test.is in
+    let long = known.len.ensures.value in
+    record {
+      inside = omega only (next, test, long);
+      long = ap length moved ∙ length-set known.loop-i-2.by_row place level ∙ before.long;
+      few = omega only (bounds, next);
+      first = λ none. absurd (omega only (none, next));
+      under = λ _. omega only (bounds, next);
+      named = subst (specs.Below (level + 1)) (sym moved)
+        (each-set {P = λ it. it < level + 1} known.loop-i-2.by_row place level (omega)
+          (λ i item at. let small = before.named i item at in omega only (small, bounds)));
+    }
+
+pub order-impl-Ranks-build-invariant_of-result : goal.order-impl-Ranks-build-invariant_of-result-goal
+order-impl-Ranks-build-invariant_of-result known =
+    let before = known.loop-i-2.invariant in
+    let few = before.few in
+    let under = before.under in
+    let test = known.loop-i-2-test.is in
+    let long = known.len.ensures.value in
+    let kept : length known.borrow-deref_mut.new ≡ length known.loop-i.pairs =
+      sym (ap length known.deref_mut.ensures.after) ∙ known.deref_mut.range-last_length ∙ ap length known.deref_mut.ensures.before in
+    let pairs = known.loop-i.invariant.1 in
+    let rows = known.loop-i.invariant.0 in
+    let most = known.requires.few in
+    let any = known.requires.some in
+    let inside = before.inside in
+    let either : (known.loop-i-2.i ≡ 0) ⊎ (0 < known.loop-i-2.i) = omega in
+    let under-i : known.loop-i-2.level ≤ known.loop-i-2.i - 1 = elim either [
+        | inl start ↦ let zero-level = before.first start in omega only zero-level
+        | inr later ↦ let less = under later in omega only less
+        ] in
+    let first = before.first in
+    record { named = before.named; few = omega only (few, inside, any, under-i, test, long, kept, pairs, rows, most); }
+
+-- ---- Growing
+
+pub grow-every_row-loop-i-preserved : goal.grow-every_row-loop-i-preserved-goal
+grow-every_row-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let pushed = known.push.ensures.value in
+    ( omega only (test, next)
+    , ap length pushed ∙ snoc-long known.loop-i.all _ ∙ ap (◌+ 1) before.1 ∙ sym next
+    , subst (specs.Below known.args.rows) (sym pushed)
+        (each-snoc {P = λ it. it < known.args.rows} known.loop-i.all known.loop-i.i test before.2) )
+
+pub grow-impl-Sample-new-loop-rows-preserved : goal.grow-impl-Sample-new-loop-rows-preserved-goal
+grow-impl-Sample-new-loop-rows-preserved known =
+    let before = known.loop-rows.invariant in
+    let pushed = known.push.ensures.value in
+    let long = ap length pushed ∙ snoc-long known.loop-rows.rows known.index.result in
+    let test = known.loop-rows-test.is in
+    let one = known.len.ensures.value in
+    let height = known.rows-3.ensures.value in
+    let bound = known.rows-4.ensures.value in
+    let small = known.index.ensures.inside in
+    ( omega only (long, test, one, height)
+    , subst (specs.Below known.args.x.now.height) (sym pushed)
+        (each-snoc {P = λ it. it < known.args.x.now.height} known.loop-rows.rows known.index.result
+          (omega only (small, bound)) before.1) )
+
+-- Swapping two places keeps every item under the bound.
+swapped : {limit : ℕ} (old new : List ℕ) (one other x y : ℕ) → get_elem? old one ≡ Some x → get_elem? old other ≡ Some y
+    → new ≡ set (set old one y) other x → specs.Below limit old → (specs.Below limit new) × (length new ≡ length old)
+swapped {limit} old new one other x y at-one at-other is before =
+    ( subst (specs.Below limit) (sym is)
+        (each-set {P = λ it. it < limit} (set old one y) other x (before one x at-one)
+          (each-set {P = λ it. it < limit} old one y (before other y at-other) before))
+    , ap length is ∙ length-set (set old one y) other x ∙ length-set old one y )
+
+picked : (known-order old : List ℕ) (limit : ℕ) → length known-order ≡ length old → specs.Below limit known-order → length old ≡ limit
+    → specs.Below (length known-order) known-order
+picked new old limit long below is i item at = let small = below i item at in omega only (small, long, is)
+
+pub grow-impl-Columns-pick-invariant_of-self : goal.grow-impl-Columns-pick-invariant_of-self-goal
+grow-impl-Columns-pick-invariant_of-self known = record {
+    named =
+      let old = known.args.self.old.order in
+      let named = known.ranges.self-invariant.named in
+      elim known.if-wanted-len.branch [
+        | inl way ↦
+            let swap = way.swap.ensures.value in
+            let done = swapped {limit = length old} way.deref_mut.result.old way.deref_mut.result.new known.args.j way.other.result
+              swap.0 swap.1 swap.2 swap.3 swap.4 (subst (specs.Below (length old)) (sym way.deref_mut.ensures.before) named) in
+            let is = way.self-order-is ∙ sym way.deref_mut.ensures.after in
+            let long = ap length is ∙ done.1 ∙ ap length way.deref_mut.ensures.before in
+            subst (λ it. specs.Below it known.if-wanted-len.self-order) (sym long) (subst (specs.Below (length old)) (sym is) done.0)
+        | inr way ↦ subst (λ it. specs.Below (length it) it) (sym way.self-order-is) named
+        ];
+  }
+
+pub grow-part-loop-i-preserved : goal.grow-part-loop-i-preserved-goal
+grow-part-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let ahead = before.ahead in
+    let behind = before.behind in
+    let limit = known.args.x.now.height in
+    elim known.if-row-threshold.branch [
+      | inl way ↦
+          let swap = way.swap.ensures.value in
+          let done = swapped {limit = limit} known.loop-i.rows way.borrow-swap.new known.loop-i.i known.loop-i.cut
+            swap.0 swap.1 swap.2 swap.3 swap.4 before.named in
+          let up = way.cut-is ∙ way.cut.is in
+          record {
+            ahead = omega only (up, ahead);
+            behind = omega only (up, behind, next);
+            inside = omega only (test, next);
+            long = known.if-row-threshold.rows-keeps_length ∙ before.long;
+            named = subst (specs.Below limit) (sym way.rows-is) done.0;
+          }
+      | inr way ↦
+          let is = way.cut-is in
+          record {
+            ahead = omega only (is, ahead);
+            behind = omega only (is, behind, next);
+            inside = omega only (test, next);
+            long = known.if-row-threshold.rows-keeps_length ∙ before.long;
+            named = subst (specs.Below limit) (sym way.rows-is) before.named;
+          }
+      ]
+
+pub grow-impl-Columns-pick-returns-clause-inside : goal.grow-impl-Columns-pick-returns-clause-inside-goal
+grow-impl-Columns-pick-returns-clause-inside known =
+    let old = known.args.self.old.order in
+    let named = known.ranges.self-invariant.named in
+    let at = known.element-value.is in
+    let is = known.deref.ensures.value in
+    elim known.if-wanted-len.branch [
+      | inl way ↦
+          let swap = way.swap.ensures.value in
+          let done = swapped {limit = length old} way.deref_mut.result.old way.deref_mut.result.new known.args.j way.other.result
+            swap.0 swap.1 swap.2 swap.3 swap.4 (subst (specs.Below (length old)) (sym way.deref_mut.ensures.before) named) in
+          done.0 known.args.j known.element-value.value
+            (ap (λ it. get_elem? it known.args.j) (way.deref_mut.ensures.after ∙ sym way.self-order-is ∙ sym is) ∙ at)
+      | inr way ↦
+          named known.args.j known.element-value.value
+            (ap (λ it. get_elem? it known.args.j) (sym way.self-order-is ∙ sym is) ∙ at)
+      ]
+
+-- What a node's range of rows names.
+here-below : {limit : ℕ} (rows shown part : List ℕ) (start stop : ℕ) → shown ≡ rows → part ≡ drop start (take stop shown)
+    → specs.Below limit rows → specs.Below limit part
+here-below {limit} rows shown part start stop same is before =
+    between-below {limit = limit} shown part start stop is (subst (specs.Below limit) (sym same) before)
+
+resized : {small large : ℕ} {rows : List ℕ} → large ≡ small → specs.Below small rows → specs.Below large rows
+resized same before i item at = let it = before i item at in omega only (same, it)
+
+pub grow-grow-pure-requires-clause-named : goal.grow-grow-pure-requires-clause-named-goal
+grow-grow-pure-requires-clause-named generics known =
+    let before = known.loop-nodes.invariant in
+    resized (before.size ∙ known.requires.tall)
+      (here-below known.loop-nodes.rows known.deref.result.now known.index-here.result.now known.element-value.value.0
+        known.element-value.value.1 known.deref.ensures.value known.index-here.ensures.value before.rows)
+
+pub grow-grow-find-best-requires-clause-named : goal.grow-grow-find-best-requires-clause-named-goal
+grow-grow-find-best-requires-clause-named generics known =
+    here-below known.loop-nodes.rows known.deref.result.now known.index-here.result.now known.element-value.value.0
+      known.element-value.value.1 known.deref.ensures.value known.index-here.ensures.value known.loop-nodes.invariant.rows
+
+pub classifier-impl-Labels-new-invariant_of-result : goal.classifier-impl-Labels-new-invariant_of-result-goal
+classifier-impl-Labels-new-invariant_of-result known = record {
+    named = codes-below known.encode-classes.result.0 known.encode-classes.result.1 known.args.y.now known.encode-classes.ensures.decodes;
+  }
+
+pub classifier-impl-Answer-for-Vote-read-loop-probabilities-preserved :
+    goal.classifier-impl-Answer-for-Vote-read-loop-probabilities-preserved-goal
+classifier-impl-Answer-for-Vote-read-loop-probabilities-preserved known =
+    let before = known.loop-probabilities.invariant in
+    let small = known.if-column-classes.is in
+    record {
+      winner = elim known.if-p-best.branch [
+          | inl way ↦ subst (λ it. it < known.args.classes) (sym way.winner-is) small
+          | inr way ↦ subst (λ it. it < known.args.classes) (sym way.winner-is) before.winner
+          ];
+      named = subst (specs.Labels known.args.classes) (sym known.push.ensures.value)
+        (each-snoc {P = λ it. it.0 < known.args.classes} known.loop-probabilities.probabilities _ small before.named);
+    }
+
+pub classifier-impl-Target-for-Gini-a-leaf-loop-i-2-preserved :
+    goal.classifier-impl-Target-for-Gini-a-leaf-loop-i-2-preserved-goal
+classifier-impl-Target-for-Gini-a-leaf-loop-i-2-preserved known =
+    let before = known.loop-i-2.invariant in
+    let groups = length known.args.self.old.left in
+    let label = known.element-self-labels-2.value in
+    let small : label < groups =
+      let there = at_bound known.deref-2.result.now label known.element-value.is in
+      let long = ap length known.deref-2.ensures.value in
+      let same = before.left in omega only (there, long, same) in
+    elim known.if-deref-zero.branch [
+      | inl way ↦ record {
+          left = ap length way.self-left-is ∙ sym (ap length way.deref_mut-then-deref-zero.ensures.after)
+            ∙ way.deref_mut-then-deref-zero.range-last_length ∙ ap length way.deref_mut-then-deref-zero.ensures.before ∙ before.left;
+          named = subst (specs.Labels groups) (sym (way.probabilities-is ∙ way.push.ensures.value))
+            (each-snoc {P = λ it. it.0 < groups} known.loop-i-2.probabilities _ small before.named);
+        }
+      | inr way ↦ record {
+          left = ap length way.self-left-is ∙ before.left;
+          named = subst (specs.Labels groups) (sym way.probabilities-is) before.named;
+        }
+      ]
+
+pub classifier-impl-DecisionTreeClassifier-fit_sample-invariant_of-result :
+    goal.classifier-impl-DecisionTreeClassifier-fit_sample-invariant_of-result-goal
+classifier-impl-DecisionTreeClassifier-fit_sample-invariant_of-result known =
+    let classes = known.args.y.now.classes in
+    let encoded = known.args.y.now.encoded in
+    let same : known.clone.result ≡ classes = all_equal same-number classes known.clone.result known.clone.ensures.value in
+    let groups : length known.vec!from_elem.result ≡ length known.clone.result =
+      known.vec!from_elem.ensures.len ∙ known.vec!len.ensures.value ∙ sym (ap length same) in
+    let some = known.requires.some in
+    let paired = known.requires.paired in
+    let first = at-below encoded 0 (omega only (some, paired)) known.ranges.y-invariant.named in
+    let long = ap length same in
+    record {
+      some = omega only (first, long);
+      shape = rw known.grow-tree.ensures.wide known.grow-tree.ensures.tree;
+      named = λ i it at.
+        let fit = known.grow-tree.ensures.named i it at in
+        subst (λ size. (it.winner < size) × specs.Labels size it.probabilities) groups fit;
+    }
+
+pub classifier-impl-ClassifierModel-for-ClassificationTree-predict-in_bounds-value :
+    goal.classifier-impl-ClassifierModel-for-ClassificationTree-predict-in_bounds-value-goal
+classifier-impl-ClassifierModel-for-ClassificationTree-predict-in_bounds-value known =
+    let tree = known.args.self.now in
+    let way = known.lookup.ensures.reached in
+    let fit = reached {fits = λ it. (it.winner < length tree.classes) × specs.Labels (length tree.classes) it.probabilities}
+      tree.tree.nodes known.row.result.now way.0 0 known.lookup.result.now way.1 known.ranges.self-invariant.named in
+    subst (λ it. known.lookup.result.now.winner < length it) (sym known.deref.ensures.value) fit.0
+
+pub classifier-impl-ClassificationTree-add_probabilities-in_bounds-values :
+    goal.classifier-impl-ClassificationTree-add_probabilities-in_bounds-values-goal
+classifier-impl-ClassificationTree-add_probabilities-in_bounds-values known =
+    let tree = known.args.self.now in
+    let way = known.lookup-shares.ensures.reached in
+    let fit = reached {fits = λ it. (it.winner < length tree.classes) × specs.Labels (length tree.classes) it.probabilities}
+      tree.tree.nodes known.args.row.now way.0 0 known.lookup-shares.result.now way.1 known.ranges.self-invariant.named in
+    let small = fit.1 known.loop-i.i known.element-value.value
+      (ap (λ it. get_elem? it known.loop-i.i) (sym known.deref-label.ensures.value) ∙ known.element-value.is) in
+    let long = known.loop-i.values-keeps_length in
+    let each = known.requires.each in
+    omega only (small, long, each)
+
+-- A copy equals its original, by what `Clone` says of each part.
+law : {A : Type 0} {R : A → A → Type 0} (exact : Option (IsEquality R)) → is_some exact ≡ true → IsEquality R
+law none never = absurd (grind only never)
+law (some it) _ = it
+
+pub classifier-ClassificationTree-impl-Clone-clone-invariant_of-result :
+    goal.classifier-ClassificationTree-impl-Clone-clone-invariant_of-result-goal
+classifier-ClassificationTree-impl-Clone-clone-invariant_of-result known =
+    let tree : known.clone.result ≡ known.args.self.now.tree =
+      law (contracts.grow-Tree-impl-Clone-members _ contracts.classifier-Vote-impl-Clone-members).exact refl _ _ known.clone.ensures.value in
+    let classes : known.clone-2.result ≡ known.args.self.now.classes = all_equal same-number _ _ known.clone-2.ensures.value in
+    let before = known.ranges.self-invariant in
+    record {
+      some = rw classes before.some;
+      shape = rw tree before.shape;
+      named = rw (tree, classes) before.named;
+    }
+
+pub forest-ClassificationForest-impl-Clone-clone-invariant_of-result :
+    goal.forest-ClassificationForest-impl-Clone-clone-invariant_of-result-goal
+forest-ClassificationForest-impl-Clone-clone-invariant_of-result known =
+    let trees : known.clone.result ≡ known.args.self.now.trees =
+      all_equal (law contracts.classifier-ClassificationTree-impl-Clone-members.exact refl) _ _ known.clone.ensures.value in
+    let classes : known.clone-2.result ≡ known.args.self.now.classes = all_equal same-number _ _ known.clone-2.ensures.value in
+    let shares = all_equal same-number _ _ known.clone-3.ensures.value in
+    let before = known.ranges.self-invariant in
+    record {
+      some = rw classes before.some;
+      same = rw (trees, classes, shares) before.same;
+    }
+
+pub regressor-RegressionTree-impl-Clone-clone-invariant_of-result :
+    goal.regressor-RegressionTree-impl-Clone-clone-invariant_of-result-goal
+regressor-RegressionTree-impl-Clone-clone-invariant_of-result known =
+    let tree : known.clone.result ≡ known.args.self.now.tree =
+      law (contracts.grow-Tree-impl-Clone-members _ (float-copies.clone-impl-Clone-for-T-members Float)).exact refl _ _ known.clone.ensures.value in
+    let before = known.ranges.self-invariant in
+    record { shape = rw tree before.shape; }
+
+pub forest-RegressionForest-impl-Clone-clone-invariant_of-result :
+    goal.forest-RegressionForest-impl-Clone-clone-invariant_of-result-goal
+forest-RegressionForest-impl-Clone-clone-invariant_of-result known =
+    let trees : known.clone.result ≡ known.args.self.now.trees =
+      all_equal (law contracts.regressor-RegressionTree-impl-Clone-members.exact refl) _ _ known.clone.ensures.value in
+    let shares = all_equal same-number _ _ known.clone-2.ensures.value in
+    let before = known.ranges.self-invariant in
+    record { some = rw trees before.some; same = rw (trees, shares) before.same; }
+
+pub forest-impl-ClassificationForest-from_trees-loop-i-preserved :
+    goal.forest-impl-ClassificationForest-from_trees-loop-i-preserved-goal
+forest-impl-ClassificationForest-from_trees-loop-i-preserved known i tree under at =
+    let next = known.i.is in
+    let sum : length known.borrow-deref_mut.new ≡ length known.loop-i.sum =
+      sym (ap length known.deref_mut.ensures.after) ∙ known.add.ensures.value ∙ ap length known.deref_mut.ensures.before in
+    elim (same_or_not i known.loop-i.i) [
+      | inl same ↦
+          let there = ap (get_elem? known.args.trees) (sym same) ∙ at in
+          let three = ap (λ it. get_elem? it known.loop-i.i) (sym known.deref-gains.ensures.value) ∙ known.element-value-3.is in
+          let four = ap (λ it. get_elem? it known.loop-i.i) (sym known.deref-else-len-len.ensures.value) ∙ known.element-value-4.is in
+          let is-three : known.element-value-3.value ≡ tree = grind only (three, there) in
+          let is-four : known.element-value-4.value ≡ tree = grind only (four, there) in
+          let classes = lists-same (λ a b same. grind only same) known.element-value-4.value.classes known.clone-classes.result
+            (sym known.eq.ensures.value ∙ known.if-not-eq.is) in
+          let one = known.len-3.ensures.value in
+          let other = known.len-4.ensures.value in
+          let long : length known.element-value-3.value.tree.importances ≡ length known.loop-i.sum =
+            sym one ∙ known.if-len-len.is ∙ other in
+          ( ap (λ it. it.classes) (sym is-four) ∙ classes
+          , ap (λ it. length it.tree.importances) (sym is-three) ∙ long ∙ sym sum )
+      | inr apart ↦
+          let old = known.loop-i.invariant i tree (omega only (under, next, apart)) at in
+          (old.0, old.1 ∙ sym sum)
+      ]
+
+pub forest-impl-ClassificationForest-from_trees-invariant_of-result :
+    goal.forest-impl-ClassificationForest-from_trees-invariant_of-result-goal
+forest-impl-ClassificationForest-from_trees-invariant_of-result known =
+    let long = known.shared-importances.ensures.value known.in_ok-importances.field-0 known.in_ok-importances.is in
+    let all = known.len-2.ensures.value in
+    let test = known.loop-i-test.is in
+    let classes : known.clone-classes.result ≡ known.element-value.value.classes =
+      all_equal same-number _ _ known.clone-classes.ensures.value in
+    record {
+      some = rw classes known.invariant_of-value.some;
+      same = λ i tree at.
+        let there = at_bound known.args.trees i at in
+        let old = known.loop-i.invariant i tree (omega only (there, all, test)) at in
+        (old.0, old.1 ∙ sym long);
+    }
+
+pub forest-impl-RegressionForest-from_trees-invariant_of-result :
+    goal.forest-impl-RegressionForest-from_trees-invariant_of-result-goal
+forest-impl-RegressionForest-from_trees-invariant_of-result known =
+    let long = known.shared-importances.ensures.value known.in_ok-importances.field-0 known.in_ok-importances.is in
+    let all = known.len-2.ensures.value in
+    let test = known.loop-i-test.is in
+    let count = known.len.ensures.value in
+    let any = known.if-len-eq0.is in
+    record {
+      some = omega only (count, any);
+      same = λ i tree at.
+        let there = at_bound known.args.trees i at in
+        known.loop-i.invariant i tree (omega only (there, all, test)) at ∙ sym long;
+    }
+
+pub saved-check_paths-loop-work-preserved : goal.saved-check_paths-loop-work-preserved-goal
+saved-check_paths-loop-work-preserved generics known =
+    let before = known.loop-work.invariant in
+    let nodes = length known.args.nodes.now in
+    let width = known.args.width in
+    let OK = λ (step : types.saved-Step). specs.Allowed nodes width step in
+    let popped : Each OK known.borrow-pop.new =
+      subst (Each OK) (sym known.pop.ensures.rest) (each-take {P = OK} (length known.loop-work.work - 1) known.loop-work.work before.steps) in
+    let step : OK known.in-Some.field-0 =
+      before.steps (length known.loop-work.work - 1) known.in-Some.field-0 (sym known.pop.ensures.last ∙ known.in-Some.is) in
+    elim known.match-step.branch [
+      | inl way ↦ record {
+          long = ap length way.limits-is ∙ sym (ap length way.deref_mut.ensures.after) ∙ way.deref_mut.range-last_length
+            ∙ ap length way.deref_mut.ensures.before ∙ before.long;
+          steps = subst (Each OK) (sym way.work-is) popped;
+        }
+      | inr way ↦ record {
+          long = ap length way.limits-is ∙ before.long;
+          steps = subst (Each OK) (sym way.work-is) (elim way.after-match-nodes.branch [
+              | inl split ↦
+                  let at = way.element-nodes.is ∙ ap (λ it. Some it) split.in-Split.is in
+                  let tree = known.requires.tree.1 way.in-Visit.field-0 split.in-Split.feature split.in-Split.left split.in-Split.threshold at in
+                  let left : split.in-Split.left < nodes = let last = tree.2 in omega only last in
+                  let one = subst (Each OK) (sym split.push.ensures.value) (each-snoc {P = OK} known.borrow-pop.new _ tree.0 popped) in
+                  let two = subst (Each OK) (sym split.push-in-Split.ensures.value) (each-snoc {P = OK} split.borrow-push.new _ tree.2 one) in
+                  let three = subst (Each OK) (sym split.push-in-Split-2.ensures.value)
+                    (each-snoc {P = OK} split.borrow-push-in-Split.new _ tree.0 two) in
+                  let four = subst (Each OK) (sym split.push-in-Split-3.ensures.value)
+                    (each-snoc {P = OK} split.borrow-push-in-Split-2.new _ left three) in
+                  subst (Each OK) (sym (split.work-is ∙ split.push-in-Split-4.ensures.value))
+                    (each-snoc {P = OK} split.borrow-push-in-Split-3.new _ tree.0 four)
+              | inr leaf ↦ subst (Each OK) (sym leaf.work-is) popped
+              ]);
+        }
+      ]
+
+-- ---- The queue of ranges
+
+abbrev Range : ℕ → ℕ × ℕ × ℕ → Type 0
+Range height it = (it.0 < it.1) × (it.1 ≤ height)
+
+pub grow-grow-loop-nodes-preserved : goal.grow-grow-loop-nodes-preserved-goal
+grow-grow-loop-nodes-preserved generics known =
+    let before = known.loop-nodes.invariant in
+    let height = known.args.x.now.height in
+    let width = known.args.x.now.width in
+    let here = before.ranges known.len-start.result known.element-value.value
+      (ap (λ it. get_elem? it known.len-start.result) (sym known.deref-start.ensures.value) ∙ known.element-value.is) in
+    let part = known.part-cut.ensures in
+    let stop = here.1 in
+    let one = known.push-then-cut-stop.ensures.value in
+    let two = known.push-then-cut-stop-2.ensures.value in
+    let node = known.push.ensures.value in
+    let queued = known.len-then-cut-stop.ensures.value in
+    let count = known.len.ensures.value in
+    let count-2 = known.len-2.ensures.value in
+    let test = known.loop-nodes-test.is in
+    let more : length known.borrow-push-then-cut-stop-2.new ≡ length known.loop-nodes.pending + 2 =
+      let a = ap length one ∙ snoc-long known.loop-nodes.pending _ in
+      let b = ap length two ∙ snoc-long known.borrow-push-then-cut-stop.new _ in omega only (a, b) in
+    let longer = ap length node ∙ snoc-long known.loop-nodes.nodes _ in
+    let rows-old = known.deref_mut.ensures.before in
+    let rows-new = known.deref_mut.ensures.after in
+    let legal : (known.in-Some.field-0.feature < width)
+        × (length known.after-if-level-max_depth.columns.order ≡ width)
+        × (generics.T-Target.size known.after-if-level-max_depth.target ≡ generics.T-Target.size known.loop-nodes.target)
+        × (generics.T-Target.groups known.after-if-level-max_depth.target ≡ generics.T-Target.groups known.loop-nodes.target) =
+      elim known.after-if-level-max_depth.branch [
+        | inl way ↦
+            ( way.find-best.ensures.legal known.in-Some.field-0 (sym way.best-is ∙ known.in-Some.is)
+            , ap (λ it. length it.order) way.columns-is ∙ way.find-best.ensures.wide
+            , ap generics.T-Target.size way.target-is ∙ way.find-best.ensures.same.0
+            , ap generics.T-Target.groups way.target-is ∙ way.find-best.ensures.same.1 )
+        | inr way ↦ absurd (none-some (sym way.best-is ∙ known.in-Some.is))
+        ] in
+    let pending-new : length known.loop-nodes.pending ≡ known.len-then-cut-stop.result = sym queued in
+    record {
+      order = let old = before.order in omega only (more, longer, old);
+      some = omega only more;
+      each = sym (ap length rows-new) ∙ part.long ∙ ap length rows-old ∙ before.each;
+      rows = subst (specs.Below height) rows-new part.named;
+      ranges = subst (Each (Range height)) (sym two)
+        (each-snoc {P = Range height} known.borrow-push-then-cut-stop.new _ (known.if-cut-stop.is, stop)
+          (subst (Each (Range height)) (sym one)
+            (each-snoc {P = Range height} known.loop-nodes.pending _
+              (known.if-start-cut.is, (let inside = part.inside.1 in omega only (inside, stop))) before.ranges)));
+      columns = legal.1;
+      shares = sym (ap length known.deref_mut-then-cut-stop.ensures.after) ∙ known.deref_mut-then-cut-stop.range-last_length
+        ∙ ap length known.deref_mut-then-cut-stop.ensures.before ∙ before.shares;
+      size = legal.2 ∙ before.size;
+      groups = legal.3 ∙ before.groups;
+      splits = subst (specs.Splits width (length known.borrow-push-then-cut-stop-2.new)) (sym node)
+        (split-splits {all = known.len-then-cut-stop.result} (length known.borrow-push-then-cut-stop-2.new) known.loop-nodes.nodes
+          known.in-Some.field-0.feature known.in-Some.field-0.threshold (omega only (more, queued)) (omega only (count, count-2, test, queued))
+          legal.0 (subst (λ it. specs.Splits width it known.loop-nodes.nodes) pending-new before.splits));
+      leaves = subst (specs.Leaves (generics.T-Leaf-Answer.fits (generics.T-Target.groups known.args.target.old))) (sym node)
+        (split-leaves known.loop-nodes.nodes known.in-Some.field-0.feature known.len-then-cut-stop.result
+          known.in-Some.field-0.threshold before.leaves);
+    }
+
+-- What stays the same, whether or not a split was looked for.
+pub grow-grow-leaf-requires-clause-named : goal.grow-grow-leaf-requires-clause-named-goal
+grow-grow-leaf-requires-clause-named generics known =
+    let before = known.loop-nodes.invariant in
+    let height = known.args.x.now.height in
+    let size : generics.T-Target.size known.after-if-level-max_depth.target ≡ height =
+      (elim known.after-if-level-max_depth.branch [
+        | inl way ↦ ap generics.T-Target.size way.target-is ∙ way.find-best.ensures.same.0
+        | inr way ↦ ap generics.T-Target.size way.target-is
+        ]) ∙ before.size ∙ known.requires.tall in
+    let rows : specs.Below height known.after-match-best.rows = elim known.after-match-best.branch [
+        | inl way ↦ subst (specs.Below height) (way.deref_mut.ensures.after ∙ sym way.rows-is) way.part-cut.ensures.named
+        | inr way ↦ subst (specs.Below height) (sym way.rows-is) before.rows
+        ] in
+    resized size
+      (here-below known.after-match-best.rows known.deref-2.result.now known.index.result.now known.element-value.value.0
+        known.element-value.value.1 known.deref-2.ensures.value known.index.ensures.value rows)
+
+pub grow-grow-loop-nodes-preserved-2 : goal.grow-grow-loop-nodes-preserved-2-goal
+grow-grow-loop-nodes-preserved-2 generics known =
+    let before = known.loop-nodes.invariant in
+    let height = known.args.x.now.height in
+    let width = known.args.x.now.width in
+    let same : (length known.after-if-level-max_depth.columns.order ≡ width)
+        × (generics.T-Target.size known.after-if-level-max_depth.target ≡ generics.T-Target.size known.loop-nodes.target)
+        × (generics.T-Target.groups known.after-if-level-max_depth.target ≡ generics.T-Target.groups known.loop-nodes.target) =
+      elim known.after-if-level-max_depth.branch [
+        | inl way ↦
+            ( ap (λ it. length it.order) way.columns-is ∙ way.find-best.ensures.wide
+            , ap generics.T-Target.size way.target-is ∙ way.find-best.ensures.same.0
+            , ap generics.T-Target.groups way.target-is ∙ way.find-best.ensures.same.1 )
+        | inr way ↦
+            ( ap (λ it. length it.order) way.columns-is ∙ before.columns
+            , ap generics.T-Target.size way.target-is
+            , ap generics.T-Target.groups way.target-is )
+        ] in
+    let rows : (length known.after-match-best.rows ≡ height) × specs.Below height known.after-match-best.rows =
+      elim known.after-match-best.branch [
+        | inl way ↦
+            let is = way.deref_mut.ensures.after ∙ sym way.rows-is in
+            ( sym (ap length is) ∙ way.part-cut.ensures.long ∙ ap length way.deref_mut.ensures.before ∙ before.each
+            , subst (specs.Below height) is way.part-cut.ensures.named )
+        | inr way ↦ (ap length way.rows-is ∙ before.each, subst (specs.Below height) (sym way.rows-is) before.rows)
+        ] in
+    let node = known.push-2.ensures.value in
+    let longer = ap length node ∙ snoc-long known.loop-nodes.nodes _ in
+    let count = known.len.ensures.value in
+    let count-2 = known.len-2.ensures.value in
+    let test = known.loop-nodes-test.is in
+    let fits = generics.T-Leaf-Answer.fits (generics.T-Target.groups known.args.target.old) in
+    record {
+      order = omega only (longer, count, count-2, test);
+      some = before.some;
+      each = rows.0;
+      rows = rows.1;
+      ranges = before.ranges;
+      columns = same.0;
+      shares = before.shares;
+      size = known.leaf.ensures.same.0 ∙ same.1 ∙ before.size;
+      groups = known.leaf.ensures.same.1 ∙ same.2 ∙ before.groups;
+      splits = subst (specs.Splits width (length known.loop-nodes.pending)) (sym node)
+        (leaf-splits known.loop-nodes.nodes known.leaf.result before.splits);
+      leaves = subst (specs.Leaves fits) (sym node)
+        (leaf-leaves {fits = fits} known.loop-nodes.nodes known.leaf.result
+          (subst (λ it. generics.T-Leaf-Answer.fits it known.leaf.result) (known.leaf.ensures.same.1 ∙ same.2 ∙ before.groups) known.leaf.ensures.fits)
+          before.leaves);
+    }
+
+pub saved-decode-loop-nodes-preserved : goal.saved-decode-loop-nodes-preserved-goal
+saved-decode-loop-nodes-preserved generics known =
+    let before = known.loop-nodes.invariant in
+    let old = length known.loop-nodes.nodes in
+    let width = known.in_ok-width.field-0 in
+    let order = before.order in
+    let room = before.room in
+    let depth-old = before.depth in
+    let count = known.len-2.ensures.value in
+    let test = known.loop-nodes-test.is in
+    let depth : known.if-len-level_end.depth ≤ old + 1 = elim known.if-len-level_end.branch [
+        | inl way ↦ let is = way.depth-is in let up = way.depth.is in omega only (is, up, depth-old)
+        | inr way ↦ let is = way.depth-is in omega only (is, depth-old)
+        ] in
+    let named = known.read_classes-classes.ensures.value known.in_ok-classes.field-0 known.in_ok-classes.is in
+    let fits = generics.L-Answer.fits (length known.in_ok-classes.field-0) in
+    elim known.match-take.branch [
+      | inl way ↦
+          let node = way.nodes-is ∙ way.push.ensures.value in
+          let longer = ap length node ∙ snoc-long known.loop-nodes.nodes _ in
+          let next = way.next-is in
+          record {
+            order = omega only (longer, next, count, test);
+            some = let old-some = before.some in omega only (next, old-some);
+            room = omega only (longer, next, room);
+            depth = omega only (longer, depth);
+            used = ap length way.used-is ∙ before.used;
+            splits = subst (specs.Splits width known.match-take.next) (sym node)
+              (leaf-splits known.loop-nodes.nodes way.in_ok-leaf.field-0
+                (subst (λ it. specs.Splits width it known.loop-nodes.nodes) (sym next) before.splits));
+            leaves = subst (specs.Leaves fits) (sym node)
+              (leaf-leaves {fits = fits} known.loop-nodes.nodes way.in_ok-leaf.field-0
+                (subst (λ it. generics.L-Answer.fits it way.in_ok-leaf.field-0) (sym named)
+                  (way.read-leaf.ensures.value way.in_ok-leaf.field-0 way.in_ok-leaf.is))
+                before.leaves);
+          }
+      | inr way ↦
+          let node = way.nodes-is ∙ way.push-in_1.ensures.value in
+          let longer = ap length node ∙ snoc-long known.loop-nodes.nodes _ in
+          let next : known.match-take.next ≡ known.loop-nodes.next + 2 = way.next-is ∙ way.next.is in
+          record {
+            order = omega only (longer, next, order);
+            some = omega only next;
+            room = omega only (longer, next, room);
+            depth = omega only (longer, depth);
+            used = ap length way.used-is ∙ sym (ap length way.deref_mut.ensures.after) ∙ way.deref_mut.range-last_length
+              ∙ ap length way.deref_mut.ensures.before ∙ before.used;
+            splits = subst (specs.Splits width known.match-take.next) (sym node)
+              (split-splits {all = known.loop-nodes.next} known.match-take.next known.loop-nodes.nodes way.in_ok-feature.field-0
+                way.in_ok-threshold.field-0 next (omega only (count, test)) way.if-feature-width.is before.splits);
+            leaves = subst (specs.Leaves fits) (sym node)
+              (split-leaves known.loop-nodes.nodes way.in_ok-feature.field-0 known.loop-nodes.next way.in_ok-threshold.field-0
+                before.leaves);
+          }
+      ]

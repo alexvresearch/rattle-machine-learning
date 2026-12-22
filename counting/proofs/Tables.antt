@@ -1,0 +1,148 @@
+-- Adding one to a cell of a square table changes that cell alone.
+mod Tables where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, same_or_not
+from Rattle.counting.specs use Ascending, Square, both, bumped, cell, pairs
+from Rattle.counting.crate.proofs.Codes use same-place
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb
+from native.List use
+    drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length,
+    length-set, set
+from std.Bool use Bool, cond
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub read : {A : Type 0} (list : List A) (i : ℕ) (x default : A) → get_elem? list i ≡ Some x → get_or list i default ≡ x
+read list i x default at =
+    let same = get_elem?-eq-get_or list default (at_bound list i at) in grind only (same, at)
+
+mod _ (table : List (List ℕ)) (row column : ℕ) (square : Square table)
+    (rows : row < length table) (columns : column < length table) where
+  line : List ℕ
+  line = get_or table row []
+
+  abbrev changed : List ℕ
+  changed = set (get_or table row []) column (cell table row column + 1)
+
+  pub bumped-same : cell (bumped table row column) row column ≡ cell table row column + 1
+  bumped-same =
+      ap (λ it. get_or it column 0) (get_or-set_same table row changed [] rows)
+        ∙ get_or-set_same (get_or table row []) column (cell table row column + 1) 0
+            (omega only (columns, square row rows))
+
+  pub bumped-other : (i j : ℕ) → (i ≢ row) ⊎ (j ≢ column)
+      → cell (bumped table row column) i j ≡ cell table i j
+  bumped-other i j apart = elim (same_or_not i row) [
+    | inr other ↦ ap (λ it. get_or it j 0)
+        (get_or-set-ne table row i changed [] (λ same. other (sym same)))
+    | inl same ↦ elim apart [
+        | inl other ↦ absurd (other same)
+        | inr other ↦
+            subst (λ it. cell (bumped table row column) it j ≡ cell table it j) (sym same)
+              (ap (λ it. get_or it j 0) (get_or-set_same table row changed [] rows)
+                ∙ get_or-set-ne (get_or table row []) column j (cell table row column + 1) 0
+                    (λ equal. other (sym equal)))
+        ]
+    ]
+
+  pub bumped-square : Square (bumped table row column)
+  bumped-square i inside =
+      let long = length-set table row changed in
+      let within : i < length table = omega only (inside, long) in
+      elim (same_or_not i row) [
+        | inl same ↦
+            ap length (ap (λ it. get_or (bumped table row column) it []) same
+                ∙ get_or-set_same table row changed [] rows)
+              ∙ length-set (get_or table row []) column (cell table row column + 1)
+              ∙ square row rows ∙ sym long
+        | inr other ↦
+            ap length (get_or-set-ne table row i changed [] (λ same. other (sym same)))
+              ∙ square i within ∙ sym long
+        ]
+
+pub pairs-next : (test : ℕ → ℕ → Bool) (left right : List ℕ) (i a b : ℕ)
+    → get_elem? left i ≡ Some a → get_elem? right i ≡ Some b
+    → pairs test (drop i left) (drop i right) ≡ cond (test a b) 1 0 + pairs test (drop (i + 1) left) (drop (i + 1) right)
+pairs-next test left right i a b first second = rw (drop_next left i first, drop_next right i second) refl
+
+both-same : (a b : ℕ) → ◌≡◌ {A = ℕ} (cond (both a b a b) 1 0) 1
+both-same a b = grind
+
+both-other : (a p x y : ℕ) → (x ≢ a) ⊎ (y ≢ p) → ◌≡◌ {A = ℕ} (cond (both a p x y) 1 0) 0
+both-other a p x y (inl other) = grind only other
+both-other a p x y (inr other) = grind only other
+
+pub tabulated : (labels : List ℕ) (table : List (List ℕ)) (left right : List ℕ) (at x y row column : ℕ)
+    → Ascending labels → Square table → row < length table → column < length table
+    → get_elem? left at ≡ Some x → get_elem? right at ≡ Some y
+    → get_elem? labels row ≡ Some x → get_elem? labels column ≡ Some y
+    → (i j a p : ℕ) → get_elem? labels i ≡ Some a → get_elem? labels j ≡ Some p
+    → cell table i j + pairs (both a p) (drop at left) (drop at right) ≡ pairs (both a p) left right
+    → cell (bumped table row column) i j + pairs (both a p) (drop (at + 1) left) (drop (at + 1) right)
+      ≡ pairs (both a p) left right
+tabulated labels table left right at x y row column rising square rows columns first second is_x is_y
+    i j a p is_a is_p before =
+    let next = pairs-next (both a p) left right at x y first second in
+    let elsewhere : (i ≢ row) ⊎ (j ≢ column) → (x ≢ a) ⊎ (y ≢ p)
+        → cell (bumped table row column) i j + pairs (both a p) (drop (at + 1) left) (drop (at + 1) right)
+          ≡ pairs (both a p) left right = λ apart differ.
+        let still = bumped-other table row column square rows columns i j apart in
+        let none = both-other a p x y differ in
+        omega only (before, next, still, none) in
+    elim (same_or_not i row) [
+      | inr other ↦ elsewhere (inl other)
+          (inl (λ same. other (same-place labels i row a rising is_a (is_x ∙ ap (λ it. Some it) same))))
+      | inl here ↦ elim (same_or_not j column) [
+          | inr other ↦ elsewhere (inr other)
+              (inr (λ same. other (same-place labels j column p rising is_p (is_y ∙ ap (λ it. Some it) same))))
+          | inl there ↦
+              let is_row : x ≡ a = grind only (here, is_a, is_x) in
+              let is_column : y ≡ p = grind only (there, is_p, is_y) in
+              let more = bumped-same table row column square rows columns in
+              let moved : cell (bumped table row column) i j ≡ cell table i j + 1 =
+                rw (here, there) more in
+              let one : ◌≡◌ {A = ℕ} (cond (both a p x y) 1 0) 1 = rw (is_row, is_column) (both-same a p) in
+              omega only (before, next, moved, one)
+          ]
+      ]
+
+pub bumped-few : (table : List (List ℕ)) (row column most : ℕ) → Square table
+    → row < length table → column < length table
+    → ((i j : ℕ) → cell table i j ≤ most) → (i j : ℕ) → cell (bumped table row column) i j ≤ most + 1
+bumped-few table row column most square rows columns few i j =
+    let apart : (i ≢ row) ⊎ (j ≢ column) → cell (bumped table row column) i j ≤ most + 1 = λ differ.
+        let still = bumped-other table row column square rows columns i j differ in
+        omega only (still, few i j) in
+    elim (same_or_not i row) [
+      | inr other ↦ apart (inl other)
+      | inl here ↦ elim (same_or_not j column) [
+          | inr other ↦ apart (inr other)
+          | inl there ↦ rw (here, there)
+              (let more = bumped-same table row column square rows columns in
+                omega only (more, few row column))
+          ]
+      ]
+
+-- Rows of zeros make a square table of zeros.
+abbrev pub Zeros : List (List ℕ) → ℕ → Type 0
+Zeros table size =
+    ((i : ℕ) (row : List ℕ) → get_elem? table i ≡ Some row → length row ≡ size)
+      × ((i j value : ℕ) (row : List ℕ) → get_elem? table i ≡ Some row → get_elem? row j ≡ Some value → value ≡ 0)
+
+pub zeros-square : (table : List (List ℕ)) (size : ℕ) → length table ≡ size → Zeros table size → Square table
+zeros-square table size long zeros i inside =
+    zeros.0 i (get_or table i []) (get_elem?-eq-get_or table [] inside) ∙ sym long
+
+pub zeros-cell : (table : List (List ℕ)) (size : ℕ) → Zeros table size → (i j : ℕ) → cell table i j ≡ 0
+zeros-cell table size zeros i j =
+    let split : (n k : ℕ) → (k < n) ⊎ (n ≤ k) = λ n k. omega in
+    elim (split (length table) i) [
+      | inr out ↦ ap (λ it. get_or it j 0) (get_or-eq_default table [] out)
+      | inl inside ↦ elim (split (length (get_or table i [])) j) [
+          | inr out ↦ get_or-eq_default (get_or table i []) 0 out
+          | inl within ↦ zeros.1 i j (cell table i j) (get_or table i [])
+              (get_elem?-eq-get_or table [] inside) (get_elem?-eq-get_or (get_or table i []) 0 within)
+          ]
+      ]

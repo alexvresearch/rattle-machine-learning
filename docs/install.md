@@ -6,7 +6,7 @@ Use Git, tar and Docker with Linux x86-64 and AVX2 support. On Apple silicon
 the Linux container runs under translation. The community macOS port is untested.
 
 ```sh
-git clone --branch v0.1.1 https://github.com/alexvresearch/rattle-machine-learning.git
+git clone --branch v0.2.0 https://github.com/alexvresearch/rattle-machine-learning.git
 cd rattle-machine-learning
 ./run
 ```
@@ -28,7 +28,7 @@ In your application's `MODULE.bazel`, declare the module.
 module(name = "sample")
 
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattle_machine_learning", version = "0.1.1")
+bazel_dep(name = "rattle_machine_learning", version = "0.2.0")
 local_path_override(
     module_name = "rattle_machine_learning",
     path = "../rattle-machine-learning",
@@ -61,9 +61,11 @@ bazel build --override_module=rattle="$RATTLE_MODULE" //:sample
 ./bazel-bin/sample
 ```
 
-The sample imports `learning`. The core library uses Rattle's standard library
-and the included `holdout` module. The public target sets `proved = False`.
-Run `./run prove` to check the [holdout index contracts](../CONTRIBUTING.md#proof-coverage).
+The sample imports `learning`. The library uses Rattle's standard library and
+the crates in this repository. Run `./run prove` to check its
+[contracts](../CONTRIBUTING.md#proof-coverage). A project of your own can also
+be proved. If it has its own model types, each `predict` must return one value
+per row.
 
 Only the [CSV workflow](README.md#use-all-three-libraries) needs DataFrame and
 Parallel. Its [runner](../examples/integrations/run.sh) uses the pinned commits from

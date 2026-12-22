@@ -1,0 +1,33 @@
+use tables::Error;
+use wire::{floats, put_size, Reader};
+
+fn main() {
+    let mut bytes = Vec::new();
+    put_size(&mut bytes, 258);
+    floats(&mut bytes, &[1.5, -0.0, 3.0]);
+    assert_eq!(bytes.len(), 32);
+    assert_eq!(&bytes[..8], &[2, 1, 0, 0, 0, 0, 0, 0][..]);
+
+    let mut r = Reader::new(&bytes);
+    assert_eq!(r.size(), Ok(258));
+    let back = r.vector(3).unwrap();
+    assert_eq!(back[0], 1.5);
+    assert_eq!(back[1].to_bits(), (-0.0f64).to_bits());
+    assert_eq!(back[2], 3.0);
+    assert!(r.left.is_empty());
+    assert_eq!(r.size(), Err(Error::InvalidModel));
+
+    let mut r = Reader::new(&bytes);
+    assert_eq!(r.take(3).unwrap(), &[2, 1, 0][..]);
+    assert_eq!(r.take(30).unwrap_err(), Error::InvalidModel);
+    assert_eq!(r.left.len(), 29);
+    assert_eq!(r.vector(4).unwrap_err(), Error::InvalidModel);
+    assert_eq!(r.vector(usize::MAX).unwrap_err(), Error::InvalidModel);
+    assert_eq!(r.vector(0).unwrap().len(), 0);
+
+    let mut odd = Vec::new();
+    floats(&mut odd, &[f64::INFINITY, f64::NAN]);
+    let mut r = Reader::new(&odd);
+    assert_eq!(r.number(), Err(Error::InvalidModel));
+    assert_eq!(r.number(), Err(Error::InvalidModel));
+}

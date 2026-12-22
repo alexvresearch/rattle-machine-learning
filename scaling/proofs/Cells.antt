@@ -1,0 +1,38 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Cells ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.numeric.specs use zero as nought
+from RattleIeee.Float use Float
+from native.List use get_or, get_or-append, get_or-append_right, length, length-append
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+-- The first `i` cells are done.
+abbrev pub Partly : (ℕ → Float → Float) → (Float → Float → Type 0) → List Float → List Float → ℕ → Type 0
+Partly gives Is inputs outputs i =
+    (i ≤ length inputs) × (length outputs ≡ i)
+      × ((k : ℕ) → k < i → Is (get_or outputs k nought) (gives k (get_or inputs k nought)))
+
+pub partly-next : (gives : ℕ → Float → Float) (Is : Float → Float → Type 0) (inputs outputs : List Float) (i : ℕ) (out : Float)
+    → Partly gives Is inputs outputs i → i < length inputs
+    → Is out (gives i (get_or inputs i nought))
+    → Partly gives Is inputs (outputs ++ [ out ]) (i + 1)
+partly-next gives Is inputs outputs i out before inside now =
+    let long = before.1 in
+    ( omega only inside
+    , length-append outputs [ out ] ∙ ap (◌+ 1) long
+    , λ k early.
+        let cases : (k < i) ⊎ (k ≡ i) = omega only early in
+        elim cases [
+          | inl old ↦ subst (λ it. Is it (gives k (get_or inputs k nought)))
+              (sym (get_or-append outputs [ out ] nought k (omega only (old, long)))) (before.2 k old)
+          | inr new ↦ subst (λ it. Is (get_or (outputs ++ [ out ]) it nought) (gives it (get_or inputs it nought))) (sym new)
+              (subst (λ it. Is it (gives i (get_or inputs i nought)))
+                (sym (get_or-append_right outputs [ out ] nought i (omega only long)
+                  ∙ ap (λ it. get_or [ out ] it nought) (zeroth i (length outputs) long)))
+                now)
+          ] )
+  where
+    zeroth : (i n : ℕ) → n ≡ i → i - n ≡ 0
+    zeroth i n same = omega only same

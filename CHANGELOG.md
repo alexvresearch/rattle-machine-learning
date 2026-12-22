@@ -2,6 +2,26 @@
 
 [Installation](docs/install.md) · [User guide](docs/README.md) · [Roadmap](ROADMAP.md) · [Project history](docs/history.md)
 
+## 0.2.0
+
+- Rewrite the library, tests, examples and benchmarks in plain Rattle. No
+  file uses the Rust dialect.
+- Prove the public `learning` target. Calls that meet a function's
+  requirements stay in bounds, don't overflow an integer and don't panic.
+  Contracts describe the splits, transforms, linear predictions and most
+  metrics. The
+  [proof coverage](CONTRIBUTING.md#proof-coverage) lists what still has
+  runtime tests only.
+- Split the source into one folder per crate. Keep depending on
+  `@rattle_machine_learning//:learning` and importing `learning`. The public
+  paths, results and saved model bytes are the same as in 0.1.1.
+- Declare `x86_64-linux`, Rattle's only official target. The proofs rely on
+  64-bit integers. The community macOS port was untested before and is now
+  unsupported.
+- Ask for `Drop` on your own model types. Your own `predict` must return one
+  value per row, which a proved build checks.
+- The three-library example now uses Parallel 0.2.0.
+
 ## 0.1.1
 
 - Move the benchmark programs from `benchmarks/` to `benches/`, and the

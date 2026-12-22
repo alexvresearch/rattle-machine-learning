@@ -1,0 +1,347 @@
+//! Lloyd's algorithm on dense features, using squared Euclidean distance.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod saved;
+mod seeding;
+mod silhouette;
+
+pub use silhouette::silhouette_score;
+
+use draws::Draws;
+use numeric::{plain, squared};
+use std::num::MaybeNan;
+use std::num::casts::FloatCast;
+use tables::{Error, Matrix};
+
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from native.List use get_elem?, get_or, length };
+ghost { from std.Path use ◌≡◌ };
+
+type Float = MaybeNan<f64>;
+
+#[inline(always)]
+fn float(value: f64) -> Float { MaybeNan::new(value) }
+
+#[inline(always)]
+fn count(value: usize) -> Float { FloatCast::cast(value) }
+
+#[derive(Clone, Debug, Drop)]
+pub struct KMeans {
+    k: usize,
+    max_iter: usize,
+    tol: f64,
+    // Seed and number of starts when k-means++ is selected.
+    plus_plus: Option<(u64, usize)>,
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct KMeansModel {
+    centers: Matrix,
+    labels: Vec<usize>,
+    inertia: f64,
+    iterations: usize,
+    converged: bool,
+    ghost some: { 0 < centers.height },
+    ghost named: { specs.Below centers.height labels },
+}
+
+impl KMeans {
+    /// Use one greedy k-means++ start with seed zero.
+    pub fn new(k: usize) -> Self {
+        KMeans { k, max_iter: 300, tol: 1e-4, plus_plus: Some((0, 1)) }
+    }
+
+    pub fn with_max_iter(mut self, n: usize) -> Self {
+        self.max_iter = n;
+        self
+    }
+
+    /// Stop when every center moves by at most this Euclidean distance.
+    pub fn with_tol(mut self, tol: f64) -> Self {
+        self.tol = tol;
+        self
+    }
+
+    /// Make fit try this many greedy k-means++ seedings, which must be at
+    /// least one. The same seed, configuration and rows reproduce the same
+    /// model. fit_from is unaffected.
+    pub fn with_kmeans_plus_plus(mut self, seed: u64, starts: usize) -> Self {
+        self.plus_plus = Some((seed, starts));
+        self
+    }
+
+    /// Start with row zero, then choose the point farthest from its nearest
+    /// seed. Ties favor earlier rows. This replaces any k-means++ settings.
+    pub fn with_farthest_first(mut self) -> Self {
+        self.plus_plus = None;
+        self
+    }
+
+    fn check(&self, x: &Matrix) -> Result<(), Error>
+        ensures fits { (it : _) → result ≡ Ok it → (0 < self.now.k) × (self.now.k ≤ x.now.height) }
+    {
+        if x.rows() == 0 { return Err(Error::Empty); }
+        if self.k == 0 || self.k > x.rows() || self.max_iter == 0 || !self.tol.is_finite() || self.tol < 0.0 {
+            return Err(Error::InvalidParameter);
+        }
+        x.validate()
+    }
+
+    /// Run from the chosen initialization. For repeated greedy starts,
+    /// keep the lowest inertia. Ties favor the earlier start.
+    /// If there are fewer than k distinct points, some centers can coincide.
+    pub fn fit(&self, x: &Matrix) -> Result<KMeansModel, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it.labels ≡ x.now.height }
+        ensures centers { (it : _) → result ≡ Ok it → (it.centers.height ≡ self.now.k) × (it.centers.width ≡ x.now.width) }
+    {
+        self.check(x)?;
+        let Some((seed, starts)) = self.plus_plus else {
+            return self.start(x, &seeding::farthest_first(x, self.k));
+        };
+        // A failed start is discarded if another one succeeds.
+        if starts == 0 { return Err(Error::InvalidParameter); }
+        let mut draws = Draws::new(seed);
+        let mut best = self.start(x, &seeding::plus_plus(x, self.k, &mut draws));
+        let mut done = 1usize;
+        while done < starts {
+            let next = self.start(x, &seeding::plus_plus(x, self.k, &mut draws));
+            let better = match (&next, &best) {
+                (Ok(new), Ok(old)) => new.inertia < old.inertia,
+                (Ok(_), Err(_)) => true,
+                (Err(_), _) => false,
+            };
+            if better { best = next; }
+            done += 1;
+        }
+        best
+    }
+
+    /// Start with one explicit row per cluster. The input centers are unchanged.
+    pub fn fit_from(&self, x: &Matrix, initial: &Matrix) -> Result<KMeansModel, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it.labels ≡ x.now.height }
+        ensures centers { (it : _) → result ≡ Ok it → (it.centers.height ≡ self.now.k) × (it.centers.width ≡ x.now.width) }
+    {
+        self.check(x)?;
+        if initial.rows() != self.k { return Err(Error::Shape); }
+        initial.check_width(x.cols())?;
+        self.run(x, initial.clone())
+    }
+
+    fn start(&self, x: &Matrix, seeds: &[usize]) -> Result<KMeansModel, Error>
+        requires some { 0 < self.now.k }
+        requires few { self.now.k ≤ x.now.height }
+        requires each { length seeds.now ≡ self.now.k }
+        ensures rows { (it : _) → result ≡ Ok it → length it.labels ≡ x.now.height }
+        ensures centers { (it : _) → result ≡ Ok it → (it.centers.height ≡ self.now.k) × (it.centers.width ≡ x.now.width) }
+    {
+        self.run(x, x.select(seeds)?)
+    }
+
+    fn run(&self, x: &Matrix, initial: Matrix) -> Result<KMeansModel, Error>
+        requires some { 0 < self.now.k }
+        requires few { self.now.k ≤ x.now.height }
+        requires each { initial.height ≡ self.now.k }
+        requires wide { initial.width ≡ x.now.width }
+        ensures rows { (it : _) → result ≡ Ok it → length it.labels ≡ x.now.height }
+        ensures centers { (it : _) → result ≡ Ok it → (it.centers.height ≡ self.now.k) × (it.centers.width ≡ x.now.width) }
+    {
+        let Some(cells) = self.k.checked_mul(x.cols()) else {
+            return Err(Error::Shape);
+        };
+        let mut centers = initial;
+        let mut iterations = 0usize;
+        let mut converged = false;
+        while iterations < self.max_iter && !converged {
+            let (mut labels, errors) = assign(x, &centers)?;
+            fill_empty(&mut labels, &errors, self.k);
+            let updated = Matrix::new(self.k, x.cols(), means(x, &labels, self.k, cells))?;
+            converged = settled(&centers, &updated, self.tol)?;
+            centers = updated;
+            iterations += 1;
+        }
+
+        // A tolerance or iteration limit can stop us just after centers move.
+        let (labels, errors) = assign(x, &centers)?;
+        let mut inertia = float(0.0);
+        let mut i = 0usize;
+        while i < errors.len() {
+            inertia = inertia + float(errors[i]);
+            i += 1;
+        }
+        let inertia = plain(inertia);
+        if !inertia.is_finite() { return Err(Error::NonFinite); }
+        Ok(KMeansModel { centers, labels, inertia, iterations, converged })
+    }
+}
+
+/// Each row's nearest center and its squared distance.
+fn assign(x: &Matrix, centers: &Matrix) -> Result<(Vec<usize>, Vec<f64>), Error>
+    requires some { 0 < centers.now.height }
+    requires wide { centers.now.width ≡ x.now.width }
+    ensures long { (it : _) → result ≡ Ok it → (length it.0 ≡ x.now.height) × (length it.1 ≡ x.now.height) }
+    ensures named { (it : _) → result ≡ Ok it → specs.Below centers.now.height it.0 }
+{
+    let mut labels = Vec::with_capacity(x.rows());
+    let mut errors = Vec::with_capacity(x.rows());
+    let mut i = 0usize;
+    while i < x.rows() {
+        let (id, distance) = nearest(x.row(i), centers)?;
+        labels.push(id);
+        errors.push(distance);
+        i += 1;
+    }
+    Ok((labels, errors))
+}
+
+/// The first of the nearest centers and its squared distance.
+fn nearest(row: &[f64], centers: &Matrix) -> Result<(usize, f64), Error>
+    requires some { 0 < centers.now.height }
+    requires wide { length row.now ≡ centers.now.width }
+    ensures inside { (it : _) → result ≡ Ok it → it.0 < centers.now.height }
+    ensures first {
+        (it : _) → result ≡ Ok it
+        → numbers.First numbers.farther (numbers.distance row.now centers.now.values) centers.now.height it.0
+    }
+{
+    let (best, distance) = numeric::nearest(row, centers.data());
+    if !distance.is_finite() { return Err(Error::NonFinite); }
+    Ok((best, distance))
+}
+
+/// How many rows each of the `k` clusters has.
+fn sizes(labels: &[usize], k: usize) -> Vec<usize>
+    requires named { specs.Below k labels.now }
+    ensures long { length result ≡ k }
+{
+    let mut counts = vec![0usize; k];
+    let mut i = 0usize;
+    while i < labels.len() {
+        counts[labels[i]] += 1;
+        i += 1;
+    }
+    counts
+}
+
+/// Give each empty cluster the worst represented row of a cluster that has
+/// more than one.
+fn fill_empty(labels: &mut Vec<usize>, errors: &[f64], k: usize)
+    requires paired { length labels.old ≡ length errors.now }
+    requires named { specs.Below k labels.old }
+    ensures long { length labels.new ≡ length labels.old }
+    ensures named { specs.Below k labels.new }
+{
+    let mut counts = sizes(labels, k);
+    let mut empty = 0usize;
+    while empty < k {
+        if counts[empty] == 0 {
+            if let Some(row) = worst(labels, errors, &counts) {
+                counts[labels[row]] -= 1;
+                labels[row] = empty;
+                counts[empty] = 1;
+            }
+        }
+        empty += 1;
+    }
+}
+
+/// The first row with the largest error, among clusters with several rows.
+fn worst(labels: &[usize], errors: &[f64], counts: &[usize]) -> Option<usize>
+    requires paired { length labels.now ≡ length errors.now }
+    requires named { specs.Below (length counts.now) labels.now }
+    ensures {
+        (it : _) → result ≡ Some it
+        → (it < length labels.now) × (1 < get_or counts.now (get_or labels.now it 0) 0)
+    }
+{
+    let mut found = None;
+    let mut worst = -1.0;
+    let mut i = 0usize;
+    while i < labels.len() {
+        if counts[labels[i]] > 1 && errors[i] > worst {
+            found = Some(i);
+            worst = errors[i];
+        }
+        i += 1;
+    }
+    found
+}
+
+/// The mean of each cluster's rows. An online mean avoids overflowing the
+/// sum for large, similar values.
+fn means(x: &Matrix, labels: &[usize], k: usize, cells: usize) -> Vec<f64>
+    requires paired { length labels.now ≡ x.now.height }
+    requires cells { cells ≡ k * x.now.width }
+    requires named { specs.Below k labels.now }
+{
+    let width = x.cols();
+    let mut means = vec![0.0; cells];
+    let mut counts = vec![0usize; k];
+    let mut i = 0usize;
+    while i < labels.len() {
+        let id = labels[i];
+        counts[id] += 1;
+        let start = id * width;
+        blend(&mut means[start..start + width], x.row(i), count(counts[id]));
+        i += 1;
+    }
+    means
+}
+
+/// Fold one more row into a mean over `size` rows, this one included.
+fn blend(mean: &mut [f64], row: &[f64], size: Float)
+    requires paired { length mean.old ≡ length row.now }
+{
+    let mut j = 0usize;
+    while j < row.len() {
+        let old = float(mean[j]);
+        mean[j] = plain(old + (float(row[j]) - old) / size);
+        j += 1;
+    }
+}
+
+/// Whether no center moved farther than `tol`.
+fn settled(old: &Matrix, new: &Matrix, tol: f64) -> Result<bool, Error>
+    requires tall { old.now.height ≡ new.now.height }
+    requires wide { old.now.width ≡ new.now.width }
+{
+    let limit = float(tol) * float(tol);
+    let mut still = true;
+    let mut c = 0usize;
+    while c < old.rows() {
+        let shift = squared(old.row(c), new.row(c));
+        if !shift.is_finite() { return Err(Error::NonFinite); }
+        if float(shift) > limit { still = false; }
+        c += 1;
+    }
+    Ok(still)
+}
+
+impl KMeansModel {
+    pub fn centers(&self) -> &Matrix
+        ensures { result.now ≡ self.now.centers }
+    { &self.centers }
+
+    /// The cluster of each fitted row.
+    pub fn labels(&self) -> &[usize]
+        ensures same { result.now ≡ self.now.labels }
+        ensures named { specs.Below self.now.centers.height result.now }
+    { &self.labels }
+
+    pub fn inertia(&self) -> f64 { self.inertia }
+    pub fn iterations(&self) -> usize { self.iterations }
+    pub fn converged(&self) -> bool { self.converged }
+
+    /// Return zero-based cluster indices. Ties favor the first center.
+    pub fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures named { (it : _) → result ≡ Ok it → specs.Below self.now.centers.height it }
+    {
+        x.check_width(self.centers.cols())?;
+        let (labels, _) = assign(x, &self.centers)?;
+        Ok(labels)
+    }
+}

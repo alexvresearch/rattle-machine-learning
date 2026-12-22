@@ -1,0 +1,439 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.model_selection.crate.needs {𝓁} as goal
+use Rattle.model_selection.contracts {𝓁} as contracts
+use Rattle.model_selection.specs as specs
+use Rattle.counting.specs as counts
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Traits.Clone use all_equal, IsEquality, same as same-number
+pub mod Lists
+from Rattle.model_selection.crate.proofs.Lists use
+    back-below, counting-long, Each, each-snoc, front-below, once-below, once-long, rising-le, rising-one, rising-snoc,
+    seconds-perm, seconds-snoc, shuffled, snoc-long, split-once, take-all, take-next
+from RattleGenerated.Prelude use Ok, Option, Result, Some
+from RattleLanguage.Options use is_some
+from native.List use get_elem?, get_or, length, length-set, Perm-length-eq, take
+from native.Nat use suc-mul
+from std.Bool use true
+from std.List use List, [], ◌∷◌, ◌++◌, Perm
+use std.List.Perm
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use Path, ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub ruleset default_tactic = (auto)
+
+-- ---- Folds
+
+pub folds-row_order-returns-clause-once : goal.folds-row_order-returns-clause-once-goal
+folds-row_order-returns-clause-once known it is =
+    let same : known.after-match-seed.order ≡ it = grind only is in
+    let made = known.in_order-order.ensures.value in
+    let once : Perm known.after-match-seed.order (counts.counting 0 known.args.rows) =
+      elim known.after-match-seed.branch [
+        | inl way ↦ rw (way.order-is, sym way.deref_mut.ensures.after)
+            (subst (λ all. Perm way.deref_mut.result.new all) (way.deref_mut.ensures.before ∙ made) way.shuffle.ensures.permuted)
+        | inr way ↦ rw (way.order-is, made) (Perm.refl _)
+        ] in
+    subst (λ all. Perm all (counts.counting 0 known.args.rows)) same once
+
+pub folds-arranged-loop-i-preserved : goal.folds-arranged-loop-i-preserved-goal
+folds-arranged-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let pushed = known.push.ensures.value in
+    ( omega only (at_bound known.args.order.now known.loop-i.i known.element-order.is, next)
+    , ap specs.seconds pushed ∙ seconds-snoc known.loop-i.pairs _ ∙ ap (λ it. it ++ [ known.element-order.value ]) before.1
+        ∙ sym (take-next known.args.order.now known.loop-i.i known.i.result known.element-order.value known.element-order.is next) )
+
+pub folds-arranged-loop-i-2-preserved : goal.folds-arranged-loop-i-2-preserved-goal
+folds-arranged-loop-i-2-preserved known =
+    let before = known.loop-i-2.invariant in
+    let next = known.i.is in
+    let pushed = known.push-2.ensures.value in
+    let at = ap (λ it. get_elem? it known.loop-i-2.i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    ( omega only (at_bound known.borrow-deref_mut.new known.loop-i-2.i at, next)
+    , pushed ∙ ap (λ it. it ++ [ known.element-value.value.1 ]) before.1
+        ∙ sym (seconds-snoc (take known.loop-i-2.i known.borrow-deref_mut.new) known.element-value.value)
+        ∙ ap specs.seconds (sym (take-next known.borrow-deref_mut.new known.loop-i-2.i known.i.result known.element-value.value at next)) )
+
+pub folds-arranged-returns-clause-same : goal.folds-arranged-returns-clause-same-goal
+folds-arranged-returns-clause-same known =
+    let one = known.loop-i.invariant in
+    let two = known.loop-i-2.invariant in
+    let len-order = known.len-2.ensures.value in
+    let test = known.loop-i-test.is in
+    let len-pairs = known.len-4.ensures.value in
+    let test-2 = known.loop-i-2-test.is in
+    let old : specs.seconds known.deref_mut.result.old ≡ known.args.order.now =
+      ap specs.seconds known.deref_mut.ensures.before ∙ one.1 ∙ take-all known.args.order.now known.loop-i.i (omega only (len-order, test)) in
+    let new : known.loop-i-2.out ≡ specs.seconds known.deref_mut.result.new =
+      two.1 ∙ ap specs.seconds (take-all known.borrow-deref_mut.new known.loop-i-2.i (omega only (len-pairs, test-2))
+        ∙ sym known.deref_mut.ensures.after) in
+    rw new (subst (λ it. Perm (specs.seconds known.deref_mut.result.new) it) old
+      (seconds-perm (Perm.symm known.sort_by.ensures.permutes)))
+
+pub folds-runs-loop-end-preserved : goal.folds-runs-loop-end-preserved-goal
+folds-runs-loop-end-preserved known =
+    let before = known.loop-end.invariant in
+    let next = known.end.is in
+    let long = known.len.ensures.value in
+    let test = known.loop-end-test.is in
+    let order = before.order in
+    let rows = length known.args.order.now in
+    elim known.after-if-end-len.branch [
+      | inl way ↦
+          let start = way.start-is in
+          record {
+            order = omega only (start, next);
+            inside = omega only (long, test, next);
+            runs = subst (specs.Runs rows) (sym (way.runs-is ∙ way.push.ensures.value))
+              (each-snoc {P = λ it. it.1 + it.0 ≤ rows} known.loop-end.runs _ (omega only (order, long, test)) before.runs);
+          }
+      | inr way ↦
+          let start = way.start-is in
+          record {
+            order = omega only (start, next, order);
+            inside = omega only (long, test, next);
+            runs = subst (specs.Runs rows) (sym way.runs-is) before.runs;
+          }
+      ]
+
+ok-is : {A E : Type 0} {one other : A} → Path (Result A E) (Ok one) (Ok other) → one ≡ other
+ok-is same = grind only same
+
+planned : (rows : ℕ) (order : List ℕ) → Perm order (counts.counting 0 rows) → Perm order (counts.counting 0 (length order))
+planned rows order once = subst (λ it. Perm order (counts.counting 0 it)) (sym (once-long rows order once)) once
+
+pub folds-impl-FoldPlan-k_fold-invariant_of-result : goal.folds-impl-FoldPlan-k_fold-invariant_of-result-goal
+folds-impl-FoldPlan-k_fold-invariant_of-result known = record {
+    once = planned known.args.rows known.in_ok-order.field-0
+      (known.row_order-order.ensures.once known.in_ok-order.field-0 known.in_ok-order.is);
+  }
+
+pub folds-impl-FoldPlan-k_fold-returns-clause-rows : goal.folds-impl-FoldPlan-k_fold-returns-clause-rows-goal
+folds-impl-FoldPlan-k_fold-returns-clause-rows known =
+    let long = once-long known.args.rows known.in_ok-order.field-0
+      (known.row_order-order.ensures.once known.in_ok-order.field-0 known.in_ok-order.is) in
+    λ it is. ap (λ plan. specs.size plan.rows) (sym (ok-is is)) ∙ long
+
+pub folds-impl-FoldPlan-shuffled-invariant_of-result : goal.folds-impl-FoldPlan-shuffled-invariant_of-result-goal
+folds-impl-FoldPlan-shuffled-invariant_of-result known = record {
+    once = planned known.args.rows known.in_ok-order.field-0
+      (known.row_order-order.ensures.once known.in_ok-order.field-0 known.in_ok-order.is);
+  }
+
+pub folds-impl-FoldPlan-shuffled-returns-clause-rows : goal.folds-impl-FoldPlan-shuffled-returns-clause-rows-goal
+folds-impl-FoldPlan-shuffled-returns-clause-rows known =
+    let long = once-long known.args.rows known.in_ok-order.field-0
+      (known.row_order-order.ensures.once known.in_ok-order.field-0 known.in_ok-order.is) in
+    λ it is. ap (λ plan. specs.size plan.rows) (sym (ok-is is)) ∙ long
+
+pub folds-impl-FoldPlan-stratified-picked-requires-clause-inside :
+    goal.folds-impl-FoldPlan-stratified-picked-requires-clause-inside-goal
+folds-impl-FoldPlan-stratified-picked-requires-clause-inside known =
+    let once = known.row_order-order.ensures.once known.in_ok-order.field-0 known.in_ok-order.is in
+    rw (known.deref-2.ensures.value, sym known.len.ensures.value) (once-below known.len.result known.in_ok-order.field-0 once)
+
+pub folds-impl-FoldPlan-stratified-nonzero_rem-i : goal.folds-impl-FoldPlan-stratified-nonzero_rem-i-goal
+folds-impl-FoldPlan-stratified-nonzero_rem-i known =
+    let some = known.row_order-order.ensures.some known.in_ok-order.field-0 known.in_ok-order.is in omega only some
+
+twice : {rows : ℕ} {first second third shown shown-2 : List ℕ} → Perm first (counts.counting 0 rows) → shown ≡ first
+    → Perm second shown → shown-2 ≡ second → Perm third shown-2 → Perm third (counts.counting 0 rows)
+twice once is one is-2 two =
+    Perm.trans (subst (λ it. Perm _ it) is-2 two) (Perm.trans (subst (λ it. Perm _ it) is one) once)
+
+pub folds-impl-FoldPlan-stratified-invariant_of-result : goal.folds-impl-FoldPlan-stratified-invariant_of-result-goal
+folds-impl-FoldPlan-stratified-invariant_of-result known = record {
+    once = planned known.len.result known.arranged-order-2.result
+      (twice (known.row_order-order.ensures.once known.in_ok-order.field-0 known.in_ok-order.is) known.deref.ensures.value
+        known.arranged-order.ensures.same known.deref-4.ensures.value known.arranged-order-2.ensures.same);
+  }
+
+pub folds-impl-FoldPlan-stratified-returns-clause-rows : goal.folds-impl-FoldPlan-stratified-returns-clause-rows-goal
+folds-impl-FoldPlan-stratified-returns-clause-rows known =
+    let long = once-long known.len.result known.arranged-order-2.result
+      (twice (known.row_order-order.ensures.once known.in_ok-order.field-0 known.in_ok-order.is) known.deref.ensures.value
+        known.arranged-order.ensures.same known.deref-4.ensures.value known.arranged-order-2.ensures.same) in
+    λ it is. ap (λ plan. specs.size plan.rows) (sym (ok-is is)) ∙ long ∙ known.len.ensures.value
+
+pub folds-impl-FoldPlan-grouped-arranged-order-requires-clause-paired :
+    goal.folds-impl-FoldPlan-grouped-arranged-order-requires-clause-paired-goal
+folds-impl-FoldPlan-grouped-arranged-order-requires-clause-paired known =
+    let once = known.row_order-order.ensures.once known.in_ok-order.field-0 known.in_ok-order.is in
+    sym (ap length known.deref.ensures.value ∙ once-long known.len.result known.in_ok-order.field-0 once ∙ known.len.ensures.value)
+
+grouped-once : {rows : ℕ} {first second shown : List ℕ} → Perm first (counts.counting 0 rows) → shown ≡ first
+    → Perm second shown → Perm second (counts.counting 0 rows)
+grouped-once once is one = Perm.trans (subst (λ it. Perm _ it) is one) once
+
+pub folds-impl-FoldPlan-grouped-runs-runs-requires-clause-inside :
+    goal.folds-impl-FoldPlan-grouped-runs-runs-requires-clause-inside-goal
+folds-impl-FoldPlan-grouped-runs-runs-requires-clause-inside known =
+    let once = grouped-once (known.row_order-order.ensures.once known.in_ok-order.field-0 known.in_ok-order.is)
+      known.deref.ensures.value known.arranged-order.ensures.same in
+    rw (known.deref-2.ensures.value, sym known.len.ensures.value) (once-below known.len.result known.arranged-order.result once)
+
+-- The run at a place, once the runs are sorted by length.
+run-inside : {rows r : ℕ} {runs old new kept shown : List (ℕ × ℕ)} {item : ℕ × ℕ} → specs.Runs rows runs → old ≡ runs
+    → Perm old new → new ≡ kept → shown ≡ kept → get_elem? shown r ≡ Some item → item.1 + item.0 ≤ rows
+run-inside {rows} {r} {runs} {old} {new} {kept} {shown} {item} all is same is-2 is-3 at =
+    let small : Each (λ (it : ℕ × ℕ). it.1 + it.0 < rows + 1) old =
+      λ i it there. let one = all i it (ap (λ list. get_elem? list i) (sym is) ∙ there) in omega only one in
+    let moved = shuffled (λ (it : ℕ × ℕ). it.1 + it.0) {limit = rows + 1} old new (Perm.symm same) small r item
+      (ap (λ list. get_elem? list r) (is-2 ∙ sym is-3) ∙ at) in
+    omega only moved
+
+pub folds-impl-FoldPlan-grouped-overflow_add-start : goal.folds-impl-FoldPlan-grouped-overflow_add-start-goal
+folds-impl-FoldPlan-grouped-overflow_add-start known =
+    let inside = run-inside known.runs-runs.ensures.inside known.deref_mut.ensures.before known.sort_by.ensures.permutes
+      known.deref_mut.ensures.after known.deref-size.ensures.value known.element-value.is in
+    let short = known.deref-2.range-length in
+    omega only (inside, short)
+
+pub folds-impl-FoldPlan-grouped-in_bounds-value-2 : goal.folds-impl-FoldPlan-grouped-in_bounds-value-2-goal
+folds-impl-FoldPlan-grouped-in_bounds-value-2 known =
+    let inside = run-inside known.runs-runs.ensures.inside known.deref_mut.ensures.before known.sort_by.ensures.permutes
+      known.deref_mut.ensures.after known.deref-size.ensures.value known.element-value.is in
+    let test = known.loop-i-test.is in
+    let one = ap length known.deref-2.ensures.value in
+    let other = ap length known.deref-3.ensures.value in
+    omega only (inside, test, one, other)
+
+pub folds-impl-FoldPlan-grouped-in_bounds-value-3 : goal.folds-impl-FoldPlan-grouped-in_bounds-value-3-goal
+folds-impl-FoldPlan-grouped-in_bounds-value-3 known =
+    let once = grouped-once (known.row_order-order.ensures.once known.in_ok-order.field-0 known.in_ok-order.is)
+      known.deref.ensures.value known.arranged-order.ensures.same in
+    let small = once-below known.len.result known.arranged-order.result once known.loop-i.i known.element-value-2.value
+      (ap (λ it. get_elem? it known.loop-i.i) (sym known.deref-3.ensures.value) ∙ known.element-value-2.is) in
+    let all = known.len.ensures.value in
+    let long = known.loop-i.invariant in
+    let same = ap length known.deref_mut-2.ensures.before in
+    omega only (small, all, long, same)
+
+pub folds-impl-FoldPlan-grouped-overflow_add-i : goal.folds-impl-FoldPlan-grouped-overflow_add-i-goal
+folds-impl-FoldPlan-grouped-overflow_add-i known =
+    let there = at_bound known.deref-3.result.now known.loop-i.i known.element-value-2.is in
+    let short = known.deref-3.range-length in
+    omega only (there, short)
+
+pub folds-impl-FoldPlan-assignments-in_bounds-value-2 : goal.folds-impl-FoldPlan-assignments-in_bounds-value-2-goal
+folds-impl-FoldPlan-assignments-in_bounds-value-2 known =
+    let order = known.in-Ordered.field-0 in
+    let once = subst specs.Once known.in-Ordered.is known.ranges.self-invariant.once in
+    let small = once-below (length order) order once known.loop-i.i known.element-value.value
+      (ap (λ it. get_elem? it known.loop-i.i) (sym known.deref.ensures.value) ∙ known.element-value.is) in
+    let long = known.loop-i.invariant in
+    let same = ap length known.deref_mut.ensures.before in
+    omega only (small, long, same)
+
+pub folds-impl-FoldPlan-assignments-returns : goal.folds-impl-FoldPlan-assignments-returns-goal
+folds-impl-FoldPlan-assignments-returns known = elim known.match-rows.branch [
+    | inl way ↦ ap length way.value-is ∙ way.loop-i.invariant ∙ sym (ap specs.size way.in-Ordered.is)
+    | inr way ↦
+        let copied : way.to_vec.result ≡ way.deref-in-Grouped.result.now = all_equal same-number _ _ way.to_vec.ensures.value in
+        ap length (way.value-is ∙ copied ∙ way.deref-in-Grouped.ensures.value) ∙ sym (ap specs.size way.in-Grouped.is)
+    ]
+
+pub folds-impl-FoldPlan-fold-returns-clause-once : goal.folds-impl-FoldPlan-fold-returns-clause-once-goal
+folds-impl-FoldPlan-fold-returns-clause-once known it is = elim known.match-rows.branch [
+    | inl way ↦
+        let order = way.in-Ordered.field-0 in
+        let same = ok-is (sym way.value-is ∙ is) in
+        let once = subst specs.Once way.in-Ordered.is known.ranges.self-invariant.once in
+        let start = way.fold_bounds-start.result.0 in
+        let stop = way.fold_bounds-start.result.1 in
+        let shown = way.deref.ensures.value in
+        let whole = Perm.trans (split-once start stop order way.fold_bounds-start.ensures.bounded.0) once in
+        subst (λ part. Perm (part.test ++ part.train) (counts.counting 0 (specs.size known.args.self.now.rows))) same
+          (rw (way.split_rows-train.ensures.test, way.split_rows-train.ensures.train, shown, way.in-Ordered.is) whole)
+    | inr way ↦
+        let same = ok-is (sym way.value-is ∙ is) in
+        subst (λ part. Perm (part.test ++ part.train) (counts.counting 0 (specs.size known.args.self.now.rows))) same
+          (subst (λ size. Perm (way.members-test.result.0 ++ way.members-test.result.1) (counts.counting 0 size))
+            (ap length way.deref-in-Grouped.ensures.value ∙ sym (ap specs.size way.in-Grouped.is)) way.members-test.ensures.once)
+    ]
+
+-- ---- Scores
+
+-- What a split of a plan with as many rows as targets names.
+sides : {rows size all : ℕ} {test train : List ℕ} → Perm (test ++ train) (counts.counting 0 size) → rows ≡ size → rows ≡ all
+    → (specs.Below all test) × (specs.Below all train)
+sides {rows} {size} {all} {test} {train} once one two =
+    let below = subst (λ it. specs.Below it (test ++ train)) (sym one ∙ two) (once-below size (test ++ train) once) in
+    (front-below test train below, back-below test train below)
+
+pub scoring-evaluate-score_fold-score-requires-clause-train : goal.scoring-evaluate-score_fold-score-requires-clause-train-goal
+scoring-evaluate-score_fold-score-requires-clause-train generics known =
+    (sides (known.fold-split.ensures.once known.in_ok-split.field-0 known.in_ok-split.is) known.rows.ensures.value
+      (known.if-rows-len.is ∙ known.len-2.ensures.value)).1
+
+pub scoring-evaluate-score_fold-score-requires-clause-test : goal.scoring-evaluate-score_fold-score-requires-clause-test-goal
+scoring-evaluate-score_fold-score-requires-clause-test generics known =
+    (sides (known.fold-split.ensures.once known.in_ok-split.field-0 known.in_ok-split.is) known.rows.ensures.value
+      (known.if-rows-len.is ∙ known.len-2.ensures.value)).0
+
+pub scoring-evaluate-in_bounds-value-3 : goal.scoring-evaluate-in_bounds-value-3-goal
+scoring-evaluate-in_bounds-value-3 generics known =
+    let small = (sides (known.fold-split.ensures.once known.in_ok-split.field-0 known.in_ok-split.is) known.rows.ensures.value
+      (known.if-rows-len.is ∙ known.len-2.ensures.value)).0 known.loop-j.j known.element-value-2.value
+      (ap (λ it. get_elem? it known.loop-j.j) (sym known.deref-then-j-len.ensures.value) ∙ known.element-value-2.is) in
+    let long = known.loop-j.invariant in
+    let same = ap length known.deref_mut.ensures.before in
+    omega only (small, long, same)
+
+-- ---- Time
+
+pub time-numbers-loop-i-preserved : goal.time-numbers-loop-i-preserved-goal
+time-numbers-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let inside = before.inside in
+    let test = known.loop-i-test.is in
+    let next = known.i.is in
+    let pushed = known.push.ensures.value in
+    let start = known.args.start in
+    record {
+      inside = omega only (inside, test, next);
+      long =
+        let longer = ap length pushed ∙ snoc-long known.loop-i.out known.loop-i.i in
+        let long = before.long in omega only (longer, long, next);
+      items = subst (Each (λ it. (start ≤ it) × (it < known.i.result))) (sym pushed)
+        (each-snoc {P = λ it. (start ≤ it) × (it < known.i.result)} known.loop-i.out known.loop-i.i
+          (omega only (inside, next)) (λ i it at. let old = before.items i it at in omega only (old, next)));
+    }
+
+pub time-numbers-returns-clause-inside : goal.time-numbers-returns-clause-inside-goal
+time-numbers-returns-clause-inside known i it at =
+    let old = known.loop-i.invariant.items i it at in
+    let inside = known.loop-i.invariant.inside in omega only (old, inside)
+
+pub time-beginnings-loop-i-init : goal.time-beginnings-loop-i-init-goal
+time-beginnings-loop-i-init generics known =
+    let is = known.vec!from_array-starts.ensures.value in
+    record {
+      past = omega;
+      inside = let some = known.requires.some in omega only some;
+      some = rw is omega;
+      rising = subst specs.Rising (sym is) (rising-one 0);
+      items = subst (specs.Below 1) (sym is) one;
+    }
+  where
+    one : specs.Below 1 [ 0 ]
+    one zero item at = let same : 0 ≡ item = grind only at in omega only same
+    one (suc i) item at = absurd (grind only at)
+
+pub time-beginnings-loop-i-preserved : goal.time-beginnings-loop-i-preserved-goal
+time-beginnings-loop-i-preserved generics known =
+    let before = known.loop-i.invariant in
+    let past = before.past in
+    let next = known.i.is in
+    let i = known.loop-i.i in
+    let there = at_bound known.args.timestamps.now i known.element-timestamps.is in
+    let grown : (list : List ℕ) → specs.Below i list → specs.Below known.i.result list =
+      λ list old j it at. let small = old j it at in omega only (small, next) in
+    elim known.if-not-eq.branch [
+      | inl way ↦
+          let is = way.starts-is ∙ way.push.ensures.value in
+          record {
+            past = omega only (past, next);
+            inside = omega only (there, next);
+            some = let long = ap length is ∙ snoc-long known.loop-i.starts i in omega only long;
+            rising = subst specs.Rising (sym is) (rising-snoc known.loop-i.starts i before.items before.rising);
+            items = subst (specs.Below known.i.result) (sym is)
+              (each-snoc {P = λ it. it < known.i.result} known.loop-i.starts i (omega only next) (grown known.loop-i.starts before.items));
+          }
+      | inr way ↦
+          record {
+            past = omega only (past, next);
+            inside = omega only (there, next);
+            some = subst (λ it. 0 < length it) (sym way.starts-is) before.some;
+            rising = subst specs.Rising (sym way.starts-is) before.rising;
+            items = subst (specs.Below known.i.result) (sym way.starts-is) (grown known.loop-i.starts before.items);
+          }
+      ]
+
+pub time-beginnings-returns-clause-some : goal.time-beginnings-returns-clause-some-goal
+time-beginnings-returns-clause-some generics known it is = subst (λ list. 0 < length list) (ok-is is) known.loop-i.invariant.some
+
+pub time-beginnings-returns-clause-rising : goal.time-beginnings-returns-clause-rising-goal
+time-beginnings-returns-clause-rising generics known it is = subst specs.Rising (ok-is is) known.loop-i.invariant.rising
+
+pub time-beginnings-returns-clause-inside : goal.time-beginnings-returns-clause-inside-goal
+time-beginnings-returns-clause-inside generics known it is =
+    let before = known.loop-i.invariant in
+    let inside = before.inside in
+    subst (specs.Below (length known.args.timestamps.now)) (ok-is is)
+      (λ j item at. let small = before.items j item at in omega only (small, inside))
+
+pub time-impl-TimePlan-new-loop-windows-preserved : goal.time-impl-TimePlan-new-loop-windows-preserved-goal
+time-impl-TimePlan-new-loop-windows-preserved generics known =
+    let before = known.loop-windows.invariant in
+    let place = before.place in
+    let rows = length known.args.timestamps.now in
+    let starts = known.in_ok-starts.field-0 in
+    let bounds = known.borrow-push.new in
+    let made = length known.loop-windows.windows in
+    let is : bounds ≡ starts ++ [ rows ] =
+      known.push.ensures.value ∙ ap (λ it. starts ++ [ it ]) known.len-4.ensures.value in
+    let inside = known.beginnings-starts.ensures.inside starts known.in_ok-starts.is in
+    let rising : specs.Rising bounds =
+      subst specs.Rising (sym is)
+        (rising-snoc starts rows inside (known.beginnings-starts.ensures.rising starts known.in_ok-starts.is)) in
+    let ends : Each (λ it. it ≤ rows) bounds =
+      subst (Each (λ it. it ≤ rows)) (sym is)
+        (each-snoc {P = λ it. it ≤ rows} starts rows omega (λ i it at. let small = inside i it at in omega only small)) in
+    let begin = known.saturating_sub-begin.result in
+    let stop = known.stop.result in
+    let test = known.loop-windows.test in
+    let after = test + known.args.horizon in
+    let at-1 = ap (λ it. get_elem? it begin) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let at-2 = ap (λ it. get_elem? it stop) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
+    let at-3 = ap (λ it. get_elem? it test) (sym known.deref-3.ensures.value) ∙ known.element-value-3.is in
+    let at-4 = ap (λ it. get_elem? it after) (sym known.deref-4.ensures.value) ∙ known.element-value-4.is in
+    let begin-is = known.saturating_sub-begin.ensures.value in
+    let stop-is = known.stop.is in
+    let most = known.if-most-eq0.is in
+    let horizon = known.if-horizon-eq0.is in
+    let first-is = known.first.is in
+    let long = known.len-3.ensures.value ∙ sym known.len-else-len-held.ensures.value in
+    let gap = known.if-len-gap.is in
+    let early : known.args.gap < test = omega only (gap, first-is, long, place) in
+    let v-1 = known.element-value.value in
+    let v-2 = known.element-value-2.value in
+    let v-3 = known.element-value-3.value in
+    let v-4 = known.element-value-4.value in
+    let window : (v-1 < v-2) × (v-2 ≤ v-3) × (v-3 < v-4) × (v-4 ≤ rows) =
+      ( rising begin stop _ _ (omega only (begin-is, stop-is, most, early)) at-1 at-2
+      , rising-le bounds stop test _ _ rising (omega only stop-is) at-2 at-3
+      , rising test after _ _ (omega only horizon) at-3 at-4
+      , ends after _ at-4 ) in
+    let pushed = known.push-2.ensures.value in
+    let longer = ap length pushed ∙ snoc-long known.loop-windows.windows _ in
+    let count = known.len-5.ensures.value in
+    let test-is = known.test.is in
+    let less = known.loop-windows-test.is in
+    record {
+      few = omega only (longer, count, less);
+      place =
+        let all = ap (λ it. it * known.args.horizon) (longer ∙ suc-next made) ∙ suc-mul made known.args.horizon in
+        omega only (test-is, place, all);
+      past = subst (Each (specs.Past rows)) (sym pushed)
+        (each-snoc {P = specs.Past rows} known.loop-windows.windows _ window before.past);
+    }
+  where
+    suc-next : (n : ℕ) → n + 1 ≡ suc n
+    suc-next n = omega
+
+law : {A : Type 0} {R : A → A → Type 0} (exact : Option (IsEquality R)) → is_some exact ≡ true → IsEquality R
+law none never = absurd (grind only never)
+law (some it) _ = it
+
+pub time-TimePlan-impl-Clone-clone-invariant_of-result : goal.time-TimePlan-impl-Clone-clone-invariant_of-result-goal
+time-TimePlan-impl-Clone-clone-invariant_of-result known =
+    let windows : known.clone-2.result ≡ known.args.self.now.windows =
+      all_equal (law contracts.time-Window-impl-Clone-members.exact refl) _ _ known.clone-2.ensures.value in
+    let rows : known.clone.result ≡ known.args.self.now.rows = known.clone.ensures.value in
+    record { inside = rw (windows, rows) known.ranges.self-invariant.inside; }

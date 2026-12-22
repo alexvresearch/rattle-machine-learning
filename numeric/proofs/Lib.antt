@@ -1,0 +1,212 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Choices
+use Rattle.numeric.crate.needs {𝓁} as goal
+use Rattle.numeric.specs as specs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from Rattle.numeric.crate.proofs.Choices use
+    farther-strict, first-kept, first-moved, first-same, partly-next, same-order, smaller-strict
+from RattleGenerated.Prelude use Some
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Compare use le, lt
+from RattleIeee.Float use Float, binary64, canonicalize, is_nan
+from native.List use
+    drop, drop-take, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, length, take
+from std.Bool use cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, append_assoc)
+
+read : (list : List Float) (i : ℕ) (x : Float) → get_elem? list i ≡ Some x → get_or list i specs.zero ≡ x
+read list i x at =
+    let same = get_elem?-eq-get_or list specs.zero (at_bound list i at) in grind only (same, at)
+
+pub lookup-returns-in-Leaf-clause-reached : goal.lookup-returns-in-Leaf-clause-reached-goal
+lookup-returns-in-Leaf-clause-reached generics known =
+    known.loop-nodes.invariant.done known.in-Leaf.field-0 []
+      (known.element-nodes.is ∙ ap (λ it. Some it) known.in-Leaf.is)
+
+pub lookup-loop-nodes-preserved : goal.lookup-loop-nodes-preserved-goal
+lookup-loop-nodes-preserved generics known =
+    let at = known.element-nodes.is ∙ ap (λ it. Some it) known.in-Split.is in
+    let feature = known.in-Split.feature in
+    let threshold = known.in-Split.threshold in
+    let left = known.in-Split.left in
+    let shape = known.requires.tree.1 known.loop-nodes.i feature left threshold at in
+    let value = read known.args.row.now feature known.element-row.value known.element-row.is in
+    let chosen : known.if-row-threshold.value
+        ≡ cond (le (get_or known.args.row.now feature specs.zero) threshold) left (left + 1) =
+      elim known.if-row-threshold.branch [
+        | inl way ↦ way.value-is ∙ sym (ap (λ it. cond it left (left + 1))
+            (ap (λ it. le it threshold) value ∙ way.if-row-threshold.is))
+        | inr way ↦ way.value-is ∙ sym (ap (λ it. cond it left (left + 1))
+            (ap (λ it. le it threshold) value ∙ way.if-row-threshold.is))
+        ] in
+    record {
+      inside =
+        let last = shape.2 in
+        elim known.if-row-threshold.branch [
+          | inl way ↦ let is = way.value-is in omega only (is, last)
+          | inr way ↦ let is = way.value-is in omega only (is, last)
+          ];
+      done = λ leaf path more. known.loop-nodes.invariant.done leaf (known.if-row-threshold.value ∷ path)
+        (feature, threshold, left, at, chosen, more);
+    }
+
+pub largest-loop-i-preserved : goal.largest-loop-i-preserved-goal
+largest-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let ahead = before.ahead in
+    let next = known.i.is in
+    let values = known.args.values.now in
+    let here = read values known.loop-i.i known.element-values.value known.element-values.is in
+    let kept = read values known.loop-i.best known.element-values-2.value known.element-values-2.is in
+    let test : (b : _) → lt known.element-values-2.value known.element-values.value ≡ b
+        → lt (specs.item values known.loop-i.best) (specs.item values known.loop-i.i) ≡ b =
+      λ b is. ap (λ it. lt it (specs.item values known.loop-i.i)) kept
+        ∙ ap (λ it. lt known.element-values-2.value it) here ∙ is in
+    record {
+      ahead = elim known.if-values-values.branch [
+        | inl way ↦ let is = way.best-is in omega only (is, next)
+        | inr way ↦ let is = way.best-is in omega only (is, next, ahead)
+        ];
+      inside = grind default_tactic;
+      first = subst (λ it. specs.First specs.smaller (specs.item values) it known.if-values-values.best) (sym next)
+        (elim known.if-values-values.branch [
+          | inl way ↦ subst (λ it. specs.First specs.smaller (specs.item values) (known.loop-i.i + 1) it) (sym way.best-is)
+              (first-moved smaller-strict (specs.item values) known.loop-i.i known.loop-i.best before.first
+                (test true way.if-values-values.is))
+          | inr way ↦ subst (λ it. specs.First specs.smaller (specs.item values) (known.loop-i.i + 1) it) (sym way.best-is)
+              (first-kept smaller-strict (specs.item values) known.loop-i.i known.loop-i.best before.first
+                (test false way.if-values-values.is))
+          ]);
+    }
+
+pub largest-returns-clause-first : goal.largest-returns-clause-first-goal
+largest-returns-clause-first known =
+    let before = known.loop-i.invariant in
+    let inside = before.inside in
+    let past = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    first-same smaller-strict (specs.item known.args.values.now) known.loop-i.i known.loop-i.best
+      (length known.args.values.now) (omega only (inside, past, long)) before.first
+
+pub nearest-loop-c-preserved : goal.nearest-loop-c-preserved-goal
+nearest-loop-c-preserved known =
+    let before = known.loop-c.invariant in
+    let ahead = before.ahead in
+    let next = known.c.is in
+    let row = known.args.row.now in
+    let centers = known.args.centers.now in
+    let away = specs.distance row centers in
+    let width : known.len-width.result ≡ length row = known.len-width.ensures.value in
+    let c = known.loop-c.c in
+    let line : known.index-2.result.now ≡ take (length row) (drop (c * length row) centers) =
+      known.index-2.ensures.value
+        ∙ ap (λ it. drop it (take (it + known.len-width.result) centers)) known.start.is
+        ∙ ap (λ it. drop (c * it) (take (c * it + it) centers)) width
+        ∙ drop-take (c * length row) (c * length row + length row) centers
+        ∙ ap (λ it. take it (drop (c * length row) centers)) omega in
+    let new : specs.number known.squared-d.result ≡ away c =
+      known.squared-d.ensures.value ∙ ap (specs.squared row) line in
+    let test : (b : _) → lt known.squared-d.result known.loop-c.distance ≡ b
+        → specs.farther (away known.loop-c.best) (away c) ≡ b =
+      λ b is. ap (λ it. lt it (away known.loop-c.best)) (sym new)
+        ∙ ap (λ it. lt (specs.number known.squared-d.result) it) (sym before.distance)
+        ∙ same-order known.squared-d.result known.loop-c.distance ∙ is in
+    record {
+      ahead = elim known.if-d-distance.branch [
+        | inl way ↦ let is = way.best-is in omega only (is, next)
+        | inr way ↦ let is = way.best-is in omega only (is, next, ahead)
+        ];
+      inside = grind default_tactic;
+      distance = elim known.if-d-distance.branch [
+        | inl way ↦ ap specs.number way.distance-is ∙ new ∙ ap away (sym way.best-is)
+        | inr way ↦ ap specs.number way.distance-is ∙ before.distance ∙ ap away (sym way.best-is)
+        ];
+      first = subst (λ it. specs.First specs.farther away it known.if-d-distance.best) (sym next)
+        (elim known.if-d-distance.branch [
+          | inl way ↦ subst (λ it. specs.First specs.farther away (c + 1) it) (sym way.best-is)
+              (first-moved farther-strict away c known.loop-c.best before.first (test true way.if-d-distance.is))
+          | inr way ↦ subst (λ it. specs.First specs.farther away (c + 1) it) (sym way.best-is)
+              (first-kept farther-strict away c known.loop-c.best before.first (test false way.if-d-distance.is))
+          ]);
+    }
+
+pub fill-loop-i-preserved : goal.fill-loop-i-preserved-goal
+fill-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let table = known.args.table.now in
+    let columns = known.args.columns.now in
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    let cell = read table i known.element-table.value known.element-table.is in
+    let gives : known.if-is_nan.value ≡ specs.filled columns i (get_or table i specs.zero) =
+      elim known.if-is_nan.branch [
+        | inl way ↦
+            let place : get_elem? columns (i % length columns) ≡ Some way.element-columns.value =
+              ap (λ it. get_elem? columns (i % it)) (sym way.len-then-is_nan.ensures.value) ∙ way.element-columns.is in
+            way.value-is ∙ sym (ap (λ it. cond (is_nan it) (get_or columns (i % length columns) specs.zero) it) cell
+              ∙ ap (λ it. cond it (get_or columns (i % length columns) specs.zero) known.element-table.value)
+                  (sym known.is_nan.ensures.value ∙ way.if-is_nan.is)
+              ∙ read columns (i % length columns) way.element-columns.value place)
+        | inr way ↦
+            way.value-is ∙ sym (ap (λ it. cond (is_nan it) (get_or columns (i % length columns) specs.zero) it) cell
+              ∙ ap (λ it. cond it (get_or columns (i % length columns) specs.zero) known.element-table.value)
+                  (sym known.is_nan.ensures.value ∙ way.if-is_nan.is))
+        ] in
+    rw (known.push.ensures.value, next)
+      (partly-next (specs.filled columns) (λ out value. out ≡ value) table known.loop-i.out i known.if-is_nan.value
+        before (at_bound table i known.element-table.is) gives)
+
+pub standardize-loop-i-preserved : goal.standardize-loop-i-preserved-goal
+standardize-loop-i-preserved known =
+    let table = known.args.table.now in
+    let means = known.args.means.now in
+    let scales = known.args.scales.now in
+    let i = known.loop-i.i in
+    let column : known.j.result ≡ i % length means =
+      known.j.is ∙ ap (λ it. i % it) known.len-3.ensures.value in
+    let cell = read table i known.element-table.value known.element-table.is in
+    let mean = read means (i % length means) known.element-means.value
+      (ap (λ it. get_elem? means it) (sym column) ∙ known.element-means.is) in
+    let scale = read scales (i % length means) known.element-scales.value
+      (ap (λ it. get_elem? scales it) (sym column) ∙ known.element-scales.is) in
+    let gives : specs.number known.plain.result ≡ specs.standard means scales i (get_or table i specs.zero) =
+      rw (cell, mean, scale)
+        (known.plain.ensures.value
+          ∙ ap (λ it. div binary64 it known.new-3.result) known.shifted.is
+          ∙ ap (λ it. div binary64 (sub binary64 known.new.result known.new-2.result) it) known.new-3.ensures.value
+          ∙ ap (λ it. div binary64 (sub binary64 it known.new-2.result) (specs.number known.element-scales.value)) known.new.ensures.value
+          ∙ ap (λ it. div binary64 (sub binary64 (specs.number known.element-table.value) it) (specs.number known.element-scales.value)) known.new-2.ensures.value) in
+    rw (known.push.ensures.value, known.i.is)
+      (partly-next (specs.standard means scales) (λ out value. specs.number out ≡ value) table known.loop-i.out i known.plain.result
+        known.loop-i.invariant (at_bound table i known.element-table.is) gives)
+
+pub restore-loop-i-preserved : goal.restore-loop-i-preserved-goal
+restore-loop-i-preserved known =
+    let table = known.args.table.now in
+    let means = known.args.means.now in
+    let scales = known.args.scales.now in
+    let i = known.loop-i.i in
+    let column : known.j.result ≡ i % length means =
+      known.j.is ∙ ap (λ it. i % it) known.len-3.ensures.value in
+    let cell = read table i known.element-table.value known.element-table.is in
+    let mean = read means (i % length means) known.element-means.value
+      (ap (λ it. get_elem? means it) (sym column) ∙ known.element-means.is) in
+    let scale = read scales (i % length means) known.element-scales.value
+      (ap (λ it. get_elem? scales it) (sym column) ∙ known.element-scales.is) in
+    let gives : specs.number known.plain.result ≡ specs.restored means scales i (get_or table i specs.zero) =
+      rw (cell, mean, scale)
+        (known.plain.ensures.value
+          ∙ ap (λ it. add binary64 it known.new-3.result) known.scaled.is
+          ∙ ap (λ it. add binary64 (mul binary64 known.new.result known.new-2.result) it) known.new-3.ensures.value
+          ∙ ap (λ it. add binary64 (mul binary64 it known.new-2.result) (specs.number known.element-means.value)) known.new.ensures.value
+          ∙ ap (λ it. add binary64 (mul binary64 (specs.number known.element-table.value) it) (specs.number known.element-means.value)) known.new-2.ensures.value) in
+    rw (known.push.ensures.value, known.i.is)
+      (partly-next (specs.restored means scales) (λ out value. specs.number out ≡ value) table known.loop-i.out i known.plain.result
+        known.loop-i.invariant (at_bound table i known.element-table.is) gives)

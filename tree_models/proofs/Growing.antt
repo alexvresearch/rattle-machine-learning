@@ -1,0 +1,73 @@
+-- Trees as lists of nodes that grow at the end.
+mod Growing where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.numeric.specs use Follows
+from Rattle.numeric.types use Leaf, Node, Split
+from Rattle.tree_models.crate.proofs.Lists use Each, each-drop, each-take, snoc-at, snoc-long
+from Rattle.tree_models.specs use Below, Leaves, Splits
+from RattleGenerated.Prelude use Some
+from RattleIeee.Float use Float
+from native.List use drop, get_elem?, length, take
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ◌≡◌, subst, sym
+
+pub no-splits : {L : Type 0} (width all : ℕ) → Splits {L = L} width all []
+no-splits width all i feature left threshold at = absurd (grind only at)
+
+pub no-leaves : {L : Type 0} (fits : L → Type 0) → Leaves fits []
+no-leaves fits i leaf at = absurd (grind only at)
+
+pub split-splits : {L : Type 0} {width all : ℕ} (more : ℕ) (nodes : List (Node L)) (feature : ℕ) (threshold : Float)
+    → more ≡ all + 2 → length nodes < all → feature < width → Splits width all nodes
+    → Splits width more (nodes ++ [ Split feature threshold all ])
+split-splits {L} {width} {all} more nodes feature threshold two room column before i f left t at =
+    elim (snoc-at nodes (Split feature threshold all) i (Split f t left) at) [
+      | inl old ↦ let it = before i f left t old in (it.0, it.1, omega only (it, two))
+      | inr new ↦
+          let place = at_bound (nodes ++ [ Split feature threshold all ]) i at in
+          let long = snoc-long nodes (Split feature threshold all) in
+          let same-f : f ≡ feature = grind only new in
+          let same-l : left ≡ all = grind only new in
+          ( omega only (same-f, column)
+          , omega only (same-l, place, long, room)
+          , omega only (same-l, two) )
+      ]
+
+pub split-leaves : {L : Type 0} {fits : L → Type 0} (nodes : List (Node L)) (feature left : ℕ) (threshold : Float)
+    → Leaves fits nodes → Leaves fits (nodes ++ [ Split feature threshold left ])
+split-leaves nodes feature left threshold before i leaf at =
+    elim (snoc-at nodes (Split feature threshold left) i (Leaf leaf) at) [
+      | inl old ↦ before i leaf old
+      | inr new ↦ absurd (grind only new)
+      ]
+
+pub leaf-splits : {L : Type 0} {width all : ℕ} (nodes : List (Node L)) (value : L) → Splits width all nodes
+    → Splits width all (nodes ++ [ Leaf value ])
+leaf-splits nodes value before i f left t at =
+    elim (snoc-at nodes (Leaf value) i (Split f t left) at) [
+      | inl old ↦ before i f left t old
+      | inr new ↦ absurd (grind only new)
+      ]
+
+pub leaf-leaves : {L : Type 0} {fits : L → Type 0} (nodes : List (Node L)) (value : L) → fits value → Leaves fits nodes
+    → Leaves fits (nodes ++ [ Leaf value ])
+leaf-leaves {fits = fits} nodes value good before i leaf at =
+    elim (snoc-at nodes (Leaf value) i (Leaf leaf) at) [
+      | inl old ↦ before i leaf old
+      | inr new ↦
+          let same : value ≡ leaf = grind only new in subst fits same good
+      ]
+
+-- The leaf that a row reaches is one of the tree's.
+pub reached : {L : Type 0} {fits : L → Type 0} (nodes : List (Node L)) (row : List Float) (path : List ℕ) (i : ℕ) (leaf : L)
+    → Follows nodes row path i leaf → Leaves fits nodes → fits leaf
+reached nodes row [] i leaf at all = all i leaf at
+reached nodes row (next ∷ path) i leaf way all = reached nodes row path next leaf way.5 all
+
+pub between-below : {limit : ℕ} (rows part : List ℕ) (start stop : ℕ) → part ≡ drop start (take stop rows) → Below limit rows
+    → Below limit part
+between-below {limit} rows part start stop is before =
+    subst (Below limit) (sym is)
+      (each-drop {P = λ it. it < limit} start (take stop rows) (each-take {P = λ it. it < limit} stop rows before))

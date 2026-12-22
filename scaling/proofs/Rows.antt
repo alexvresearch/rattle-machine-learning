@@ -1,0 +1,32 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Rows ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length, length-drop, length-take_of_le, take
+from RattleGenerated.Prelude use Some
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, sym
+
+pub read : {A : Type 0} (list : List A) (i : ℕ) (x default : A) → get_elem? list i ≡ Some x → get_or list i default ≡ x
+read list i x default at =
+    let same = get_elem?-eq-get_or list default (at_bound list i at) in grind only (same, at)
+
+pub past : {A : Type 0} (n i : ℕ) (list : List A) (default : A) → get_or (drop n list) i default ≡ get_or list (n + i) default
+past zero i list default = ap (λ it. get_or list it default) omega
+past (suc n) i [] default = refl
+past (suc n) i (x ∷ list) default =
+    let moved : suc (n + i) ≡ suc n + i = omega in
+    past n i list default ∙ ap (λ it. get_or (x ∷ list) it default) moved
+
+pub within : {A : Type 0} (n i : ℕ) (list : List A) (default : A) → i < n → get_or (take n list) i default ≡ get_or list i default
+within zero i list default below = absurd (omega only below)
+within (suc n) i [] default below = refl
+within (suc n) zero (x ∷ list) default below = refl
+within (suc n) (suc i) (x ∷ list) default below = within n i list default (omega only below)
+
+-- A row of a table with whole rows.
+pub row-long : {A : Type 0} (table : List A) (height width i : ℕ) → height * width ≡ length table → i < height
+    → length (take width (drop (i * width) table)) ≡ width
+row-long table height width i shape below =
+    let room : i * width + width ≤ length table = grind (shape, below) in
+    length-take_of_le width (drop (i * width) table) (omega only (room, length-drop (i * width) table))

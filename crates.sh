@@ -1,0 +1,28 @@
+# The library's crates in build order, each with the ones that it uses.
+crates='holdout
+draws
+counting holdout
+numeric
+tables counting
+wire tables
+scaling numeric,tables
+linear_models numeric,tables,wire
+scores counting,numeric,tables
+neighbor_models counting,numeric,tables,wire
+cluster_models counting,draws,numeric,tables,wire
+tree_models counting,draws,numeric,tables,wire
+model_selection counting,holdout,numeric,scores,tables
+pipelines linear_models,scaling,tables,wire
+mixed_tables model_selection,pipelines,scaling,scores,tables,wire'
+
+names=$(echo "$crates" | cut -d' ' -f1)
+sources=$(for name in $names; do echo "$name/src"; done)
+all=$(echo $names | tr ' ' ,)
+
+# Print the compiler's argument for each crate, and for the public one.
+links() {
+    echo "$crates" | while read -r name uses; do
+        echo "$name=$PWD/$name/src/lib.rt,core,os,std${uses:+,$uses}"
+    done
+    echo "learning=$PWD/src/lib.rt,core,os,std,$all"
+}

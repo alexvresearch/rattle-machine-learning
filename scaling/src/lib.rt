@@ -1,0 +1,327 @@
+//! Column means and scales, and filling in missing values.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use numeric::plain;
+use std::num::MaybeNan;
+use std::num::casts::FloatCast;
+use tables::{Error, Matrix};
+
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from std.Bool use true };
+ghost { from native.List use get_or, length };
+ghost { from std.Path use ◌≡◌ };
+
+/// Fold one more row into every column. `count` includes this row.
+fn absorb(means: &mut Vec<f64>, squares: &mut Vec<f64>, row: &[f64], count: usize)
+    requires means_fit { length means.old ≡ length row.now }
+    requires squares_fit { length squares.old ≡ length row.now }
+    ensures means_long { length means.new ≡ length row.now }
+    ensures squares_long { length squares.new ≡ length row.now }
+    ensures steps {
+        (j : ℕ) → j < length row.now
+        → specs.state means.new squares.new j
+          ≡ specs.step count (get_or row.now j numbers.zero)
+              (specs.state means.old squares.old j)
+    }
+{
+    let count: MaybeNan<f64> = FloatCast::cast(count);
+    let mut j = 0usize;
+    while j < row.len() {
+        let value = MaybeNan::new(row[j]);
+        let mean = MaybeNan::new(means[j]);
+        let gap = value - mean;
+        let moved = mean + gap / count;
+        let square = MaybeNan::new(squares[j]) + gap * (value - moved);
+        means[j] = plain(moved);
+        squares[j] = plain(square);
+        j += 1;
+    }
+}
+
+/// Each column's mean and its sum of squared distances from that mean.
+fn spread(x: &Matrix) -> (Vec<f64>, Vec<f64>)
+    ensures means_long { length result.0 ≡ x.now.width }
+    ensures squares_long { length result.1 ≡ x.now.width }
+    ensures runs {
+        (j : ℕ) → j < x.now.width
+        → specs.state result.0 result.1 j
+          ≡ specs.running x.now.values x.now.width j x.now.height
+    }
+{
+    let mut means = vec![0.0; x.cols()];
+    let mut squares = vec![0.0; x.cols()];
+    let mut i = 0usize;
+    while i < x.rows() {
+        absorb(&mut means, &mut squares, x.row(i), i + 1);
+        i += 1;
+    }
+    (means, squares)
+}
+
+/// Turn sums of squared distances into scales. `None` if one is not finite.
+fn deviations(squares: &[f64], rows: usize) -> Option<Vec<f64>>
+    ensures kept {
+        (it : _) → result ≡ Some it
+        → numbers.Cells (λ _ value. specs.deviation rows value) (λ out value. numbers.number out ≡ value) squares.now it
+    }
+{
+    let rows: MaybeNan<f64> = FloatCast::cast(rows);
+    let mut out = Vec::with_capacity(squares.len());
+    let mut i = 0usize;
+    while i < squares.len() {
+        let root = plain((MaybeNan::new(squares[i]) / rows).sqrt());
+        let scale = if root == 0.0 { 1.0 } else { root };
+        if !scale.is_finite() {
+            return None;
+        }
+        out.push(scale);
+        i += 1;
+    }
+    Some(out)
+}
+
+/// Subtracts each column's mean and divides by its standard deviation.
+#[derive(Clone, Debug, Drop)]
+pub struct StandardScaler {
+    means: Vec<f64>,
+    scales: Vec<f64>,
+    ghost paired: { length means ≡ length scales },
+    ghost wide: { 0 < length means },
+}
+
+impl StandardScaler {
+    pub fn fit(x: &Matrix) -> Result<Self, Error>
+        ensures width { (it : _) → result ≡ Ok it → length it.means ≡ x.now.width }
+        ensures means {
+            (it : _) → result ≡ Ok it → (j : ℕ) → j < x.now.width
+            → numbers.number (get_or it.means j numbers.zero) ≡ (specs.running x.now.values x.now.width j x.now.height).0
+        }
+        ensures scales {
+            (it : _) → result ≡ Ok it → (j : ℕ) → j < x.now.width
+            → numbers.number (get_or it.scales j numbers.zero)
+              ≡ specs.deviation x.now.height (specs.running x.now.values x.now.width j x.now.height).1
+        }
+    {
+        x.check_fit(x.rows())?;
+        let (means, squares) = spread(x);
+        let Some(scales) = deviations(&squares, x.rows()) else {
+            return Err(Error::NonFinite);
+        };
+        Ok(StandardScaler { means, scales })
+    }
+
+    /// Restore a scaler from saved values.
+    pub fn from_parts(means: Vec<f64>, scales: Vec<f64>) -> Result<Self, Error>
+        ensures kept { (it : _) → result ≡ Ok it → (it.means ≡ means) × (it.scales ≡ scales) }
+    {
+        if means.is_empty() || means.len() != scales.len() {
+            return Err(Error::InvalidModel);
+        }
+        for scale in &scales {
+            if *scale <= 0.0 {
+                return Err(Error::InvalidModel);
+            }
+        }
+        Ok(StandardScaler { means, scales })
+    }
+
+    pub fn means(&self) -> &[f64]
+        ensures { result.now ≡ self.now.means }
+    { &self.means }
+
+    pub fn scales(&self) -> &[f64]
+        ensures { result.now ≡ self.now.scales }
+    { &self.scales }
+
+    pub fn transform(&self, x: &Matrix) -> Result<Matrix, Error>
+        ensures size { (it : _) → result ≡ Ok it → (it.height ≡ x.now.height) × (it.width ≡ x.now.width) }
+        ensures cells {
+            (it : _) → result ≡ Ok it
+            → numbers.Cells (numbers.standard self.now.means self.now.scales) (λ out value. numbers.number out ≡ value) x.now.values it.values
+        }
+    {
+        x.check_width(self.means.len())?;
+        let output = Matrix::new(x.rows(), x.cols(), numeric::standardize(x.data(), &self.means, &self.scales))?;
+        output.validate()?;
+        Ok(output)
+    }
+
+    pub fn inverse_transform(&self, x: &Matrix) -> Result<Matrix, Error>
+        ensures size { (it : _) → result ≡ Ok it → (it.height ≡ x.now.height) × (it.width ≡ x.now.width) }
+        ensures cells {
+            (it : _) → result ≡ Ok it
+            → numbers.Cells (numbers.restored self.now.means self.now.scales) (λ out value. numbers.number out ≡ value) x.now.values it.values
+        }
+    {
+        x.check_width(self.means.len())?;
+        let output = Matrix::new(x.rows(), x.cols(), numeric::restore(x.data(), &self.means, &self.scales))?;
+        output.validate()?;
+        Ok(output)
+    }
+}
+
+/// Fold one more row into every column's count and mean, skipping missing
+/// values. False if a mean stopped being finite.
+fn learn(counts: &mut Vec<usize>, means: &mut Vec<f64>, row: &[f64], limit: usize) -> bool
+    requires counts_fit { length counts.old ≡ length row.now }
+    requires means_fit { length means.old ≡ length row.now }
+    requires room { (j : ℕ) → j < length row.now → get_or counts.old j 0 < limit }
+    ensures counts_long { length counts.new ≡ length row.now }
+    ensures means_long { length means.new ≡ length row.now }
+    ensures few { result ≡ true → (j : ℕ) → j < length row.now → get_or counts.new j 0 ≤ limit }
+    ensures steps {
+        result ≡ true → (j : ℕ) → j < length row.now
+        → specs.seen counts.new means.new j ≡ specs.learned (get_or row.now j numbers.zero) (specs.seen counts.old means.old j)
+    }
+{
+    let mut j = 0usize;
+    while j < row.len() {
+        let value = row[j];
+        if !value.is_nan() {
+            let count = counts[j] + 1;
+            let mean = MaybeNan::new(means[j]);
+            let total: MaybeNan<f64> = FloatCast::cast(count);
+            let moved = plain(mean + (MaybeNan::new(value) - mean) / total);
+            counts[j] = count;
+            means[j] = moved;
+            if !moved.is_finite() {
+                return false;
+            }
+        }
+        j += 1;
+    }
+    true
+}
+
+/// Fills missing values with the mean of the values that are there.
+#[derive(Clone, Debug, Drop)]
+pub struct MeanImputer {
+    means: Vec<f64>,
+    ghost wide: { 0 < length means },
+}
+
+impl MeanImputer {
+    pub fn fit(x: &Matrix) -> Result<Self, Error>
+        ensures width { (it : _) → result ≡ Ok it → length it.means ≡ x.now.width }
+        ensures means {
+            (it : _) → result ≡ Ok it → (j : ℕ) → j < x.now.width
+            → (0 < (specs.known x.now.values x.now.width j x.now.height).0)
+              × (numbers.number (get_or it.means j numbers.zero) ≡ (specs.known x.now.values x.now.width j x.now.height).1)
+        }
+    {
+        if x.rows() == 0 {
+            return Err(Error::Empty);
+        }
+        let mut counts = vec![0usize; x.cols()];
+        let mut means = vec![0.0; x.cols()];
+        let mut i = 0usize;
+        while i < x.rows() {
+            if !learn(&mut counts, &mut means, x.row(i), i + 1) {
+                return Err(Error::NonFinite);
+            }
+            i += 1;
+        }
+        let mut j = 0usize;
+        while j < counts.len() {
+            if counts[j] == 0 {
+                return Err(Error::MissingColumn);
+            }
+            j += 1;
+        }
+        Ok(MeanImputer { means })
+    }
+
+    /// Restore an imputer from saved values.
+    pub fn from_parts(means: Vec<f64>) -> Result<Self, Error>
+        ensures kept { (it : _) → result ≡ Ok it → it.means ≡ means }
+    {
+        if means.is_empty() {
+            return Err(Error::InvalidModel);
+        }
+        Ok(MeanImputer { means })
+    }
+
+    pub fn means(&self) -> &[f64]
+        ensures { result.now ≡ self.now.means }
+    { &self.means }
+
+    pub fn transform(&self, x: &Matrix) -> Result<Matrix, Error>
+        ensures size { (it : _) → result ≡ Ok it → (it.height ≡ x.now.height) × (it.width ≡ x.now.width) }
+        ensures cells {
+            (it : _) → result ≡ Ok it
+            → numbers.Cells (numbers.filled self.now.means) (λ out value. out ≡ value) x.now.values it.values
+        }
+    {
+        if x.cols() != self.means.len() {
+            return Err(Error::FeatureMismatch);
+        }
+        Matrix::new(x.rows(), x.cols(), numeric::fill(x.data(), &self.means))
+    }
+}
+
+/// Turns each label into a row with a one in its category's column.
+#[derive(Clone, Debug, Drop)]
+pub struct OneHotEncoder {
+    categories: Vec<String>,
+}
+
+impl OneHotEncoder {
+    pub fn fit(labels: &[&str]) -> Result<Self, Error> {
+        if labels.is_empty() {
+            return Err(Error::Empty);
+        }
+        let mut categories = Vec::with_capacity(labels.len());
+        for label in labels {
+            categories.push(label.to_string());
+        }
+        categories.sort();
+        categories.dedup();
+        Ok(OneHotEncoder { categories })
+    }
+
+    pub fn categories(&self) -> &[String]
+        ensures { result.now ≡ self.now.categories }
+    { &self.categories }
+
+    /// Encode labels that were all seen in `fit`.
+    pub fn transform(&self, labels: &[&str]) -> Result<Matrix, Error>
+        ensures size { (it : _) → result ≡ Ok it → (it.height ≡ length labels.now) × (it.width ≡ length self.now.categories) }
+    {
+        self.encode(labels, false)
+    }
+
+    /// Encode labels, leaving a row of zeros for each one not seen in `fit`.
+    pub fn transform_or_zero(&self, labels: &[&str]) -> Result<Matrix, Error>
+        ensures size { (it : _) → result ≡ Ok it → (it.height ≡ length labels.now) × (it.width ≡ length self.now.categories) }
+    {
+        self.encode(labels, true)
+    }
+
+    fn encode(&self, labels: &[&str], ignore: bool) -> Result<Matrix, Error>
+        ensures size { (it : _) → result ≡ Ok it → (it.height ≡ length labels.now) × (it.width ≡ length self.now.categories) }
+    {
+        let width = self.categories.len();
+        let Some(cells) = width.checked_mul(labels.len()) else {
+            return Err(Error::Shape);
+        };
+        let mut values = vec![0.0; cells];
+        let mut i = 0usize;
+        while i < labels.len() {
+            let label = labels[i];
+            match self.categories.binary_search_by(|name| name.as_str().cmp(label)) {
+                Ok(j) => values[i * width + j] = 1.0,
+                Err(_) => {
+                    if !ignore {
+                        return Err(Error::UnknownCategory);
+                    }
+                }
+            }
+            i += 1;
+        }
+        Matrix::new(labels.len(), width, values)
+    }
+}

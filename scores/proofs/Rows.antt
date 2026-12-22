@@ -1,0 +1,63 @@
+-- One more row of a report, and one list of errors.
+mod Rows where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.numeric.specs use number
+from Rattle.numeric.specs use zero as nought
+from Rattle.scores.specs use away, float, gaps, labels, mean, parts, peak, total
+from Rattle.scores.types use ClassScores
+from RattleGenerated.Prelude use Some
+from RattleIeee.Arithmetic use add, div
+from RattleIeee.Compare use eq
+from RattleIeee.Float use Float, binary64
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, take
+from std.Bool use Bool, cond, false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub snoc-at : {A : Type 0} (list : List A) (last : A) (i : ℕ) (x : A)
+    → get_elem? (list ++ [ last ]) i ≡ Some x → (get_elem? list i ≡ Some x) ⊎ (x ≡ last)
+snoc-at [] last zero x at = inr (grind only at)
+snoc-at [] last (suc i) x at = absurd (grind only at)
+snoc-at (first ∷ rest) last zero x at = inl at
+snoc-at (first ∷ rest) last (suc i) x at = snoc-at rest last i x at
+
+pub take-next : (list : List ℕ) (i a : ℕ) → get_elem? list i ≡ Some a → take i list ++ [ a ] ≡ take (suc i) list
+take-next [] i a at = absurd (grind only at)
+take-next (x ∷ rest) zero a at = ap (λ it. it ∷ []) (grind only at)
+take-next (x ∷ rest) (suc i) a at = ap (λ it. x ∷ it) (take-next rest i a at)
+
+pub labels-snoc : (rows : List ClassScores) (row : ClassScores) → labels (rows ++ [ row ]) ≡ labels rows ++ [ row.label ]
+labels-snoc [] row = refl
+labels-snoc (first ∷ rest) row = ap (λ it. first.label ∷ it) (labels-snoc rest row)
+
+pub total-snoc : (field : ClassScores → Float) (sum : Float) (rows : List ClassScores) (row : ClassScores)
+    → total field sum (rows ++ [ row ]) ≡ add binary64 (total field sum rows) (number (field row))
+total-snoc field sum [] row = refl
+total-snoc field sum (first ∷ rest) row = total-snoc field (add binary64 sum (number (field first))) rest row
+
+pub read : (list : List ℕ) (i x : ℕ) → get_elem? list i ≡ Some x → get_or list i 0 ≡ x
+read [] i x at = absurd (grind only at)
+read (first ∷ rest) zero x at = grind only at
+read (first ∷ rest) (suc i) x at = read rest i x at
+
+pub gaps-length : (a b : List Float) → length a ≡ length b → length (gaps a b) ≡ length a
+gaps-length [] b same = refl
+gaps-length (x ∷ rest) [] same = absurd (omega only same)
+gaps-length (x ∷ rest) (y ∷ more) same =
+    let before = gaps-length rest more (omega only same) in omega only before
+
+pub away-length : (origin offset : Float) (list : List Float) → length (away origin offset list) ≡ length list
+away-length origin offset [] = refl
+away-length origin offset (x ∷ rest) = let before = away-length origin offset rest in omega only before
+
+pub averaged : (squared : Bool) (list : List Float) (scale sum : Float) (n : ℕ)
+    → scale ≡ peak nought list → eq scale nought ≡ false
+    → sum ≡ parts squared (number scale) nought list → n ≡ length list
+    → div binary64 sum (float n) ≡ mean squared list
+averaged squared list scale sum n top some done long =
+    rw (done, long)
+      (subst (λ it. div binary64 (parts squared (number scale) nought list) (float (length list))
+          ≡ cond (eq it nought) nought (div binary64 (parts squared (number it) nought list) (float (length list))))
+        top
+        (rw some refl))

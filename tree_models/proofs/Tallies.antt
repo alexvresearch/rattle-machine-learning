@@ -1,0 +1,80 @@
+-- Counting rows by a digit of their ranks. A counting sort puts the rows of
+-- each digit in a stretch of its own, so no place is past the end.
+mod Tallies where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.tree_models.crate.proofs.Lists use drop-next, drop-set
+from Rattle.tree_models.specs use Below, digit, sum, tally, zeros
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub zeros-long : (len : ℕ) → length (zeros len) ≡ len
+zeros-long zero = refl
+zeros-long (suc len) = ap suc (zeros-long len)
+
+pub zeros-read : (len d : ℕ) → ◌≡◌ {A = ℕ} (get_or (zeros len) d 0) 0
+zeros-read zero d = refl
+zeros-read (suc len) zero = refl
+zeros-read (suc len) (suc d) = zeros-read len d
+
+pub zeros-sum : (len : ℕ) → ◌≡◌ {A = ℕ} (sum (zeros len)) 0
+zeros-sum zero = refl
+zeros-sum (suc len) = let rest = zeros-sum len in omega only rest
+
+pub zeros-below : (len limit : ℕ) → 0 < limit → Below limit (zeros len)
+zeros-below zero limit some i item at = absurd (grind only at)
+zeros-below (suc len) limit some zero item at = let same : ◌≡◌ {A = ℕ} 0 item = grind only at in omega only (same, some)
+zeros-below (suc len) limit some (suc i) item at = zeros-below len limit some i item at
+
+pub sum-bump : (list : List ℕ) (place : ℕ) → place < length list → sum (set list place (get_or list place 0 + 1)) ≡ sum list + 1
+sum-bump [] place inside = absurd (omega only inside)
+sum-bump (first ∷ rest) zero inside = omega
+sum-bump (first ∷ rest) (suc place) inside = let later = sum-bump rest place (omega only inside) in omega only later
+
+one-most : (test : Bool) → cond {A = ℕ} test 1 0 ≤ 1
+one-most true = omega
+one-most false = omega
+
+pub tally-most : (ranks : List ℕ) (bits : ℕ) (high : Bool) (d : ℕ) (rows : List ℕ) → tally ranks bits high d rows ≤ length rows
+tally-most ranks bits high d [] = omega
+tally-most ranks bits high d (row ∷ rows) =
+    let later = tally-most ranks bits high d rows in
+    let here = one-most (eqb (digit bits high (get_or ranks row 0)) d) in
+    omega only (later, here)
+
+-- One more row counted in the list is one fewer still to count.
+pub tally-step : (ranks rows counts : List ℕ) (bits : ℕ) (high : Bool) (i row place : ℕ)
+    → get_elem? rows i ≡ Some row → digit bits high (get_or ranks row 0) ≡ place → place < length counts → (d : ℕ)
+    → get_or (set counts place (get_or counts place 0 + 1)) d 0 + tally ranks bits high d (drop (suc i) rows)
+      ≡ get_or counts d 0 + tally ranks bits high d (drop i rows)
+tally-step ranks rows counts bits high i row place at is inside d =
+    let left = ap (tally ranks bits high d) (drop-next rows i row at) in
+    let one : ◌≡◌ {A = ℕ} (cond (eqb (digit bits high (get_or ranks row 0)) d) 1 0) (cond (eqb place d) 1 0) =
+      ap (λ it. cond {A = ℕ} (eqb it d) 1 0) is in
+    elim (same_or_not d place) [
+      | inl same ↦
+          let here : get_or (set counts place (get_or counts place 0 + 1)) d 0 ≡ get_or counts d 0 + 1 =
+            subst (λ it. get_or (set counts place (get_or counts place 0 + 1)) it 0 ≡ get_or counts it 0 + 1) (sym same)
+              (get_or-set_same counts place (get_or counts place 0 + 1) 0 inside) in
+          let yes : ◌≡◌ {A = ℕ} (cond (eqb place d) 1 0) 1 = grind only same in
+          omega only (left, one, here, yes)
+      | inr apart ↦
+          let here = get_or-set-ne counts place d (get_or counts place 0 + 1) 0 (λ same. apart (sym same)) in
+          let no : ◌≡◌ {A = ℕ} (cond (eqb place d) 1 0) 0 = grind only apart in
+          omega only (left, one, here, no)
+      ]
+
+pub tally-some : (ranks rows : List ℕ) (bits : ℕ) (high : Bool) (i row place : ℕ)
+    → get_elem? rows i ≡ Some row → digit bits high (get_or ranks row 0) ≡ place
+    → tally ranks bits high place (drop i rows) ≡ 1 + tally ranks bits high place (drop (suc i) rows)
+tally-some ranks rows bits high i row place at is =
+    let left = ap (tally ranks bits high place) (drop-next rows i row at) in
+    let one : ◌≡◌ {A = ℕ} (cond (eqb (digit bits high (get_or ranks row 0)) place) 1 0) (cond (eqb place place) 1 0) =
+      ap (λ it. cond {A = ℕ} (eqb it place) 1 0) is in
+    let yes : ◌≡◌ {A = ℕ} (cond (eqb place place) 1 0) 1 = grind in
+    omega only (left, one, yes)

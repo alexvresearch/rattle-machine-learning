@@ -1,0 +1,56 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌
+from Rattle.numeric.types use Leaf, Node, Split
+from Rattle.tree_models.types use Set, Visit, saved-Step
+from RattleGenerated.Prelude use Some
+from RattleIeee.Float use Float
+from native.Bool use eqb
+from native.List use get_elem?, get_or
+from std.Bool use Bool, cond
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- Every item is below `limit`.
+abbrev pub Below : ℕ → List ℕ → Type 0
+Below limit list = (i item : ℕ) → get_elem? list i ≡ Some item → item < limit
+
+-- Every pair names a row below `limit`.
+abbrev pub Named : {A : Type 0} → ℕ → List (A × ℕ) → Type 0
+Named {A} limit list = (i : ℕ) (item : A × ℕ) → get_elem? list i ≡ Some item → item.1 < limit
+
+abbrev pub digit : ℕ → Bool → ℕ → ℕ
+digit bits high rank = cond high (rank / 2 ^ bits) (rank % 2 ^ bits)
+
+-- How many of the rows have this digit.
+abbrev pub tally : List ℕ → ℕ → Bool → ℕ → List ℕ → ℕ
+tally ranks bits high d [] = 0
+tally ranks bits high d (row ∷ rows) =
+    cond (eqb (digit bits high (get_or ranks row 0)) d) 1 0 + tally ranks bits high d rows
+
+abbrev pub zeros : ℕ → List ℕ
+zeros zero = []
+zeros (suc len) = 0 ∷ zeros len
+
+-- Every pair begins with a class below `limit`.
+abbrev pub Labels : {A : Type 0} → ℕ → List (ℕ × A) → Type 0
+Labels {A} limit list = (i : ℕ) (item : ℕ × A) → get_elem? list i ≡ Some item → item.0 < limit
+
+abbrev pub sum : List ℕ → ℕ
+sum [] = 0
+sum (item ∷ list) = item + sum list
+
+mod _ {L : Type 0} where
+  -- Each split so far names a column, and two children that are later in
+  -- the list or still to come.
+  abbrev pub Splits : ℕ → ℕ → List (Node L) → Type 0
+  Splits width all nodes =
+      (i feature left : ℕ) (threshold : Float) → get_elem? nodes i ≡ Some (Split feature threshold left)
+        → (feature < width) × (i < left) × (left + 1 < all)
+
+  -- Every leaf passes a test.
+  abbrev pub Leaves : (L → Type 0) → List (Node L) → Type 0
+  Leaves fits nodes = (i : ℕ) (leaf : L) → get_elem? nodes i ≡ Some (Leaf leaf) → fits leaf
+
+-- A step names a node, or a feature.
+abbrev pub Allowed : ℕ → ℕ → saved-Step → Type 0
+Allowed nodes width (Visit node) = node < nodes
+Allowed nodes width (Set feature low high) = feature < width

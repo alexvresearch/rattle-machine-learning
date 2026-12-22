@@ -3,6 +3,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 image=$(sed -n 's/^image=//p' run)
+. ./crates.sh
 mkdir -p .work/links
 
 snapshot() {
@@ -21,11 +22,12 @@ snapshot() {
 }
 
 snapshot rattle-dataframe a4267de554d44ce812761d25c24771edf348a535 src
-snapshot rattle-parallel 627475c5dbdb7f38cf2d1c8ac1ef0fa949f4d62a src layout/src gather/src
-COPYFILE_DISABLE=1 tar -cf - src holdout/src examples/integrations/train.rt examples/integrations/parts.csv \
+snapshot rattle-parallel df641e567d36dc03d550514b99d41d5150b1e4ce src layout/src gather/src mapping/src inplace/src owning/src searching/src sorting/src
+COPYFILE_DISABLE=1 tar -cf - crates.sh src $sources examples/integrations/train.rt examples/integrations/parts.csv \
     .work/links/rattle-dataframe.tar .work/links/rattle-parallel.tar |
     docker run --rm -i --network none --cap-drop ALL --platform linux/amd64 "$image" sh -ec '
         tar --no-same-owner --warning=no-unknown-keyword -xf -
+        . ./crates.sh
         tar -xf .work/links/rattle-dataframe.tar
         tar -xf .work/links/rattle-parallel.tar
         compiler=$RATTLE_HOME/rattle/compiler
@@ -40,10 +42,14 @@ COPYFILE_DISABLE=1 tar -cf - src holdout/src examples/integrations/train.rt exam
             "pool=$compiler/pool/src/lib.rt,core,os,std,limits" \
             "layout=$lib/layout/src/lib.rt,core,os,std" \
             "gather=$lib/gather/src/lib.rt,core,os,std" \
-            "parallel=$lib/src/lib.rt,core,os,std,pool,layout,gather" \
+            "mapping=$lib/mapping/src/lib.rt,core,os,std,pool" \
+            "inplace=$lib/inplace/src/lib.rt,core,os,std,pool" \
+            "owning=$lib/owning/src/lib.rt,core,os,std,pool,inplace" \
+            "searching=$lib/searching/src/lib.rt,core,os,std,pool,layout" \
+            "sorting=$lib/sorting/src/lib.rt,core,os,std,pool,inplace" \
+            "parallel=$lib/src/lib.rt,core,os,std,pool,layout,gather,mapping,inplace,owning,searching,sorting" \
             "dataframe=$PWD/rattle-dataframe/src/lib.rt,core,os,std" \
-            "holdout=$PWD/holdout/src/lib.rt,core,os,std" \
-            "learning=$PWD/src/lib.rt,core,os,std,holdout" \
+            $(links) \
             "app=$PWD/examples/integrations/train.rt,core,os,std,learning,parallel,dataframe"
         exec timeout -k 3s 120s /tmp/app
     '

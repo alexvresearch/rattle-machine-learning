@@ -1,0 +1,35 @@
+//! Reproducible draws for randomized estimators.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+/// SplitMix64. The same seed always gives the same draws.
+#[derive(Drop)]
+pub struct Draws(u64);
+
+impl Draws {
+    pub fn new(seed: u64) -> Self { Self(seed) }
+
+    pub fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
+        let mut n = self.0;
+        n = (n ^ (n >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        n = (n ^ (n >> 27)).wrapping_mul(0x94d049bb133111eb);
+        n ^ (n >> 31)
+    }
+
+    /// An index below `bound`. It keeps a multiple of `bound` possible values
+    /// before reducing one, so no index is favored.
+    #[partial]
+    pub fn index(&mut self, bound: usize) -> usize
+        requires positive { 0 < bound }
+        ensures inside { result < bound }
+    {
+        let n = bound as u64;
+        let skip = (u64::MAX - n + 1) % n;
+        loop {
+            let draw = self.next();
+            if draw >= skip { return (draw % n) as usize; }
+        }
+    }
+}

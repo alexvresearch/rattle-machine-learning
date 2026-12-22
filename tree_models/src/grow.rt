@@ -1,0 +1,285 @@
+//! Growing one tree, for any kind of target.
+
+use crate::order::Orders;
+use crate::{float, midpoint, normalize, Float};
+use draws::Draws;
+use numeric::{plain, Node};
+use tables::{Error, Matrix};
+use wire::Reader;
+
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
+ghost { from Rattle.numeric.types use Leaf };
+ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from native.List use get_elem?, length };
+ghost { from std.List use List };
+ghost { from std.Path use ◌≡◌ };
+
+/// What a leaf holds.
+pub(crate) trait Answer {
+    // Whether it only names classes below a number.
+    ghost fits: { ℕ → Self → Type 0 };
+
+    fn write(&self, out: &mut Vec<u8>);
+
+    fn read(r: &mut Reader, classes: usize) -> Result<Self, Error>
+        ensures { (it : _) → result ≡ Ok it → fits classes it };
+}
+
+#[derive(Clone, Debug, Drop)]
+pub(crate) struct Tree<L> {
+    pub(crate) nodes: Vec<Node<L>>,
+    pub(crate) depth: usize,
+    pub(crate) importances: Vec<f64>,
+}
+
+impl<L> Tree<L> {
+    /// The leaf that a row reaches.
+    #[inline]
+    pub(crate) fn lookup(&self, row: &[f64]) -> &L
+        requires tree { numbers.IsTree (length row.now) self.now.nodes }
+        ensures reached { (path : List ℕ) × numbers.Follows self.now.nodes row.now path 0 result.now }
+    {
+        numeric::lookup(&self.nodes, row)
+    }
+
+    // A tree with n splits has n + 1 leaves.
+    pub(crate) fn leaf_count(&self) -> usize { self.nodes.len() / 2 + 1 }
+}
+
+#[derive(Clone, Copy, Drop)]
+struct Split {
+    feature: usize,
+    threshold: f64,
+    gain: Float,
+}
+
+/// The best legal cut so far.
+#[derive(Drop)]
+pub(crate) struct Search {
+    width: usize,
+    min_leaf: usize,
+    best: Option<Split>,
+    ghost legal: { (it : _) → best ≡ Some it → it.feature < width },
+}
+
+impl Search {
+    /// Offer a cut before place `i` of the sorted rows. Only the last of
+    /// equal values can be cut after.
+    #[inline(always)]
+    pub(crate) fn consider(&mut self, feature: usize, sorted: &[(f64, usize)], i: usize, gain: Float)
+        requires column { feature < self.old.width }
+        requires inside { (0 < i) × (i < length sorted.now) }
+        ensures { self.new.width ≡ self.old.width }
+    {
+        let value = sorted[i - 1].0;
+        let next = sorted[i].0;
+        if value == next || i < self.min_leaf || sorted.len() - i < self.min_leaf { return; }
+        // The first candidate wins ties. Plain trees visit columns in order.
+        if let Some(previous) = self.best {
+            if gain <= previous.gain { return; }
+        }
+        // Adjacent representable numbers can round up to the upper endpoint.
+        let mid = midpoint(value, next);
+        let threshold = if mid < next { mid } else { value };
+        self.best = Some(Split { feature, threshold, gain });
+    }
+}
+
+/// What the leaves predict, and how good a cut is.
+pub(crate) trait Target {
+    type Leaf: Answer;
+
+    // How many training rows and classes there are.
+    ghost size: { Self → ℕ };
+    ghost groups: { Self → ℕ };
+
+    fn pure(&self, rows: &[usize]) -> bool
+        requires some { 0 < length rows.now }
+        requires named { specs.Below (size self.now) rows.now };
+
+    fn leaf(&mut self, rows: &[usize]) -> Self::Leaf
+        requires some { 0 < length rows.now }
+        requires named { specs.Below (size self.old) rows.now }
+        ensures same { (size self.new ≡ size self.old) × (groups self.new ≡ groups self.old) }
+        ensures fits { Self-Leaf-Answer.fits (groups self.new) result };
+
+    /// Offer every cut of the rows in this order of a feature.
+    fn score(&mut self, search: &mut Search, feature: usize, sorted: &[(f64, usize)])
+        requires column { feature < search.old.width }
+        requires few { length sorted.now ≤ size self.old }
+        requires named { specs.Named (size self.old) sorted.now }
+        ensures same { (size self.new ≡ size self.old) × (groups self.new ≡ groups self.old) }
+        ensures width { search.new.width ≡ search.old.width };
+}
+
+/// The rows and the randomness that one tree gets.
+#[derive(Drop)]
+pub(crate) struct Sample {
+    pub(crate) rows: Vec<usize>,
+    max_features: usize,
+    draws: Draws,
+    ghost named: { specs.Below (length rows) rows },
+}
+
+fn every_row(rows: usize) -> Vec<usize>
+    ensures long { length result ≡ rows }
+    ensures named { specs.Below rows result }
+{
+    let mut all = Vec::with_capacity(rows);
+    let mut i = 0usize;
+    while i < rows {
+        all.push(i);
+        i += 1;
+    }
+    all
+}
+
+impl Sample {
+    pub(crate) fn all(x: &Matrix) -> Self
+        ensures { length result.rows ≡ x.now.height }
+    {
+        Sample { rows: every_row(x.rows()), max_features: x.cols(), draws: Draws::new(0) }
+    }
+
+    pub(crate) fn new(x: &Matrix, seed: u64, index: usize, bootstrap: bool, max_features: usize) -> Self
+        ensures { length result.rows ≡ x.now.height }
+    {
+        // Each tree uses its own stream regardless of scheduling.
+        let mut stream = Draws::new(seed ^ (index as u64).wrapping_mul(0xd1b54a32d192ed03));
+        let mut draws = Draws::new(stream.next());
+        if !bootstrap {
+            return Sample { rows: every_row(x.rows()), max_features, draws };
+        }
+        let mut rows = Vec::with_capacity(x.rows());
+        while rows.len() < x.rows() {
+            rows.push(draws.index(x.rows()));
+        }
+        Sample { rows, max_features, draws }
+    }
+}
+
+/// The columns in the order that a node tries them.
+#[derive(Drop)]
+struct Columns {
+    order: Vec<usize>,
+    wanted: usize,
+    draws: Draws,
+    ghost named: { specs.Below (length order) order },
+}
+
+impl Columns {
+    /// The column to try at place `j`. When only some are wanted, draw it
+    /// from those that this node has not tried.
+    fn pick(&mut self, j: usize) -> usize
+        requires { j < length self.old.order }
+        ensures inside { result < length self.old.order }
+        ensures same { length self.new.order ≡ length self.old.order }
+    {
+        if self.wanted < self.order.len() {
+            let other = j + self.draws.index(self.order.len() - j);
+            self.order.swap(j, other);
+        }
+        self.order[j]
+    }
+}
+
+/// The best cut of these rows, if there is a legal one.
+fn find<T: Target>(
+    x: &Matrix, rows: &[usize], min_leaf: usize, columns: &mut Columns, target: &mut T,
+    orders: &mut Orders, sorted: &mut Vec<(f64, usize)>,
+) -> Option<Split>
+    requires wide { length columns.old.order ≡ x.now.width }
+    requires tall { T-Target.size target.old ≡ x.now.height }
+    requires few { length rows.now ≤ x.now.height }
+    requires named { specs.Below x.now.height rows.now }
+    ensures wide { length columns.new.order ≡ x.now.width }
+    ensures same {
+        (T-Target.size target.new ≡ T-Target.size target.old)
+          × (T-Target.groups target.new ≡ T-Target.groups target.old)
+    }
+    ensures legal { (it : _) → result ≡ Some it → it.feature < x.now.width }
+{
+    let mut search = Search { width: x.cols(), min_leaf, best: None };
+    let mut j = 0usize;
+    // If the wanted columns give no legal cut, try the rest until one does.
+    while j < x.cols() && (j < columns.wanted || search.best.is_none()) {
+        let feature = columns.pick(j);
+        orders.sort(x, feature, rows, sorted);
+        target.score(&mut search, feature, sorted);
+        j += 1;
+    }
+    search.best
+}
+
+/// Move the rows at most the threshold to the front of `start..stop`, and
+/// say where the others begin.
+fn part(x: &Matrix, rows: &mut [usize], start: usize, stop: usize, feature: usize, threshold: f64) -> usize
+    requires column { feature < x.now.width }
+    requires inside { (start ≤ stop) × (stop ≤ length rows.old) }
+    requires named { specs.Below x.now.height rows.old }
+    ensures inside { (start ≤ result) × (result ≤ stop) }
+    ensures long { length rows.new ≡ length rows.old }
+    ensures named { specs.Below x.now.height rows.new }
+{
+    let mut cut = start;
+    let mut i = start;
+    while i < stop {
+        if x.row(rows[i])[feature] <= threshold {
+            rows.swap(i, cut);
+            cut += 1;
+        }
+        i += 1;
+    }
+    cut
+}
+
+pub(crate) fn grow<T: Target>(
+    x: &Matrix, max_depth: usize, min_leaf: usize, sample: Sample, target: &mut T, orders: &mut Orders,
+) -> Tree<T::Leaf>
+    requires some { 0 < x.now.height }
+    requires each { length sample.rows ≡ x.now.height }
+    requires tall { T-Target.size target.old ≡ x.now.height }
+    ensures wide { length result.importances ≡ x.now.width }
+    ensures tree { numbers.IsTree x.now.width result.nodes }
+    ensures named {
+        (i : ℕ) (it : _) → get_elem? result.nodes i ≡ Some (Leaf it)
+          → T-Leaf-Answer.fits (T-Target.groups target.old) it
+    }
+{
+    let Sample { rows, max_features, draws } = sample;
+    let mut rows = rows;
+    let mut columns = Columns { order: every_row(x.cols()), wanted: max_features, draws };
+    let mut sorted = Vec::with_capacity(x.rows());
+    let mut importances = vec![0.0; x.cols()];
+    let mut nodes = Vec::new();
+    let mut depth = 0usize;
+    // Queue row ranges in node order. Even an unbalanced tree uses no recursion.
+    let mut pending = vec![(0usize, x.rows(), 0usize)];
+    while nodes.len() < pending.len() {
+        let (start, stop, level) = pending[nodes.len()];
+        depth = depth.max(level);
+        let here = &rows[start..stop];
+        let mut best = None;
+        if level < max_depth && here.len() / 2 >= min_leaf && !target.pure(here) {
+            best = find(x, here, min_leaf, &mut columns, target, orders, &mut sorted);
+        }
+        if let Some(split) = best {
+            let cut = part(x, &mut rows, start, stop, split.feature, split.threshold);
+            // A threshold between two of the values leaves rows on each side.
+            if start < cut && cut < stop {
+                nodes.push(Node::Split {
+                    feature: split.feature, threshold: split.threshold, left: pending.len(),
+                });
+                pending.push((start, cut, level + 1));
+                pending.push((cut, stop, level + 1));
+                let gain = plain(split.gain).max(0.0);
+                importances[split.feature] = plain(float(importances[split.feature]) + float(gain));
+                continue;
+            }
+        }
+        nodes.push(Node::Leaf(target.leaf(&rows[start..stop])));
+    }
+    normalize(&mut importances);
+    Tree { nodes, depth, importances }
+}

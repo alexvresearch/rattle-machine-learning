@@ -1,0 +1,60 @@
+//! The byte form of a fitted clustering.
+
+use crate::KMeansModel;
+use tables::{Error, Matrix};
+use wire::{floats, put_size, Reader, Snapshot};
+
+impl Snapshot for KMeansModel {
+    fn input_width(&self) -> usize { self.centers.cols() }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = vec![b'R', b'K', b'M', b'1'];
+        put_size(&mut bytes, self.centers.rows());
+        put_size(&mut bytes, self.centers.cols());
+        put_size(&mut bytes, self.labels.len());
+        put_size(&mut bytes, self.iterations);
+        floats(&mut bytes, &[self.inertia]);
+        bytes.push(if self.converged { 1 } else { 0 });
+        floats(&mut bytes, self.centers.data());
+        let mut i = 0usize;
+        while i < self.labels.len() {
+            put_size(&mut bytes, self.labels[i]);
+            i += 1;
+        }
+        bytes
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        let name = r.take(4)?;
+        if name[0] != b'R' || name[1] != b'K' || name[2] != b'M' || name[3] != b'1' {
+            return Err(Error::InvalidModel);
+        }
+        let k = r.size()?;
+        let width = r.size()?;
+        let n = r.size()?;
+        let iterations = r.size()?;
+        let inertia = r.number()?;
+        let converged = match r.take(1)?[0] {
+            0 => false,
+            1 => true,
+            _ => return Err(Error::InvalidModel),
+        };
+        let Some(cells) = k.checked_mul(width) else { return Err(Error::InvalidModel); };
+        let Some(words) = cells.checked_add(n) else { return Err(Error::InvalidModel); };
+        let Some(size) = words.checked_mul(8) else { return Err(Error::InvalidModel); };
+        if k == 0 || width == 0 || n < k || iterations == 0 || inertia < 0.0 || size != r.left.len() {
+            return Err(Error::InvalidModel);
+        }
+        let Ok(centers) = Matrix::new(k, width, r.vector(cells)?) else {
+            return Err(Error::InvalidModel);
+        };
+        let mut labels = Vec::with_capacity(n);
+        while labels.len() < n {
+            let label = r.size()?;
+            if label >= k { return Err(Error::InvalidModel); }
+            labels.push(label);
+        }
+        Ok(KMeansModel { centers, labels, inertia, iterations, converged })
+    }
+}

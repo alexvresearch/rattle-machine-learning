@@ -1,0 +1,176 @@
+-- Lists of rows, and what sorting and splitting keep of them.
+mod Lists where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.counting.specs use counting
+from Rattle.model_selection.specs use Below, Rising, seconds
+from RattleGenerated.Prelude use Some
+from native.Bridge use le_prop
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length, Perm-length-eq, take, take-append-drop, take-suc
+from std.List use
+    append_assoc, eq-or-mem_of_mem-cons, List, Mem, mem-cons_of_mem, mem-cons_self, not-mem-nil, perm_append_comm,
+    [], ◌∷◌, ◌++◌, Perm, Permᴰ
+use std.List.Perm
+use std.List.Permᴰ
+use std.Logic.Or
+from std.Logic use inl, inr, ∥∥₁_map, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+abbrev pub Each : {A : Type 0} → (A → Type 0) → List A → Type 0
+Each {A} P list = (i : ℕ) (item : A) → get_elem? list i ≡ Some item → P item
+
+pub read : {A : Type 0} (list : List A) (i : ℕ) (x default : A) → get_elem? list i ≡ Some x → get_or list i default ≡ x
+read list i x default at =
+    let same = get_elem?-eq-get_or list default (at_bound list i at) in grind only (same, at)
+
+pub snoc-at : {A : Type 0} (list : List A) (last : A) (i : ℕ) (x : A)
+    → get_elem? (list ++ [ last ]) i ≡ Some x → (get_elem? list i ≡ Some x) ⊎ ((i ≡ length list) × (x ≡ last))
+snoc-at [] last zero x at = inr (refl, grind only at)
+snoc-at [] last (suc i) x at = absurd (grind only at)
+snoc-at (first ∷ rest) last zero x at = inl at
+snoc-at (first ∷ rest) last (suc i) x at = elim (snoc-at rest last i x at) [
+    | inl old ↦ inl old
+    | inr new ↦ inr ((let place = new.0 in omega only place), new.1)
+    ]
+
+pub each-snoc : {A : Type 0} {P : A → Type 0} (list : List A) (last : A) → P last → Each P list → Each P (list ++ [ last ])
+each-snoc {P = P} list last good before i item at = elim (snoc-at list last i item at) [
+    | inl old ↦ before i item old
+    | inr new ↦ subst P (sym new.1) good
+    ]
+
+pub snoc-long : {A : Type 0} (list : List A) (last : A) → length (list ++ [ last ]) ≡ length list + 1
+snoc-long [] last = refl
+snoc-long (first ∷ rest) last = let before = snoc-long rest last in omega only before
+
+pub take-next : {A : Type 0} (list : List A) (i j : ℕ) (item : A) → get_elem? list i ≡ Some item → j ≡ i + 1
+    → take j list ≡ take i list ++ [ item ]
+take-next list i j item at next =
+    let up : j ≡ suc i = omega only next in
+    ap (λ it. take it list) up ∙ take-suc list i item (at_bound list i at)
+      ∙ ap (λ it. take i list ++ [ it ]) (read list i item item at)
+
+pub take-all : {A : Type 0} (list : List A) (i : ℕ) → length list ≤ i → take i list ≡ list
+take-all [] zero all = refl
+take-all [] (suc i) all = refl
+take-all (first ∷ rest) zero all = absurd (omega only all)
+take-all (first ∷ rest) (suc i) all = ap (λ it. first ∷ it) (take-all rest i (omega only all))
+
+-- ---- Reordering
+
+at-mem : {A : Type 0} (list : List A) (i : ℕ) (item : A) → get_elem? list i ≡ Some item → Mem item list
+at-mem [] i item at = absurd (grind only at)
+at-mem (first ∷ rest) zero item at =
+    let same : first ≡ item = grind only at in subst (λ it. Mem item (it ∷ rest)) (sym same) mem-cons_self
+at-mem (first ∷ rest) (suc i) item at = mem-cons_of_mem first (at-mem rest i item at)
+
+mem-under : {A : Type 0} (size : A → ℕ) {limit : ℕ} (list : List A) (item : A) → Each (λ it. size it < limit) list
+    → Mem item list → size item < limit
+mem-under size [] item before here = absurd (not-mem-nil here)
+mem-under size {limit} (first ∷ rest) item before here =
+    Or.elim le_prop (eq-or-mem_of_mem-cons here)
+      (λ same. subst (λ it. size it < limit) (sym same) (before zero first refl))
+      (λ later. mem-under size rest item (λ j. before (suc j)) later)
+
+-- What holds of each item still holds in another order.
+pub shuffled : {A : Type 0} (size : A → ℕ) {limit : ℕ} (old new : List A) → Perm new old
+    → Each (λ it. size it < limit) old → Each (λ it. size it < limit) new
+shuffled size old new same before i item at =
+    mem-under size old item before (Perm.subset same item (at-mem new i item at))
+
+counting-below : (base rows : ℕ) → Each (λ it. it < base + rows) (counting base rows)
+counting-below base zero i item at = absurd (grind only at)
+counting-below base (suc rows) zero item at = let is : base ≡ item = grind only at in omega only is
+counting-below base (suc rows) (suc i) item at =
+    let later = counting-below (base + 1) rows i item at in omega only later
+
+pub counting-long : (base rows : ℕ) → length (counting base rows) ≡ rows
+counting-long base zero = refl
+counting-long base (suc rows) = ap suc (counting-long (base + 1) rows)
+
+-- A list that has each row once names no other row.
+pub once-below : (rows : ℕ) (list : List ℕ) → Perm list (counting 0 rows) → Below rows list
+once-below rows list once = shuffled (λ it. it) {limit = rows} (counting 0 rows) list once
+      (λ i item at. let small = counting-below 0 rows i item at in omega only small)
+
+pub once-long : (rows : ℕ) (list : List ℕ) → Perm list (counting 0 rows) → length list ≡ rows
+once-long rows list once = Perm-length-eq once ∙ counting-long 0 rows
+
+pub front-below : {limit : ℕ} (front back : List ℕ) → Below limit (front ++ back) → Below limit front
+front-below [] back all i item at = absurd (grind only at)
+front-below (first ∷ rest) back all zero item at = all zero item at
+front-below (first ∷ rest) back all (suc i) item at = front-below rest back (λ j. all (suc j)) i item at
+
+pub back-below : {limit : ℕ} (front back : List ℕ) → Below limit (front ++ back) → Below limit back
+back-below [] back all = all
+back-below (first ∷ rest) back all = back-below rest back (λ j. all (suc j))
+
+pub seconds-snoc : (pairs : List (ℕ × ℕ)) (last : ℕ × ℕ) → seconds (pairs ++ [ last ]) ≡ seconds pairs ++ [ last.1 ]
+seconds-snoc [] last = refl
+seconds-snoc (first ∷ rest) last = ap (λ it. first.1 ∷ it) (seconds-snoc rest last)
+
+secondsᴰ : {old new : List (ℕ × ℕ)} → Permᴰ old new → Permᴰ (seconds old) (seconds new)
+secondsᴰ Permᴰ.nil = Permᴰ.nil
+secondsᴰ (Permᴰ.cons same rest) = Permᴰ.cons (ap (λ it. it.1) same) (secondsᴰ rest)
+secondsᴰ (Permᴰ.swap one other) = Permᴰ.swap (ap (λ it. it.1) one) (ap (λ it. it.1) other)
+secondsᴰ (Permᴰ.trans one other) = Permᴰ.trans (secondsᴰ one) (secondsᴰ other)
+
+pub seconds-perm : {old new : List (ℕ × ℕ)} → Perm old new → Perm (seconds old) (seconds new)
+seconds-perm {old} {new} same = ∥∥₁_map {B = Permᴰ (seconds old) (seconds new)} same secondsᴰ
+
+drop-take-all : (start stop : ℕ) (list : List ℕ) → start ≤ stop
+    → take start list ++ (drop start (take stop list) ++ drop stop list) ≡ list
+drop-take-all zero stop list order = take-append-drop stop list
+drop-take-all (suc start) zero list order = absurd (omega only order)
+drop-take-all (suc start) (suc stop) [] order = refl
+drop-take-all (suc start) (suc stop) (first ∷ rest) order =
+    ap (λ it. first ∷ it) (drop-take-all start stop rest (omega only order))
+
+-- A block, then all rows but the block, are the same rows in another order.
+pub split-once : (start stop : ℕ) (list : List ℕ) → start ≤ stop
+    → Perm (drop start (take stop list) ++ (take start list ++ drop stop list)) list
+split-once start stop list order =
+    let middle = drop start (take stop list) in
+    let front = take start list in
+    let back = drop stop list in
+    let moved : Perm (middle ++ (front ++ back)) ((front ++ middle) ++ back) =
+      subst (λ it. Perm it ((front ++ middle) ++ back)) (append_assoc middle front back)
+        (Perm.append_right back (perm_append_comm middle front)) in
+    subst (λ it. Perm (middle ++ (front ++ back)) it) (append_assoc front middle back ∙ drop-take-all start stop list order) moved
+
+-- ---- Rising lists
+
+pub rising-snoc : (list : List ℕ) (last : ℕ) → Below last list → Rising list → Rising (list ++ [ last ])
+rising-snoc list last under before i j x y order first second =
+    elim (snoc-at list last j y second) [
+      | inl later ↦ elim (snoc-at list last i x first) [
+          | inl earlier ↦ before i j x y order earlier later
+          | inr end ↦ let there = at_bound list j later in let place = end.0 in absurd (omega only (there, place, order))
+          ]
+      | inr new ↦ elim (snoc-at list last i x first) [
+          | inl earlier ↦ let small = under i x earlier in let is = new.1 in omega only (small, is)
+          | inr end ↦ let one = end.0 in let other = new.0 in absurd (omega only (one, other, order))
+          ]
+      ]
+
+pub rising-one : (it : ℕ) → Rising [ it ]
+rising-one it zero zero x y order first second = absurd (omega only order)
+rising-one it zero (suc j) x y order first second = absurd (grind only second)
+rising-one it (suc i) j x y order first second = absurd (grind only first)
+
+closer : (i j : ℕ) → i ≤ j → (i < j) ⊎ (i ≡ j)
+closer zero zero order = inr refl
+closer zero (suc j) order = inl omega
+closer (suc i) zero order = absurd (omega only order)
+closer (suc i) (suc j) order = elim (closer i j (omega only order)) [
+    | inl less ↦ inl (omega only less)
+    | inr same ↦ inr (ap suc same)
+    ]
+
+pub rising-le : (list : List ℕ) (i j x y : ℕ) → Rising list → i ≤ j → get_elem? list i ≡ Some x → get_elem? list j ≡ Some y → x ≤ y
+rising-le list i j x y rising order first second = elim (closer i j order) [
+    | inl less ↦ let small = rising i j x y less first second in omega only small
+    | inr same ↦
+        let there = ap (λ it. get_elem? list it) same ∙ second in
+        let equal : x ≡ y = grind only (first, there) in omega only equal
+    ]

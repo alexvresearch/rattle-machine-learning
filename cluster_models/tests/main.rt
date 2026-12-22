@@ -1,0 +1,57 @@
+use cluster_models::{silhouette_score, KMeans, KMeansModel};
+use tables::{Error, Matrix};
+use wire::Snapshot;
+
+fn main() {
+    let x = Matrix::new(6, 1, vec![0.0, 1.0, 2.0, 10.0, 11.0, 12.0]).unwrap();
+    let model = KMeans::new(2).with_farthest_first().fit(&x).unwrap();
+    assert_eq!(model.centers().data(), &[1.0, 11.0][..]);
+    assert_eq!(model.labels(), &[0usize, 0, 0, 1, 1, 1][..]);
+    assert_eq!(model.inertia(), 4.0);
+    assert!(model.converged());
+    let q = Matrix::new(3, 1, vec![-5.0, 6.0, 7.0]).unwrap();
+    // Six is as far from one center as from the other. The first wins.
+    assert_eq!(model.predict(&q).unwrap(), vec![0usize, 0, 1]);
+
+    let greedy = KMeans::new(2).with_kmeans_plus_plus(9, 3).fit(&x).unwrap();
+    assert_eq!(greedy.inertia(), 4.0);
+    let again = KMeans::new(2).with_kmeans_plus_plus(9, 3).fit(&x).unwrap();
+    assert_eq!(greedy.labels(), again.labels());
+
+    // Both starting centers claim row zero first, so one cluster is empty.
+    let twins = Matrix::new(2, 1, vec![50.0, 50.0]).unwrap();
+    let filled = KMeans::new(2).fit_from(&x, &twins).unwrap();
+    assert_eq!(filled.inertia(), 4.0);
+    let same = Matrix::new(3, 1, vec![4.0, 4.0, 4.0]).unwrap();
+    assert_eq!(KMeans::new(3).fit(&same).unwrap().inertia(), 0.0);
+
+    assert_eq!(KMeans::new(0).fit(&x).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(KMeans::new(7).fit(&x).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(KMeans::new(2).with_max_iter(0).fit(&x).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(KMeans::new(2).with_tol(-1.0).fit(&x).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(KMeans::new(2).with_kmeans_plus_plus(1, 0).fit(&x).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(KMeans::new(3).fit_from(&x, &twins).unwrap_err(), Error::Shape);
+    let wide = Matrix::new(1, 2, vec![0.0, 0.0]).unwrap();
+    assert_eq!(model.predict(&wide).unwrap_err(), Error::FeatureMismatch);
+    let far = Matrix::new(2, 1, vec![1e200, -1e200]).unwrap();
+    assert_eq!(KMeans::new(1).fit(&far).unwrap_err(), Error::NonFinite);
+
+    let bytes = model.to_bytes();
+    let back = KMeansModel::from_bytes(&bytes).unwrap();
+    assert_eq!(back.predict(&q).unwrap(), model.predict(&q).unwrap());
+    assert_eq!(back.labels(), model.labels());
+    assert_eq!(KMeansModel::from_bytes(&bytes[..50]).unwrap_err(), Error::InvalidModel);
+    let mut wrong = bytes.clone();
+    // The last eight bytes hold the last label. There are only two clusters.
+    let place = wrong.len() - 8;
+    wrong[place] = 2;
+    assert_eq!(KMeansModel::from_bytes(&wrong).unwrap_err(), Error::InvalidModel);
+
+    let pairs = Matrix::new(4, 1, vec![0.0, 1.0, 10.0, 11.0]).unwrap();
+    let score = silhouette_score(&pairs, &[5, 5, 8, 8]).unwrap();
+    let gap = score - (19.0 / 21.0 + 17.0 / 19.0) / 2.0;
+    assert!(gap.abs() < 1e-12);
+    assert_eq!(silhouette_score(&pairs, &[1, 1, 1, 1]).unwrap_err(), Error::InvalidLabel);
+    assert_eq!(silhouette_score(&pairs, &[1, 2, 3, 4]).unwrap_err(), Error::InvalidLabel);
+    assert_eq!(silhouette_score(&pairs, &[1, 2]).unwrap_err(), Error::LengthMismatch);
+}

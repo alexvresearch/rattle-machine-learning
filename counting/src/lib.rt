@@ -1,0 +1,287 @@
+//! Exact counts, label codes and row plans, with contracts for their results.
+
+#![targets("x86_64-linux")]
+#![total]
+
+ghost { from native.List use get_elem?, get_or, length };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from std.List use Perm, ◌++◌ };
+
+/// Rows where both labels agree.
+pub fn agreements(actual: &[usize], predicted: &[usize]) -> usize
+    requires paired { length actual.now ≡ length predicted.now }
+    ensures counted { result ≡ specs.pairs eqb actual.now predicted.now }
+{
+    let mut hits = 0usize;
+    let mut i = 0usize;
+    while i < actual.len() {
+        if actual[i] == predicted[i] {
+            hits += 1;
+        }
+        i += 1;
+    }
+    hits
+}
+
+/// Rows of class `label`, rows predicted as `label`, and rows that are both.
+pub fn class_counts(actual: &[usize], predicted: &[usize], label: usize) -> (usize, usize, usize)
+    requires paired { length actual.now ≡ length predicted.now }
+    ensures support { result.0 ≡ specs.count label actual.now }
+    ensures claimed { result.1 ≡ specs.count label predicted.now }
+    ensures hits { result.2 ≡ specs.pairs (specs.both label label) actual.now predicted.now }
+    ensures few { (result.0 ≤ length actual.now) × (result.1 ≤ length predicted.now) }
+{
+    let mut support = 0usize;
+    let mut claimed = 0usize;
+    let mut hits = 0usize;
+    let mut i = 0usize;
+    while i < actual.len() {
+        let real = actual[i] == label;
+        let guess = predicted[i] == label;
+        if real { support += 1; }
+        if guess { claimed += 1; }
+        if real && guess { hits += 1; }
+        i += 1;
+    }
+    (support, claimed, hits)
+}
+
+/// The different labels in ascending order.
+pub fn distinct(values: &[usize]) -> Vec<usize>
+    ensures ascending { specs.Ascending result }
+    ensures same { (label : ℕ) → specs.Among label result ↔ specs.Among label values.now }
+{
+    let mut classes = values.to_vec();
+    classes.sort();
+    classes.dedup();
+    classes
+}
+
+/// The place of `label` in `classes`.
+#[inline]
+fn place(classes: &[usize], label: usize) -> usize
+    requires ascending { specs.Ascending classes.now }
+    requires known { specs.Among label classes.now }
+    ensures { get_elem? classes.now result ≡ Some label }
+{
+    match classes.binary_search(&label) {
+        Ok(id) => id,
+        Err(id) => id,
+    }
+}
+
+/// The different labels in ascending order, and the place of each value there.
+/// Reading the labels at those places gives the values back.
+pub fn encode(values: &[usize]) -> (Vec<usize>, Vec<usize>)
+    ensures ascending { specs.Ascending result.0 }
+    ensures same { (label : ℕ) → specs.Among label result.0 ↔ specs.Among label values.now }
+    ensures decodes { specs.Decodes result.0 result.1 values.now }
+{
+    let classes = distinct(values);
+    let mut ids = Vec::with_capacity(values.len());
+    let mut i = 0usize;
+    while i < values.len() {
+        ids.push(place(&classes, values[i]));
+        i += 1;
+    }
+    (classes, ids)
+}
+
+/// Add one to a cell.
+#[inline]
+fn bump(counts: &mut Vec<Vec<usize>>, row: usize, column: usize)
+    requires square { specs.Square counts.old }
+    requires inside { (row < length counts.old) × (column < length counts.old) }
+    requires room { specs.cell counts.old row column + 1 < 2 ^ 64 }
+    ensures { counts.new ≡ specs.bumped counts.old row column }
+{
+    let cells = &mut counts[row];
+    cells[column] += 1;
+}
+
+/// A square table of zeros.
+fn blank(size: usize) -> Vec<Vec<usize>>
+    ensures square { specs.Square result }
+    ensures size { length result ≡ size }
+    ensures zero { (row column : ℕ) → specs.cell result row column ≡ 0 }
+{
+    let mut counts = Vec::with_capacity(size);
+    let mut i = 0usize;
+    while i < size {
+        counts.push(vec![0usize; size]);
+        i += 1;
+    }
+    counts
+}
+
+/// The different labels of both inputs, with one row of counts per actual
+/// label and one column per predicted label.
+pub fn confusion(actual: &[usize], predicted: &[usize]) -> (Vec<usize>, Vec<Vec<usize>>)
+    requires paired { length actual.now ≡ length predicted.now }
+    ensures ascending { specs.Ascending result.0 }
+    ensures same { (label : ℕ) → specs.Among label result.0 ↔ specs.Among label (actual.now ++ predicted.now) }
+    ensures square { specs.Square result.1 × (length result.1 ≡ length result.0) }
+    ensures counted { specs.Tabulates result.0 result.1 actual.now predicted.now }
+{
+    let mut all = actual.to_vec();
+    all.extend_from_slice(predicted);
+    let labels = distinct(&all);
+    let mut counts = blank(labels.len());
+    let mut i = 0usize;
+    while i < actual.len() {
+        let row = place(&labels, actual[i]);
+        let column = place(&labels, predicted[i]);
+        bump(&mut counts, row, column);
+        i += 1;
+    }
+    (labels, counts)
+}
+
+/// How many values each label has. Labels are ascending and cover the values.
+fn tally(labels: &[usize], values: &[usize]) -> Vec<usize>
+    requires ascending { specs.Ascending labels.now }
+    requires known { (label : ℕ) → specs.Among label values.now → specs.Among label labels.now }
+    ensures long { length result ≡ length labels.now }
+    ensures counted { specs.Tallies labels.now result values.now }
+    ensures few { (at : ℕ) → get_or result at 0 ≤ length values.now }
+{
+    let mut counts = vec![0usize; labels.len()];
+    let mut i = 0usize;
+    while i < values.len() {
+        let at = place(labels, values[i]);
+        counts[at] += 1;
+        i += 1;
+    }
+    counts
+}
+
+/// The label of every row where both agree.
+fn agreed(actual: &[usize], predicted: &[usize]) -> Vec<usize>
+    requires paired { length actual.now ≡ length predicted.now }
+    ensures among { (label : ℕ) → specs.Among label result → specs.Among label actual.now }
+    ensures counted { (label : ℕ) → specs.count label result ≡ specs.pairs (specs.both label label) actual.now predicted.now }
+{
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < actual.len() {
+        if actual[i] == predicted[i] {
+            out.push(actual[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Counts for every class at once, in the order of `labels`.
+#[derive(Clone, Debug, Drop)]
+pub struct Tallies {
+    pub labels: Vec<usize>,
+    pub support: Vec<usize>,
+    pub claimed: Vec<usize>,
+    pub hits: Vec<usize>,
+}
+
+/// The different labels of both inputs in ascending order. For each label,
+/// the rows of that class, the rows predicted as it, and the rows that are both.
+pub fn tallies(actual: &[usize], predicted: &[usize]) -> Tallies
+    requires paired { length actual.now ≡ length predicted.now }
+    ensures ascending { specs.Ascending result.labels }
+    ensures same { (label : ℕ) → specs.Among label result.labels ↔ specs.Among label (actual.now ++ predicted.now) }
+    ensures long {
+        (length result.support ≡ length result.labels) × (length result.claimed ≡ length result.labels)
+        × (length result.hits ≡ length result.labels)
+    }
+    ensures few {
+        (at : ℕ) → (get_or result.support at 0 ≤ length actual.now) × (get_or result.claimed at 0 ≤ length predicted.now)
+    }
+    ensures support { specs.Tallies result.labels result.support actual.now }
+    ensures claimed { specs.Tallies result.labels result.claimed predicted.now }
+    ensures hits {
+        (at label : ℕ) → get_elem? result.labels at ≡ Some label
+        → get_or result.hits at 0 ≡ specs.pairs (specs.both label label) actual.now predicted.now
+    }
+{
+    let mut all = actual.to_vec();
+    all.extend_from_slice(predicted);
+    let labels = distinct(&all);
+    let support = tally(&labels, actual);
+    let claimed = tally(&labels, predicted);
+    let matches = agreed(actual, predicted);
+    let hits = tally(&labels, &matches);
+    Tallies { labels, support, claimed, hits }
+}
+
+/// Rows whose fold is `fold`, then all other rows, both in ascending order.
+pub fn members(ids: &[usize], fold: usize) -> (Vec<usize>, Vec<usize>)
+    ensures test { result.0 ≡ specs.positions (λ it. eqb it fold) 0 ids.now }
+    ensures train { result.1 ≡ specs.positions (λ it. not (eqb it fold)) 0 ids.now }
+    ensures once { Perm (result.0 ++ result.1) (specs.counting 0 (length ids.now)) }
+{
+    let mut test = Vec::new();
+    let mut train = Vec::new();
+    let mut i = 0usize;
+    while i < ids.len() {
+        if ids[i] == fold {
+            test.push(i);
+        } else {
+            train.push(i);
+        }
+        i += 1;
+    }
+    (test, train)
+}
+
+/// The rows 0..rows in order.
+pub fn in_order(rows: usize) -> Vec<usize>
+    ensures { result ≡ specs.counting 0 rows }
+{
+    let mut order = Vec::with_capacity(rows);
+    let mut i = 0usize;
+    while i < rows {
+        order.push(i);
+        i += 1;
+    }
+    order
+}
+
+/// Fisher-Yates from the last place down, on a 64-bit linear congruence.
+pub fn shuffle(order: &mut [usize], seed: u64)
+    ensures exact { order.new ≡ specs.shuffled (length order.old) seed order.old }
+    ensures permuted { Perm order.new order.old }
+{
+    let mut state = seed;
+    let mut left = order.len();
+    while left > 1 {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let j = ((state >> 16) as usize) % left;
+        left -= 1;
+        order.swap(left, j);
+    }
+}
+
+/// Shuffle the rows and hold out the first `test_rows`. Return the training
+/// rows, then the held out ones. Each row is on exactly one side.
+pub fn holdout_rows(rows: usize, test_rows: usize, seed: u64) -> (Vec<usize>, Vec<usize>)
+    requires inside { test_rows ≤ rows }
+    ensures once { Perm (result.1 ++ result.0) (specs.counting 0 rows) }
+    ensures size { length result.1 ≡ test_rows }
+{
+    let mut order = in_order(rows);
+    shuffle(&mut order, seed);
+    holdout::split_rows(&order, 0, test_rows)
+}
+
+/// Copy whole rows of a row-major table, in the order given.
+pub fn gather(table: &[f64], width: usize, rows: &[usize]) -> Vec<f64>
+    requires inside { (row : ℕ) → specs.Among row rows.now → (row + 1) * width ≤ length table.now }
+    ensures { result ≡ specs.gathered table.now width rows.now }
+{
+    let mut out = Vec::with_capacity(rows.len().saturating_mul(width));
+    let mut i = 0usize;
+    while i < rows.len() {
+        let start = rows[i] * width;
+        out.extend_from_slice(&table[start..start + width]);
+        i += 1;
+    }
+    out
+}

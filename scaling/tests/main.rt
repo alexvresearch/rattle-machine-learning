@@ -1,0 +1,38 @@
+use scaling::{MeanImputer, OneHotEncoder, StandardScaler};
+use tables::{Error, Matrix};
+
+fn main() {
+    let x = Matrix::new(4, 2, vec![1.0, 7.0, 2.0, 7.0, 3.0, 7.0, 6.0, 7.0]).unwrap();
+    let scaler = StandardScaler::fit(&x).unwrap();
+    assert_eq!(scaler.means(), &[3.0, 7.0][..]);
+    // Variance 3.5 in the first column. The second is constant.
+    assert_eq!(scaler.scales(), &[3.5f64.sqrt(), 1.0][..]);
+    let z = scaler.transform(&x).unwrap();
+    assert_eq!(z.row(2), &[0.0, 0.0][..]);
+    assert_eq!(scaler.inverse_transform(&z).unwrap().row(2), &[3.0, 7.0][..]);
+    let narrow = Matrix::new(1, 1, vec![1.0]).unwrap();
+    assert_eq!(scaler.transform(&narrow).unwrap_err(), Error::FeatureMismatch);
+    let huge = Matrix::new(2, 1, vec![f64::MAX, -f64::MAX]).unwrap();
+    assert_eq!(StandardScaler::fit(&huge).unwrap_err(), Error::NonFinite);
+    let none = Matrix::new(0, 1, Vec::new()).unwrap();
+    assert_eq!(StandardScaler::fit(&none).unwrap_err(), Error::Empty);
+    assert_eq!(StandardScaler::from_parts(vec![1.0], vec![0.0]).unwrap_err(), Error::InvalidModel);
+    assert_eq!(StandardScaler::from_parts(vec![1.0], Vec::new()).unwrap_err(), Error::InvalidModel);
+
+    let gaps = Matrix::new(3, 2, vec![f64::NAN, 4.0, 2.0, f64::NAN, 4.0, 8.0]).unwrap();
+    let imputer = MeanImputer::fit(&gaps).unwrap();
+    assert_eq!(imputer.means(), &[3.0, 6.0][..]);
+    assert_eq!(imputer.transform(&gaps).unwrap().data(), &[3.0, 4.0, 2.0, 6.0, 4.0, 8.0][..]);
+    let blank = Matrix::new(2, 2, vec![1.0, f64::NAN, 2.0, f64::NAN]).unwrap();
+    assert_eq!(MeanImputer::fit(&blank).unwrap_err(), Error::MissingColumn);
+    assert_eq!(MeanImputer::fit(&none).unwrap_err(), Error::Empty);
+    assert_eq!(MeanImputer::fit(&huge).unwrap_err(), Error::NonFinite);
+    assert_eq!(imputer.transform(&narrow).unwrap_err(), Error::FeatureMismatch);
+
+    let encoder = OneHotEncoder::fit(&["red", "blue", "red"]).unwrap();
+    assert_eq!(encoder.categories().len(), 2);
+    assert_eq!(encoder.transform(&["red", "blue"]).unwrap().data(), &[0.0, 1.0, 1.0, 0.0][..]);
+    assert_eq!(encoder.transform(&["green"]).unwrap_err(), Error::UnknownCategory);
+    assert_eq!(encoder.transform_or_zero(&["green"]).unwrap().data(), &[0.0, 0.0][..]);
+    assert_eq!(OneHotEncoder::fit(&[]).unwrap_err(), Error::Empty);
+}

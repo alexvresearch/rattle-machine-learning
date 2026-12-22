@@ -1,0 +1,187 @@
+//! Tables of named columns.
+
+use model_selection::Samples;
+use tables::{Error, Matrix};
+
+ghost { from Prim.Native.Nat use ◌<◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from native.List use length };
+
+#[derive(Clone, Debug, Drop)]
+pub enum Column {
+    Numeric(Vec<f64>),
+    Categorical(Vec<String>),
+}
+
+impl Column {
+    pub fn categorical(values: &[&str]) -> Self {
+        let mut texts = Vec::with_capacity(values.len());
+        for value in values { texts.push(value.to_string()); }
+        Column::Categorical(texts)
+    }
+
+    fn len(&self) -> usize
+        ensures { result ≡ specs.long self.now }
+    {
+        match self {
+            Column::Numeric(values) => values.len(),
+            Column::Categorical(values) => values.len(),
+        }
+    }
+}
+
+/// Whether there are names, none is empty, and no two are the same.
+pub(crate) fn valid_names(names: &[String]) -> bool
+    ensures { result ≡ true → 0 < length names.now }
+{
+    if names.is_empty() { return false; }
+    let mut sorted: Vec<&str> = Vec::with_capacity(names.len());
+    let mut i = 0usize;
+    while i < names.len() {
+        if names[i].is_empty() { return false; }
+        sorted.push(names[i].as_str());
+        i += 1;
+    }
+    sorted.sort();
+    let mut i = 1usize;
+    while i < sorted.len() {
+        if sorted[i - 1] == sorted[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn has_infinite(values: &[f64]) -> bool {
+    for value in values {
+        if value.is_infinite() { return true; }
+    }
+    false
+}
+
+/// The numbers at these rows.
+fn numbers_at(values: &[f64], rows: &[usize]) -> Vec<f64>
+    requires inside { specs.Below (length values.now) rows.now }
+    ensures long { length result ≡ length rows.now }
+{
+    let mut out = Vec::with_capacity(rows.len());
+    let mut i = 0usize;
+    while i < rows.len() {
+        out.push(values[rows[i]]);
+        i += 1;
+    }
+    out
+}
+
+/// The texts at these rows.
+fn texts_at(values: &[String], rows: &[usize]) -> Vec<String>
+    requires inside { specs.Below (length values.now) rows.now }
+    ensures long { length result ≡ length rows.now }
+{
+    let mut out = Vec::with_capacity(rows.len());
+    let mut i = 0usize;
+    while i < rows.len() {
+        out.push(values[rows[i]].clone());
+        i += 1;
+    }
+    out
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct Table {
+    pub(crate) names: Vec<String>,
+    pub(crate) columns: Vec<Column>,
+    ghost some: { 0 < length columns },
+    ghost named: { length names ≡ length columns },
+    ghost even: { specs.Even (specs.height columns) columns },
+}
+
+impl Table {
+    /// Columns must be equally long and names must be unique and nonempty.
+    pub fn new(fields: Vec<(&str, Column)>) -> Result<Self, Error> {
+        if fields.is_empty() { return Err(Error::Shape); }
+        let rows = fields[0].1.len();
+        let mut names = Vec::with_capacity(fields.len());
+        let mut columns = Vec::with_capacity(fields.len());
+        for (name, column) in fields {
+            if column.len() != rows { return Err(Error::LengthMismatch); }
+            if let Column::Numeric(values) = &column {
+                if has_infinite(values) { return Err(Error::NonFinite); }
+            }
+            names.push(name.to_string());
+            columns.push(column);
+        }
+        if !valid_names(&names) { return Err(Error::InvalidParameter); }
+        Ok(Table { names, columns })
+    }
+
+    pub fn names(&self) -> &[String]
+        ensures { result.now ≡ self.now.names }
+    { &self.names }
+
+    pub fn rows(&self) -> usize
+        ensures { result ≡ specs.height self.now.columns }
+    { self.columns[0].len() }
+
+    pub fn cols(&self) -> usize
+        ensures { result ≡ length self.now.columns }
+    { self.columns.len() }
+
+    /// Copy the requested rows in order, preserving all column names and types.
+    pub fn select(&self, indices: &[usize]) -> Result<Self, Error>
+        ensures size {
+            (it : _) → result ≡ Ok it
+              → (specs.height it.columns ≡ length indices.now) × (length it.columns ≡ length self.now.columns)
+        }
+    {
+        let rows = self.rows();
+        let mut i = 0usize;
+        while i < indices.len() {
+            if indices[i] >= rows { return Err(Error::InvalidSplit); }
+            i += 1;
+        }
+        let mut columns = Vec::with_capacity(self.columns.len());
+        let mut c = 0usize;
+        while c < self.columns.len() {
+            columns.push(match &self.columns[c] {
+                Column::Numeric(values) => Column::Numeric(numbers_at(values, indices)),
+                Column::Categorical(values) => Column::Categorical(texts_at(values, indices)),
+            });
+            c += 1;
+        }
+        Ok(Table { names: self.names.clone(), columns })
+    }
+
+    /// The numeric columns side by side, if there are any.
+    pub(crate) fn numeric(&self) -> Result<Option<Matrix>, Error>
+        ensures size {
+            (it : _) (values : _) → result ≡ Ok it → it ≡ Some values
+              → (values.height ≡ specs.height self.now.columns) × (values.width ≡ specs.numerics self.now.columns)
+        }
+    {
+        let rows = self.rows();
+        let mut numeric: Vec<&[f64]> = Vec::new();
+        let mut c = 0usize;
+        while c < self.columns.len() {
+            if let Column::Numeric(values) = &self.columns[c] { numeric.push(values); }
+            c += 1;
+        }
+        if numeric.is_empty() { return Ok(None); }
+        let Some(cells) = rows.checked_mul(numeric.len()) else { return Err(Error::Shape); };
+        let mut values = Vec::with_capacity(cells);
+        let mut i = 0usize;
+        while i < rows {
+            let mut j = 0usize;
+            while j < numeric.len() {
+                values.push(numeric[j][i]);
+                j += 1;
+            }
+            i += 1;
+        }
+        Ok(Some(Matrix::new(rows, numeric.len(), values)?))
+    }
+}
+
+impl Samples for Table {
+    fn row_count(&self) -> usize { self.rows() }
+    fn subset(&self, rows: &[usize]) -> Result<Self, Error> { self.select(rows) }
+}

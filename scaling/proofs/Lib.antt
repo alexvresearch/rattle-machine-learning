@@ -1,0 +1,341 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Cells
+pub mod Rows
+use Rattle.scaling.crate.needs {𝓁} as goal
+use Rattle.scaling.specs as specs
+use Rattle.numeric.specs as numbers
+from Rattle.scaling.crate.proofs.Cells use Partly, partly-next
+from Rattle.scaling.crate.proofs.Rows use past, read, row-long, within
+from Rattle.scaling.specs use state
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
+from RattleIeee.Compare use eq
+from RattleIeee.Float use Float, binary64, fin, inf, is_nan, nan
+from native.List use drop, get_or, get_or-set-ne, get_or-set_same, length, length-set, replicate, set, take
+from std.Bool use cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+pub ruleset default_tactic = (auto)
+
+pub absorb-loop-j-preserved : goal.absorb-loop-j-preserved-goal
+absorb-loop-j-preserved known =
+    let j = known.loop-j.j in
+    let means = known.loop-j.means in
+    let squares = known.loop-j.squares in
+    let row = known.args.row.now in
+    let before = known.loop-j.invariant in
+    let row-in = at_bound row j known.element-row.is in
+    let means-in : j < length means = omega only (row-in, before.means_long) in
+    let squares-in : j < length squares = omega only (row-in, before.squares_long) in
+    let means-now : known.borrow-deref_mut.new ≡ set means j known.plain-deref_mut.result =
+      sym known.deref_mut.ensures.after ∙ known.end-value
+        ∙ ap (λ it. set it j known.plain-deref_mut.result) known.deref_mut.ensures.before in
+    let squares-now : known.borrow-deref_mut-2.new ≡ set squares j known.plain-deref_mut-2.result =
+      sym known.deref_mut-2.ensures.after ∙ known.end-value-2
+        ∙ ap (λ it. set it j known.plain-deref_mut-2.result) known.deref_mut-2.ensures.before in
+    let value : known.new-value.result ≡ numbers.number (get_or row j numbers.zero) =
+      known.new-value.ensures.value ∙ ap numbers.number (sym (read row j known.element-row.value numbers.zero known.element-row.is)) in
+    let mean : known.new-mean.result ≡ numbers.number (get_or means j numbers.zero) =
+      known.new-mean.ensures.value
+        ∙ ap numbers.number (sym (read known.deref.result.now j known.element-value.value numbers.zero known.element-value.is)
+          ∙ ap (λ it. get_or it j numbers.zero) known.deref.ensures.value) in
+    let square : known.new.result ≡ numbers.number (get_or squares j numbers.zero) =
+      known.new.ensures.value
+        ∙ ap numbers.number (sym (read known.deref-2.result.now j known.element-value-2.value numbers.zero known.element-value-2.is)
+          ∙ ap (λ it. get_or it j numbers.zero) known.deref-2.ensures.value) in
+    let count : known.cast-count.result ≡ specs.float known.args.count = known.cast-count.ensures.value in
+    let gap = known.gap.is ∙ ap₂ (sub binary64) value mean in
+    let moved = known.moved.is ∙ ap₂ (add binary64) mean (ap₂ (div binary64) gap count) in
+    let summed = known.square.is ∙ ap₂ (add binary64) square (ap₂ (mul binary64) gap (ap₂ (sub binary64) value moved)) in
+    let here : state (set means j known.plain-deref_mut.result) (set squares j known.plain-deref_mut-2.result) j
+        ≡ specs.step known.args.count (get_or row j numbers.zero) (state means squares j) =
+      ap₂ (λ a b. (a, b))
+        (ap numbers.number (get_or-set_same means j known.plain-deref_mut.result numbers.zero means-in)
+          ∙ known.plain-deref_mut.ensures.value ∙ moved)
+        (ap numbers.number (get_or-set_same squares j known.plain-deref_mut-2.result numbers.zero squares-in)
+          ∙ known.plain-deref_mut-2.ensures.value ∙ summed) in
+    let other : (k : ℕ) → (k ≡ j → ⊥)
+        → state (set means j known.plain-deref_mut.result) (set squares j known.plain-deref_mut-2.result) k ≡ state means squares k =
+      λ k apart. ap₂ (λ a b. (a, b))
+        (ap numbers.number (get_or-set-ne means j k known.plain-deref_mut.result numbers.zero (λ same. apart (sym same))))
+        (ap numbers.number (get_or-set-ne squares j k known.plain-deref_mut-2.result numbers.zero (λ same. apart (sym same)))) in
+    let whole = ap₂ state means-now squares-now in
+    let next = known.j.is in
+    record {
+      inside = omega only (row-in, next);
+      means_long = ap length means-now ∙ length-set means j known.plain-deref_mut.result ∙ before.means_long;
+      squares_long = ap length squares-now ∙ length-set squares j known.plain-deref_mut-2.result ∙ before.squares_long;
+      done = λ k below. ap (λ it. it k) whole ∙ elim (same_or_not k j) [
+        | inl same ↦ subst
+            (λ it. state (set means j known.plain-deref_mut.result) (set squares j known.plain-deref_mut-2.result) it
+              ≡ specs.step known.args.count (get_or row it numbers.zero) (state known.args.means.old known.args.squares.old it))
+            (sym same)
+            (here ∙ ap (specs.step known.args.count (get_or row j numbers.zero)) (before.rest j (omega)))
+        | inr apart ↦ other k apart ∙ before.done k (omega only (below, next, apart))
+        ];
+      rest = λ k above.
+        let apart : k ≡ j → ⊥ = λ same. omega only (above, next, same) in
+        ap (λ it. it k) whole ∙ other k apart ∙ before.rest k (omega only (above, next));
+    }
+
+zeros : (width j : ℕ) → j < width → get_or (replicate width numbers.zero) j numbers.zero ≡ numbers.zero
+unfolding replicate
+zeros zero j below = absurd (omega only below)
+zeros (suc width) zero below = refl
+zeros (suc width) (suc j) below = zeros width j (omega only below)
+
+pub spread-loop-i-init : goal.spread-loop-i-init-goal
+spread-loop-i-init known =
+    let means = known.vec!from_zero-means.ensures in
+    let squares = known.vec!from_zero-squares.ensures in
+    let wide = known.vec!cols.ensures.value in
+    let wide-2 = known.vec!cols-2.ensures.value in
+    record {
+      inside = omega;
+      means_long = means.len ∙ wide;
+      squares_long = squares.len ∙ wide-2;
+      runs = λ k below. ap₂ (λ a b. (numbers.number a, numbers.number b))
+        (ap (λ it. get_or it k numbers.zero) means.elements ∙ zeros known.vec!cols.result k (omega only (below, wide)))
+        (ap (λ it. get_or it k numbers.zero) squares.elements ∙ zeros known.vec!cols-2.result k (omega only (below, wide-2)));
+    }
+
+pub spread-loop-i-preserved : goal.spread-loop-i-preserved-goal
+spread-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let x = known.args.x.now in
+    let before = known.loop-i.invariant in
+    let tall : i < x.height = omega only (known.loop-i-test.is, known.rows.ensures.value) in
+    let long = ap length known.row.ensures.value ∙ row-long x.values x.height x.width i known.ranges.x-invariant.shape tall in
+    let steps = known.absorb.ensures.steps in
+    record {
+      inside = omega only (tall, known.i.is);
+      means_long = known.absorb.ensures.means_long ∙ long;
+      squares_long = known.absorb.ensures.squares_long ∙ long;
+      runs = λ k below.
+        let cell : get_or known.row.result.now k numbers.zero ≡ specs.cell x.values x.width i k =
+          ap (λ it. get_or it k numbers.zero) known.row.ensures.value
+            ∙ within x.width k (drop (i * x.width) x.values) numbers.zero below
+            ∙ past (i * x.width) k x.values numbers.zero in
+        let next : i + 1 ≡ suc i = omega in
+        steps k (omega only (below, long))
+          ∙ ap₂ (specs.step (i + 1)) cell (before.runs k below)
+          ∙ ap (λ it. specs.step it (specs.cell x.values x.width i k) (specs.running x.values x.width k i)) next
+          ∙ ap (specs.running x.values x.width k) (sym (known.i.is ∙ next));
+    }
+
+-- Which NaN it is does not matter to a comparison with zero.
+eq-number : (x : Float) → eq (numbers.number x) numbers.zero ≡ eq x numbers.zero
+eq-number (fin _ _ _) = refl
+eq-number (inf _) = refl
+eq-number (nan _ _ _) = refl
+
+pub deviations-loop-i-preserved : goal.deviations-loop-i-preserved-goal
+deviations-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let squares = known.args.squares.now in
+    let rows = known.args.rows in
+    let square = get_or squares i numbers.zero in
+    let root = sqrt binary64 (div binary64 (numbers.number square) (specs.float rows)) in
+    let is : numbers.number known.plain-root.result ≡ root =
+      known.plain-root.ensures.value ∙ known.sqrt.ensures.value
+        ∙ ap (sqrt binary64) (ap₂ (div binary64)
+            (known.new.ensures.value ∙ ap numbers.number (sym (read squares i known.element-squares.value numbers.zero known.element-squares.is)))
+            known.cast-rows.ensures.value) in
+    let test : eq root numbers.zero ≡ eq known.plain-root.result numbers.zero =
+      ap (λ it. eq it numbers.zero) (sym is) ∙ eq-number known.plain-root.result in
+    let gives : numbers.number known.if-root-eq0.scale ≡ specs.deviation rows square =
+      elim known.if-root-eq0.branch [
+        | inl way ↦ ap numbers.number way.scale-is
+            ∙ ap (λ it. cond it (specs.float 1) root) (sym (test ∙ way.if-root-eq0.is))
+        | inr way ↦ ap numbers.number way.scale-is ∙ is
+            ∙ ap (λ it. cond it (specs.float 1) root) (sym (test ∙ way.if-root-eq0.is))
+        ] in
+    subst (λ it. Partly (λ _ value. specs.deviation rows value) (λ out value. numbers.number out ≡ value) squares it known.i.result) (sym known.push.ensures.value)
+      (subst (λ it. Partly (λ _ value. specs.deviation rows value) (λ out value. numbers.number out ≡ value) squares (known.loop-i.out ++ [ known.if-root-eq0.scale ]) it) (sym known.i.is)
+        (partly-next (λ _ value. specs.deviation rows value) (λ out value. numbers.number out ≡ value) squares known.loop-i.out i known.if-root-eq0.scale
+          known.loop-i.invariant (at_bound squares i known.element-squares.is) gives))
+
+pub learn-overflow_add-count : goal.learn-overflow_add-count-goal
+learn-overflow_add-count known =
+    let j = known.loop-j.j in
+    let row-in = at_bound known.args.row.now j known.element-row.is in
+    let room = known.loop-j.invariant.room j omega row-in in
+    let held : get_or known.loop-j.counts j 0 ≡ known.element-value.value =
+      ap (λ it. get_or it j 0) (sym known.deref.ensures.value)
+        ∙ read known.deref.result.now j known.element-value.value 0 known.element-value.is in
+    omega only (room, held, known.ranges.limit)
+
+pub learn-loop-j-preserved : goal.learn-loop-j-preserved-goal
+learn-loop-j-preserved known =
+    let j = known.loop-j.j in
+    let counts = known.loop-j.counts in
+    let means = known.loop-j.means in
+    let row = known.args.row.now in
+    let limit = known.args.limit in
+    let value = get_or row j numbers.zero in
+    let before = known.loop-j.invariant in
+    let row-in = at_bound row j known.element-row.is in
+    let room = before.room j omega row-in in
+    let next = known.j.is in
+    let cell : value ≡ known.element-row.value = read row j known.element-row.value numbers.zero known.element-row.is in
+    let moved : (specs.seen known.if-not-is_nan.counts known.if-not-is_nan.means j ≡ specs.learned value (specs.seen counts means j))
+        × ((k : ℕ) → (k ≡ j → ⊥) → specs.seen known.if-not-is_nan.counts known.if-not-is_nan.means k ≡ specs.seen counts means k)
+        × (length known.if-not-is_nan.counts ≡ length counts)
+        × (length known.if-not-is_nan.means ≡ length means)
+        × (get_or known.if-not-is_nan.counts j 0 ≤ limit) =
+      elim known.if-not-is_nan.branch [
+        | inl way ↦
+            let counts-in : j < length counts = omega only (row-in, before.counts_long) in
+            let means-in : j < length means = omega only (row-in, before.means_long) in
+            let held : get_or counts j 0 ≡ way.element-value.value =
+              ap (λ it. get_or it j 0) (sym way.deref.ensures.value)
+                ∙ read way.deref.result.now j way.element-value.value 0 way.element-value.is in
+            let count : way.count.result ≡ get_or counts j 0 + 1 = way.count.is ∙ ap (◌+ 1) (sym held) in
+            let counts-now : known.if-not-is_nan.counts ≡ set counts j way.count.result =
+              way.counts-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+                ∙ ap (λ it. set it j way.count.result) way.deref_mut.ensures.before in
+            let means-now : known.if-not-is_nan.means ≡ set means j way.plain-moved.result =
+              way.means-is ∙ sym way.deref_mut-then-not-is_nan.ensures.after ∙ way.end-value-2
+                ∙ ap (λ it. set it j way.plain-moved.result) way.deref_mut-then-not-is_nan.ensures.before in
+            let old : way.new-mean.result ≡ numbers.number (get_or means j numbers.zero) =
+              way.new-mean.ensures.value
+                ∙ ap numbers.number (sym (read way.deref-then-not-is_nan.result.now j way.element-value-2.value numbers.zero way.element-value-2.is)
+                  ∙ ap (λ it. get_or it j numbers.zero) way.deref-then-not-is_nan.ensures.value) in
+            let fresh : way.new.result ≡ numbers.number value = way.new.ensures.value ∙ ap numbers.number (sym cell) in
+            let total : way.cast-total.result ≡ specs.float (get_or counts j 0 + 1) =
+              way.cast-total.ensures.value ∙ ap specs.float count in
+            let there : is_nan value ≡ false =
+              ap is_nan cell ∙ sym known.is_nan.ensures.value ∙ way.if-not-is_nan.is in
+            let mean = way.plain-moved.ensures.value
+              ∙ ap₂ (add binary64) old (ap₂ (div binary64) (ap₂ (sub binary64) fresh old) total) in
+            let now-count = ap (λ it. get_or it j 0) counts-now ∙ get_or-set_same counts j way.count.result 0 counts-in ∙ count in
+            let now-mean = ap numbers.number (ap (λ it. get_or it j numbers.zero) means-now
+              ∙ get_or-set_same means j way.plain-moved.result numbers.zero means-in) ∙ mean in
+            ( ap₂ (λ a b. (a, b)) now-count now-mean
+                ∙ ap (λ it. cond it (specs.seen counts means j)
+                    (get_or counts j 0 + 1, add binary64 (numbers.number (get_or means j numbers.zero))
+                      (div binary64 (sub binary64 (numbers.number value) (numbers.number (get_or means j numbers.zero)))
+                        (specs.float (get_or counts j 0 + 1))))) (sym there)
+            , (λ k apart. ap₂ (λ a b. (a, numbers.number b))
+                (ap (λ it. get_or it k 0) counts-now ∙ get_or-set-ne counts j k way.count.result 0 (λ same. apart (sym same)))
+                (ap (λ it. get_or it k numbers.zero) means-now
+                  ∙ get_or-set-ne means j k way.plain-moved.result numbers.zero (λ same. apart (sym same))))
+            , ap length counts-now ∙ length-set counts j way.count.result
+            , ap length means-now ∙ length-set means j way.plain-moved.result
+            , omega only (now-count, room) )
+        | inr way ↦
+            let gone : is_nan value ≡ true =
+              ap is_nan cell ∙ sym known.is_nan.ensures.value ∙ way.if-not-is_nan.is in
+            let same = ap₂ specs.seen way.counts-is way.means-is in
+            ( ap (λ it. it j) same
+                ∙ ap (λ it. cond it (specs.seen counts means j)
+                    (get_or counts j 0 + 1, add binary64 (numbers.number (get_or means j numbers.zero))
+                      (div binary64 (sub binary64 (numbers.number value) (numbers.number (get_or means j numbers.zero)))
+                        (specs.float (get_or counts j 0 + 1))))) (sym gone)
+            , (λ k apart. ap (λ it. it k) same)
+            , ap length way.counts-is
+            , ap length way.means-is
+            , (let kept = ap (λ it. get_or it j 0) way.counts-is in omega only (kept, room)) )
+        ] in
+    let first = moved.0 in
+    let others = moved.1 in
+    record {
+      inside = omega only (row-in, next);
+      counts_long = moved.2 ∙ before.counts_long;
+      means_long = moved.3 ∙ before.means_long;
+      few = λ k below. elim (same_or_not k j) [
+        | inl same ↦ subst (λ it. get_or known.if-not-is_nan.counts it 0 ≤ limit) (sym same) moved.4
+        | inr apart ↦
+            let kept = ap (λ it. it.0) (others k apart) in
+            let was = before.few k (omega only (below, next, apart)) in
+            omega only (kept, was)
+        ];
+      room = λ k above inside.
+        let apart : k ≡ j → ⊥ = λ same. omega only (above, next, same) in
+        let kept = ap (λ it. it.0) (others k apart) in
+        let was = before.room k (omega only (above, next)) inside in
+        omega only (kept, was);
+      done = λ k below. elim (same_or_not k j) [
+        | inl same ↦ subst
+            (λ it. specs.seen known.if-not-is_nan.counts known.if-not-is_nan.means it
+              ≡ specs.learned (get_or row it numbers.zero) (specs.seen known.args.counts.old known.args.means.old it))
+            (sym same)
+            (first ∙ ap (specs.learned value) (before.rest j omega))
+        | inr apart ↦ others k apart ∙ before.done k (omega only (below, next, apart))
+        ];
+      rest = λ k above.
+        let apart : k ≡ j → ⊥ = λ same. omega only (above, next, same) in
+        others k apart ∙ before.rest k (omega only (above, next));
+    }
+
+nones : (width j : ℕ) → j < width → ◌≡◌ {A = ℕ} (get_or (replicate width 0) j 0) 0
+unfolding replicate
+nones zero j below = absurd (omega only below)
+nones (suc width) zero below = refl
+nones (suc width) (suc j) below = nones width j (omega only below)
+
+pub impl-MeanImputer-fit-loop-i-init : goal.impl-MeanImputer-fit-loop-i-init-goal
+impl-MeanImputer-fit-loop-i-init known =
+    let counts = known.vec!from_zero-counts.ensures in
+    let means = known.vec!from_zero-means.ensures in
+    let wide = known.vec!cols.ensures.value in
+    let wide-2 = known.vec!cols-2.ensures.value in
+    let count : (k : ℕ) → k < known.args.x.now.width → get_or known.vec!from_zero-counts.result k 0 ≡ 0 =
+      λ k below. ap (λ it. get_or it k 0) counts.elements ∙ nones known.vec!cols.result k (omega only (below, wide)) in
+    record {
+      inside = omega;
+      counts_long = counts.len ∙ wide;
+      means_long = means.len ∙ wide-2;
+      few = λ k below. let none = count k below in omega only none;
+      runs = λ k below. ap₂ (λ a b. (a, numbers.number b)) (count k below)
+        (ap (λ it. get_or it k numbers.zero) means.elements ∙ zeros known.vec!cols-2.result k (omega only (below, wide-2)));
+    }
+
+pub impl-MeanImputer-fit-loop-i-preserved : goal.impl-MeanImputer-fit-loop-i-preserved-goal
+impl-MeanImputer-fit-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let x = known.args.x.now in
+    let before = known.loop-i.invariant in
+    let tall : i < x.height = omega only (known.loop-i-test.is, known.rows-2.ensures.value) in
+    let long = ap length known.row.ensures.value ∙ row-long x.values x.height x.width i known.ranges.x-invariant.shape tall in
+    let went = known.if-not-learn.is in
+    record {
+      inside = omega only (tall, known.i.is);
+      counts_long = known.learn.ensures.counts_long ∙ long;
+      means_long = known.learn.ensures.means_long ∙ long;
+      few = λ k below.
+        let small = known.learn.ensures.few went k (omega only (below, long)) in omega only (small, known.i.is);
+      runs = λ k below.
+        let cell : get_or known.row.result.now k numbers.zero ≡ specs.cell x.values x.width i k =
+          ap (λ it. get_or it k numbers.zero) known.row.ensures.value
+            ∙ within x.width k (drop (i * x.width) x.values) numbers.zero below
+            ∙ past (i * x.width) k x.values numbers.zero in
+        let next : i + 1 ≡ suc i = omega in
+        known.learn.ensures.steps went k (omega only (below, long))
+          ∙ ap₂ specs.learned cell (before.runs k below)
+          ∙ ap (specs.known x.values x.width k) (sym (known.i.is ∙ next));
+    }
+
+pub impl-MeanImputer-fit-loop-j-preserved : goal.impl-MeanImputer-fit-loop-j-preserved-goal
+impl-MeanImputer-fit-loop-j-preserved known =
+    let j = known.loop-j.j in
+    let before = known.loop-j.invariant in
+    let held : get_or known.loop-i.counts j 0 ≡ known.element-value.value =
+      ap (λ it. get_or it j 0) (sym known.deref.ensures.value)
+        ∙ read known.deref.result.now j known.element-value.value 0 known.element-value.is in
+    let some = known.if-deref-eq0.is in
+    let next = known.j.is in
+    let inside = known.loop-j-test.is in
+    let all = known.len.ensures.value in
+    record {
+      inside = omega only (inside, all, next);
+      some = λ k below. elim (same_or_not k j) [
+        | inl same ↦ subst (λ it. 0 < get_or known.loop-i.counts it 0) (sym same) (omega only (held, some))
+        | inr apart ↦ before.some k (omega only (below, next, apart))
+        ];
+    }

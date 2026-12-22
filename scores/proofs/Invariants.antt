@@ -1,0 +1,96 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.scores.crate.given {𝓁} as goal
+use Rattle.scores.specs as specs
+use Rattle.counting.specs as counts
+use Rattle.numeric.specs as numbers
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Some
+from native.List use drop, get_elem?, length, take
+from std.Bool use true
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub classification_report : goal.classification_report-given {0}
+classification_report = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.found.labels;
+    names : specs.labels now.classes ≡ take now.i now.found.labels;
+    scored : (i : ℕ) (row : _) → get_elem? now.classes i ≡ Some row
+      → specs.Scored now.actual.now now.predicted.now row.label row;
+    precision : now.precision ≡ specs.total (λ row. row.precision) numbers.zero now.classes;
+    recall : now.recall ≡ specs.total (λ row. row.recall) numbers.zero now.classes;
+    f1 : now.f1 ≡ specs.total (λ row. row.f1) numbers.zero now.classes;
+  };
+}
+
+abbrev pub positive_label : goal.positive_label-given {0}
+positive_label = record {
+  loop-i = λ now. record {
+    begun : 0 < now.i;
+    inside : now.i ≤ length now.actual.now;
+    first : get_elem? now.actual.now 0 ≡ Some now.first;
+    second : counts.Among now.second now.actual.now;
+    seen : (j value : ℕ) → j < now.i → get_elem? now.actual.now j ≡ Some value
+      → (value ≡ now.first) ⊎ (value ≡ now.second);
+  };
+}
+
+abbrev pub decisions : goal.decisions-given {0}
+decisions = record {
+  loop-i = λ now. record { inside : now.i ≤ length now.scores.now; };
+}
+
+abbrev pub roc_auc_score : goal.roc_auc_score-given {0}
+roc_auc_score = record {
+  loop-i = λ now. record { inside : now.i ≤ length now.scores.now; long : length now.order ≡ now.i; };
+  loop-i-2 = λ now. record { inside : now.i ≤ length now.order; few : now.negatives ≤ now.i; };
+  loop-i-3 = λ now. record {
+    inside : now.i ≤ length now.order;
+    few : now.negatives + now.hits + now.misses ≤ now.i;
+  };
+}
+
+abbrev pub log_loss : goal.log_loss-given {0}
+log_loss = record {
+  loop-i = λ now. record { inside : now.i ≤ length now.probabilities.now; };
+}
+
+abbrev pub errors : goal.errors-given {0}
+errors = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.actual.now;
+    same : specs.peak now.scale (specs.gaps (drop now.i now.actual.now) (drop now.i now.predicted.now))
+      ≡ specs.peak numbers.zero (specs.gaps now.actual.now now.predicted.now);
+  };
+  loop-i-2 = λ now. record {
+    inside : now.i ≤ length now.actual.now;
+    same : specs.parts now.squared (numbers.number now.scale) now.sum
+        (specs.gaps (drop now.i now.actual.now) (drop now.i now.predicted.now))
+      ≡ specs.parts now.squared (numbers.number now.scale) numbers.zero (specs.gaps now.actual.now now.predicted.now);
+  };
+}
+
+abbrev pub spread : goal.spread-given {0}
+spread = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.values.now;
+    same : specs.peak now.scale (specs.away now.origin now.offset (drop now.i now.values.now))
+      ≡ specs.peak numbers.zero (specs.away now.origin now.offset now.values.now);
+  };
+  loop-i-2 = λ now. record {
+    inside : now.i ≤ length now.values.now;
+    same : specs.parts true (numbers.number now.scale) now.sum
+        (specs.away now.origin now.offset (drop now.i now.values.now))
+      ≡ specs.parts true (numbers.number now.scale) numbers.zero (specs.away now.origin now.offset now.values.now);
+  };
+}
+
+abbrev pub r2_score : goal.r2_score-given {0}
+r2_score = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.actual.now;
+    same : specs.shares now.origin (length now.actual.now) now.offset (drop now.i now.actual.now)
+      ≡ specs.shares now.origin (length now.actual.now) numbers.zero now.actual.now;
+  };
+}

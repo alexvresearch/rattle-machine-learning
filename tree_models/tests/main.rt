@@ -1,0 +1,124 @@
+use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
+use tree_models::forest::{ClassificationForest, RandomForestClassifier, RandomForestRegressor, RegressionForest};
+use tree_models::{ClassificationTree, DecisionTreeClassifier, DecisionTreeRegressor, RegressionTree};
+use wire::Snapshot;
+
+fn trees() {
+    let x = Matrix::new(6, 1, vec![9.0, 1.0, 5.0, 4.0, 0.0, 8.0]).unwrap();
+    let y = [103usize, 17, 0, 0, 17, 103];
+    let tree = DecisionTreeClassifier::new(2).fit(&x, &y).unwrap();
+    let q = Matrix::new(5, 1, vec![-1.0, 2.5, 2.6, 6.5, 10.0]).unwrap();
+    // A value at a threshold goes left.
+    assert_eq!(tree.predict(&q).unwrap(), vec![17usize, 17, 0, 0, 103]);
+    assert_eq!(tree.depth(), 2);
+    assert_eq!(tree.leaf_count(), 3);
+    assert_eq!(tree.classes(), &[0usize, 17, 103][..]);
+    assert_eq!(tree.feature_importances(), &[1.0][..]);
+
+    let stump = DecisionTreeClassifier::new(0).fit(&x, &y).unwrap();
+    // Three classes tie, so the smallest wins.
+    assert_eq!(stump.predict(&q).unwrap(), vec![0usize; 5]);
+    let third = 2.0 / 6.0;
+    assert_eq!(stump.predict_proba(&q).unwrap().row(0), &[third, third, third][..]);
+
+    let t = [0.0, 0.0, 2.0, 2.0, 6.0, 6.0];
+    let xs = Matrix::new(6, 1, vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0]).unwrap();
+    let line = DecisionTreeRegressor::new(1).fit(&xs, &t).unwrap();
+    assert_eq!(line.predict(&xs).unwrap(), vec![1.0, 1.0, 1.0, 1.0, 6.0, 6.0]);
+    let full = DecisionTreeRegressor::new(9).fit(&xs, &t).unwrap();
+    assert_eq!(full.predict(&xs).unwrap(), t.to_vec());
+    let large = DecisionTreeRegressor::new(9).with_min_samples_leaf(4).fit(&xs, &t).unwrap();
+    assert_eq!(large.leaf_count(), 1);
+
+    assert_eq!(DecisionTreeClassifier::new(2).with_min_samples_leaf(0).fit(&x, &y).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(DecisionTreeClassifier::new(2).fit(&x, &y[..5]).unwrap_err(), Error::LengthMismatch);
+    let wide = Matrix::new(1, 2, vec![0.0, 0.0]).unwrap();
+    assert_eq!(tree.predict(&wide).unwrap_err(), Error::FeatureMismatch);
+}
+
+/// Enough rows to use the counting sort, and a tree that a sort by
+/// comparison must agree with.
+fn sorted() {
+    let n = 600usize;
+    let mut values = Vec::with_capacity(n);
+    let mut t = Vec::with_capacity(n);
+    let mut i = 0usize;
+    while i < n {
+        // Each place comes once, out of order.
+        let place = i * 217 % n;
+        values.push(place as f64);
+        t.push(if place < 137 { 1.0 } else if place < 401 { 5.0 } else { -3.0 });
+        i += 1;
+    }
+    let x = Matrix::new(n, 1, values).unwrap();
+    let tree = DecisionTreeRegressor::new(4).fit(&x, &t).unwrap();
+    assert_eq!(tree.leaf_count(), 3);
+    assert_eq!(tree.predict(&x).unwrap(), t);
+}
+
+fn forests() {
+    let x = Matrix::new(6, 2, vec![0.0, 9.0, 1.0, 8.0, 2.0, 7.0, 7.0, 2.0, 8.0, 1.0, 9.0, 0.0]).unwrap();
+    let y = [4usize, 4, 4, 7, 7, 7];
+    let recipe = RandomForestClassifier::new(15).with_seed(3).with_max_features(1);
+    let forest = recipe.fit(&x, &y).unwrap();
+    assert_eq!(forest.trees().len(), 15);
+    assert_eq!(forest.classes(), &[4usize, 7][..]);
+    assert_eq!(forest.predict(&x).unwrap(), y.to_vec());
+
+    // Trees may be fitted in any order, and joined later.
+    let mut jobs = Vec::with_capacity(15);
+    let mut i = 15usize;
+    while i > 0 {
+        i -= 1;
+        jobs.push(recipe.fit_tree(&x, &y, i));
+    }
+    let joined = recipe.assemble(jobs).unwrap();
+    assert_eq!(joined.to_bytes(), forest.to_bytes());
+    assert_eq!(recipe.assemble(Vec::new()).unwrap_err(), Error::LengthMismatch);
+    assert_eq!(RandomForestClassifier::new(0).fit(&x, &y).unwrap_err(), Error::InvalidParameter);
+
+    let t = [1.0, 1.0, 1.0, 5.0, 5.0, 5.0];
+    let whole = RandomForestRegressor::new(3).with_bootstrap(false).fit(&x, &t).unwrap();
+    assert_eq!(whole.predict(&x).unwrap(), t.to_vec());
+    let back = RegressionForest::from_bytes(&whole.to_bytes()).unwrap();
+    assert_eq!(back.predict(&x).unwrap(), t.to_vec());
+    let back = ClassificationForest::from_bytes(&forest.to_bytes()).unwrap();
+    assert_eq!(back.predict_proba(&x).unwrap().data(), forest.predict_proba(&x).unwrap().data());
+}
+
+fn saved() {
+    let x = Matrix::new(4, 1, vec![0.0, 1.0, 2.0, 3.0]).unwrap();
+    let tree = DecisionTreeClassifier::new(3).fit(&x, &[5usize, 5, 6, 5]).unwrap();
+    let bytes = tree.to_bytes();
+    let back = ClassificationTree::from_bytes(&bytes).unwrap();
+    assert_eq!(back.predict(&x).unwrap(), vec![5usize, 5, 6, 5]);
+    assert_eq!(back.depth(), tree.depth());
+    assert_eq!(back.to_bytes(), bytes);
+    assert_eq!(RegressionTree::from_bytes(&bytes).unwrap_err(), Error::InvalidModel);
+    // Every shorter form is refused, and so is one byte more.
+    let mut end = 0usize;
+    while end < bytes.len() {
+        assert!(ClassificationTree::from_bytes(&bytes[..end]).is_err());
+        end += 1;
+    }
+    let mut longer = bytes.clone();
+    longer.push(0);
+    assert!(ClassificationTree::from_bytes(&longer).is_err());
+    // No changed byte can make the loader or a prediction fail badly.
+    let mut place = 0usize;
+    while place < bytes.len() {
+        let mut wrong = bytes.clone();
+        wrong[place] = wrong[place] ^ 129;
+        if let Ok(odd) = ClassificationTree::from_bytes(&wrong) {
+            let _ = odd.predict(&x);
+        }
+        place += 1;
+    }
+}
+
+fn main() {
+    trees();
+    sorted();
+    forests();
+    saved();
+}

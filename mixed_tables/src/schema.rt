@@ -1,0 +1,183 @@
+//! What a fit learns about the columns of a table.
+
+use crate::table::valid_names;
+use crate::{Column, Table};
+use pipelines::Steps;
+use scaling::{MeanImputer, StandardScaler};
+use tables::{Error, Matrix};
+
+ghost { from Prim.Native.Nat use ◌<◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from native.List use length };
+
+/// Each input column occupies one output block, in input order. Numeric
+/// columns occupy one cell. Categorical blocks follow sorted training labels.
+#[derive(Clone, Debug, Drop)]
+pub struct MixedSchema {
+    names: Vec<String>,
+    vocabularies: Vec<Option<Vec<String>>>,
+    steps: Steps,
+    ignore_unknown: bool,
+    width: usize,
+    ghost named: { length names ≡ length vocabularies },
+    ghost total: { width ≡ specs.spread vocabularies },
+}
+
+/// One finite number for each numeric column, of which there are some.
+fn usable(values: &[f64], numeric: usize) -> bool {
+    if numeric == 0 || values.len() != numeric { return false; }
+    for value in values {
+        if !value.is_finite() { return false; }
+    }
+    true
+}
+
+/// Whether there are labels, each above the one before it.
+fn rising(labels: &[String]) -> bool {
+    if labels.is_empty() { return false; }
+    let mut i = 1usize;
+    while i < labels.len() {
+        if labels[i - 1] >= labels[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+impl MixedSchema {
+    pub fn names(&self) -> &[String]
+        ensures { result.now ≡ self.now.names }
+    { &self.names }
+
+    /// None marks a numeric column. Each Some value gives one-hot column order.
+    pub fn vocabularies(&self) -> &[Option<Vec<String>>]
+        ensures { result.now ≡ self.now.vocabularies }
+    { &self.vocabularies }
+
+    pub fn imputer(&self) -> Option<&MeanImputer> { self.steps.imputer() }
+    pub fn scaler(&self) -> Option<&StandardScaler> { self.steps.scaler() }
+    pub(crate) fn steps(&self) -> &Steps { &self.steps }
+
+    pub fn ignores_unknown(&self) -> bool
+        ensures { result ≡ self.now.ignore_unknown }
+    { self.ignore_unknown }
+
+    pub fn width(&self) -> usize
+        ensures { result ≡ self.now.width }
+    { self.width }
+
+    pub(crate) fn from_parts(
+        names: Vec<String>, vocabularies: Vec<Option<Vec<String>>>, steps: Steps, ignore_unknown: bool,
+    ) -> Result<Self, Error>
+        ensures kept { (it : _) → result ≡ Ok it → it.vocabularies ≡ vocabularies }
+    {
+        if names.len() != vocabularies.len() || !valid_names(&names) { return Err(Error::InvalidModel); }
+        let mut width = 0usize;
+        let mut numeric = 0usize;
+        let mut c = 0usize;
+        while c < vocabularies.len() {
+            let size = match &vocabularies[c] {
+                Some(labels) => {
+                    if !rising(labels) { return Err(Error::InvalidModel); }
+                    labels.len()
+                }
+                None => {
+                    numeric += 1;
+                    1
+                }
+            };
+            let Some(wider) = width.checked_add(size) else { return Err(Error::InvalidModel); };
+            width = wider;
+            c += 1;
+        }
+        if let Some(step) = steps.imputer() {
+            if !usable(step.means(), numeric) { return Err(Error::InvalidModel); }
+        }
+        if let Some(step) = steps.scaler() {
+            if !usable(step.means(), numeric) || !usable(step.scales(), numeric) { return Err(Error::InvalidModel); }
+        }
+        Ok(MixedSchema { names, vocabularies, steps, ignore_unknown, width })
+    }
+
+    /// Whether each column is of the kind that the training column was.
+    fn fits(&self, x: &Table) -> bool
+        ensures { result ≡ true → length x.now.columns ≡ length self.now.vocabularies }
+    {
+        if x.columns.len() != self.vocabularies.len() { return false; }
+        let mut c = 0usize;
+        while c < x.columns.len() {
+            let numeric = match &x.columns[c] {
+                Column::Numeric(_) => true,
+                Column::Categorical(_) => false,
+            };
+            if numeric != self.vocabularies[c].is_none() { return false; }
+            c += 1;
+        }
+        true
+    }
+
+    /// Lay out each row. `numeric` holds the numeric columns after their steps.
+    pub(crate) fn encode(&self, x: &Table, numeric: Option<&Matrix>) -> Result<Matrix, Error>
+        requires paired { length x.now.columns ≡ length self.now.vocabularies }
+        requires inside {
+            (values : _) → numeric ≡ Some values
+              → (values.now.height ≡ specs.height x.now.columns) × (values.now.width ≡ specs.numerics x.now.columns)
+        }
+        ensures size { (it : _) → result ≡ Ok it → (it.height ≡ specs.height x.now.columns) × (it.width ≡ self.now.width) }
+    {
+        let rows = x.rows();
+        let Some(cells) = rows.checked_mul(self.width) else { return Err(Error::Shape); };
+        let mut values = vec![0.0; cells];
+        let mut offset = 0usize;
+        let mut place = 0usize;
+        let mut c = 0usize;
+        while c < x.columns.len() {
+            match (&x.columns[c], &self.vocabularies[c]) {
+                (Column::Numeric(_), None) => {
+                    let Some(numbers) = numeric else { return Err(Error::FeatureMismatch); };
+                    let mut i = 0usize;
+                    while i < rows {
+                        values[i * self.width + offset] = numbers.row(i)[place];
+                        i += 1;
+                    }
+                    place += 1;
+                    offset += 1;
+                }
+                (Column::Categorical(texts), Some(labels)) => {
+                    let mut i = 0usize;
+                    while i < rows {
+                        let text = texts[i].as_str();
+                        match labels.binary_search_by(|label| label.as_str().cmp(text)) {
+                            Ok(j) => values[i * self.width + offset + j] = 1.0,
+                            Err(_) => {
+                                if !self.ignore_unknown { return Err(Error::UnknownCategory); }
+                            }
+                        }
+                        i += 1;
+                    }
+                    offset += labels.len();
+                }
+                _ => return Err(Error::FeatureMismatch),
+            }
+            c += 1;
+        }
+        Matrix::new(rows, self.width, values)
+    }
+
+    /// Apply the stored training schema without learning from new rows.
+    pub fn transform(&self, x: &Table) -> Result<Matrix, Error>
+        ensures size { (it : _) → result ≡ Ok it → (it.height ≡ specs.height x.now.columns) × (it.width ≡ self.now.width) }
+    {
+        if self.names != x.names || !self.fits(x) { return Err(Error::FeatureMismatch); }
+        let Some(raw) = x.numeric()? else { return self.encode(x, None); };
+        match &self.steps.apply(&raw)? {
+            Some(values) => {
+                values.validate()?;
+                self.encode(x, Some(values))
+            }
+            None => {
+                raw.validate()?;
+                self.encode(x, Some(&raw))
+            }
+        }
+    }
+}

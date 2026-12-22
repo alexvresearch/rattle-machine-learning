@@ -1,0 +1,201 @@
+//! Scores of fits on rows that they never saw.
+
+use crate::folds::picked;
+use crate::{FoldPlan, Split, TimePlan};
+use numeric::plain;
+use std::num::MaybeNan;
+use std::num::casts::FloatCast;
+use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
+
+ghost { from native.List use length };
+ghost { from RattleGenerated.Prelude use Ok, ⊤ };
+
+type Float = MaybeNan<f64>;
+
+/// Each row has exactly one prediction from a fit that excluded it.
+#[derive(Debug, Clone, Drop)]
+pub struct Validation<T> {
+    pub scores: Vec<f64>,
+    pub predictions: Vec<T>,
+}
+
+/// Predictions from a forward-only evaluation. For every j, predictions[j]
+/// belongs to the original row indices[j]. Initial history has no prediction.
+#[derive(Debug, Clone, Drop)]
+pub struct TimeValidation<T> {
+    pub scores: Vec<f64>,
+    pub indices: Vec<usize>,
+    pub predictions: Vec<T>,
+}
+
+// Scale before summing. Constant scores stay exact and even the largest
+// finite per-window error can be averaged without overflowing the sum.
+fn score_mean(scores: &[f64]) -> f64 {
+    let mut scale = 0.0f64;
+    for score in scores { scale = scale.max(score.abs()); }
+    let mut sum: Float = MaybeNan::new(0.0);
+    if scale == 0.0 {
+        for score in scores { sum = sum + MaybeNan::new(*score); }
+        return plain(sum);
+    }
+    let scale: Float = MaybeNan::new(scale);
+    for score in scores { sum = sum + MaybeNan::new(*score) / scale; }
+    let count: Float = FloatCast::cast(scores.len());
+    plain(scale * (sum / count))
+}
+
+impl<T> Validation<T> {
+    /// Arithmetic mean of the per-fold scores, with equal weight per fold.
+    pub fn mean_score(&self) -> f64 { score_mean(&self.scores) }
+}
+
+impl<T> TimeValidation<T> {
+    /// Give each test window equal weight even when timestamps repeat.
+    pub fn mean_score(&self) -> f64 { score_mean(&self.scores) }
+}
+
+/// Rows that can be split. Keeps fold scoring and the placing of outputs
+/// the same for dense and named data.
+pub trait Samples {
+    fn row_count(&self) -> usize;
+    fn subset(&self, rows: &[usize]) -> Result<Self, Error>;
+}
+
+impl Samples for Matrix {
+    fn row_count(&self) -> usize { self.rows() }
+    fn subset(&self, rows: &[usize]) -> Result<Self, Error> { self.select(rows) }
+}
+
+/// Fits on some rows, predicts others, and scores what it predicted.
+pub trait Judge<E, X, T> {
+    fn outputs(estimator: &E, train: &X, labels: &[T], test: &X) -> Result<Vec<T>, Error>;
+    fn score(actual: &[T], predicted: &[T]) -> Result<f64, Error>;
+}
+
+/// The share of right labels.
+pub struct Accuracy;
+
+/// The mean squared error.
+pub struct SquaredError;
+
+impl<E: Classifier> Judge<E, Matrix, usize> for Accuracy {
+    fn outputs(estimator: &E, train: &Matrix, labels: &[usize], test: &Matrix) -> Result<Vec<usize>, Error> {
+        estimator.fit(train, labels)?.predict(test)
+    }
+
+    fn score(actual: &[usize], predicted: &[usize]) -> Result<f64, Error> {
+        scores::accuracy(actual, predicted)
+    }
+}
+
+impl<E: Regressor> Judge<E, Matrix, f64> for SquaredError {
+    fn outputs(estimator: &E, train: &Matrix, labels: &[f64], test: &Matrix) -> Result<Vec<f64>, Error> {
+        estimator.fit(train, labels)?.predict(test)
+    }
+
+    fn score(actual: &[f64], predicted: &[f64]) -> Result<f64, Error> {
+        scores::mean_squared_error(actual, predicted)
+    }
+}
+
+fn score_fold<J: Judge<E, X, T>, E, X: Samples + Drop, T: Copy>(estimator: &E, x: &X, y: &[T], split: &Split)
+    -> Result<(f64, Vec<T>), Error>
+    panics_only_if { ⊤ }
+    requires train { specs.Below (length y.now) split.now.train }
+    requires test { specs.Below (length y.now) split.now.test }
+{
+    let labels = picked(y, &split.train);
+    let train = x.subset(&split.train)?;
+    let test = x.subset(&split.test)?;
+    let outputs = J::outputs(estimator, &train, &labels, &test)?;
+    let actual = picked(y, &split.test);
+    Ok((J::score(&actual, &outputs)?, outputs))
+}
+
+/// Score each fold, and put each prediction at its row.
+pub fn evaluate<J: Judge<E, X, T>, E, X: Samples + Drop, T: Copy>(estimator: &E, x: &X, y: &[T], plan: &FoldPlan)
+    -> Result<Validation<T>, Error>
+    panics_only_if { ⊤ }
+    ensures long { (it : _) → result ≡ Ok it → length it.predictions ≡ length y.now }
+{
+    if y.len() != x.row_count() { return Err(Error::LengthMismatch); }
+    if plan.rows() != y.len() { return Err(Error::InvalidSplit); }
+    let mut scores = Vec::with_capacity(plan.len());
+    let mut found: Vec<Option<T>> = vec![None; y.len()];
+    let mut i = 0usize;
+    while i < plan.len() {
+        let split = plan.fold(i)?;
+        let (score, outputs) = score_fold::<J, _, _, _>(estimator, x, y, &split)?;
+        scores.push(score);
+        let mut j = 0usize;
+        while j < split.test.len() && j < outputs.len() {
+            found[split.test[j]] = Some(outputs[j]);
+            j += 1;
+        }
+        i += 1;
+    }
+    let mut predictions = Vec::with_capacity(found.len());
+    let mut i = 0usize;
+    while i < found.len() {
+        let Some(value) = found[i] else { return Err(Error::InvalidSplit); };
+        predictions.push(value);
+        i += 1;
+    }
+    Ok(Validation { scores, predictions })
+}
+
+/// Score each window, and list its predictions beside their rows.
+pub fn backtest<J: Judge<E, X, T>, E, X: Samples + Drop, T: Copy>(estimator: &E, x: &X, y: &[T], plan: &TimePlan)
+    -> Result<TimeValidation<T>, Error>
+    panics_only_if { ⊤ }
+{
+    if y.len() != x.row_count() { return Err(Error::LengthMismatch); }
+    if plan.rows() != y.len() { return Err(Error::InvalidSplit); }
+    let mut scores = Vec::with_capacity(plan.len());
+    let mut indices = Vec::new();
+    let mut predictions = Vec::new();
+    let mut i = 0usize;
+    while i < plan.len() {
+        let split = plan.fold(i)?;
+        let (score, outputs) = score_fold::<J, _, _, _>(estimator, x, y, &split)?;
+        scores.push(score);
+        indices.extend_from_slice(&split.test);
+        predictions.extend_from_slice(&outputs);
+        i += 1;
+    }
+    Ok(TimeValidation { scores, indices, predictions })
+}
+
+/// Fit each fold independently. Each score is classification accuracy.
+pub fn cross_validate_classifier<E: Classifier>(estimator: &E, x: &Matrix, y: &[usize], plan: &FoldPlan)
+    -> Result<Validation<usize>, Error>
+    panics_only_if { ⊤ }
+    ensures long { (it : _) → result ≡ Ok it → length it.predictions ≡ length y.now }
+{
+    evaluate::<Accuracy, _, _, _>(estimator, x, y, plan)
+}
+
+/// Per-fold scores are mean squared errors. Smaller values are better.
+pub fn cross_validate_regressor<E: Regressor>(estimator: &E, x: &Matrix, y: &[f64], plan: &FoldPlan)
+    -> Result<Validation<f64>, Error>
+    panics_only_if { ⊤ }
+    ensures long { (it : _) → result ≡ Ok it → length it.predictions ≡ length y.now }
+{
+    evaluate::<SquaredError, _, _, _>(estimator, x, y, plan)
+}
+
+/// Train using past rows and score classification accuracy on each test window.
+pub fn backtest_classifier<E: Classifier>(estimator: &E, x: &Matrix, y: &[usize], plan: &TimePlan)
+    -> Result<TimeValidation<usize>, Error>
+    panics_only_if { ⊤ }
+{
+    backtest::<Accuracy, _, _, _>(estimator, x, y, plan)
+}
+
+/// Train using past rows and score mean squared error on each test window.
+pub fn backtest_regressor<E: Regressor>(estimator: &E, x: &Matrix, y: &[f64], plan: &TimePlan)
+    -> Result<TimeValidation<f64>, Error>
+    panics_only_if { ⊤ }
+{
+    backtest::<SquaredError, _, _, _>(estimator, x, y, plan)
+}

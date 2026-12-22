@@ -1,0 +1,119 @@
+//! Folds that only learn from the past.
+
+use crate::Split;
+use std::ops::Range;
+use tables::Error;
+
+ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌, ◌-◌ };
+ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from native.List use get_elem?, length };
+ghost { from std.Path use ◌≡◌ };
+
+/// Consecutive validation windows anchored at the last supplied timestamp.
+/// Equal timestamps always belong to the same window.
+#[derive(Clone, Debug, Drop)]
+pub struct TimePlan {
+    rows: usize,
+    windows: Vec<Window>,
+    ghost inside: { (i : ℕ) (it : _) → get_elem? windows i ≡ Some it → specs.Past rows it },
+}
+
+#[derive(Clone, Debug, Drop)]
+struct Window {
+    train: Range<usize>,
+    test: Range<usize>,
+}
+
+/// The numbers from `start` up to `stop`.
+fn numbers(start: usize, stop: usize) -> Vec<usize>
+    requires { start ≤ stop }
+    ensures long { length result ≡ stop - start }
+    ensures inside { (i it : ℕ) → get_elem? result i ≡ Some it → (start ≤ it) × (it < stop) }
+{
+    let mut out = Vec::with_capacity(stop - start);
+    let mut i = start;
+    while i < stop {
+        out.push(i);
+        i += 1;
+    }
+    out
+}
+
+/// Where each distinct timestamp begins, if none comes before an earlier one.
+fn beginnings<T: Ord>(timestamps: &[T]) -> Result<Vec<usize>, Error>
+    requires some { 0 < length timestamps.now }
+    ensures some { (it : _) → result ≡ Ok it → 0 < length it }
+    ensures rising { (it : _) → result ≡ Ok it → specs.Rising it }
+    ensures inside { (it : _) → result ≡ Ok it → specs.Below (length timestamps.now) it }
+{
+    let mut starts = vec![0usize];
+    let mut i = 1usize;
+    while i < timestamps.len() {
+        if timestamps[i] < timestamps[i - 1] { return Err(Error::InvalidSplit); }
+        if timestamps[i] != timestamps[i - 1] { starts.push(i); }
+        i += 1;
+    }
+    Ok(starts)
+}
+
+impl TimePlan {
+    /// Supply nondecreasing timestamps. Horizon, gap and maximum training
+    /// length count distinct timestamps, even when bucket sizes differ.
+    /// Use None for an expanding training window.
+    pub fn new<T: Ord>(
+        timestamps: &[T], k: usize, horizon: usize, gap: usize, max_train: Option<usize>,
+    ) -> Result<Self, Error>
+        ensures rows { (it : _) → result ≡ Ok it → it.rows ≡ length timestamps.now }
+        ensures count { (it : _) → result ≡ Ok it → length it.windows ≡ k }
+    {
+        let Some(held) = k.checked_mul(horizon) else { return Err(Error::InvalidSplit); };
+        let most = max_train.unwrap_or(usize::MAX);
+        if k < 2 || horizon == 0 || held >= timestamps.len() || most == 0 {
+            return Err(Error::InvalidSplit);
+        }
+
+        let mut starts = beginnings(timestamps)?;
+        // Keep at least one training timestamp before the first gap.
+        if starts.len() < held || starts.len() - held <= gap { return Err(Error::InvalidSplit); }
+        let first = starts.len() - held;
+        starts.push(timestamps.len());
+
+        let mut windows = Vec::with_capacity(k);
+        let mut test = first;
+        while windows.len() < k {
+            let stop = test - gap;
+            let begin = stop.saturating_sub(most);
+            windows.push(Window {
+                train: starts[begin]..starts[stop],
+                test: starts[test]..starts[test + horizon],
+            });
+            test += horizon;
+        }
+        Ok(TimePlan { rows: timestamps.len(), windows })
+    }
+
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.windows }
+    { self.windows.len() }
+
+    pub fn rows(&self) -> usize
+        ensures { result ≡ self.now.rows }
+    { self.rows }
+
+    /// A window's rows. No training row comes after a tested one.
+    pub fn fold(&self, i: usize) -> Result<Split, Error>
+        ensures past {
+            (it : _) → result ≡ Ok it → (a b earlier later : ℕ)
+              → get_elem? it.train a ≡ Some earlier → get_elem? it.test b ≡ Some later → earlier < later
+        }
+        ensures train { (it : _) → result ≡ Ok it → (0 < length it.train) × specs.Below self.now.rows it.train }
+        ensures test { (it : _) → result ≡ Ok it → (0 < length it.test) × specs.Below self.now.rows it.test }
+    {
+        if i >= self.windows.len() { return Err(Error::InvalidSplit); }
+        let window = &self.windows[i];
+        Ok(Split {
+            train: numbers(window.train.start, window.train.end),
+            test: numbers(window.test.start, window.test.end),
+        })
+    }
+}

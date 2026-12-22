@@ -1,0 +1,172 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Rows
+use Rattle.scores.crate.needs {𝓁} as goal
+use Rattle.scores.specs as specs
+use Rattle.counting.specs as counts
+use Rattle.numeric.specs as numbers
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌*◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from Rattle.scores.types use ClassScores
+from Rattle.scores.crate.proofs.Rows use
+    averaged, away-length, gaps-length, labels-snoc, read, snoc-at, take-next, total-snoc
+from RattleGenerated.Prelude use Some
+from RattleIeee.Arithmetic use add, div
+from RattleIeee.Float use Float, binary64
+from native.List use drop, drop_of_length-le, get_elem?, get_or, length, take, take_of_length-le
+from std.Bool use true
+from std.List use [], List, ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le)
+
+pub classification_report-class_scores-row-requires-clause-small :
+    goal.classification_report-class_scores-row-requires-clause-small-goal
+classification_report-class_scores-row-requires-clause-small known =
+    let i = known.loop-i.i in
+    let found = known.tallies-found.result in
+    let few = known.tallies-found.ensures.few i in
+    let first = read found.support i known.element-value-2.value
+      (ap (λ it. get_elem? it i) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is) in
+    let second = read found.claimed i known.element-value-3.value
+      (ap (λ it. get_elem? it i) (sym known.deref-3.ensures.value) ∙ known.element-value-3.is) in
+    let one = few.0 in
+    let two = few.1 in
+    let short = known.ranges.actual-length in
+    let brief = known.ranges.predicted-length in
+    let words = known.wide_words.address_space in
+    omega only (first, second, one, two, short, brief, words)
+
+pub classification_report-loop-i-preserved : goal.classification_report-loop-i-preserved-goal
+classification_report-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let actual = known.args.actual.now in
+    let predicted = known.args.predicted.now in
+    let found = known.tallies-found.result in
+    let rows = known.loop-i.classes in
+    let row = known.class_scores-row.result in
+    let made = known.class_scores-row.ensures.value in
+    let before = known.loop-i.invariant in
+    let pushed = known.push.ensures.value in
+    let next = known.i.is in
+    let at : get_elem? found.labels i ≡ Some known.element-value.value =
+      ap (λ it. get_elem? it i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let support = sym (read found.support i known.element-value-2.value
+        (ap (λ it. get_elem? it i) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is))
+      ∙ known.tallies-found.ensures.support i known.element-value.value at in
+    let claimed = sym (read found.claimed i known.element-value-3.value
+        (ap (λ it. get_elem? it i) (sym known.deref-3.ensures.value) ∙ known.element-value-3.is))
+      ∙ known.tallies-found.ensures.claimed i known.element-value.value at in
+    let hits = sym (read found.hits i known.element-value-4.value
+        (ap (λ it. get_elem? it i) (sym known.deref-4.ensures.value) ∙ known.element-value-4.is))
+      ∙ known.tallies-found.ensures.hits i known.element-value.value at in
+    let fresh : specs.Scored actual predicted known.element-value.value row =
+      rw (sym support, sym claimed, sym hits) made in
+    let after : known.i.result ≡ suc i = omega only next in
+    let kept : (field : ClassScores → Float) (sum value next : Float)
+        → sum ≡ specs.total field numbers.zero rows → value ≡ numbers.number (field row) → next ≡ add binary64 sum value
+        → next ≡ specs.total field numbers.zero known.borrow-push.new =
+      λ field sum value next is new moved.
+        moved ∙ ap₂ (add binary64) is new ∙ sym (total-snoc field numbers.zero rows row)
+          ∙ ap (specs.total field numbers.zero) (sym pushed) in
+    record {
+      inside = omega only (at_bound found.labels i at, next);
+      names = ap specs.labels pushed ∙ labels-snoc rows row
+        ∙ ap₂ (λ a b. a ++ [ b ]) before.names made.0 ∙ take-next found.labels i known.element-value.value at
+        ∙ ap (λ it. take it found.labels) (sym after);
+      scored = λ j other there. elim (snoc-at rows row j other (ap (λ it. get_elem? it j) (sym pushed) ∙ there)) [
+        | inl old ↦ before.scored j other old
+        | inr new ↦ subst (λ it. specs.Scored actual predicted it.label it) (sym new)
+            (subst (λ it. specs.Scored actual predicted it row) (sym made.0) fresh)
+        ];
+      precision = kept (λ it. it.precision) known.loop-i.precision known.float.result known.precision.result
+        before.precision known.float.ensures.value known.precision.is;
+      recall = kept (λ it. it.recall) known.loop-i.recall known.float-2.result known.recall.result
+        before.recall known.float-2.ensures.value known.recall.is;
+      f1 = kept (λ it. it.f1) known.loop-i.f1 known.float-3.result known.f1.result
+        before.f1 known.float-3.ensures.value known.f1.is;
+    }
+
+every-label : {names all : List ℕ} {i n : ℕ} → names ≡ take i all → n ≡ length all → n ≤ i → names ≡ all
+every-label {all = all} {i = i} same long past = same ∙ take_of_length-le all {i = i} (omega only (long, past))
+
+pub classification_report-returns-clause-ascending : goal.classification_report-returns-clause-ascending-goal
+classification_report-returns-clause-ascending known = λ it same.
+    let classes : it.classes ≡ known.loop-i.classes = grind only same in
+    let all = every-label known.loop-i.invariant.names known.len-4.ensures.value known.loop-i-test.is in
+    subst counts.Ascending (sym (ap specs.labels classes ∙ all)) known.tallies-found.ensures.ascending
+
+pub classification_report-returns-clause-same : goal.classification_report-returns-clause-same-goal
+classification_report-returns-clause-same known = λ it same label.
+    let classes : it.classes ≡ known.loop-i.classes = grind only same in
+    let all = every-label known.loop-i.invariant.names known.len-4.ensures.value known.loop-i-test.is in
+    subst (λ names. counts.Among label names ↔ counts.Among label (known.args.actual.now ++ known.args.predicted.now))
+      (sym (ap specs.labels classes ∙ all)) (known.tallies-found.ensures.same label)
+
+pub positive_label-returns : goal.positive_label-returns-goal
+positive_label-returns known = λ it same.
+    let actual = known.args.actual.now in
+    let first = known.element-actual.value in
+    let second = known.loop-i.second in
+    let done = known.loop-i.invariant in
+    let is : it ≡ known.if-first-second.value = grind only same in
+    let long = known.len.ensures.value in
+    let past = known.loop-i-test.is in
+    let seen : (i value : ℕ) → get_elem? actual i ≡ Some value → (value ≡ first) ⊎ (value ≡ second) =
+      λ i value at. done.seen i value (omega only (at_bound actual i at, long, past)) at in
+    subst (specs.Binary actual) (sym is) (elim known.if-first-second.branch [
+      | inl way ↦ subst (specs.Binary actual) (sym way.value-is)
+          (first, way.if-first-second.is, (0, done.first), done.second, seen)
+      | inr way ↦ subst (specs.Binary actual) (sym way.value-is)
+          ( second
+          , omega only (way.if-first-second.is, known.if-second-first-2.is)
+          , done.second, (0, done.first)
+          , λ i value at. elim (seen i value at) [ | inl one ↦ inr one | inr two ↦ inl two ] )
+      ])
+
+errors-top : {i n : ℕ} {a b : List Float} {scale top : Float}
+    → specs.peak scale (specs.gaps (drop i a) (drop i b)) ≡ top → n ≡ length a → n ≤ i → scale ≡ top
+errors-top {i} {a = a} {b = b} {scale = scale} same long past =
+    sym (ap (λ it. specs.peak scale (specs.gaps it (drop i b))) (drop_of_length-le a {i = i} (omega only (long, past)))) ∙ same
+
+pub errors-returns : goal.errors-returns-goal
+errors-returns known = λ it same.
+    let a = known.args.actual.now in
+    let b = known.args.predicted.now in
+    let i = known.loop-i-2.i in
+    let first : it.0 ≡ known.loop-i.scale = grind only same in
+    let second : it.1 ≡ known.plain.result = grind only same in
+    let top = errors-top known.loop-i.invariant.same known.len.ensures.value known.loop-i-test.is in
+    let long = known.len-2.ensures.value in
+    let past = known.loop-i-2-test.is in
+    let none = drop_of_length-le a {i = i} (omega only (long, past)) in
+    let sum = sym (ap (λ it. specs.parts known.args.squared (numbers.number known.loop-i.scale) known.loop-i-2.sum
+        (specs.gaps it (drop i b))) none) ∙ known.loop-i-2.invariant.same in
+    ( first ∙ top
+    , ap numbers.number second ∙ known.plain.ensures.value
+        ∙ ap (div binary64 known.loop-i-2.sum) known.count.ensures.value
+        ∙ averaged known.args.squared (specs.gaps a b) known.loop-i.scale known.loop-i-2.sum known.len-3.result top
+            known.if-scale-eq0.is sum (known.len-3.ensures.value ∙ sym (gaps-length a b known.requires.paired)) )
+
+pub spread-returns : goal.spread-returns-goal
+spread-returns known = λ it same.
+    let list = known.args.values.now in
+    let origin = known.args.origin in
+    let offset = known.args.offset in
+    let first : it.0 ≡ known.loop-i.scale = grind only same in
+    let second : it.1 ≡ known.plain.result = grind only same in
+    let long = known.len.ensures.value in
+    let past = known.loop-i-test.is in
+    let top = sym (ap (λ it. specs.peak known.loop-i.scale (specs.away origin offset it))
+        (drop_of_length-le list {i = known.loop-i.i} (omega only (long, past)))) ∙ known.loop-i.invariant.same in
+    let long-2 = known.len-2.ensures.value in
+    let past-2 = known.loop-i-2-test.is in
+    let sum = sym (ap (λ it. specs.parts true (numbers.number known.loop-i.scale) known.loop-i-2.sum (specs.away origin offset it))
+        (drop_of_length-le list {i = known.loop-i-2.i} (omega only (long-2, past-2)))) ∙ known.loop-i-2.invariant.same in
+    ( first ∙ top
+    , ap numbers.number second ∙ known.plain.ensures.value
+        ∙ ap (div binary64 known.loop-i-2.sum) known.count.ensures.value
+        ∙ averaged true (specs.away origin offset list) known.loop-i.scale known.loop-i-2.sum known.len-3.result top
+            known.if-scale-eq0.is sum (known.len-3.ensures.value ∙ sym (away-length origin offset list)) )

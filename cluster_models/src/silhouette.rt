@@ -1,0 +1,69 @@
+//! How well separated a clustering is.
+
+use crate::{count, float, sizes};
+use numeric::{plain, squared};
+use tables::{Error, Matrix};
+
+ghost { from Prim.Native.Nat use ◌<◌ };
+ghost { from RattleGenerated.Prelude use Ok };
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+
+/// Mean Euclidean silhouette for 2 through n-1 distinct cluster labels.
+/// A singleton cluster contributes zero. Uses O(n) temporary storage.
+pub fn silhouette_score(x: &Matrix, labels: &[usize]) -> Result<f64, Error> {
+    x.check_fit(labels.len())?;
+    let (keys, ids) = counting::encode(labels);
+    let groups = keys.len();
+    if groups < 2 || groups == x.rows() { return Err(Error::InvalidLabel); }
+    let counts = sizes(&ids, groups);
+
+    let mut total = float(0.0);
+    let mut i = 0usize;
+    while i < x.rows() {
+        let own = ids[i];
+        if counts[own] > 1 {
+            let sums = reach(x, i, &ids, groups)?;
+            let within = plain(float(sums[own]) / count(counts[own] - 1));
+            let between = closest(&sums, &counts, own);
+            let scale = within.max(between);
+            if scale > 0.0 { total = total + (float(between) - float(within)) / float(scale); }
+        }
+        i += 1;
+    }
+    Ok(plain(total / count(x.rows())))
+}
+
+/// The summed distance from one row to the rows of each group.
+fn reach(x: &Matrix, row: usize, ids: &[usize], groups: usize) -> Result<Vec<f64>, Error>
+    requires inside { row < x.now.height }
+    requires paired { length ids.now ≡ x.now.height }
+    requires named { specs.Below groups ids.now }
+    ensures { (it : _) → result ≡ Ok it → length it ≡ groups }
+{
+    let mut sums = vec![0.0; groups];
+    let mut j = 0usize;
+    while j < ids.len() {
+        let group = ids[j];
+        let sum = plain(float(sums[group]) + float(squared(x.row(row), x.row(j))).sqrt());
+        if !sum.is_finite() { return Err(Error::NonFinite); }
+        sums[group] = sum;
+        j += 1;
+    }
+    Ok(sums)
+}
+
+/// The smallest mean distance to another group.
+fn closest(sums: &[f64], counts: &[usize], own: usize) -> f64
+    requires paired { length sums.now ≡ length counts.now }
+{
+    let mut between = f64::INFINITY;
+    let mut c = 0usize;
+    while c < sums.len() {
+        if c != own {
+            between = between.min(plain(float(sums[c]) / count(counts[c])));
+        }
+        c += 1;
+    }
+    between
+}

@@ -1,0 +1,204 @@
+//! Stable feature ordering for repeated splits on one immutable matrix.
+
+use std::cmp::Ordering;
+use tables::Matrix;
+
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌<◌, ◌≤◌ };
+ghost { from native.List use get_elem?, get_or, length };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from std.Path use ◌≡◌ };
+
+/// Each row's rank in one column. Equal values share a rank.
+#[derive(Drop)]
+struct Ranks {
+    by_row: Vec<u32>,
+    levels: usize,
+    ghost named: { specs.Below levels by_row },
+    ghost few: { levels ≤ 16777216 },
+}
+
+fn rising(a: &(f64, usize), b: &(f64, usize)) -> Ordering {
+    match a.0.partial_cmp(&b.0) {
+        Some(order) => order,
+        None => Ordering::Equal,
+    }
+}
+
+impl Ranks {
+    fn build(x: &Matrix, feature: usize) -> Self
+        requires column { feature < x.now.width }
+        requires some { 0 < x.now.height }
+        requires few { x.now.height ≤ 16777216 }
+    {
+        let mut pairs = Vec::with_capacity(x.rows());
+        let mut i = 0usize;
+        while i < x.rows() {
+            pairs.push((x.row(i)[feature], i));
+            i += 1;
+        }
+        // The order among equal values here is immaterial. They get the
+        // same rank, including both signs of zero.
+        pairs.sort_unstable_by(|a, b| rising(a, b));
+        let mut by_row = vec![0u32; x.rows()];
+        let mut level = 0u32;
+        let mut i = 0usize;
+        while i < pairs.len() {
+            if i > 0 && pairs[i].0 != pairs[i - 1].0 { level += 1; }
+            by_row[pairs[i].1] = level;
+            i += 1;
+        }
+        Ranks { by_row, levels: level as usize + 1 }
+    }
+}
+
+/// The low `bits` bits of a rank, or the ones above them.
+#[inline(always)]
+fn digit(rank: u32, bits: usize, high: bool) -> usize
+    requires { bits < 32 }
+    ensures { result ≡ specs.digit bits high rank }
+{
+    let rank = rank as usize;
+    if high { rank >> bits } else { rank & ((1usize << bits) - 1) }
+}
+
+/// Make a list of this many zeros, in the same memory when there is room.
+fn clear(list: &mut Vec<usize>, len: usize)
+    ensures { list.new ≡ specs.zeros len }
+{
+    list.clear();
+    list.resize(len, 0);
+}
+
+/// Where each digit's rows begin once they are in order.
+fn starts(ranks: &[u32], rows: &[usize], bits: usize, high: bool, buckets: usize, out: &mut Vec<usize>)
+    requires bits { bits < 32 }
+    requires named { specs.Below (length ranks.now) rows.now }
+    requires small { (i rank : ℕ) → get_elem? ranks.now i ≡ Some rank → specs.digit bits high rank < buckets }
+    ensures long { length out.new ≡ buckets }
+    ensures room {
+        (d : ℕ) → get_or out.new d 0 + specs.tally ranks.now bits high d rows.now ≤ length rows.now
+    }
+{
+    clear(out, buckets);
+    let mut i = 0usize;
+    while i < rows.len() {
+        out[digit(ranks[rows[i]], bits, high)] += 1;
+        i += 1;
+    }
+    let mut start = 0usize;
+    let mut d = 0usize;
+    while d < out.len() {
+        let next = start + out[d];
+        out[d] = start;
+        start = next;
+        d += 1;
+    }
+}
+
+/// One stable pass of a counting sort, by one digit of the rows' ranks.
+fn pass(
+    ranks: &[u32], rows: &[usize], bits: usize, high: bool, buckets: usize,
+    counts: &mut Vec<usize>, out: &mut Vec<usize>,
+)
+    requires bits { bits < 32 }
+    requires named { specs.Below (length ranks.now) rows.now }
+    requires small { (i rank : ℕ) → get_elem? ranks.now i ≡ Some rank → specs.digit bits high rank < buckets }
+    ensures long { length out.new ≡ length rows.now }
+    ensures named { specs.Below (length ranks.now) out.new }
+{
+    starts(ranks, rows, bits, high, buckets, counts);
+    clear(out, rows.len());
+    // Going in the current order keeps repeated rows and tied values in it.
+    let mut i = 0usize;
+    while i < rows.len() {
+        let id = rows[i];
+        let d = digit(ranks[id], bits, high);
+        out[counts[d]] = id;
+        counts[d] += 1;
+        i += 1;
+    }
+}
+
+/// Each row's value beside its number.
+fn pairs(x: &Matrix, feature: usize, rows: &[usize], out: &mut Vec<(f64, usize)>)
+    requires column { feature < x.now.width }
+    requires named { specs.Below x.now.height rows.now }
+    ensures long { length out.new ≡ length rows.now }
+    ensures named { specs.Named x.now.height out.new }
+{
+    out.clear();
+    let mut i = 0usize;
+    while i < rows.len() {
+        let id = rows[i];
+        out.push((x.row(id)[feature], id));
+        i += 1;
+    }
+}
+
+// Only batch training reuses the same input across multiple trees. Keep
+// at most 64 MiB of ranks, made on demand for features actually tried.
+#[derive(Drop)]
+pub(crate) struct Orders {
+    columns: Vec<Option<Ranks>>,
+    remaining: usize,
+    counts: Vec<usize>,
+    first: Vec<usize>,
+    second: Vec<usize>,
+    ghost small: { remaining ≤ 16777216 },
+}
+
+impl Orders {
+    pub(crate) fn single() -> Self {
+        Orders { columns: Vec::new(), remaining: 0, counts: Vec::new(), first: Vec::new(), second: Vec::new() }
+    }
+
+    pub(crate) fn forest(x: &Matrix, trees: usize) -> Self {
+        let mut orders = Orders::single();
+        if trees < 3 || x.rows() < 256 || x.rows() > 16777216 { return orders; }
+        while orders.columns.len() < x.cols() {
+            orders.columns.push(None);
+        }
+        orders.remaining = 16777216;
+        orders
+    }
+
+    /// The rows with their values, in rising order of one feature. Tied
+    /// rows keep their order.
+    pub(crate) fn sort(&mut self, x: &Matrix, feature: usize, rows: &[usize], out: &mut Vec<(f64, usize)>)
+        requires column { feature < x.now.width }
+        requires named { specs.Below x.now.height rows.now }
+        ensures long { length out.new ≡ length rows.now }
+        ensures named { specs.Named x.now.height out.new }
+    {
+        if rows.len() >= 128 && feature < self.columns.len() {
+            if self.columns[feature].is_none() && x.rows() <= self.remaining && rows.len() >= x.rows() / 4 {
+                self.columns[feature] = Some(Ranks::build(x, feature));
+                self.remaining -= x.rows();
+            }
+            if let Some(ranks) = &self.columns[feature] {
+                if ranks.by_row.len() == x.rows() {
+                    let levels = ranks.levels;
+                    // Clearing all counts costs more than a small local sort
+                    // when a deep node covers few of the column's distinct values.
+                    if levels.div_ceil(4) <= rows.len() && levels <= 65536 {
+                        pass(&ranks.by_row, rows, 0, true, levels, &mut self.counts, &mut self.first);
+                        pairs(x, feature, &self.first, out);
+                        return;
+                    }
+                    // Two digits cover all ranks, including a full 24-bit budget.
+                    // For dispersed ranks two stable passes keep the counts small.
+                    let bits = if levels <= 65536 { 8 } else if levels <= 1048576 { 10 } else { 12 };
+                    let buckets = 1usize << bits;
+                    if rows.len() >= buckets {
+                        pass(&ranks.by_row, rows, bits, false, buckets, &mut self.counts, &mut self.first);
+                        pass(&ranks.by_row, &self.first, bits, true, buckets, &mut self.counts, &mut self.second);
+                        pairs(x, feature, &self.second, out);
+                        return;
+                    }
+                }
+            }
+        }
+        pairs(x, feature, rows, out);
+        out.sort_by(|a, b| rising(a, b));
+    }
+}

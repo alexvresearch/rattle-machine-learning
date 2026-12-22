@@ -1,0 +1,165 @@
+//! Prediction kernels. A contract names the exact sequence of 64-bit
+//! operations, each rounded as IEEE 754 says. None claims accuracy on reals.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use std::num::MaybeNan;
+
+ghost { from native.List use get_elem?, length };
+
+/// A node of a binary tree stored in one list. The children of a split are
+/// at `left` and `left + 1`.
+#[derive(Clone, Debug, Drop)]
+pub enum Node<L> {
+    Leaf(L),
+    Split { feature: usize, threshold: f64, left: usize },
+}
+
+/// Go left where the row's feature is at most the threshold, otherwise
+/// right, until a leaf.
+pub fn lookup<'a, L>(nodes: &'a [Node<L>], row: &[f64]) -> &'a L
+    requires tree { specs.IsTree (length row.now) nodes.now }
+    ensures reached { (path : List ℕ) × specs.Follows nodes.now row.now path 0 result.now }
+{
+    let mut i = 0usize;
+    loop {
+        match &nodes[i] {
+            Node::Leaf(value) => return value,
+            Node::Split { feature, threshold, left } => {
+                i = if row[*feature] <= *threshold { *left } else { *left + 1 };
+            }
+        }
+    }
+}
+
+/// A plain float with the same value. Which NaN it gives isn't promised.
+#[inline(always)]
+pub fn plain(value: MaybeNan<f64>) -> f64
+    ensures { specs.number result ≡ value }
+{
+    f64::from_bits(value.to_bits())
+}
+
+/// The first of the largest values. A NaN is never larger.
+pub fn largest(values: &[f64]) -> usize
+    requires some { 0 < length values.now }
+    ensures inside { result < length values.now }
+    ensures first { specs.First specs.smaller (specs.item values.now) (length values.now) result }
+{
+    let mut best = 0usize;
+    let mut i = 1usize;
+    while i < values.len() {
+        if values[i] > values[best] {
+            best = i;
+        }
+        i += 1;
+    }
+    best
+}
+
+/// Squared Euclidean distance, summed from left to right.
+#[inline]
+pub fn squared(a: &[f64], b: &[f64]) -> f64
+    requires paired { length a.now ≡ length b.now }
+    ensures { specs.number result ≡ specs.squared a.now b.now }
+{
+    let mut total = MaybeNan::new(0.0);
+    let mut j = 0usize;
+    while j < a.len() {
+        let d = MaybeNan::new(a[j]) - MaybeNan::new(b[j]);
+        total = total + d * d;
+        j += 1;
+    }
+    plain(total)
+}
+
+/// The first of the nearest centers, and its squared distance. Centers are
+/// rows of a row-major table.
+pub fn nearest(row: &[f64], centers: &[f64]) -> (usize, f64)
+    requires wide { 0 < length row.now }
+    requires some { length row.now ≤ length centers.now }
+    ensures inside { result.0 < length centers.now / length row.now }
+    ensures distance { specs.number result.1 ≡ specs.distance row.now centers.now result.0 }
+    ensures first { specs.First specs.farther (specs.distance row.now centers.now) (length centers.now / length row.now) result.0 }
+{
+    let width = row.len();
+    let count = centers.len() / width;
+    let mut best = 0usize;
+    let mut distance = squared(row, &centers[0..width]);
+    let mut c = 1usize;
+    while c < count {
+        let start = c * width;
+        let d = squared(row, &centers[start..start + width]);
+        if d < distance {
+            best = c;
+            distance = d;
+        }
+        c += 1;
+    }
+    (best, distance)
+}
+
+/// The intercept plus each feature times its coefficient, from left to right.
+#[inline]
+pub fn linear(intercept: f64, coefficients: &[f64], row: &[f64]) -> f64
+    requires paired { length row.now ≡ length coefficients.now }
+    ensures { specs.number result ≡ specs.linear (specs.number intercept) coefficients.now row.now }
+{
+    let mut sum = MaybeNan::new(intercept);
+    let mut j = 0usize;
+    while j < row.len() {
+        sum = sum + MaybeNan::new(row[j]) * MaybeNan::new(coefficients[j]);
+        j += 1;
+    }
+    plain(sum)
+}
+
+/// Replace each NaN of a row-major table with its column's value.
+pub fn fill(table: &[f64], columns: &[f64]) -> Vec<f64>
+    requires wide { 0 < length columns.now }
+    ensures { specs.Cells (specs.filled columns.now) (λ out value. out ≡ value) table.now result }
+{
+    let mut out = Vec::with_capacity(table.len());
+    let mut i = 0usize;
+    while i < table.len() {
+        let value = table[i];
+        out.push(if value.is_nan() { columns[i % columns.len()] } else { value });
+        i += 1;
+    }
+    out
+}
+
+/// Subtract each column's mean, then divide by its scale.
+pub fn standardize(table: &[f64], means: &[f64], scales: &[f64]) -> Vec<f64>
+    requires wide { 0 < length means.now }
+    requires paired { length means.now ≡ length scales.now }
+    ensures { specs.Cells (specs.standard means.now scales.now) (λ out value. specs.number out ≡ value) table.now result }
+{
+    let mut out = Vec::with_capacity(table.len());
+    let mut i = 0usize;
+    while i < table.len() {
+        let j = i % means.len();
+        let shifted = MaybeNan::new(table[i]) - MaybeNan::new(means[j]);
+        out.push(plain(shifted / MaybeNan::new(scales[j])));
+        i += 1;
+    }
+    out
+}
+
+/// Multiply by each column's scale, then add its mean.
+pub fn restore(table: &[f64], means: &[f64], scales: &[f64]) -> Vec<f64>
+    requires wide { 0 < length means.now }
+    requires paired { length means.now ≡ length scales.now }
+    ensures { specs.Cells (specs.restored means.now scales.now) (λ out value. specs.number out ≡ value) table.now result }
+{
+    let mut out = Vec::with_capacity(table.len());
+    let mut i = 0usize;
+    while i < table.len() {
+        let j = i % means.len();
+        let scaled = MaybeNan::new(table[i]) * MaybeNan::new(scales[j]);
+        out.push(plain(scaled + MaybeNan::new(means[j])));
+        i += 1;
+    }
+    out
+}

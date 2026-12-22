@@ -33,7 +33,7 @@ and separately fitted models.
 
 - Probability calibration, class weights and out-of-bag estimates for forests.
 - Dimensionality reduction, indexed neighbor search and incremental training.
-- Extend the [holdout proofs](CONTRIBUTING.md#proof-coverage) to more of
-  the row ordering and split construction.
+- Prove more of what still has [runtime tests only](CONTRIBUTING.md#proof-coverage),
+  starting with nearest neighbors, tree predictions and saved models.
 
 See [project history](docs/history.md) for completed work.

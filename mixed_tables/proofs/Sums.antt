@@ -1,0 +1,91 @@
+-- What a table's columns take together, and where each one's part ends.
+mod Sums where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Traits.Clone use AreClones
+from Rattle.mixed_tables.specs use block, Even, height, is-numeric, long, numerics, spread
+from Rattle.mixed_tables.types use Categorical, Numeric, table-Column
+from RattleGenerated.Prelude use Option, Some
+from native.List use drop, get_elem?, length, length-drop, length-take_of_le, take
+from native.Nat use mul-le-mul_right, suc-mul
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+abbrev pub Each : {A : Type 0} → (A → Type 0) → List A → Type 0
+Each {A} P list = (i : ℕ) (item : A) → get_elem? list i ≡ Some item → P item
+
+snoc-at : {A : Type 0} (list : List A) (last : A) (i : ℕ) (x : A)
+    → get_elem? (list ++ [ last ]) i ≡ Some x → (get_elem? list i ≡ Some x) ⊎ (x ≡ last)
+snoc-at [] last zero x at = inr (grind only at)
+snoc-at [] last (suc i) x at = absurd (grind only at)
+snoc-at (first ∷ rest) last zero x at = inl at
+snoc-at (first ∷ rest) last (suc i) x at = snoc-at rest last i x at
+
+pub each-snoc : {A : Type 0} {P : A → Type 0} (list : List A) (last : A) → P last → Each P list → Each P (list ++ [ last ])
+each-snoc {P = P} list last good before i item at = elim (snoc-at list last i item at) [
+    | inl old ↦ before i item old
+    | inr new ↦ subst P (sym new) good
+    ]
+
+pub snoc-long : {A : Type 0} (list : List A) (last : A) → length (list ++ [ last ]) ≡ length list + 1
+snoc-long [] last = refl
+snoc-long (first ∷ rest) last = let before = snoc-long rest last in omega only before
+
+pub take-all : {A : Type 0} (list : List A) (i : ℕ) → length list ≤ i → take i list ≡ list
+take-all [] zero all = refl
+take-all [] (suc i) all = refl
+take-all (first ∷ rest) zero all = absurd (omega only all)
+take-all (first ∷ rest) (suc i) all = ap (λ it. first ∷ it) (take-all rest i (omega only all))
+
+pub clones-long : {A : Type 0} {R : A → A → Type 0} (old new : List A) → AreClones R old new → length new ≡ length old
+clones-long [] [] same = refl
+clones-long [] (_ ∷ _) same = absurd same
+clones-long (_ ∷ _) [] same = absurd same
+clones-long (_ ∷ old) (_ ∷ new) same = ap suc (clones-long old new same.1)
+
+pub spread-next : {A : Type 0} (list : List (Option (List A))) (c : ℕ) (item : Option (List A)) → get_elem? list c ≡ Some item
+    → (spread (take (suc c) list) ≡ spread (take c list) + block item) × (spread (take c list) + block item ≤ spread list)
+spread-next [] c item at = absurd (grind only at)
+spread-next (first ∷ rest) zero item at =
+    let same : first ≡ item = grind only at in
+    let part = ap block same in (omega only part, omega only part)
+spread-next (first ∷ rest) (suc c) item at =
+    let later = spread-next rest c item at in (omega only later, omega only later)
+
+pub numerics-next : (list : List table-Column) (c : ℕ) (item : table-Column) → get_elem? list c ≡ Some item
+    → (numerics (take (suc c) list) ≡ numerics (take c list) + is-numeric item)
+      × (numerics (take c list) + is-numeric item ≤ numerics list)
+numerics-next [] c item at = absurd (grind only at)
+numerics-next (first ∷ rest) zero item at =
+    let same : first ≡ item = grind only at in
+    let part = ap is-numeric same in (omega only part, omega only part)
+numerics-next (first ∷ rest) (suc c) item at =
+    let later = numerics-next rest c item at in (omega only later, omega only later)
+
+-- A cell of a row that is laid out lies in the table.
+pub cell : {i rows place width : ℕ} → i < rows → place < width → i * width + place < rows * width
+cell {i} {rows} {place} {width} row inside =
+    let room : suc i * width ≤ rows * width = mul-le-mul_right width row in
+    let step = suc-mul i width in omega only (room, step, inside)
+
+pub row-long : {A : Type 0} (table : List A) (height width i : ℕ) → height * width ≡ length table → i < height
+    → length (take width (drop (i * width) table)) ≡ width
+row-long table height width i shape below =
+    let room : suc i * width ≤ height * width = mul-le-mul_right width below in
+    let step = suc-mul i width in
+    length-take_of_le width (drop (i * width) table) (omega only (room, step, shape, length-drop (i * width) table))
+
+-- Columns of one length have it as their height.
+pub height-is : {rows : ℕ} (columns : List table-Column) → 0 < length columns → Even rows columns → height columns ≡ rows
+height-is [] some even = absurd (omega only some)
+height-is (first ∷ rest) some even = even zero first refl
+
+pub numerics-few : (list : List table-Column) → numerics list ≤ length list
+numerics-few [] = omega
+numerics-few (first ∷ rest) =
+    let later = numerics-few rest in let one = single first in omega only (later, one)
+  where
+    single : (column : table-Column) → is-numeric column ≤ 1
+    single (Numeric _) = omega
+    single (Categorical _) = omega

@@ -1,0 +1,52 @@
+-- The heap only ever holds keys whose row is below the limit.
+mod Keys where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.neighbor_models.specs use Rows, Within
+from Rattle.neighbor_models.types use Neighbor
+from RattleGenerated.Prelude use Some
+from native.Bridge use le_prop
+from native.List use get_elem?, length
+from std.List use
+    eq-or-mem_of_mem-cons, List, Mem, mem-cons_of_mem, mem-cons_self, not-mem-nil, [], ◌∷◌, ◌++◌, Perm
+use std.List.Perm
+use std.Logic.Or
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, subst, sym
+
+pub none : (limit : ℕ) → Within limit []
+none limit key here = absurd (not-mem-nil here)
+
+pub shuffled : {limit : ℕ} {a b : List (ℕ × ℕ)} → Perm a b → Within limit a → Within limit b
+shuffled same within key here = within key (Perm.subset (Perm.symm same) key here)
+
+pub added : {limit : ℕ} (first : ℕ × ℕ) (keys : List (ℕ × ℕ)) → first.1 < limit → Within limit keys
+    → Within limit (first ∷ keys)
+added {limit} first keys small within key here =
+    Or.elim le_prop (eq-or-mem_of_mem-cons here)
+      (λ same. subst (λ (it : ℕ × ℕ). it.1 < limit) (sym same) small)
+      (λ later. within key later)
+
+pub dropped : {limit : ℕ} (first : ℕ × ℕ) (keys : List (ℕ × ℕ)) → Within limit (first ∷ keys) → Within limit keys
+dropped first keys within key here = within key (mem-cons_of_mem first here)
+
+pub at-mem : (keys : List (ℕ × ℕ)) (i : ℕ) (key : ℕ × ℕ) → get_elem? keys i ≡ Some key → Mem key keys
+at-mem [] i key at = absurd (grind only at)
+at-mem (first ∷ rest) zero key at =
+    let same : first ≡ key = grind only at in
+    subst (λ (it : ℕ × ℕ). Mem key (it ∷ rest)) (sym same) mem-cons_self
+at-mem (first ∷ rest) (suc i) key at = mem-cons_of_mem first (at-mem rest i key at)
+
+snoc-at : (list : List Neighbor) (last : Neighbor) (i : ℕ) (x : Neighbor)
+    → get_elem? (list ++ [ last ]) i ≡ Some x → (get_elem? list i ≡ Some x) ⊎ (x ≡ last)
+snoc-at [] last zero x at = inr (grind only at)
+snoc-at [] last (suc i) x at = absurd (grind only at)
+snoc-at (first ∷ rest) last zero x at = inl at
+snoc-at (first ∷ rest) last (suc i) x at = snoc-at rest last i x at
+
+pub rows-snoc : {limit : ℕ} (hits : List Neighbor) (last : Neighbor) → last.index < limit → Rows limit hits
+    → Rows limit (hits ++ [ last ])
+rows-snoc {limit} hits last small rows i hit at = elim (snoc-at hits last i hit at) [
+    | inl old ↦ rows i hit old
+    | inr new ↦ subst (λ (it : Neighbor). it.index < limit) (sym new) small
+    ]

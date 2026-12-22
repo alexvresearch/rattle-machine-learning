@@ -1,0 +1,51 @@
+use neighbor_models::{
+    KNeighborsClassifier, KNeighborsClassifierModel, KNeighborsRegressor, KNeighborsRegressorModel, NearestNeighbors,
+    Weights,
+};
+use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
+use wire::Snapshot;
+
+fn main() {
+    let x = Matrix::new(4, 1, vec![0.0, 2.0, 2.0, 9.0]).unwrap();
+    let q = Matrix::new(2, 1, vec![1.0, 9.0]).unwrap();
+    let search = NearestNeighbors::fit(&x, 3).unwrap();
+    let hits = search.kneighbors(&q).unwrap();
+    // Three rows tie at distance one. The earlier rows come first.
+    assert_eq!(hits[0][0].index, 0);
+    assert_eq!(hits[0][1].index, 1);
+    assert_eq!(hits[0][2].index, 2);
+    assert_eq!(hits[1][0].index, 3);
+    assert_eq!(hits[1][1].index, 1);
+    assert_eq!(hits[1][1].distance, 7.0);
+    assert_eq!(NearestNeighbors::fit(&x, 0).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(NearestNeighbors::fit(&x, 5).unwrap_err(), Error::InvalidParameter);
+
+    let model = KNeighborsClassifier::new(3).fit(&x, &[7, 5, 5, 7]).unwrap();
+    assert_eq!(model.classes(), &[5usize, 7][..]);
+    assert_eq!(model.predict(&q).unwrap(), vec![5usize, 5]);
+    let near = KNeighborsClassifier::new(3).with_weights(Weights::Distance).fit(&x, &[7, 5, 5, 7]).unwrap();
+    // The last query matches a training row exactly.
+    assert_eq!(near.predict(&q).unwrap(), vec![5usize, 7]);
+    let odds = near.predict_proba(&q).unwrap();
+    assert_eq!(odds.row(1), &[0.0, 1.0][..]);
+    let bytes = near.to_bytes();
+    let back = KNeighborsClassifierModel::from_bytes(&bytes).unwrap();
+    assert_eq!(back.predict_proba(&q).unwrap(), odds);
+    assert_eq!(back.input_width(), 1);
+    assert_eq!(KNeighborsClassifierModel::from_bytes(&bytes[1..]).unwrap_err(), Error::InvalidModel);
+    assert_eq!(KNeighborsClassifierModel::from_bytes(&bytes[..40]).unwrap_err(), Error::InvalidModel);
+    assert_eq!(KNeighborsRegressorModel::from_bytes(&bytes).unwrap_err(), Error::InvalidModel);
+
+    let mean = KNeighborsRegressor::new(2).fit(&x, &[1.0, 3.0, 5.0, 8.0]).unwrap();
+    assert_eq!(mean.predict(&q).unwrap(), vec![2.0, 5.5]);
+    // Averaging huge values of opposite sign stays finite.
+    let wide = KNeighborsRegressor::new(2).fit(&x, &[1.5e308, -1.5e308, 0.0, 0.0]).unwrap();
+    assert_eq!(wide.predict(&q).unwrap()[0], 0.0);
+    assert_eq!(KNeighborsRegressor::new(2).fit(&x, &[1.0, f64::NAN, 5.0, 8.0]).unwrap_err(), Error::NonFinite);
+
+    // Squares overflow or vanish here, yet the distances are finite.
+    let far = Matrix::new(2, 2, vec![3e200, 4e200, 0.0, 0.0]).unwrap();
+    let hit = NearestNeighbors::fit(&far, 2).unwrap().kneighbors(&far).unwrap();
+    let gap = hit[0][1].distance / 5e200 - 1.0;
+    assert!(gap.abs() < 1e-15);
+}

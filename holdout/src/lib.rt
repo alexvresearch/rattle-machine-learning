@@ -1,5 +1,8 @@
 #![total]
 
+ghost { from native.List use take, drop, length };
+ghost { from std.List use ◌++◌ };
+
 /// Return the i-th row in 0..len after removing start..stop.
 /// Invalid bounds and out-of-range training positions return len.
 /// The contracts use sums of mathematical naturals. The implementation
@@ -71,4 +74,17 @@ pub fn fold_for_row(rows: usize, k: usize, position: usize) -> usize
     } else {
         extra + (position - long_rows) / small
     }
+}
+
+/// Copy the validation rows start..stop, and every other row in order.
+/// Together the contracts place each position of the plan on exactly one side.
+pub fn split_rows(order: &[usize], start: usize, stop: usize) -> (Vec<usize>, Vec<usize>)
+    requires ordered { start ≤ stop }
+    requires inside { stop ≤ length order.now }
+    ensures train { result.0 ≡ take start order.now ++ drop stop order.now }
+    ensures test { result.1 ≡ drop start (take stop order.now) }
+{
+    let mut train = order[..start].to_vec();
+    train.extend_from_slice(&order[stop..]);
+    (train, order[start..stop].to_vec())
 }

@@ -1,0 +1,73 @@
+-- Lists of cluster numbers and of cluster sizes.
+mod Lists where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.cluster_models.specs use Below
+from Rattle.counting.specs use Decodes
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from RattleGenerated.Prelude use Some
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length, length-set, replicate, set
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub read : {A : Type 0} (list : List A) (i : ℕ) (x default : A) → get_elem? list i ≡ Some x → get_or list i default ≡ x
+read list i x default at =
+    let same = get_elem?-eq-get_or list default (at_bound list i at) in grind only (same, at)
+
+pub nones : (size j : ℕ) → ◌≡◌ {A = ℕ} (get_or (replicate size 0) j 0) 0
+unfolding replicate
+nones zero j = refl
+nones (suc size) zero = refl
+nones (suc size) (suc j) = nones size j
+
+pub few-next : (counts : List ℕ) (place i : ℕ) → place < length counts → ((c : ℕ) → get_or counts c 0 ≤ i)
+    → (c : ℕ) → get_or (set counts place (get_or counts place 0 + 1)) c 0 ≤ i + 1
+few-next counts place i inside few c = elim (same_or_not c place) [
+    | inl same ↦ subst (λ it. get_or (set counts place (get_or counts place 0 + 1)) it 0 ≤ i + 1) (sym same)
+        (let here = get_or-set_same counts place (get_or counts place 0 + 1) 0 inside in
+          let old = few place in omega only (here, old))
+    | inr apart ↦
+        let still = get_or-set-ne counts place c (get_or counts place 0 + 1) 0 (λ same. apart (sym same)) in
+        let old = few c in omega only (still, old)
+    ]
+
+snoc-at : (list : List ℕ) (last i x : ℕ)
+    → get_elem? (list ++ [ last ]) i ≡ Some x → (get_elem? list i ≡ Some x) ⊎ (x ≡ last)
+snoc-at [] last zero x at = inr (grind only at)
+snoc-at [] last (suc i) x at = absurd (grind only at)
+snoc-at (first ∷ rest) last zero x at = inl at
+snoc-at (first ∷ rest) last (suc i) x at = snoc-at rest last i x at
+
+pub below-snoc : {limit : ℕ} (list : List ℕ) (last : ℕ) → last < limit → Below limit list → Below limit (list ++ [ last ])
+below-snoc {limit} list last small before i item at = elim (snoc-at list last i item at) [
+    | inl old ↦ before i item old
+    | inr new ↦ omega only (new, small)
+    ]
+
+pub below-set : {limit : ℕ} (list : List ℕ) (place value : ℕ) → place < length list → value < limit → Below limit list
+    → Below limit (set list place value)
+below-set {limit} list place value inside small before i item at =
+    let long : length (set list place value) ≡ length list = length-set list place value in
+    let within : i < length list = let there = at_bound (set list place value) i at in omega only (there, long) in
+    let is : get_or (set list place value) i 0 ≡ item = read (set list place value) i item 0 at in
+    elim (same_or_not i place) [
+      | inl same ↦
+          let here : get_or (set list place value) i 0 ≡ value =
+            subst (λ it. get_or (set list place value) it 0 ≡ value) (sym same) (get_or-set_same list place value 0 inside) in
+          omega only (is, here, small)
+      | inr apart ↦
+          let still = get_or-set-ne list place i value 0 (λ same. apart (sym same)) in
+          before i item (get_elem?-eq-get_or list 0 within ∙ ap (λ it. Some it) (sym still ∙ is))
+      ]
+
+pub codes-below : (classes ids values : List ℕ) → Decodes classes ids values → Below (length classes) ids
+codes-below classes ids values codes i id at =
+    let below : i < length values = let within = at_bound ids i at in let long = codes.0 in omega only (within, long) in
+    let found = codes.1 i (get_or values i 0) (get_elem?-eq-get_or values 0 below) in
+    let same : id ≡ found.0 = grind only (at, found.1) in
+    subst (λ it. it < length classes) (sym same) (at_bound classes found.0 found.2)
+
+pub snoc-long : (list : List ℕ) (last : ℕ) → length (list ++ [ last ]) ≡ length list + 1
+snoc-long [] last = refl
+snoc-long (first ∷ rest) last = let before = snoc-long rest last in omega only before

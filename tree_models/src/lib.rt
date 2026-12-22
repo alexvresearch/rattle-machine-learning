@@ -1,0 +1,65 @@
+//! Classification and regression trees over dense numeric features, and
+//! seeded forests of them.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod classifier;
+pub mod forest;
+mod grow;
+mod order;
+mod regressor;
+mod saved;
+
+pub use classifier::{ClassificationTree, DecisionTreeClassifier};
+pub use regressor::{DecisionTreeRegressor, RegressionTree};
+
+use numeric::plain;
+use std::num::MaybeNan;
+use std::num::casts::FloatCast;
+
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+
+type Float = MaybeNan<f64>;
+
+#[inline(always)]
+fn float(value: f64) -> Float { MaybeNan::new(value) }
+
+#[inline(always)]
+fn count(value: usize) -> Float { FloatCast::cast(value) }
+
+/// The middle of two numbers. Opposite signs could overflow the difference.
+fn midpoint(a: f64, b: f64) -> f64 {
+    let half = float(0.5);
+    plain(if a < 0.0 && b > 0.0 {
+        float(a) * half + float(b) * half
+    } else {
+        float(a) + (float(b) - float(a)) * half
+    })
+}
+
+/// The sum, added from the left.
+fn total(values: &[f64]) -> f64 {
+    let mut sum = float(0.0);
+    let mut i = 0usize;
+    while i < values.len() {
+        sum = sum + float(values[i]);
+        i += 1;
+    }
+    plain(sum)
+}
+
+/// Divide by the total where that is positive.
+fn normalize(values: &mut [f64])
+    ensures { length values.new ≡ length values.old }
+{
+    let sum = total(values);
+    if sum > 0.0 {
+        let mut i = 0usize;
+        while i < values.len() {
+            values[i] = plain(float(values[i]) / float(sum));
+            i += 1;
+        }
+    }
+}

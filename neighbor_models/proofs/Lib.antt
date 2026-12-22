@@ -1,0 +1,107 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Keys
+use Rattle.neighbor_models.crate.needs {𝓁} as goal
+use Rattle.neighbor_models.specs as specs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.neighbor_models.crate.proofs.Keys use added, at-mem, dropped, none, rows-snoc, shuffled
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, Perm-length-eq
+from std.List use List, Perm, ◌∷◌
+from std.Logic use inl, inr
+use std.List.Perm
+use Rattle.std.specs.Collections.BinaryHeap as binary_heap
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub ruleset default_tactic = (auto)
+
+popped : {limit : ℕ} {old new : List (ℕ × ℕ)} (top : Option (ℕ × ℕ)) → binary_heap.Takes old top new
+    → specs.Within limit old → specs.Within limit new
+popped {limit} None gone within = subst (specs.Within limit) (sym gone.1) (none limit)
+popped (Some first) same within = dropped first _ (shuffled (Perm.symm same) within)
+
+pub offer-returns : goal.offer-returns-goal
+offer-returns known = λ limit within small.
+    let kept : specs.Within limit known.if-len-k.heap = elim known.if-len-k.branch [
+        | inl way ↦ subst (specs.Within limit) (sym way.heap-is) (popped way.pop.result way.pop.ensures.contents within)
+        | inr way ↦ subst (specs.Within limit) (sym way.heap-is) within
+        ] in
+    shuffled (Perm.symm known.push.ensures.value) (added known.args.key known.if-len-k.heap small kept)
+
+pub impl-NearestNeighbors-nearest-loop-index-init : goal.impl-NearestNeighbors-nearest-loop-index-init-goal
+impl-NearestNeighbors-nearest-loop-index-init known =
+    subst (specs.Within known.args.self.now.train.height) (sym known.with_capacity-heap.ensures.value)
+      (none known.args.self.now.train.height)
+
+pub impl-NearestNeighbors-nearest-loop-index-preserved : goal.impl-NearestNeighbors-nearest-loop-index-preserved-goal
+impl-NearestNeighbors-nearest-loop-index-preserved known =
+    let limit = known.args.self.now.train.height in
+    let small : known.loop-index.index < limit = omega only (known.loop-index-test.is, known.rows.ensures.value) in
+    elim known.if-is_finite.branch [
+      | inl way ↦ subst (specs.Within limit) (sym way.heap-is)
+          (way.offer.ensures.value limit known.loop-index.invariant small)
+      | inr way ↦ subst (specs.Within limit) (sym way.heap-is) known.loop-index.invariant
+      ]
+
+pub impl-NearestNeighbors-nearest-loop-i-preserved : goal.impl-NearestNeighbors-nearest-loop-i-preserved-goal
+impl-NearestNeighbors-nearest-loop-i-preserved known =
+    let limit = known.args.self.now.train.height in
+    let keys = known.into_sorted_vec-keys.result in
+    let i = known.loop-i.i in
+    let key = known.element-value.value in
+    let before = known.loop-i.invariant in
+    let pushed = known.push.ensures.value in
+    let at : get_elem? keys i ≡ Some key = ap (λ it. get_elem? it i) (sym known.deref-bits.ensures.value) ∙ known.element-value.is in
+    let small : key.1 < limit =
+      shuffled known.into_sorted_vec-keys.ensures.value.0 known.loop-index.invariant key (at-mem keys i key at) in
+    record {
+      inside = omega only (at_bound keys i at, known.i.is);
+      long = grind default_tactic;
+      rows = subst (specs.Rows limit) (sym pushed) (rows-snoc known.loop-i.hits _ small before.rows);
+    }
+
+pub impl-NearestNeighbors-nearest-returns-clause-some : goal.impl-NearestNeighbors-nearest-returns-clause-some-goal
+impl-NearestNeighbors-nearest-returns-clause-some known = λ it same.
+    let is : it ≡ known.loop-i.hits = grind only same in
+    let one = known.loop-i.invariant.long in
+    let past = known.loop-i-test.is in
+    let all = known.len-3.ensures.value in
+    let moved = Perm-length-eq known.into_sorted_vec-keys.ensures.value.0 in
+    let count = known.len.ensures.value in
+    let enough = known.if-len-k.is in
+    let some = known.ranges.self-invariant.some in
+    let long = ap length is in
+    omega only (long, one, past, all, moved, count, enough, some)
+
+pub impl-KNeighborsClassifierModel-from_search-invariant_of-result :
+    goal.impl-KNeighborsClassifierModel-from_search-invariant_of-result-goal
+impl-KNeighborsClassifierModel-from_search-invariant_of-result known =
+    let y = known.args.y.now in
+    let codes = known.encode-classes.ensures.decodes in
+    let paired = known.requires.paired in
+    let search = known.ranges.search-invariant in
+    let full : 0 < length y = let some = search.some in let few = search.few in omega only (some, few, paired) in
+    let coded : (i id : ℕ) → get_elem? known.encode-classes.result.1 i ≡ Some id → id < length known.encode-classes.result.0 =
+      λ i id at.
+        let below : i < length y = let within = at_bound known.encode-classes.result.1 i at in let long = codes.0 in omega only (within, long) in
+        let found = codes.1 i (get_or y i 0) (get_elem?-eq-get_or y 0 below) in
+        let same : id ≡ found.0 = grind only (at, found.1) in
+        subst (λ it. it < length known.encode-classes.result.0) (sym same) (at_bound known.encode-classes.result.0 found.0 found.2) in
+    record {
+      paired = codes.0 ∙ paired;
+      coded = coded;
+      named = let found = codes.1 0 (get_or y 0 0) (get_elem?-eq-get_or y 0 full) in
+        let inside = at_bound known.encode-classes.result.0 found.0 found.2 in omega only inside;
+    }
+
+pub impl-KNeighborsClassifierModel-votes-in_bounds-value-2 : goal.impl-KNeighborsClassifierModel-votes-in_bounds-value-2-goal
+impl-KNeighborsClassifierModel-votes-in_bounds-value-2 known =
+    let targets = known.args.self.now.targets in
+    let place = known.element-hits-2.value.index in
+    let coded = known.ranges.self-invariant.coded place known.element-value.value
+      (ap (λ it. get_elem? it place) (sym known.deref-class.ensures.value) ∙ known.element-value.is) in
+    let same = known.loop-i.invariant in
+    let shown = ap length known.deref.ensures.value in
+    omega only (coded, same, shown)

@@ -1,0 +1,69 @@
+-- Adding one to a label's place counts one more value.
+mod Counts where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, same_or_not
+from Rattle.counting.specs use Among, Ascending, count
+from Rattle.counting.crate.proofs.Codes use same-place, snoc-at
+from RattleGenerated.Prelude use Bool, Some
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, replicate, set
+from std.Bool use cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+at-most-one : (it : Bool) → cond it 1 0 ≤ 1
+at-most-one true = omega
+at-most-one false = omega
+
+pub count-few : (label : ℕ) (values : List ℕ) → count label values ≤ length values
+count-few label [] = omega
+count-few label (a ∷ rest) =
+    let before = count-few label rest in
+    let first = at-most-one (eqb a label) in
+    omega only (before, first)
+
+pub count-next : (label : ℕ) (values : List ℕ) (i a : ℕ) → get_elem? values i ≡ Some a
+    → count label (drop i values) ≡ cond (eqb a label) 1 0 + count label (drop (i + 1) values)
+count-next label values i a at = ap (count label) (drop_next values i at)
+
+pub count-snoc : (label : ℕ) (values : List ℕ) (a : ℕ)
+    → count label (values ++ [ a ]) ≡ count label values + cond (eqb a label) 1 0
+count-snoc label [] a = omega
+count-snoc label (b ∷ rest) a =
+    let before = count-snoc label rest a in omega only before
+
+pub among-snoc-is : (values : List ℕ) (a label : ℕ) → Among label (values ++ [ a ]) → Among label values ⊎ (label ≡ a)
+among-snoc-is values a label (i, at) = elim (snoc-at values a i label at) [
+    | inl old ↦ inl (i, old.1)
+    | inr new ↦ inr new.1
+    ]
+
+pub nones : (size j : ℕ) → ◌≡◌ {A = ℕ} (get_or (replicate size 0) j 0) 0
+unfolding replicate
+nones zero j = refl
+nones (suc size) zero = refl
+nones (suc size) (suc j) = nones size j
+
+pub tallied : (labels counts values : List ℕ) (i place a : ℕ) → Ascending labels → length counts ≡ length labels
+    → get_elem? values i ≡ Some a → get_elem? labels place ≡ Some a
+    → (at label : ℕ) → get_elem? labels at ≡ Some label
+    → get_or counts at 0 + count label (drop i values) ≡ count label values
+    → get_or (set counts place (get_or counts place 0 + 1)) at 0 + count label (drop (i + 1) values) ≡ count label values
+tallied labels counts values i place a rising long is_a is_place at label is_label before =
+    let next = count-next label values i a is_a in
+    let inside : place < length counts = omega only (at_bound labels place is_place, long) in
+    elim (same_or_not at place) [
+      | inl here ↦
+          let same : a ≡ label = grind only (here, is_label, is_place) in
+          let one : ◌≡◌ {A = ℕ} (cond (eqb a label) 1 0) 1 = subst (λ it. ◌≡◌ {A = ℕ} (cond (eqb a it) 1 0) 1) same grind in
+          let more : get_or (set counts place (get_or counts place 0 + 1)) at 0 ≡ get_or counts at 0 + 1 =
+            subst (λ it. get_or (set counts place (get_or counts place 0 + 1)) it 0 ≡ get_or counts it 0 + 1) (sym here)
+              (get_or-set_same counts place (get_or counts place 0 + 1) 0 inside) in
+          omega only (before, next, one, more)
+      | inr other ↦
+          let differ : a ≢ label = λ same. other (same-place labels at place label rising is_label (is_place ∙ ap (λ it. Some it) same)) in
+          let none : ◌≡◌ {A = ℕ} (cond (eqb a label) 1 0) 0 = grind only differ in
+          let still = get_or-set-ne counts place at (get_or counts place 0 + 1) 0 (λ same. other (sym same)) in
+          omega only (before, next, none, still)
+      ]

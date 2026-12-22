@@ -1,0 +1,39 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+use Rattle.counting.specs as counts
+from Rattle.model_selection.types use folds-FoldRows, Grouped, Ordered, time-Window
+from RattleGenerated.Prelude use Some, ⊤
+from native.List use get_elem?, length
+from std.List use List, [], ◌∷◌, Perm
+from std.Path use ◌≡◌
+
+-- Every item is below `limit`.
+abbrev pub Below : ℕ → List ℕ → Type 0
+Below limit list = (i item : ℕ) → get_elem? list i ≡ Some item → item < limit
+
+-- Each item is above the ones before it.
+abbrev pub Rising : List ℕ → Type 0
+Rising = counts.Ascending
+
+-- Each run ends within the rows.
+abbrev pub Runs : ℕ → List (ℕ × ℕ) → Type 0
+Runs rows list = (i : ℕ) (item : ℕ × ℕ) → get_elem? list i ≡ Some item → item.1 + item.0 ≤ rows
+
+-- How many rows a plan covers.
+abbrev pub size : folds-FoldRows → ℕ
+size (Ordered order) = length order
+size (Grouped ids) = length ids
+
+-- A plan's order has each row once.
+abbrev pub Once : folds-FoldRows → Type 0
+Once (Ordered order) = Perm order (counts.counting 0 (length order))
+Once (Grouped ids) = ⊤
+
+-- A window trains on some rows, and tests on some that come after them.
+abbrev pub Past : ℕ → time-Window → Type 0
+Past rows it =
+    (it.train.start < it.train.end) × (it.train.end ≤ it.test.start) × (it.test.start < it.test.end) × (it.test.end ≤ rows)
+
+-- The rows that pairs of a key and a row name.
+abbrev pub seconds : List (ℕ × ℕ) → List ℕ
+seconds [] = []
+seconds (pair ∷ rest) = pair.1 ∷ seconds rest

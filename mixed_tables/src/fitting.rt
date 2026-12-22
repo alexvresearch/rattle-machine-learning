@@ -1,0 +1,201 @@
+//! Fit numeric transforms and categorical dictionaries together with an estimator.
+
+use crate::{Column, MixedSchema, Table};
+use model_selection::{backtest, evaluate, Accuracy, FoldPlan, Judge, SquaredError, TimePlan, TimeValidation, Validation};
+use pipelines::Steps;
+use scaling::OneHotEncoder;
+use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
+
+ghost { from RattleGenerated.Prelude use Ok, ⊤ };
+ghost { from native.List use length };
+
+#[derive(Clone, Debug, Drop)]
+pub struct MixedPipeline<E> {
+    estimator: E,
+    fill: bool,
+    scale: bool,
+    ignore_unknown: bool,
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct FittedMixed<M> {
+    pub(crate) estimator: M,
+    pub(crate) schema: MixedSchema,
+}
+
+/// The sorted labels of each categorical column.
+fn learn(columns: &[Column]) -> Result<Vec<Option<Vec<String>>>, Error>
+    ensures long { (it : _) → result ≡ Ok it → length it ≡ length columns.now }
+{
+    let mut vocabularies = Vec::with_capacity(columns.len());
+    let mut c = 0usize;
+    while c < columns.len() {
+        vocabularies.push(match &columns[c] {
+            Column::Numeric(_) => None,
+            Column::Categorical(values) => {
+                let mut labels: Vec<&str> = Vec::with_capacity(values.len());
+                for value in values { labels.push(value.as_str()); }
+                Some(OneHotEncoder::fit(&labels)?.categories().to_vec())
+            }
+        });
+        c += 1;
+    }
+    Ok(vocabularies)
+}
+
+impl<E> MixedPipeline<E> {
+    pub fn new(estimator: E) -> Self {
+        MixedPipeline { estimator, fill: false, scale: false, ignore_unknown: false }
+    }
+
+    pub fn impute(mut self) -> Self {
+        self.fill = true;
+        self
+    }
+
+    pub fn standardize(mut self) -> Self {
+        self.scale = true;
+        self
+    }
+
+    /// Map each unknown category to an all-zero block. The default rejects it.
+    pub fn ignore_unknown(mut self) -> Self {
+        self.ignore_unknown = true;
+        self
+    }
+
+    /// Learn everything but the estimator, and lay out the rows for it.
+    fn prepare(&self, x: &Table, targets: usize) -> Result<(MixedSchema, Matrix), Error>
+        ensures size {
+            (it : _) → result ≡ Ok it → (it.1.height ≡ specs.height x.now.columns) × (it.1.width ≡ it.0.width)
+        }
+    {
+        if x.rows() != targets { return Err(Error::LengthMismatch); }
+        if targets == 0 { return Err(Error::Empty); }
+        let vocabularies = learn(&x.columns)?;
+        let Some(raw) = x.numeric()? else {
+            let schema = MixedSchema::from_parts(x.names.clone(), vocabularies, Steps::none(), self.ignore_unknown)?;
+            let features = schema.encode(x, None)?;
+            return Ok((schema, features));
+        };
+        let (steps, changed) = Steps::fit(self.fill, self.scale, &raw)?;
+        let values = match changed {
+            Some(values) => values,
+            None => raw,
+        };
+        values.validate()?;
+        let schema = MixedSchema::from_parts(x.names.clone(), vocabularies, steps, self.ignore_unknown)?;
+        let features = schema.encode(x, Some(&values))?;
+        Ok((schema, features))
+    }
+}
+
+impl<M> FittedMixed<M> {
+    pub fn estimator(&self) -> &M
+        ensures { result.now ≡ self.now.estimator }
+    { &self.estimator }
+
+    pub fn schema(&self) -> &MixedSchema
+        ensures { result.now ≡ self.now.schema }
+    { &self.schema }
+
+    pub fn transform(&self, x: &Table) -> Result<Matrix, Error>
+        ensures size {
+            (it : _) → result ≡ Ok it → (it.height ≡ specs.height x.now.columns) × (it.width ≡ self.now.schema.width)
+        }
+    { self.schema.transform(x) }
+}
+
+impl<E: Classifier> Judge<MixedPipeline<E>, Table, usize> for Accuracy {
+    fn outputs(estimator: &MixedPipeline<E>, train: &Table, labels: &[usize], test: &Table) -> Result<Vec<usize>, Error>
+        panics_only_if { ⊤ }
+    {
+        estimator.fit_classifier(train, labels)?.predict_classifier(test)
+    }
+
+    fn score(actual: &[usize], predicted: &[usize]) -> Result<f64, Error> {
+        scores::accuracy(actual, predicted)
+    }
+}
+
+impl<E: Regressor> Judge<MixedPipeline<E>, Table, f64> for SquaredError {
+    fn outputs(estimator: &MixedPipeline<E>, train: &Table, labels: &[f64], test: &Table) -> Result<Vec<f64>, Error>
+        panics_only_if { ⊤ }
+    {
+        estimator.fit_regressor(train, labels)?.predict_regressor(test)
+    }
+
+    fn score(actual: &[f64], predicted: &[f64]) -> Result<f64, Error> {
+        scores::mean_squared_error(actual, predicted)
+    }
+}
+
+impl<E: Classifier> MixedPipeline<E> {
+    pub fn fit_classifier(&self, x: &Table, y: &[usize]) -> Result<FittedMixed<E::Model>, Error>
+        panics_only_if { ⊤ }
+    {
+        let (schema, features) = self.prepare(x, y.len())?;
+        Ok(FittedMixed { estimator: self.estimator.fit(&features, y)?, schema })
+    }
+
+    /// Learn fresh vocabularies and numeric statistics in each fold. Score accuracy.
+    pub fn cross_validate_classifier(&self, x: &Table, y: &[usize], plan: &FoldPlan)
+        -> Result<Validation<usize>, Error>
+        panics_only_if { ⊤ }
+        ensures long { (it : _) → result ≡ Ok it → length it.predictions ≡ length y.now }
+    {
+        evaluate::<Accuracy, _, _, _>(self, x, y, plan)
+    }
+
+    /// Fit each window using only past rows, including the preprocessing steps.
+    pub fn backtest_classifier(&self, x: &Table, y: &[usize], plan: &TimePlan)
+        -> Result<TimeValidation<usize>, Error>
+        panics_only_if { ⊤ }
+    {
+        backtest::<Accuracy, _, _, _>(self, x, y, plan)
+    }
+}
+
+impl<M: ClassifierModel> FittedMixed<M> {
+    pub fn predict_classifier(&self, x: &Table) -> Result<Vec<usize>, Error>
+        panics_only_if { ⊤ }
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ specs.height x.now.columns }
+    {
+        self.estimator.predict(&self.schema.transform(x)?)
+    }
+}
+
+impl<E: Regressor> MixedPipeline<E> {
+    pub fn fit_regressor(&self, x: &Table, y: &[f64]) -> Result<FittedMixed<E::Model>, Error>
+        panics_only_if { ⊤ }
+    {
+        let (schema, features) = self.prepare(x, y.len())?;
+        Ok(FittedMixed { estimator: self.estimator.fit(&features, y)?, schema })
+    }
+
+    /// Learn fresh vocabularies and numeric statistics in each fold. Score MSE.
+    pub fn cross_validate_regressor(&self, x: &Table, y: &[f64], plan: &FoldPlan)
+        -> Result<Validation<f64>, Error>
+        panics_only_if { ⊤ }
+        ensures long { (it : _) → result ≡ Ok it → length it.predictions ≡ length y.now }
+    {
+        evaluate::<SquaredError, _, _, _>(self, x, y, plan)
+    }
+
+    /// Fit each window using only past rows, including the preprocessing steps.
+    pub fn backtest_regressor(&self, x: &Table, y: &[f64], plan: &TimePlan)
+        -> Result<TimeValidation<f64>, Error>
+        panics_only_if { ⊤ }
+    {
+        backtest::<SquaredError, _, _, _>(self, x, y, plan)
+    }
+}
+
+impl<M: RegressorModel> FittedMixed<M> {
+    pub fn predict_regressor(&self, x: &Table) -> Result<Vec<f64>, Error>
+        panics_only_if { ⊤ }
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ specs.height x.now.columns }
+    {
+        self.estimator.predict(&self.schema.transform(x)?)
+    }
+}

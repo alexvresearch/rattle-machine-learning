@@ -1,0 +1,82 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌%◌, ◌/◌, ◌<◌, ◌^◌
+from RattleGenerated.Prelude use Some, None, Option
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_or, length, set, take
+from std.Bool use Bool, cond, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ◌≡◌
+
+-- How many rows of two columns pass a test.
+abbrev pub pairs : (ℕ → ℕ → Bool) → List ℕ → List ℕ → ℕ
+pairs _ [] _ = 0
+pairs _ (_ ∷ _) [] = 0
+pairs test (a ∷ rest) (b ∷ more) = cond (test a b) 1 0 + pairs test rest more
+
+abbrev pub both : ℕ → ℕ → ℕ → ℕ → Bool
+both first second a b = eqb a first && eqb b second
+
+abbrev pub count : ℕ → List ℕ → ℕ
+count _ [] = 0
+count label (a ∷ rest) = cond (eqb a label) 1 0 + count label rest
+
+abbrev pub Among : ℕ → List ℕ → Type 0
+Among label list = (i : ℕ) × (get_elem? list i ≡ Some label)
+
+-- Strictly ascending, so no label repeats.
+abbrev pub Ascending : List ℕ → Type 0
+Ascending list =
+    (i j x y : ℕ) → i < j → get_elem? list i ≡ Some x → get_elem? list j ≡ Some y → x < y
+
+-- One place per value. Each place holds its value.
+abbrev pub Decodes : List ℕ → List ℕ → List ℕ → Type 0
+Decodes classes ids values =
+    (length ids ≡ length values)
+      × ((i value : ℕ) → get_elem? values i ≡ Some value
+          → (id : ℕ) × (get_elem? ids i ≡ Some id) × (get_elem? classes id ≡ Some value))
+
+abbrev pub cell : List (List ℕ) → ℕ → ℕ → ℕ
+cell table row column = get_or (get_or table row []) column 0
+
+abbrev pub Square : List (List ℕ) → Type 0
+Square table = (i : ℕ) → i < length table → length (get_or table i []) ≡ length table
+
+abbrev pub bumped : List (List ℕ) → ℕ → ℕ → List (List ℕ)
+bumped table row column =
+    set table row (set (get_or table row []) column (cell table row column + 1))
+
+-- Each cell counts the rows with its actual and its predicted label.
+abbrev pub Tabulates : List ℕ → List (List ℕ) → List ℕ → List ℕ → Type 0
+Tabulates labels table actual predicted =
+    (row column a p : ℕ) → get_elem? labels row ≡ Some a → get_elem? labels column ≡ Some p
+      → cell table row column ≡ pairs (both a p) actual predicted
+
+-- The places of the items that pass, counted from `base`.
+abbrev pub positions : (ℕ → Bool) → ℕ → List ℕ → List ℕ
+positions _ _ [] = []
+positions test base (a ∷ rest) = cond (test a) [ base ] [] ++ positions test (base + 1) rest
+
+abbrev pub counting : ℕ → ℕ → List ℕ
+counting base zero = []
+counting base (suc n) = base ∷ counting (base + 1) n
+
+abbrev pub swapped : List ℕ → ℕ → ℕ → List ℕ
+swapped list i j = set (set list i (get_or list j 0)) j (get_or list i 0)
+
+abbrev pub next : ℕ → ℕ
+next state = (state * 6364136223846793005 % 2 ^ 64 + 1442695040888963407) % 2 ^ 64
+
+-- Swap each place from the last down to the second with one at or before it.
+abbrev pub shuffled : ℕ → ℕ → List ℕ → List ℕ
+shuffled zero _ list = list
+shuffled (suc zero) _ list = list
+shuffled (suc (suc n)) state list =
+    shuffled (suc n) (next state) (swapped list (suc n) (next state / 2 ^ 16 % suc (suc n)))
+
+abbrev pub gathered : {A : Type 0} → List A → ℕ → List ℕ → List A
+gathered _ _ [] = []
+gathered table width (row ∷ rows) = take width (drop (row * width) table) ++ gathered table width rows
+
+-- Each place counts the values that are its label.
+abbrev pub Tallies : List ℕ → List ℕ → List ℕ → Type 0
+Tallies labels counts values =
+    (at label : ℕ) → get_elem? labels at ≡ Some label → get_or counts at 0 ≡ count label values

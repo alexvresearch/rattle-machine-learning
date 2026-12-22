@@ -1,0 +1,215 @@
+-- Sorting and dropping repeats gives each label once, in ascending order.
+mod Codes where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.alloc.specs.Lists use dedup_onto, repeats
+from Rattle.core.specs.Lemmas.Lists use moves_to
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_end, at_front, has_some, same_or_not
+from Rattle.core.specs.Traits.Cmp use Greater, IsSorted, is_eq, nat_cmp
+from Rattle.counting.specs use Among, Ascending
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use cond
+from std.List use List, [], ◌∷◌, ◌++◌, Permᴰ
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌⊎◌, ◌↔◌, ◌≢◌
+from std.Path use ◌≡◌, ◌∙◌, ap, fun_ext, refl, subst, sym
+
+pub snoc-at : {A : Type 0} (list : List A) (last : A) (i : ℕ) (x : A)
+    → get_elem? (list ++ [ last ]) i ≡ Some x
+    → ((i < length list) × (get_elem? list i ≡ Some x)) ⊎ ((i ≡ length list) × (x ≡ last))
+snoc-at [] last zero x at = inr (refl, grind only at)
+snoc-at [] last (suc i) x at = absurd (grind only at)
+snoc-at (first ∷ rest) last zero x at = inl (omega, at)
+snoc-at (first ∷ rest) last (suc i) x at = elim (snoc-at rest last i x at) [
+  | inl here ↦ inl (omega only here.0, here.1)
+  | inr there ↦ inr (ap suc there.0, there.1)
+  ]
+
+among-snoc : (list : List ℕ) (last a : ℕ) → Among a (list ++ [ last ]) ↔ (Among a list ⊎ (a ≡ last))
+among-snoc list last a =
+    ( λ found. elim (snoc-at list last found.0 a found.1) [
+        | inl here ↦ inl (found.0, here.1)
+        | inr there ↦ inr there.1
+        ]
+    , λ either. elim either [
+        | inl here ↦ (here.0, at_front list [ last ] here.0 (at_bound list here.0 here.1) ∙ here.1)
+        | inr same ↦ (length list, at_end list last ∙ ap (λ it. Some it) (sym same))
+        ] )
+
+among-cons : (first : ℕ) (rest : List ℕ) (a : ℕ) → Among a (first ∷ rest) ↔ ((a ≡ first) ⊎ Among a rest)
+among-cons first rest a = (out, back)
+  where
+    out : Among a (first ∷ rest) → (a ≡ first) ⊎ Among a rest
+    out (zero, at) = inl (grind only at)
+    out (suc i, at) = inr (i, at)
+    back : (a ≡ first) ⊎ Among a rest → Among a (first ∷ rest)
+    back (inl same) = (zero, ap (λ it. Some it) (sym same))
+    back (inr (i, at)) = (suc i, at)
+
+-- Every item of the first list is at most every item of the second.
+abbrev Below : List ℕ → List ℕ → Type 0
+Below low high = (i j x y : ℕ) → get_elem? low i ≡ Some x → get_elem? high j ≡ Some y → x ≤ y
+
+abbrev Rising : List ℕ → Type 0
+Rising list =
+    (i j x y : ℕ) → i < j → get_elem? list i ≡ Some x → get_elem? list j ≡ Some y → x ≤ y
+
+abbrev step : List ℕ → ℕ → List ℕ
+step kept x = cond (repeats eqb x (get_elem? kept (length kept - 1))) kept (kept ++ [ x ])
+
+step-is : (kept : List ℕ) (x : ℕ)
+    → ((step kept x ≡ kept) × Among x kept)
+      ⊎ ((step kept x ≡ kept ++ [ x ]) × (get_elem? kept (length kept - 1) ≢ Some x))
+step-is kept x = choose (get_elem? kept (length kept - 1)) refl
+  where
+    choose : (latest : Option ℕ) → get_elem? kept (length kept - 1) ≡ latest
+        → ((cond (repeats eqb x latest) kept (kept ++ [ x ]) ≡ kept) × Among x kept)
+          ⊎ ((cond (repeats eqb x latest) kept (kept ++ [ x ]) ≡ kept ++ [ x ])
+              × (latest ≢ Some x))
+    choose None at = inr (refl, λ same. grind only same)
+    choose (Some latest) at = elim (same_or_not x latest) [
+      | inl same ↦ inl (grind only same, (length kept - 1, at ∙ ap (λ it. Some it) (sym same)))
+      | inr other ↦ inr (grind only other, λ same. other (grind only same))
+      ]
+
+-- An item that differs from the latest is above everything kept.
+above : (kept : List ℕ) (x : ℕ) → Ascending kept
+    → ((i a : ℕ) → get_elem? kept i ≡ Some a → a ≤ x)
+    → get_elem? kept (length kept - 1) ≢ Some x
+    → (i a : ℕ) → get_elem? kept i ≡ Some a → a < x
+above kept x rising most other i a at =
+    let inside = at_bound kept i at in
+    let last = has_some kept (length kept - 1) (omega only inside) in
+    let bound = most (length kept - 1) last.0 last.1 in
+    let differs : last.0 ≢ x = λ same. other (last.1 ∙ ap (λ it. Some it) same) in
+    let cases : (i < length kept - 1) ⊎ (i ≡ length kept - 1) = omega only inside in
+    elim cases [
+      | inl before ↦
+          let up = rising i (length kept - 1) a last.0 before at last.1 in omega only (up, bound)
+      | inr same ↦
+          let equal : a ≡ last.0 = grind only (at, last.1, same) in grind only (equal, bound, differs)
+      ]
+
+ascending-snoc : (kept : List ℕ) (x : ℕ) → Ascending kept
+    → ((i a : ℕ) → get_elem? kept i ≡ Some a → a < x) → Ascending (kept ++ [ x ])
+ascending-snoc kept x rising under i j a b before first second =
+    elim (snoc-at kept x i a first) [
+      | inl here ↦ elim (snoc-at kept x j b second) [
+          | inl there ↦ rising i j a b before here.1 there.1
+          | inr last ↦ let low = under i a here.1 in let top = last.1 in omega only (low, top)
+          ]
+      | inr late ↦ elim (snoc-at kept x j b second) [
+          | inl there ↦ let place = late.0 in let inside = there.0 in absurd (omega only (before, place, inside))
+          | inr last ↦ let place = late.0 in let other = last.0 in absurd (omega only (before, place, other))
+          ]
+      ]
+
+abbrev Deduped : List ℕ → List ℕ → Type 0
+Deduped kept rest =
+    Ascending (dedup_onto eqb kept rest)
+      × ((a : ℕ) → Among a (dedup_onto eqb kept rest) ↔ (Among a kept ⊎ Among a rest))
+
+none-among : (a : ℕ) → Among a [] → ⊥
+none-among a (i, at) = grind only at
+
+deduped : (kept rest : List ℕ) → Ascending kept → Below kept rest → Rising rest → Deduped kept rest
+deduped kept [] rising _ _ =
+    (rising, λ a. (λ found. inl found, λ either. elim either [
+      | inl here ↦ here
+      | inr there ↦ absurd (none-among a there)
+      ]))
+deduped kept (x ∷ rest) rising below sorted = elim (step-is kept x) [
+  | inl same ↦
+      let more = deduped kept rest rising
+        (λ i j a b first second. below i (suc j) a b first second)
+        (λ i j a b before first second. sorted (suc i) (suc j) a b (omega only before) first second) in
+      let whole = subst (λ it. Ascending (dedup_onto eqb it rest)
+          × ((a : ℕ) → Among a (dedup_onto eqb it rest) ↔ (Among a kept ⊎ Among a rest)))
+        (sym same.0) more in
+      (whole.0, λ a.
+        ( λ found. elim ((whole.1 a).0 found) [
+            | inl here ↦ inl here
+            | inr there ↦ inr ((among-cons x rest a).1 (inr there))
+            ]
+        , λ either. (whole.1 a).1 (elim either [
+            | inl here ↦ inl here
+            | inr there ↦ elim ((among-cons x rest a).0 there) [
+                | inl first ↦ inl (subst (λ it. Among it kept) (sym first) same.1)
+                | inr later ↦ inr later
+                ]
+            ]) ))
+  | inr new ↦
+      let under = above kept x rising (λ i a at. below i 0 a x at refl) new.1 in
+      let more = deduped (kept ++ [ x ]) rest (ascending-snoc kept x rising under)
+        (λ i j a b first second. elim (snoc-at kept x i a first) [
+          | inl here ↦ below i (suc j) a b here.1 second
+          | inr last ↦
+              let up = sorted 0 (suc j) x b omega refl second in
+              let same = last.1 in omega only (up, same)
+          ])
+        (λ i j a b before first second. sorted (suc i) (suc j) a b (omega only before) first second) in
+      let whole = subst (λ it. Ascending (dedup_onto eqb it rest)
+          × ((a : ℕ) → Among a (dedup_onto eqb it rest) ↔ (Among a (kept ++ [ x ]) ⊎ Among a rest)))
+        (sym new.0) more in
+      (whole.0, λ a.
+        ( λ found. elim ((whole.1 a).0 found) [
+            | inl here ↦ elim ((among-snoc kept x a).0 here) [
+                | inl old ↦ inl old
+                | inr last ↦ inr ((among-cons x rest a).1 (inl last))
+                ]
+            | inr there ↦ inr ((among-cons x rest a).1 (inr there))
+            ]
+        , λ either. (whole.1 a).1 (elim either [
+            | inl here ↦ inl ((among-snoc kept x a).1 (inl here))
+            | inr there ↦ elim ((among-cons x rest a).0 there) [
+                | inl first ↦ inl ((among-snoc kept x a).1 (inr first))
+                | inr later ↦ inr later
+                ]
+            ]) ))
+  ]
+
+nat_at_most : (x y : ℕ) → nat_cmp x y ≢ Greater → x ≤ y
+nat_at_most x y below = grind only below
+
+-- The library compares numbers by their order.
+same_eq : (λ (x y : ℕ). is_eq (nat_cmp x y)) ≡ eqb
+same_eq = fun_ext λ x. fun_ext λ y. eq-is x y
+  where
+    eq-is : (x y : ℕ) → is_eq (nat_cmp x y) ≡ eqb x y
+    eq-is x y = grind
+
+pub distinct-is : (values sorted classes : List ℕ) → Permᴰ values sorted → IsSorted nat_cmp sorted
+    → classes ≡ dedup_onto (λ x y. is_eq (nat_cmp x y)) [] sorted
+    → Ascending classes × ((a : ℕ) → Among a classes ↔ Among a values)
+distinct-is values sorted classes moves order kept =
+    let same : classes ≡ dedup_onto eqb [] sorted = kept ∙ ap (λ it. dedup_onto it [] sorted) same_eq in
+    let all = deduped [] sorted (λ i j x y _ first _. absurd (grind only first))
+      (λ i j x y first _. absurd (grind only first))
+      (λ i j x y before first second. nat_at_most x y (order i j x y before first second)) in
+    let whole = subst (λ it. Ascending it × ((a : ℕ) → Among a it ↔ (Among a [] ⊎ Among a sorted)))
+      (sym same) all in
+    (whole.0, λ a.
+      ( λ found. elim ((whole.1 a).0 found) [
+          | inl none ↦ absurd (none-among a none)
+          | inr here ↦ moves_to (Permᴰ.symm moves) here.0 a here.1
+          ]
+      , λ found. (whole.1 a).1 (inr (moves_to moves found.0 a found.1)) ))
+
+pub same-place : (list : List ℕ) (i j x : ℕ) → Ascending list
+    → get_elem? list i ≡ Some x → get_elem? list j ≡ Some x → i ≡ j
+same-place list i j x rising first second =
+    let cases : (i < j) ⊎ ((i ≡ j) ⊎ (j < i)) = omega in
+    elim cases [
+      | inl before ↦ let up = rising i j x x before first second in absurd (omega only up)
+      | inr later ↦ elim later [
+          | inl same ↦ same
+          | inr after ↦ let up = rising j i x x after second first in absurd (omega only up)
+          ]
+      ]
+
+pub among-front : (front back : List ℕ) (i a : ℕ) → get_elem? front i ≡ Some a → Among a (front ++ back)
+among-front front back i a at = (i, at_front front back i (at_bound front i at) ∙ at)
+
+pub among-back : (front back : List ℕ) (i a : ℕ) → get_elem? back i ≡ Some a → Among a (front ++ back)
+among-back front back i a at = (length front + i, at_back front back (length front + i) i refl ∙ at)

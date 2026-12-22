@@ -1,0 +1,101 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.linear_models.crate.needs {𝓁} as goal
+use Rattle.linear_models.specs as specs
+use Rattle.numeric.specs as numbers
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, fin, inf, nan
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, length, length-append, length-drop, length-set
+from RattleGenerated.Prelude use Some
+from std.Bool use cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub ruleset default_tactic = (auto, length-append, length-drop, length-set)
+
+-- What holds of every earlier item and of a new last one holds of them all.
+grow : {A : Type 0} (default : A) (Is : ℕ → A → Type 0) (items : List A) (i : ℕ) (item : A)
+    → length items ≡ i → ((k : ℕ) → k < i → Is k (get_or items k default)) → Is i item
+    → (k : ℕ) → k < i + 1 → Is k (get_or (items ++ [ item ]) k default)
+grow default Is items i item long before now k below =
+    let cases : (k < i) ⊎ (k ≡ i) = omega only below in
+    elim cases [
+      | inl old ↦ subst (λ it. Is k it) (sym (get_or-append items [ item ] default k (omega only (old, long)))) (before k old)
+      | inr new ↦ subst (λ it. Is it (get_or (items ++ [ item ]) it default)) (sym new)
+          (subst (λ it. Is i it)
+            (sym (get_or-append_right items [ item ] default i (omega only long)
+              ∙ ap (λ it. get_or [ item ] it default) (zeroth i (length items) long))) now)
+      ]
+  where
+    zeroth : (i n : ℕ) → n ≡ i → i - n ≡ 0
+    zeroth i n same = omega only same
+
+pub impl-RidgeModel-scores-loop-i-preserved : goal.impl-RidgeModel-scores-loop-i-preserved-goal
+impl-RidgeModel-scores-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let model = known.args.self.now in
+    let x = known.args.x.now in
+    let before = known.loop-i.invariant in
+    let pushed = known.push.ensures.value in
+    let next = known.i.is in
+    let score = known.linear-score.ensures.value
+      ∙ ap (λ it. numbers.linear (numbers.number model.intercept) it known.row.result.now) known.deref.ensures.value
+      ∙ ap (numbers.linear (numbers.number model.intercept) model.coefficients) known.row.ensures.value in
+    record {
+      inside = omega only (known.loop-i-test.is, known.rows-2.ensures.value, next);
+      long = ap length pushed ∙ length-append known.loop-i.out [ known.linear-score.result ] ∙ ap (◌+ 1) before.long ∙ sym next;
+      done = λ k below.
+        ap (λ it. numbers.number (get_or it k numbers.zero)) pushed
+          ∙ grow numbers.zero (λ at out. numbers.number out ≡ specs.score model.intercept model.coefficients x.values x.width at)
+              known.loop-i.out i known.linear-score.result before.long before.done score k (omega only (below, next));
+    }
+
+read : {A : Type 0} (list : List A) (i : ℕ) (x default : A) → get_elem? list i ≡ Some x → get_or list i default ≡ x
+read list i x default at =
+    let same = get_elem?-eq-get_or list default (at_bound list i at) in grind only (same, at)
+
+-- Which NaN it is does not matter to a comparison with zero.
+above-number : (x : Float) → lt numbers.zero (numbers.number x) ≡ lt numbers.zero x
+above-number (fin _ _ _) = refl
+above-number (inf _) = refl
+above-number (nan _ _ _) = refl
+
+pub impl-LogisticModel-labels-loop-i-preserved : goal.impl-LogisticModel-labels-loop-i-preserved-goal
+impl-LogisticModel-labels-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let model = known.args.self.now in
+    let x = known.args.x.now in
+    let scores = known.in_ok-scores.field-0 in
+    let before = known.loop-i.invariant in
+    let pushed = known.push.ensures.value in
+    let next = known.i.is in
+    let inside : i < length scores = omega only (known.loop-i-test.is, known.len-2.ensures.value) in
+    let tall = known.scores-scores.ensures.rows scores known.in_ok-scores.is in
+    let score = known.scores-scores.ensures.scores scores known.in_ok-scores.is i (omega only (inside, tall)) in
+    let held : get_or scores i numbers.zero ≡ known.element-value.value =
+      ap (λ it. get_or it i numbers.zero) (sym known.deref.ensures.value)
+        ∙ read known.deref.result.now i known.element-value.value numbers.zero known.element-value.is in
+    let value = specs.score model.linear.intercept model.linear.coefficients x.values x.width i in
+    let test : lt numbers.zero value ≡ lt numbers.zero known.element-value.value =
+      ap (lt numbers.zero) (sym score ∙ ap numbers.number held) ∙ above-number known.element-value.value in
+    let label : known.if-deref-gt0.value ≡ specs.label model.classes value =
+      elim known.if-deref-gt0.branch [
+        | inl way ↦ way.value-is
+            ∙ sym (read model.classes 1 way.element-self-classes.value 0 way.element-self-classes.is)
+            ∙ ap (λ it. cond it (get_or model.classes 1 0) (get_or model.classes 0 0)) (sym (test ∙ way.if-deref-gt0.is))
+        | inr way ↦ way.value-is
+            ∙ sym (read model.classes 0 way.element-self-classes.value 0 way.element-self-classes.is)
+            ∙ ap (λ it. cond it (get_or model.classes 1 0) (get_or model.classes 0 0)) (sym (test ∙ way.if-deref-gt0.is))
+        ] in
+    record {
+      inside = omega only (inside, next);
+      long = ap length pushed ∙ length-append known.loop-i.labels [ known.if-deref-gt0.value ] ∙ ap (◌+ 1) before.long ∙ sym next;
+      done = λ k below.
+        ap (λ it. get_or it k 0) pushed
+          ∙ grow 0 (λ at out. out ≡ specs.label model.classes (specs.score model.linear.intercept model.linear.coefficients x.values x.width at))
+              known.loop-i.labels i known.if-deref-gt0.value before.long before.done label k (omega only (below, next));
+    }

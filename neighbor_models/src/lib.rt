@@ -1,0 +1,363 @@
+//! Exact search and prediction by Euclidean distance.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod saved;
+
+use numeric::plain;
+use std::collections::BinaryHeap;
+use std::num::MaybeNan;
+use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
+
+ghost { use Rattle.tables.types as tables_types };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from native.List use get_elem?, length };
+ghost { from std.Path use ◌≡◌ };
+
+type Float = MaybeNan<f64>;
+
+#[inline(always)]
+fn float(value: f64) -> Float { MaybeNan::new(value) }
+
+#[derive(Clone, Copy, Debug, Drop, PartialEq)]
+pub struct Neighbor {
+    /// Zero-based row in the training matrix.
+    pub index: usize,
+    pub distance: f64,
+}
+
+/// Exact brute-force search with at most k candidates per query row.
+#[derive(Clone, Debug, Drop)]
+pub struct NearestNeighbors {
+    train: Matrix,
+    k: usize,
+    ghost some: { 0 < k },
+    ghost few: { k ≤ train.height },
+}
+
+/// Keep the `k` smallest keys. The heap has the largest of them on top.
+#[inline]
+fn offer(heap: &mut BinaryHeap<(u64, usize)>, k: usize, key: (u64, usize))
+    ensures {
+        (limit : ℕ) → specs.Within limit heap.old → key.1 < limit → specs.Within limit heap.new
+    }
+{
+    if heap.len() == k {
+        if let Some(top) = heap.peek() {
+            if key >= *top { return; }
+        }
+        let _ = heap.pop();
+    }
+    heap.push(key);
+}
+
+impl NearestNeighbors {
+    pub fn fit(x: &Matrix, k: usize) -> Result<Self, Error> {
+        Self::build(x, k, x.rows())
+    }
+
+    fn build(x: &Matrix, k: usize, targets: usize) -> Result<Self, Error>
+        ensures same { (it : _) → result ≡ Ok it → it.train.height ≡ targets }
+    {
+        x.check_fit(targets)?;
+        if k == 0 || k > x.rows() {
+            return Err(Error::InvalidParameter);
+        }
+        Ok(NearestNeighbors { train: x.clone(), k })
+    }
+
+    /// Results follow query order. Distance ties prefer the earlier training row.
+    /// Returns NonFinite if fewer than k distances fit in an f64.
+    pub fn kneighbors(&self, x: &Matrix) -> Result<Vec<Vec<Neighbor>>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+    {
+        x.check_width(self.train.cols())?;
+        let mut out = Vec::with_capacity(x.rows());
+        let mut i = 0usize;
+        while i < x.rows() {
+            out.push(self.nearest(x.row(i))?);
+            i += 1;
+        }
+        Ok(out)
+    }
+
+    fn nearest(&self, row: &[f64]) -> Result<Vec<Neighbor>, Error>
+        requires wide { length row.now ≡ self.now.train.width }
+        ensures some { (it : _) → result ≡ Ok it → 0 < length it }
+        ensures inside { (it : _) → result ≡ Ok it → specs.Rows self.now.train.height it }
+    {
+        let mut heap = BinaryHeap::with_capacity(self.k);
+        let mut index = 0usize;
+        while index < self.train.rows() {
+            let distance = euclidean(row, self.train.row(index));
+            // An unrepresentable distance is farther than any finite neighbor.
+            // Nonnegative finite distances have the same order as their bit patterns.
+            if distance.is_finite() {
+                offer(&mut heap, self.k, (distance.to_bits(), index));
+            }
+            index += 1;
+        }
+        if heap.len() < self.k {
+            return Err(Error::NonFinite);
+        }
+        let keys = heap.into_sorted_vec();
+        let mut hits = Vec::with_capacity(keys.len());
+        let mut i = 0usize;
+        while i < keys.len() {
+            let (bits, index) = keys[i];
+            hits.push(Neighbor { index, distance: f64::from_bits(bits) });
+            i += 1;
+        }
+        Ok(hits)
+    }
+}
+
+fn euclidean(a: &[f64], b: &[f64]) -> f64
+    requires paired { length a.now ≡ length b.now }
+{
+    // Use ordinary squared differences when the sum is normal. Recompute
+    // with a running scale if squaring lost range at either end of f64.
+    let squared = numeric::squared(a, b);
+    if squared >= f64::MIN_POSITIVE && squared.is_finite() {
+        return plain(float(squared).sqrt());
+    }
+    let mut sum = float(0.0);
+    let mut scale = float(0.0);
+    let mut i = 0usize;
+    while i < a.len() {
+        let d = (float(a[i]) - float(b[i])).abs();
+        if d > scale {
+            let ratio = scale / d;
+            sum = float(1.0) + sum * ratio * ratio;
+            scale = d;
+        } else if d > float(0.0) {
+            let ratio = d / scale;
+            sum = sum + ratio * ratio;
+        }
+        i += 1;
+    }
+    plain(scale * sum.sqrt())
+}
+
+/// Distance weighting uses inverse Euclidean distances. If exact matches
+/// occur in the chosen k, only those matches contribute, with equal weight.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum Weights {
+    Uniform,
+    Distance,
+}
+
+impl Weights {
+    #[inline]
+    fn weight(self, nearest: f64, distance: f64) -> Float {
+        match self {
+            Weights::Uniform => float(1.0),
+            // Scaling each inverse distance by the same factor prevents overflow.
+            Weights::Distance => if distance == 0.0 { float(1.0) } else { float(nearest) / float(distance) },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Drop)]
+pub struct KNeighborsClassifier {
+    k: usize,
+    weights: Weights,
+}
+
+impl KNeighborsClassifier {
+    pub fn new(k: usize) -> Self {
+        KNeighborsClassifier { k, weights: Weights::Uniform }
+    }
+
+    pub fn with_weights(mut self, weights: Weights) -> Self {
+        self.weights = weights;
+        self
+    }
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct KNeighborsClassifierModel {
+    search: NearestNeighbors,
+    weights: Weights,
+    classes: Vec<usize>,
+    targets: Vec<usize>,
+    ghost paired: { length targets ≡ search.train.height },
+    ghost coded: { (i id : ℕ) → get_elem? targets i ≡ Some id → id < length classes },
+    ghost named: { 0 < length classes },
+}
+
+impl Classifier for KNeighborsClassifier {
+    type Model = KNeighborsClassifierModel;
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<KNeighborsClassifierModel, Error> {
+        let search = NearestNeighbors::build(x, self.k, y.len())?;
+        Ok(KNeighborsClassifierModel::from_search(search, self.weights, y))
+    }
+}
+
+impl KNeighborsClassifierModel {
+    fn from_search(search: NearestNeighbors, weights: Weights, y: &[usize]) -> Self
+        requires paired { length y.now ≡ search.train.height }
+    {
+        let (classes, targets) = counting::encode(y);
+        KNeighborsClassifierModel { search, weights, classes, targets }
+    }
+
+    pub fn classes(&self) -> &[usize]
+        ensures { result.now ≡ self.now.classes }
+    { &self.classes }
+
+    pub fn kneighbors(&self, x: &Matrix) -> Result<Vec<Vec<Neighbor>>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+    { self.search.kneighbors(x) }
+
+    fn votes(&self, hits: &[Neighbor]) -> Vec<f64>
+        requires some { 0 < length hits.now }
+        requires inside { specs.Rows self.now.search.train.height hits.now }
+        ensures { length result ≡ length self.now.classes }
+    {
+        let mut votes = vec![0.0; self.classes.len()];
+        let nearest = hits[0].distance;
+        let mut i = 0usize;
+        while i < hits.len() {
+            let hit = hits[i];
+            let class = self.targets[hit.index];
+            votes[class] = plain(float(votes[class]) + self.weights.weight(nearest, hit.distance));
+            i += 1;
+        }
+        votes
+    }
+
+    /// One probability per class, in ascending label order.
+    pub fn predict_proba(&self, x: &Matrix) -> Result<Matrix, Error>
+        ensures size { (it : _) → result ≡ Ok it → (it.height ≡ x.now.height) × (it.width ≡ length self.now.classes) }
+    {
+        x.check_width(self.search.train.cols())?;
+        let width = self.classes.len();
+        let Some(cells) = x.rows().checked_mul(width) else {
+            return Err(Error::Shape);
+        };
+        let mut data = Vec::with_capacity(cells);
+        let mut row = 0usize;
+        while row < x.rows() {
+            let votes = self.votes(&self.search.nearest(x.row(row))?);
+            let mut total = float(0.0);
+            let mut c = 0usize;
+            while c < votes.len() {
+                total = total + float(votes[c]);
+                c += 1;
+            }
+            let mut c = 0usize;
+            while c < votes.len() {
+                data.push(plain(float(votes[c]) / total));
+                c += 1;
+            }
+            row += 1;
+        }
+        Matrix::new(x.rows(), width, data)
+    }
+}
+
+impl ClassifierModel for KNeighborsClassifierModel {
+    /// Equal votes select the smallest class label.
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
+        x.check_width(self.search.train.cols())?;
+        let mut out = Vec::with_capacity(x.rows());
+        let mut i = 0usize;
+        while i < x.rows() {
+            let votes = self.votes(&self.search.nearest(x.row(i))?);
+            out.push(self.classes[numeric::largest(&votes)]);
+            i += 1;
+        }
+        Ok(out)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Drop)]
+pub struct KNeighborsRegressor {
+    k: usize,
+    weights: Weights,
+}
+
+impl KNeighborsRegressor {
+    pub fn new(k: usize) -> Self {
+        KNeighborsRegressor { k, weights: Weights::Uniform }
+    }
+
+    pub fn with_weights(mut self, weights: Weights) -> Self {
+        self.weights = weights;
+        self
+    }
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct KNeighborsRegressorModel {
+    search: NearestNeighbors,
+    weights: Weights,
+    targets: Vec<f64>,
+    ghost paired: { length targets ≡ search.train.height },
+}
+
+impl Regressor for KNeighborsRegressor {
+    type Model = KNeighborsRegressorModel;
+
+    fn fit(&self, x: &Matrix, y: &[f64]) -> Result<KNeighborsRegressorModel, Error> {
+        let search = NearestNeighbors::build(x, self.k, y.len())?;
+        let mut i = 0usize;
+        while i < y.len() {
+            if !y[i].is_finite() { return Err(Error::NonFinite); }
+            i += 1;
+        }
+        Ok(KNeighborsRegressorModel { search, weights: self.weights, targets: y.to_vec() })
+    }
+}
+
+impl KNeighborsRegressorModel {
+    pub fn kneighbors(&self, x: &Matrix) -> Result<Vec<Vec<Neighbor>>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+    { self.search.kneighbors(x) }
+
+    /// The weighted mean of the targets of these rows.
+    fn blend(&self, hits: &[Neighbor]) -> f64
+        requires some { 0 < length hits.now }
+        requires inside { specs.Rows self.now.search.train.height hits.now }
+    {
+        let zero = float(0.0);
+        let mut mean = zero;
+        let mut total = zero;
+        let nearest = hits[0].distance;
+        let mut i = 0usize;
+        while i < hits.len() {
+            let hit = hits[i];
+            let weight = self.weights.weight(nearest, hit.distance);
+            if weight != zero {
+                let value = float(self.targets[hit.index]);
+                total = total + weight;
+                let fraction = weight / total;
+                // A difference of large values of opposite sign could overflow.
+                mean = if (mean < zero) != (value < zero) {
+                    mean * (float(1.0) - fraction) + value * fraction
+                } else {
+                    mean + (value - mean) * fraction
+                };
+            }
+            i += 1;
+        }
+        plain(mean)
+    }
+}
+
+impl RegressorModel for KNeighborsRegressorModel {
+    fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
+        x.check_width(self.search.train.cols())?;
+        let mut out = Vec::with_capacity(x.rows());
+        let mut i = 0usize;
+        while i < x.rows() {
+            out.push(self.blend(&self.search.nearest(x.row(i))?));
+            i += 1;
+        }
+        Ok(out)
+    }
+}

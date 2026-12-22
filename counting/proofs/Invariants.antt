@@ -1,0 +1,138 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.counting.crate.given {𝓁} as goal
+use Rattle.counting.specs as specs
+from Rattle.counting.crate.proofs.Tables use Zeros
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Some, not
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_or, length, take
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub agreements : goal.agreements-given {0}
+agreements = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.actual.now;
+    few : now.hits ≤ now.i;
+    same : now.hits + specs.pairs eqb (drop now.i now.actual.now) (drop now.i now.predicted.now)
+      ≡ specs.pairs eqb now.actual.now now.predicted.now;
+  };
+  loop-i-measure = λ now. length now.actual - now.i;
+}
+
+abbrev pub class_counts : goal.class_counts-given {0}
+class_counts = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.actual.now;
+    few : (now.support ≤ now.i) × (now.claimed ≤ now.i) × (now.hits ≤ now.i);
+    support : now.support + specs.count now.label (drop now.i now.actual.now)
+      ≡ specs.count now.label now.actual.now;
+    claimed : now.claimed + specs.count now.label (drop now.i now.predicted.now)
+      ≡ specs.count now.label now.predicted.now;
+    hits : now.hits + specs.pairs (specs.both now.label now.label) (drop now.i now.actual.now) (drop now.i now.predicted.now)
+      ≡ specs.pairs (specs.both now.label now.label) now.actual.now now.predicted.now;
+  };
+  loop-i-measure = λ now. length now.actual - now.i;
+}
+
+abbrev pub encode : goal.encode-given {0}
+encode = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.values.now;
+    long : length now.ids ≡ now.i;
+    done : (j value : ℕ) → j < now.i → get_elem? now.values.now j ≡ Some value
+      → (id : ℕ) × (get_elem? now.ids j ≡ Some id) × (get_elem? now.classes id ≡ Some value);
+  };
+  loop-i-measure = λ now. length now.values - now.i;
+}
+
+abbrev pub blank : goal.blank-given {0}
+blank = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ now.size;
+    long : length now.counts ≡ now.i;
+    zeros : Zeros now.counts now.size;
+  };
+  loop-i-measure = λ now. now.size - now.i;
+}
+
+abbrev pub confusion : goal.confusion-given {0}
+confusion = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.actual.now;
+    square : specs.Square now.counts;
+    long : length now.counts ≡ length now.labels;
+    few : (row column : ℕ) → specs.cell now.counts row column ≤ now.i;
+    same : (row column a p : ℕ) → get_elem? now.labels row ≡ Some a → get_elem? now.labels column ≡ Some p
+      → specs.cell now.counts row column
+          + specs.pairs (specs.both a p) (drop now.i now.actual.now) (drop now.i now.predicted.now)
+        ≡ specs.pairs (specs.both a p) now.actual.now now.predicted.now;
+  };
+  loop-i-measure = λ now. length now.actual - now.i;
+}
+
+abbrev pub members : goal.members-given {0}
+members = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.ids.now;
+    test : now.test ++ specs.positions (λ it. eqb it now.fold) now.i (drop now.i now.ids.now)
+      ≡ specs.positions (λ it. eqb it now.fold) 0 now.ids.now;
+    train : now.train ++ specs.positions (λ it. not (eqb it now.fold)) now.i (drop now.i now.ids.now)
+      ≡ specs.positions (λ it. not (eqb it now.fold)) 0 now.ids.now;
+  };
+  loop-i-measure = λ now. length now.ids - now.i;
+}
+
+abbrev pub in_order : goal.in_order-given {0}
+in_order = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ now.rows;
+    done : now.order ++ specs.counting now.i (now.rows - now.i) ≡ specs.counting 0 now.rows;
+  };
+  loop-i-measure = λ now. now.rows - now.i;
+}
+
+abbrev pub shuffle : goal.shuffle-given {0}
+shuffle = record {
+  loop-left = λ now. record {
+    long : length now.order.old ≡ length now.args.order.old;
+    inside : now.left ≤ length now.order.old;
+    same : specs.shuffled now.left now.state now.order.old
+      ≡ specs.shuffled (length now.args.order.old) now.args.seed now.args.order.old;
+  };
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub gather : goal.gather-given {0}
+gather = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.rows.now;
+    same : now.out ++ specs.gathered now.table.now now.width (drop now.i now.rows.now)
+      ≡ specs.gathered now.table.now now.width now.rows.now;
+  };
+  loop-i-measure = λ now. length now.rows - now.i;
+}
+
+abbrev pub tally : goal.tally-given {0}
+tally = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.values.now;
+    long : length now.counts ≡ length now.labels.now;
+    left : (at label : ℕ) → get_elem? now.labels.now at ≡ Some label
+      → get_or now.counts at 0 + specs.count label (drop now.i now.values.now) ≡ specs.count label now.values.now;
+  };
+  loop-i-measure = λ now. length now.values - now.i;
+}
+
+abbrev pub agreed : goal.agreed-given {0}
+agreed = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.actual.now;
+    among : (label : ℕ) → specs.Among label now.out → specs.Among label now.actual.now;
+    left : (label : ℕ) → specs.count label now.out
+        + specs.pairs (specs.both label label) (drop now.i now.actual.now) (drop now.i now.predicted.now)
+      ≡ specs.pairs (specs.both label label) now.actual.now now.predicted.now;
+  };
+  loop-i-measure = λ now. length now.actual - now.i;
+}

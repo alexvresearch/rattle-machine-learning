@@ -1,0 +1,491 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Codes
+pub mod Counts
+pub mod Orders
+pub mod Tables
+use Rattle.counting.crate.needs {𝓁} as goal
+use Rattle.counting.specs as specs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.alloc.specs.Lists use dedup_onto
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Lists use at_replicate
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, drop_next
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from Rattle.core.specs.Traits.Clone use Appends, AreClones, Equal
+from Rattle.core.specs.Traits.Cmp use is_eq, nat_cmp
+from Rattle.counting.crate.proofs.Codes use among-back, among-front, distinct-is, snoc-at
+from Rattle.counting.crate.proofs.Codes use same-place
+from Rattle.counting.crate.proofs.Counts use among-snoc-is, count-few, count-next, count-snoc, nones, tallied
+from Rattle.counting.crate.proofs.Orders use length-counting, positions-perm, shuffled-perm, shuffled-step
+from Rattle.counting.crate.proofs.Tables use
+    bumped-few, bumped-square, pairs-next, read, tabulated, zeros-cell, zeros-square
+from RattleGenerated.Prelude use Some, not
+from native.Bool use eqb
+from native.List use drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, length, length-set, length-take_of_le, Perm-length-eq, replicate, set,
+    take, take-append-drop, drop, drop-take
+from std.Bool use cond
+from std.List use append-nil, append_assoc, List, [], ◌∷◌, ◌++◌, Perm, Permᴰ
+use std.List.Perm
+from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, append-nil, append_assoc)
+
+distinct-both : (known : goal.distinct-at-returns-clause-ascending)
+    → specs.Ascending known.borrow-dedup.new
+      × ((a : ℕ) → specs.Among a known.borrow-dedup.new ↔ specs.Among a known.args.values.now)
+distinct-both known =
+    let copied = equal_clones known.args.values.now known.to_vec-classes.result known.to_vec-classes.ensures.value in
+    let before : known.deref_mut.result.old ≡ known.args.values.now = known.deref_mut.ensures.before ∙ copied in
+    let after : known.deref_mut.result.new ≡ known.borrow-deref_mut.new = known.deref_mut.ensures.after in
+    distinct-is known.args.values.now known.deref_mut.result.new known.borrow-dedup.new
+      (subst (λ it. Permᴰ it known.deref_mut.result.new) before known.sort.ensures.moves)
+      known.sort.ensures.sorts.0
+      (known.dedup.ensures.value ∙ ap (λ it. dedup_onto (λ x y. is_eq (nat_cmp x y)) [] it) (sym after))
+
+pub distinct-returns-clause-ascending : goal.distinct-returns-clause-ascending-goal
+distinct-returns-clause-ascending known = (distinct-both known).0
+
+pub distinct-returns-clause-same : goal.distinct-returns-clause-same-goal
+distinct-returns-clause-same known = (distinct-both known).1
+
+pub encode-place-requires-clause-known : goal.encode-place-requires-clause-known-goal
+encode-place-requires-clause-known known =
+    let same : known.deref.result.now ≡ known.distinct-classes.result = known.deref.ensures.value in
+    subst (λ it. specs.Among known.element-values.value it) (sym same)
+      ((known.distinct-classes.ensures.same known.element-values.value).1
+        (known.loop-i.i, known.element-values.is))
+
+pub encode-loop-i-preserved : goal.encode-loop-i-preserved-goal
+encode-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let long = before.long in
+    let pushed = known.push.ensures.value in
+    let next = known.i.is in
+    let same : known.deref.result.now ≡ known.distinct-classes.result = known.deref.ensures.value in
+    record {
+      inside = grind default_tactic;
+      long = grind default_tactic;
+      done = λ j value early at.
+        let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega only (early, next) in
+        elim cases [
+          | inl old ↦
+              let found = before.done j value old at in
+              ( found.0
+              , ap (λ it. get_elem? it j) pushed
+                  ∙ at_front known.loop-i.ids [ known.place.result ] j (omega only (old, long)) ∙ found.1
+              , found.2 )
+          | inr now ↦
+              let is : value ≡ known.element-values.value = grind only (at, now, known.element-values.is) in
+              ( known.place.result
+              , ap (λ it. get_elem? it j) pushed
+                  ∙ ap (λ it. get_elem? (known.loop-i.ids ++ [ known.place.result ]) it) (now ∙ sym long)
+                  ∙ at_end known.loop-i.ids known.place.result
+              , ap (λ it. get_elem? it known.place.result) (sym same) ∙ known.place.ensures.value
+                  ∙ ap (λ it. Some it) (sym is) )
+          ];
+    }
+
+pub bump-in_bounds-value-2 : goal.bump-in_bounds-value-2-goal
+bump-in_bounds-value-2 known =
+    let whole : known.deref_mut-cells.result.old ≡ known.args.counts.old = known.deref_mut-cells.ensures.before in
+    let line : known.deref_mut.result.old ≡ known.element-value.value = known.deref_mut.ensures.before in
+    let at : get_elem? known.args.counts.old known.args.row ≡ Some known.element-value.value =
+      ap (λ it. get_elem? it known.args.row) (sym whole) ∙ known.element-value.is in
+    let same = read known.args.counts.old known.args.row known.element-value.value [] at in
+    let wide = known.requires.square known.args.row known.requires.inside.0 in
+    let long = ap length line in
+    let equal = ap length same in
+    let inside = known.requires.inside.1 in
+    omega only (wide, long, equal, inside)
+
+bump-cell : (known : goal.bump-at-overflow_add-deref_mut)
+    → (get_or known.args.counts.old known.args.row [] ≡ known.element-value.value)
+      × (specs.cell known.args.counts.old known.args.row known.args.column ≡ known.element-value-2.value)
+bump-cell known =
+    let whole : known.deref_mut-cells.result.old ≡ known.args.counts.old = known.deref_mut-cells.ensures.before in
+    let line : known.deref_mut.result.old ≡ known.element-value.value = known.deref_mut.ensures.before in
+    let same = read known.args.counts.old known.args.row known.element-value.value []
+      (ap (λ it. get_elem? it known.args.row) (sym whole) ∙ known.element-value.is) in
+    ( same
+    , ap (λ it. get_or it known.args.column 0) same
+        ∙ read known.element-value.value known.args.column known.element-value-2.value 0
+            (ap (λ it. get_elem? it known.args.column) (sym line) ∙ known.element-value-2.is) )
+
+pub bump-overflow_add-deref_mut : goal.bump-overflow_add-deref_mut-goal
+bump-overflow_add-deref_mut known =
+    let same = (bump-cell known).1 in
+    let room = known.requires.room in
+    let words = known.wide_words.address_space in
+    omega only (same, room, words)
+
+pub bump-returns : goal.bump-returns-goal
+bump-returns known =
+    let whole : known.deref_mut-cells.result.old ≡ known.args.counts.old = known.deref_mut-cells.ensures.before in
+    let after : known.deref_mut-cells.result.new ≡ known.args.counts.new = known.deref_mut-cells.ensures.after in
+    let line : known.deref_mut.result.old ≡ known.element-value.value = known.deref_mut.ensures.before in
+    let ended : known.deref_mut.result.new ≡ known.borrow-cells.new = known.deref_mut.ensures.after in
+    let cells = bump-cell known.at-overflow_add-deref_mut in
+    let changed : known.borrow-cells.new
+        ≡ set (get_or known.args.counts.old known.args.row []) known.args.column
+          (specs.cell known.args.counts.old known.args.row known.args.column + 1) =
+      sym ended ∙ known.end-value-2 ∙ ap (λ it. set it known.args.column (known.element-value-2.value + 1)) (line ∙ sym cells.0)
+        ∙ ap (λ it. set (get_or known.args.counts.old known.args.row []) known.args.column (it + 1)) (sym cells.1) in
+    sym after ∙ known.end-value ∙ ap (λ it. set it known.args.row known.borrow-cells.new) whole
+      ∙ ap (λ it. set known.args.counts.old known.args.row it) changed
+
+pub blank-loop-i-preserved : goal.blank-loop-i-preserved-goal
+blank-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let pushed = known.push.ensures.value in
+    let made : known.vec!from_zero.result ≡ replicate known.args.size 0 = known.vec!from_zero.ensures.elements in
+    record {
+      inside = grind default_tactic;
+      long = grind default_tactic;
+      zeros =
+        ( λ j row at. elim (snoc-at known.loop-i.counts known.vec!from_zero.result j row
+              (ap (λ it. get_elem? it j) (sym pushed) ∙ at)) [
+            | inl old ↦ before.zeros.0 j row old.1
+            | inr new ↦ ap length new.1 ∙ known.vec!from_zero.ensures.len
+            ]
+        , λ j k value row at here. elim (snoc-at known.loop-i.counts known.vec!from_zero.result j row
+              (ap (λ it. get_elem? it j) (sym pushed) ∙ at)) [
+            | inl old ↦ before.zeros.1 j k value row old.1 here
+            | inr new ↦
+                let zero : get_elem? (replicate known.args.size 0) k ≡ Some value =
+                  ap (λ it. get_elem? it k) (sym (new.1 ∙ made)) ∙ here in
+                let inside = at_bound (replicate known.args.size 0) k zero in
+                let wide = ap length (sym made) ∙ known.vec!from_zero.ensures.len in
+                let same = at_replicate {A = ℕ} known.args.size k 0 (omega only (inside, wide)) in
+                grind only (zero, same)
+            ] );
+    }
+
+pub blank-returns-clause-square : goal.blank-returns-clause-square-goal
+blank-returns-clause-square known =
+    let at = known.loop-i.invariant in
+    let long = at.long in let inside = at.inside in let past = known.loop-i-test.is in
+    zeros-square known.loop-i.counts known.args.size (omega only (long, inside, past)) at.zeros
+
+pub blank-returns-clause-zero : goal.blank-returns-clause-zero-goal
+blank-returns-clause-zero known = zeros-cell known.loop-i.counts known.args.size known.loop-i.invariant.zeros
+
+all-labels : {actual predicted copy all shown : List ℕ} → AreClones Equal actual copy
+    → Appends Equal copy predicted all → shown ≡ all → shown ≡ actual ++ predicted
+all-labels {actual} {predicted} {copy} copied added same =
+    same ∙ equal_appends added ∙ ap (λ it. it ++ predicted) (equal_clones actual copy copied)
+
+pub confusion-place-row-requires-clause-known : goal.confusion-place-row-requires-clause-known-goal
+confusion-place-row-requires-clause-known known =
+    subst (λ it. specs.Among known.element-actual.value it) (sym known.deref-2.ensures.value)
+      ((known.distinct-labels.ensures.same known.element-actual.value).1
+        (subst (λ it. specs.Among known.element-actual.value it) (sym (all-labels known.to_vec-all.ensures.value known.extend_from_slice.ensures.value known.deref.ensures.value))
+          (among-front known.args.actual.now known.args.predicted.now known.loop-i.i
+            known.element-actual.value known.element-actual.is)))
+
+pub confusion-place-column-requires-clause-known : goal.confusion-place-column-requires-clause-known-goal
+confusion-place-column-requires-clause-known known =
+    subst (λ it. specs.Among known.element-predicted.value it) (sym known.deref-3.ensures.value)
+      ((known.distinct-labels.ensures.same known.element-predicted.value).1
+        (subst (λ it. specs.Among known.element-predicted.value it)
+          (sym (all-labels known.to_vec-all.ensures.value known.extend_from_slice.ensures.value known.deref.ensures.value))
+          (among-back known.args.actual.now known.args.predicted.now known.loop-i.i
+            known.element-predicted.value known.element-predicted.is)))
+
+pub confusion-loop-i-preserved : goal.confusion-loop-i-preserved-goal
+confusion-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let long = before.long in
+    let labels = known.distinct-labels.result in
+    let is_x : get_elem? labels known.place-row.result ≡ Some known.element-actual.value =
+      ap (λ it. get_elem? it known.place-row.result) (sym known.deref-2.ensures.value) ∙ known.place-row.ensures.value in
+    let is_y : get_elem? labels known.place-column.result ≡ Some known.element-predicted.value =
+      ap (λ it. get_elem? it known.place-column.result) (sym known.deref-3.ensures.value) ∙ known.place-column.ensures.value in
+    let row_in = at_bound labels known.place-row.result is_x in
+    let column_in = at_bound labels known.place-column.result is_y in
+    let rows : known.place-row.result < length known.loop-i.counts = omega only (long, row_in) in
+    let columns : known.place-column.result < length known.loop-i.counts = omega only (long, column_in) in
+    let moved = known.bump.ensures.value in
+    let next = known.i.is in
+    record {
+      inside = grind default_tactic;
+      square = subst specs.Square (sym moved)
+        (bumped-square known.loop-i.counts known.place-row.result known.place-column.result before.square rows columns);
+      long = ap length moved ∙ length-set known.loop-i.counts known.place-row.result _ ∙ long;
+      few = λ i j. rw (moved, next)
+        (bumped-few known.loop-i.counts known.place-row.result known.place-column.result known.loop-i.i
+          before.square rows columns before.few i j);
+      same = λ i j a p is_a is_p. rw (moved, next)
+        (tabulated labels known.loop-i.counts known.args.actual.now known.args.predicted.now known.loop-i.i
+          known.element-actual.value known.element-predicted.value known.place-row.result known.place-column.result
+          known.distinct-labels.ensures.ascending before.square rows columns
+          known.element-actual.is known.element-predicted.is is_x is_y i j a p is_a is_p
+          (before.same i j a p is_a is_p));
+    }
+
+pub confusion-returns-clause-same : goal.confusion-returns-clause-same-goal
+confusion-returns-clause-same known = λ label.
+    let copied = equal_clones known.args.actual.now known.to_vec-all.result known.to_vec-all.ensures.value in
+    let all : known.deref.result.now ≡ known.args.actual.now ++ known.args.predicted.now =
+      known.deref.ensures.value ∙ equal_appends known.extend_from_slice.ensures.value
+        ∙ ap (λ it. it ++ known.args.predicted.now) copied in
+    subst (λ it. specs.Among label known.distinct-labels.result ↔ specs.Among label it) all
+      (known.distinct-labels.ensures.same label)
+
+pub members-returns-clause-once : goal.members-returns-clause-once-goal
+members-returns-clause-once known =
+    let at = known.loop-i.invariant in
+    let test : known.loop-i.test ≡ specs.positions (λ it. eqb it known.args.fold) 0 known.args.ids.now =
+      let same = at.test in grind (default_tactic) in
+    let train : known.loop-i.train ≡ specs.positions (λ it. not (eqb it known.args.fold)) 0 known.args.ids.now =
+      let same = at.train in grind (default_tactic) in
+    rw (test, train) (positions-perm (λ it. eqb it known.args.fold) 0 known.args.ids.now)
+
+pub shuffle-loop-left-preserved : goal.shuffle-loop-left-preserved-goal
+shuffle-loop-left-preserved known =
+    let before = known.loop-left.invariant in
+    let long = before.long in let inside = before.inside in
+    let kept = known.borrow-swap.length in
+    let down = known.left.is in
+    let state : known.wrapping_add-state.result ≡ specs.next known.loop-left.state = grind_qf in
+    let place : known.j.result ≡ specs.next known.loop-left.state / 2 ^ 16 % known.loop-left.left =
+      known.j.is ∙ ap (λ it. it / 2 ^ 16 % known.loop-left.left) state in
+    let swap = known.swap.ensures.value in
+    let first = read known.loop-left.order known.left.result swap.0 0 swap.2 in
+    let second = read known.loop-left.order known.j.result swap.1 0 swap.3 in
+    let swapped : known.borrow-swap.new ≡ specs.swapped known.loop-left.order known.left.result known.j.result =
+      swap.4 ∙ rw (first, second) refl in
+    record {
+      long = kept ∙ long;
+      inside = omega only (inside, kept, down);
+      same = rw (swapped, state, place, down)
+        (sym (shuffled-step known.loop-left.left known.loop-left.state known.loop-left.order known.loop-left-test.is)
+          ∙ before.same);
+    }
+
+pub shuffle-returns-clause-permuted : goal.shuffle-returns-clause-permuted-goal
+shuffle-returns-clause-permuted known =
+    let exact : known.args.order.new
+        ≡ specs.shuffled (length known.args.order.old) known.args.seed known.args.order.old =
+      known.end-order ∙ last known.loop-left.left known.loop-left.state known.loop-left.order known.loop-left-test.is
+        ∙ known.loop-left.invariant.same in
+    subst (λ it. Perm it known.args.order.old) (sym exact)
+      (shuffled-perm (length known.args.order.old) known.args.seed known.args.order.old omega)
+  where
+    last : (left state : ℕ) (list : List ℕ) → left ≤ 1 → list ≡ specs.shuffled left state list
+    last zero state list _ = refl
+    last (suc zero) state list _ = refl
+    last (suc (suc n)) state list few = absurd (omega only few)
+
+plan : {rows : ℕ} {made old new kept shown : List ℕ} → made ≡ specs.counting 0 rows
+    → old ≡ made → Perm new old → new ≡ kept → shown ≡ kept
+    → Perm shown (specs.counting 0 rows)
+plan {rows} made old mixed new shown =
+    subst (λ it. Perm it (specs.counting 0 rows)) (new ∙ sym shown)
+      (subst (λ it. Perm _ it) (old ∙ made) mixed)
+
+plan-long : (rows few : ℕ) (order : List ℕ) → few ≤ rows → Perm order (specs.counting 0 rows) → few ≤ length order
+plan-long rows few order inside same =
+    let long = Perm-length-eq same in let count = length-counting 0 rows in omega only (long, count, inside)
+
+pub holdout_rows-split_rows-requires-clause-inside : goal.holdout_rows-split_rows-requires-clause-inside-goal
+holdout_rows-split_rows-requires-clause-inside known =
+    plan-long known.args.rows known.args.test_rows known.deref.result.now known.requires.inside
+      (plan known.in_order-order.ensures.value known.deref_mut.ensures.before known.shuffle.ensures.permuted
+        known.deref_mut.ensures.after known.deref.ensures.value)
+
+pub holdout_rows-returns-clause-once : goal.holdout_rows-returns-clause-once-goal
+holdout_rows-returns-clause-once known =
+    subst (λ it. Perm it (specs.counting 0 known.args.rows))
+      (sym (rw (known.split_rows.ensures.test, known.split_rows.ensures.train)
+        (take-append-drop known.args.test_rows known.deref.result.now)))
+      (plan known.in_order-order.ensures.value known.deref_mut.ensures.before known.shuffle.ensures.permuted
+        known.deref_mut.ensures.after known.deref.ensures.value)
+
+pub holdout_rows-returns-clause-size : goal.holdout_rows-returns-clause-size-goal
+holdout_rows-returns-clause-size known =
+    ap length known.split_rows.ensures.test
+      ∙ length-take_of_le known.args.test_rows known.deref.result.now
+          (plan-long known.args.rows known.args.test_rows known.deref.result.now known.requires.inside
+            (plan known.in_order-order.ensures.value known.deref_mut.ensures.before known.shuffle.ensures.permuted
+              known.deref_mut.ensures.after known.deref.ensures.value))
+
+row-fits : (known : goal.gather-at-overflow_mul-start)
+    → (known.element-rows.value * known.args.width + known.args.width ≤ length known.args.table.now)
+      × (length known.args.table.now < 2 ^ 64)
+row-fits known =
+    let fits = known.requires.inside known.element-rows.value (known.loop-i.i, known.element-rows.is) in
+    let long = known.ranges.table-length in
+    let words = known.wide_words.address_space in
+    (omega only fits, omega only (long, words))
+
+pub gather-overflow_mul-start : goal.gather-overflow_mul-start-goal
+gather-overflow_mul-start known =
+    let fits = row-fits known in let low = fits.0 in let high = fits.1 in
+    let words = known.wide_words.address_space in omega only (low, high, words)
+
+pub gather-overflow_add-start : goal.gather-overflow_add-start-goal
+gather-overflow_add-start known =
+    let fits = row-fits known.at-overflow_mul-start in let low = fits.0 in let high = fits.1 in
+    let words = known.wide_words.address_space in let start = known.start.is in
+    omega only (low, high, words, start)
+
+pub gather-index-requires : goal.gather-index-requires-goal
+gather-index-requires known =
+    let low = known.requires.inside known.element-rows.value (known.loop-i.i, known.element-rows.is) in
+    let start = known.start.is in
+    (omega only, omega only (low, start))
+
+pub gather-loop-i-preserved : goal.gather-loop-i-preserved-goal
+gather-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let row = known.element-rows.value in
+    let width = known.args.width in
+    let table = known.args.table.now in
+    let line : known.index.result.now ≡ take width (drop (row * width) table) =
+      known.index.ensures.value ∙ ap (λ it. drop it (take (it + width) table)) known.start.is
+        ∙ drop-take (row * width) (row * width + width) table
+        ∙ ap (λ it. take it (drop (row * width) table)) omega in
+    let rest : drop known.loop-i.i known.args.rows.now ≡ row ∷ drop (known.loop-i.i + 1) known.args.rows.now =
+      drop_next known.args.rows.now known.loop-i.i known.element-rows.is in
+    let added = equal_appends known.extend_from_slice.ensures.value in
+    record {
+      inside = grind default_tactic;
+      same = rw (added, line, next)
+        (append_assoc known.loop-i.out (take width (drop (row * width) table))
+            (specs.gathered table width (drop (known.loop-i.i + 1) known.args.rows.now))
+          ∙ ap (λ it. known.loop-i.out ++ specs.gathered table width it) (sym rest) ∙ before.same);
+    }
+
+pub tally-loop-i-init : goal.tally-loop-i-init-goal
+tally-loop-i-init known = record {
+    inside = omega;
+    long = known.vec!from_zero-counts.ensures.len ∙ known.vec!len.ensures.value;
+    left = λ at label is.
+      let none = ap (λ it. get_or it at 0) known.vec!from_zero-counts.ensures.elements ∙ nones known.vec!len.result at in
+      omega only none;
+  }
+
+tally-held : (known : goal.tally-at-overflow_add-deref_mut)
+    → get_or known.loop-i.counts known.place-at.result 0 ≡ known.element-value.value
+tally-held known =
+    read known.loop-i.counts known.place-at.result known.element-value.value 0
+      (ap (λ it. get_elem? it known.place-at.result) (sym known.deref_mut.ensures.before) ∙ known.element-value.is)
+
+pub tally-overflow_add-deref_mut : goal.tally-overflow_add-deref_mut-goal
+tally-overflow_add-deref_mut known =
+    let label = known.element-values.value in
+    let values = known.args.values.now in
+    let held = tally-held known in
+    let left = known.loop-i.invariant.left known.place-at.result label known.place-at.ensures.value in
+    let next = count-next label values known.loop-i.i label known.element-values.is in
+    let one : ◌≡◌ {A = ℕ} (cond (eqb label label) 1 0) 1 = grind in
+    let few = count-few label values in
+    let short = known.ranges.values-length in
+    omega only (held, left, next, one, few, short)
+
+pub tally-loop-i-preserved : goal.tally-loop-i-preserved-goal
+tally-loop-i-preserved known =
+    let labels = known.args.labels.now in
+    let values = known.args.values.now in
+    let counts = known.loop-i.counts in
+    let place = known.place-at.result in
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let held = tally-held known.at-overflow_add-deref_mut in
+    let moved : known.borrow-deref_mut.new ≡ set counts place (get_or counts place 0 + 1) =
+      sym known.deref_mut.ensures.after ∙ known.end-value
+        ∙ ap (λ it. set it place (known.element-value.value + 1)) known.deref_mut.ensures.before
+        ∙ ap (λ it. set counts place (it + 1)) (sym held) in
+    record {
+      inside = omega only (at_bound values known.loop-i.i known.element-values.is, next);
+      long = ap length moved ∙ length-set counts place _ ∙ before.long;
+      left = λ at label is. rw (moved, next)
+        (tallied labels counts values known.loop-i.i place known.element-values.value known.requires.ascending before.long
+          known.element-values.is known.place-at.ensures.value at label is (before.left at label is));
+    }
+
+pub agreed-loop-i-preserved : goal.agreed-loop-i-preserved-goal
+agreed-loop-i-preserved known =
+    let actual = known.args.actual.now in
+    let predicted = known.args.predicted.now in
+    let i = known.loop-i.i in
+    let a = known.element-actual.value in
+    let p = known.element-predicted.value in
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let step = λ (label : ℕ). pairs-next (specs.both label label) actual predicted i a p known.element-actual.is known.element-predicted.is in
+    record {
+      inside = omega only (at_bound actual i known.element-actual.is, next);
+      among = λ label there. elim known.if-actual-predicted.branch [
+        | inl way ↦
+            elim (among-snoc-is known.loop-i.out a label
+              (subst (specs.Among label) (way.out-is ∙ way.push.ensures.value) there)) [
+              | inl old ↦ before.among label old
+              | inr new ↦ (i, known.element-actual.is ∙ ap (λ it. Some it) (sym new))
+              ]
+        | inr way ↦ before.among label (subst (specs.Among label) way.out-is there)
+        ];
+      left = λ label. rw next (elim known.if-actual-predicted.branch [
+        | inl way ↦
+            let out = ap (specs.count label) (way.out-is ∙ way.push.ensures.value) ∙ count-snoc label known.loop-i.out a in
+            let same : ◌≡◌ {A = ℕ} (cond (specs.both label label a p) 1 0) (cond (eqb a label) 1 0) = grind only way.if-actual-predicted.is in
+            omega only (before.left label, step label, out, same)
+        | inr way ↦
+            let out = ap (specs.count label) way.out-is in
+            let none : ◌≡◌ {A = ℕ} (cond (specs.both label label a p) 1 0) 0 = grind only way.if-actual-predicted.is in
+            omega only (before.left label, step label, out, none)
+        ]);
+    }
+
+tallies-all : {actual predicted copy all shown labels : List ℕ} → AreClones Equal actual copy
+    → Appends Equal copy predicted all → shown ≡ all
+    → ((label : ℕ) → specs.Among label labels ↔ specs.Among label shown)
+    → (label : ℕ) → specs.Among label labels ↔ specs.Among label (actual ++ predicted)
+tallies-all {labels = labels} copied added same known label =
+    subst (λ it. specs.Among label labels ↔ specs.Among label it) (all-labels copied added same) (known label)
+
+pub tallies-tally-support-requires-clause-known : goal.tallies-tally-support-requires-clause-known-goal
+tallies-tally-support-requires-clause-known known = λ label there.
+    subst (specs.Among label) (sym known.deref-2.ensures.value)
+      ((tallies-all known.to_vec-all.ensures.value known.extend_from_slice.ensures.value known.deref.ensures.value
+          known.distinct-labels.ensures.same label).1 (among-front known.args.actual.now known.args.predicted.now there.0 label there.1))
+
+pub tallies-tally-claimed-requires-clause-known : goal.tallies-tally-claimed-requires-clause-known-goal
+tallies-tally-claimed-requires-clause-known known = λ label there.
+    subst (specs.Among label) (sym known.deref-3.ensures.value)
+      ((tallies-all known.to_vec-all.ensures.value known.extend_from_slice.ensures.value known.deref.ensures.value
+          known.distinct-labels.ensures.same label).1
+        (among-back known.args.actual.now known.args.predicted.now there.0 label there.1))
+
+pub tallies-tally-hits-requires-clause-known : goal.tallies-tally-hits-requires-clause-known-goal
+tallies-tally-hits-requires-clause-known known = λ label there.
+    let real = known.agreed-matches.ensures.among label (subst (specs.Among label) known.deref-5.ensures.value there) in
+    subst (specs.Among label) (sym known.deref-4.ensures.value)
+      ((tallies-all known.to_vec-all.ensures.value known.extend_from_slice.ensures.value known.deref.ensures.value
+          known.distinct-labels.ensures.same label).1
+        (among-front known.args.actual.now known.args.predicted.now real.0 label real.1))
+
+pub tallies-returns-clause-same : goal.tallies-returns-clause-same-goal
+tallies-returns-clause-same known = tallies-all known.to_vec-all.ensures.value known.extend_from_slice.ensures.value known.deref.ensures.value
+          known.distinct-labels.ensures.same
+
+pub tally-returns-clause-few : goal.tally-returns-clause-few-goal
+tally-returns-clause-few known = λ at.
+    let labels = known.args.labels.now in
+    let values = known.args.values.now in
+    let done = known.loop-i.invariant in
+    let split : (at < length labels) ⊎ (length labels ≤ at) = omega in
+    elim split [
+      | inl within ↦
+          let left = done.left at (get_or labels at 0) (get_elem?-eq-get_or labels 0 within) in
+          let few = count-few (get_or labels at 0) values in
+          omega only (left, few)
+      | inr past ↦
+          let long = done.long in
+          let out : length known.loop-i.counts ≤ at = omega only (past, long) in
+          let none = get_or-eq_default known.loop-i.counts 0 out in
+          omega only none
+      ]

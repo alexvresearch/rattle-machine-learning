@@ -12,7 +12,7 @@ or go directly to [features](#features), [estimators](#estimators),
 | --- | --- |
 | `Matrix::new(rows, cols, data)` | Consume a `Vec<f64>`. Require a positive width and exactly `rows * cols` values. Infinity is invalid. NaN denotes missing data. |
 | `rows()`, `cols()`, `data()` | Dimensions and a borrowed flat slice. |
-| `row(i)` | Borrow the zero-based row. An out-of-range index panics. |
+| `row(i)` | Borrow the zero-based row. An out-of-range index panics, and a proved build requires `i < rows()`. |
 | `select(indices)` | Copy rows in the requested order. Repeated indices are allowed. |
 | `hstack(other)` | Append columns. Both matrices must have the same row count. |
 | `validate()`, `check_width(cols)`, `check_fit(len)` | Require finite values. The last two also check prediction width or nonempty training data and target length. |

@@ -27,18 +27,20 @@ on new data without Python.
 
 [Add the library to a Rattle project](docs/install.md#add-the-library-to-a-rattle-project)
 or try the example with Docker. The pinned toolchain runs on Linux x86-64
-with AVX2, under translation on Apple silicon. The community macOS port
-is untested.
+with AVX2, under translation on Apple silicon. The library declares that
+target, so it doesn't support the community macOS port.
 
 ```sh
-git clone --branch v0.1.1 https://github.com/alexvresearch/rattle-machine-learning.git
+git clone --branch v0.2.0 https://github.com/alexvresearch/rattle-machine-learning.git
 cd rattle-machine-learning
 ./run
 ```
 
-The runner builds examples with `--unproved`. Separately, `./run prove`
-checks [23 AnTT postconditions](CONTRIBUTING.md#proof-coverage) for holdout
-indices and fold boundaries. Model fitting and prediction have runtime tests.
+The library is written in plain Rattle. You can import it from plain Rattle
+and from files that use the Rust dialect. The runner builds examples with
+`--unproved`. Run `./run prove` to check the library's
+[AnTT contracts](CONTRIBUTING.md#proof-coverage). The quality of a fitted model
+has runtime tests.
 
 ## Quick start
 
@@ -47,8 +49,6 @@ six measurements. It scales the new measurements using the training
 statistics and takes a vote among the three nearest examples.
 
 ```rust
-#![dialect(Rust)]
-
 use learning::{Classifier, ClassifierModel, Matrix, Pipeline};
 use learning::neighbors::KNeighborsClassifier;
 

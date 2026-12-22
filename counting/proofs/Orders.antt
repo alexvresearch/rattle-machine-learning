@@ -1,0 +1,64 @@
+-- Shuffling, splitting and joining keep every row once.
+mod Orders where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use swap_permutes
+from Rattle.counting.specs use counting, next, positions, shuffled, swapped
+from RattleGenerated.Prelude use not
+from native.List use get_elem?-eq-get_or, get_or, length, length-set, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌, Perm, perm_middle
+use std.List.Perm
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub length-counting : (base n : ℕ) → length (counting base n) ≡ n
+length-counting base zero = refl
+length-counting base (suc n) = ap suc (length-counting (base + 1) n)
+
+swapped-perm : (list : List ℕ) (i j : ℕ) → i < length list → j < length list
+    → Perm (swapped list i j) list
+swapped-perm list i j first second =
+    swap_permutes list i j (get_elem?-eq-get_or list 0 first) (get_elem?-eq-get_or list 0 second)
+
+swapped-length : (list : List ℕ) (i j : ℕ) → length (swapped list i j) ≡ length list
+swapped-length list i j =
+    length-set (set list i (get_or list j 0)) j (get_or list i 0) ∙ length-set list i (get_or list j 0)
+
+pub shuffled-perm : (left state : ℕ) (list : List ℕ) → left ≤ length list
+    → Perm (shuffled left state list) list
+shuffled-perm zero state list _ = Perm.refl list
+shuffled-perm (suc zero) state list _ = Perm.refl list
+shuffled-perm (suc (suc n)) state list inside =
+    let j = next state / 2 ^ 16 % suc (suc n) in
+    let small : j < suc (suc n) = grind in
+    Perm.trans
+      (shuffled-perm (suc n) (next state) (swapped list (suc n) j)
+        (omega only (inside, swapped-length list (suc n) j)))
+      (swapped-perm list (suc n) j (omega only inside) (omega only (inside, small)))
+
+pub shuffled-step : (left state : ℕ) (list : List ℕ) → 1 < left
+    → shuffled left state list
+      ≡ shuffled (left - 1) (next state) (swapped list (left - 1) (next state / 2 ^ 16 % left))
+shuffled-step zero state list many = absurd (omega only many)
+shuffled-step (suc zero) state list many = absurd (omega only many)
+shuffled-step (suc (suc n)) state list _ =
+    let same : suc n ≡ suc (suc n) - 1 = omega in
+    ap (λ it. shuffled it (next state) (swapped list it (next state / 2 ^ 16 % suc (suc n)))) same
+
+pub positions-perm : (test : ℕ → Bool) (base : ℕ) (items : List ℕ)
+    → Perm (positions test base items ++ positions (λ it. not (test it)) base items)
+        (counting base (length items))
+positions-perm test base [] = Perm.nil
+positions-perm test base (item ∷ rest) = place (test item) (positions-perm test (base + 1) rest)
+  where
+    place : (answer : Bool)
+        → Perm (positions test (base + 1) rest ++ positions (λ it. not (test it)) (base + 1) rest)
+            (counting (base + 1) (length rest))
+        → Perm
+            ((cond answer [ base ] [] ++ positions test (base + 1) rest)
+              ++ (cond (not answer) [ base ] [] ++ positions (λ it. not (test it)) (base + 1) rest))
+            (base ∷ counting (base + 1) (length rest))
+    place true later = Perm.cons base later
+    place false later =
+        Perm.trans
+          (perm_middle (positions test (base + 1) rest) (positions (λ it. not (test it)) (base + 1) rest))
+          (Perm.cons base later)

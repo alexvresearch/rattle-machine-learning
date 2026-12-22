@@ -1,0 +1,249 @@
+//! RMT1, the byte form of one fitted tree.
+//!
+//! Integers and doubles are little-endian 64-bit words. A zero class count
+//! identifies a regressor. Split nodes implicitly own the next two child
+//! slots in breadth-first order, so a file cannot supply arbitrary links.
+
+use crate::classifier::{ClassificationTree, Vote};
+use crate::forest::{ClassificationForest, RegressionForest};
+use crate::grow::{Answer, Tree};
+use crate::regressor::RegressionTree;
+use crate::{count, float, total};
+use numeric::{plain, Node};
+use tables::Error;
+use wire::{floats, put_size, Reader, Snapshot};
+
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
+ghost { from Rattle.numeric.types use Leaf };
+ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from native.List use get_elem?, length };
+ghost { from std.Path use ◌≡◌ };
+
+fn encode<L: Answer>(tree: &Tree<L>, classes: &[usize]) -> Vec<u8> {
+    let mut out = vec![b'R', b'M', b'T', b'1'];
+    put_size(&mut out, tree.importances.len());
+    put_size(&mut out, classes.len());
+    let mut i = 0usize;
+    while i < classes.len() {
+        put_size(&mut out, classes[i]);
+        i += 1;
+    }
+    floats(&mut out, &tree.importances);
+    let mut i = 0usize;
+    while i < tree.nodes.len() {
+        match &tree.nodes[i] {
+            Node::Split { feature, threshold, .. } => {
+                out.push(1);
+                put_size(&mut out, *feature);
+                floats(&mut out, &[*threshold]);
+            }
+            Node::Leaf(leaf) => {
+                out.push(0);
+                leaf.write(&mut out);
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Whether shares add up to one, up to rounding.
+pub(crate) fn normalized(sum: f64, n: usize) -> bool {
+    plain(float(sum) - float(1.0)).abs() <= plain(float(4.0) * float(f64::EPSILON) * count(n))
+}
+
+/// A visit to a node, or the limits to restore for a feature.
+#[derive(Drop)]
+enum Step {
+    Visit(usize),
+    Set(usize, f64, f64),
+}
+
+// On every path a feature belongs to (low, high]. A cut outside that
+// interval, or at its upper endpoint, leaves one child unreachable.
+// Visit iteratively so a deep snapshot cannot exhaust the call stack.
+fn check_paths<L>(nodes: &[Node<L>], width: usize) -> Result<(), Error>
+    requires tree { numbers.IsTree width nodes.now }
+{
+    let mut limits = vec![(f64::NEG_INFINITY, f64::MAX); width];
+    let mut work = vec![Step::Visit(0)];
+    while let Some(step) = work.pop() {
+        match step {
+            Step::Set(j, low, high) => limits[j] = (low, high),
+            Step::Visit(i) => {
+                if let Node::Split { feature, threshold, left } = &nodes[i] {
+                    let (j, cut, left) = (*feature, *threshold, *left);
+                    let (low, high) = limits[j];
+                    if cut <= low || cut >= high { return Err(Error::InvalidModel); }
+                    work.push(Step::Set(j, low, high));
+                    work.push(Step::Visit(left + 1));
+                    work.push(Step::Set(j, cut, high));
+                    work.push(Step::Visit(left));
+                    work.push(Step::Set(j, low, cut));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The class list, in rising order.
+fn read_classes(r: &mut Reader, count: usize) -> Result<Vec<usize>, Error>
+    ensures { (it : _) → result ≡ Ok it → length it ≡ count }
+{
+    let mut classes = Vec::with_capacity(count);
+    let mut least = 0usize;
+    while classes.len() < count {
+        let label = r.size()?;
+        if classes.len() > 0 && label <= least { return Err(Error::InvalidModel); }
+        least = label;
+        classes.push(label);
+    }
+    Ok(classes)
+}
+
+/// The importances, each a share of one.
+fn read_shares(r: &mut Reader, width: usize) -> Result<Vec<f64>, Error>
+    ensures { (it : _) → result ≡ Ok it → length it ≡ width }
+{
+    let shares = r.vector(width)?;
+    let mut i = 0usize;
+    while i < shares.len() {
+        if shares[i] < 0.0 || shares[i] > 1.0 { return Err(Error::InvalidModel); }
+        i += 1;
+    }
+    let sum = total(&shares);
+    if sum != 0.0 && !normalized(sum, width) { return Err(Error::InvalidModel); }
+    Ok(shares)
+}
+
+fn decode<L: Answer + Drop>(bytes: &[u8], classifier: bool) -> Result<(Tree<L>, Vec<usize>), Error>
+    ensures tree { (it : _) → result ≡ Ok it → numbers.IsTree (length it.0.importances) it.0.nodes }
+    ensures named {
+        (it : _) → result ≡ Ok it → (i : ℕ) (leaf : _) → get_elem? it.0.nodes i ≡ Some (Leaf leaf)
+          → L-Answer.fits (length it.1) leaf
+    }
+    ensures some { (it : _) → result ≡ Ok it → classifier ≡ true → 0 < length it.1 }
+{
+    let mut r = Reader::new(bytes);
+    let name = r.take(4)?;
+    if name[0] != b'R' || name[1] != b'M' || name[2] != b'T' || name[3] != b'1' {
+        return Err(Error::InvalidModel);
+    }
+    let width = r.size()?;
+    let count = r.size()?;
+    let words = r.left.len() / 8;
+    if width == 0 || width > words || count > words - width || (count > 0) != classifier {
+        return Err(Error::InvalidModel);
+    }
+    let classes = read_classes(&mut r, count)?;
+    let importances = read_shares(&mut r, width)?;
+
+    // Every split appends two required nodes. An exhausted input before
+    // the last slot or any bytes beyond it contradict the tree shape.
+    let mut next = 1usize;
+    let mut level_end = 1usize;
+    let mut depth = 0usize;
+    let mut nodes = Vec::new();
+    let mut used = vec![false; width];
+    while nodes.len() < next {
+        if nodes.len() == level_end {
+            depth += 1;
+            level_end = next;
+        }
+        match r.take(1)?[0] {
+            0 => {
+                let leaf = L::read(&mut r, count)?;
+                nodes.push(Node::Leaf(leaf));
+            }
+            1 => {
+                let feature = r.size()?;
+                if feature >= width { return Err(Error::InvalidModel); }
+                used[feature] = true;
+                let threshold = r.number()?;
+                nodes.push(Node::Split { feature, threshold, left: next });
+                next += 2;
+            }
+            _ => return Err(Error::InvalidModel),
+        }
+    }
+    if r.left.len() != 0 { return Err(Error::InvalidModel); }
+    let mut j = 0usize;
+    while j < width {
+        if !used[j] && importances[j] != 0.0 { return Err(Error::InvalidModel); }
+        j += 1;
+    }
+    check_paths(&nodes, width)?;
+    Ok((Tree { nodes, depth, importances }, classes))
+}
+
+impl Snapshot for ClassificationTree {
+    fn input_width(&self) -> usize { self.tree.importances.len() }
+    fn to_bytes(&self) -> Vec<u8> { encode(&self.tree, &self.classes) }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let (tree, classes) = decode::<Vote>(bytes, true)?;
+        Ok(ClassificationTree { tree, classes })
+    }
+}
+
+impl Snapshot for RegressionTree {
+    fn input_width(&self) -> usize { self.tree.importances.len() }
+    fn to_bytes(&self) -> Vec<u8> { encode(&self.tree, &[]) }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let (tree, _) = decode::<f64>(bytes, false)?;
+        Ok(RegressionTree { tree })
+    }
+}
+
+/// A forest's bytes are a name, the number of trees, and each tree's own
+/// bytes after their length.
+fn encode_all<M: Snapshot>(name: u8, trees: &[M]) -> Vec<u8> {
+    let mut out = vec![b'R', b'F', name, b'1'];
+    put_size(&mut out, trees.len());
+    let mut i = 0usize;
+    while i < trees.len() {
+        let bytes = trees[i].to_bytes();
+        put_size(&mut out, bytes.len());
+        out.extend_from_slice(&bytes);
+        i += 1;
+    }
+    out
+}
+
+fn decode_all<M: Snapshot + Drop>(kind: u8, bytes: &[u8]) -> Result<Vec<M>, Error> {
+    let mut r = Reader::new(bytes);
+    let name = r.take(4)?;
+    if name[0] != b'R' || name[1] != b'F' || name[2] != kind || name[3] != b'1' {
+        return Err(Error::InvalidModel);
+    }
+    let count = r.size()?;
+    if count == 0 || count > r.left.len() / 8 { return Err(Error::InvalidModel); }
+    let mut trees = Vec::new();
+    while trees.len() < count {
+        let len = r.size()?;
+        trees.push(M::from_bytes(r.take(len)?)?);
+    }
+    if r.left.len() != 0 { return Err(Error::InvalidModel); }
+    Ok(trees)
+}
+
+impl Snapshot for ClassificationForest {
+    fn input_width(&self) -> usize { self.feature_importances().len() }
+    fn to_bytes(&self) -> Vec<u8> { encode_all(b'C', self.trees()) }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        ClassificationForest::from_trees(decode_all(b'C', bytes)?)
+    }
+}
+
+impl Snapshot for RegressionForest {
+    fn input_width(&self) -> usize { self.feature_importances().len() }
+    fn to_bytes(&self) -> Vec<u8> { encode_all(b'R', self.trees()) }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        RegressionForest::from_trees(decode_all(b'R', bytes)?)
+    }
+}

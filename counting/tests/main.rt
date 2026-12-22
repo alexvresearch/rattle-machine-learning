@@ -1,0 +1,54 @@
+use counting::{agreements, class_counts, confusion, distinct, encode, gather, holdout_rows, in_order, members, shuffle};
+
+fn draw(state: &mut u64, below: usize) -> usize {
+    *state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    (*state >> 33) as usize % below
+}
+
+fn main() {
+    let mut state = 7u64;
+    for n in 0usize..40 {
+        for spread in [1usize, 2, 5, 60] {
+            let a: Vec<usize> = (0..n).map(|_| draw(&mut state, spread) * 3).collect();
+            let b: Vec<usize> = (0..n).map(|_| draw(&mut state, spread) * 3).collect();
+            assert_eq!(agreements(&a, &b), (0..n).filter(|&i| a[i] == b[i]).count());
+            let label = draw(&mut state, spread) * 3;
+            assert_eq!(class_counts(&a, &b, label), (
+                a.iter().filter(|&&v| v == label).count(),
+                b.iter().filter(|&&v| v == label).count(),
+                (0..n).filter(|&i| a[i] == label && b[i] == label).count(),
+            ));
+
+            let (classes, ids) = encode(&a);
+            assert_eq!(classes, distinct(&a));
+            assert!((1..classes.len()).all(|i| classes[i - 1] < classes[i]));
+            let decoded: Vec<usize> = ids.iter().map(|&id| classes[id]).collect();
+            assert_eq!(decoded, a);
+
+            let (labels, counts) = confusion(&a, &b);
+            for i in 0..labels.len() {
+                for j in 0..labels.len() {
+                    let expected = (0..n).filter(|&r| a[r] == labels[i] && b[r] == labels[j]).count();
+                    assert_eq!(counts[i][j], expected);
+                }
+            }
+
+            let (test, train) = members(&a, label);
+            assert!(test.iter().all(|&row| a[row] == label));
+            assert!(train.iter().all(|&row| a[row] != label));
+            assert_eq!(test.len() + train.len(), n);
+        }
+
+        let mut order = in_order(n);
+        shuffle(&mut order, n as u64);
+        let (train, test) = holdout_rows(n, n / 3, n as u64);
+        assert_eq!(&order[..n / 3], &test[..]);
+        assert_eq!(&order[n / 3..], &train[..]);
+        order.sort();
+        assert_eq!(order, in_order(n));
+    }
+    assert_eq!(encode(&[usize::MAX, 0, usize::MAX]), (vec![0, usize::MAX], vec![1, 0, 1]));
+    assert_eq!(gather(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 2, &[2, 0, 2]), vec![5.0, 6.0, 1.0, 2.0, 5.0, 6.0]);
+    assert!(gather(&[], 3, &[]).is_empty());
+    println!("counts, codes and row plans match direct checks");
+}

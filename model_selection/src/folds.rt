@@ -1,0 +1,235 @@
+//! Folds of rows that come in no order of time.
+
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+use tables::Error;
+
+ghost { use Rattle.counting.specs as counts };
+ghost { from Prim.Native.Nat use ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Ok };
+ghost { from native.List use length };
+ghost { from std.List use Perm, ◌++◌ };
+
+/// Indices into the original input. Both slices are nonempty and disjoint.
+#[derive(Debug, Clone, Drop)]
+pub struct Split {
+    pub(crate) train: Vec<usize>,
+    pub(crate) test: Vec<usize>,
+}
+
+impl Split {
+    pub fn train(&self) -> &[usize]
+        ensures { result.now ≡ self.now.train }
+    { &self.train }
+
+    pub fn test(&self) -> &[usize]
+        ensures { result.now ≡ self.now.test }
+    { &self.test }
+}
+
+pub fn train_test_split(rows: usize, test_rows: usize, seed: u64) -> Result<Split, Error>
+    ensures once { (it : _) → result ≡ Ok it → Perm (it.test ++ it.train) (counts.counting 0 rows) }
+    ensures size { (it : _) → result ≡ Ok it → length it.test ≡ test_rows }
+{
+    if test_rows == 0 || test_rows >= rows { return Err(Error::InvalidSplit); }
+    let (train, test) = counting::holdout_rows(rows, test_rows, seed);
+    Ok(Split { train, test })
+}
+
+#[derive(Clone, Debug, Drop)]
+enum FoldRows {
+    // Positions in this permutation form consecutive, balanced test blocks.
+    Ordered(Vec<usize>),
+    // One fold ID per original row. Keeping whole groups can make sizes uneven.
+    Grouped(Vec<usize>),
+}
+
+/// Store a single index vector. Only materialize the requested fold.
+#[derive(Clone, Debug, Drop)]
+pub struct FoldPlan {
+    rows: FoldRows,
+    count: usize,
+    ghost once: { specs.Once rows },
+}
+
+fn row_order(rows: usize, k: usize, seed: Option<u64>) -> Result<Vec<usize>, Error>
+    ensures once { (it : _) → result ≡ Ok it → Perm it (counts.counting 0 rows) }
+    ensures some { (it : _) → result ≡ Ok it → 2 ≤ k }
+{
+    if k < 2 || k > rows { return Err(Error::InvalidSplit); }
+    let mut order = counting::in_order(rows);
+    if let Some(seed) = seed { counting::shuffle(&mut order, seed); }
+    Ok(order)
+}
+
+/// Put the rows in the order of their keys. Rows with equal keys keep theirs.
+fn arranged(order: &[usize], keys: &[usize]) -> Vec<usize>
+    requires paired { length keys.now ≡ length order.now }
+    ensures same { Perm result order.now }
+{
+    let mut pairs = Vec::with_capacity(order.len());
+    let mut i = 0usize;
+    while i < order.len() {
+        pairs.push((keys[i], order[i]));
+        i += 1;
+    }
+    pairs.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut out = Vec::with_capacity(pairs.len());
+    let mut i = 0usize;
+    while i < pairs.len() {
+        out.push(pairs[i].1);
+        i += 1;
+    }
+    out
+}
+
+/// The value of each row in turn.
+pub(crate) fn picked<T: Copy>(values: &[T], rows: &[usize]) -> Vec<T>
+    requires inside { specs.Below (length values.now) rows.now }
+    ensures long { length result ≡ length rows.now }
+{
+    let mut out = Vec::with_capacity(rows.len());
+    let mut i = 0usize;
+    while i < rows.len() {
+        out.push(values[rows[i]]);
+        i += 1;
+    }
+    out
+}
+
+/// Runs of rows with the same group, as a length and a start.
+fn runs(groups: &[usize], order: &[usize]) -> Vec<(usize, usize)>
+    requires inside { specs.Below (length groups.now) order.now }
+    ensures inside { specs.Runs (length order.now) result }
+{
+    let mut runs = Vec::new();
+    let mut start = 0usize;
+    let mut end = 1usize;
+    while end <= order.len() {
+        if end == order.len() || groups[order[end]] != groups[order[start]] {
+            runs.push((end - start, start));
+            start = end;
+        }
+        end += 1;
+    }
+    runs
+}
+
+impl FoldPlan {
+    pub fn k_fold(rows: usize, k: usize) -> Result<Self, Error>
+        ensures rows { (it : _) → result ≡ Ok it → specs.size it.rows ≡ rows }
+    {
+        let order = row_order(rows, k, None)?;
+        Ok(FoldPlan { rows: FoldRows::Ordered(order), count: k })
+    }
+
+    pub fn shuffled(rows: usize, k: usize, seed: u64) -> Result<Self, Error>
+        ensures rows { (it : _) → result ≡ Ok it → specs.size it.rows ≡ rows }
+    {
+        let order = row_order(rows, k, Some(seed))?;
+        Ok(FoldPlan { rows: FoldRows::Ordered(order), count: k })
+    }
+
+    /// Consecutive rows of each class cycle through all folds. Carrying the
+    /// offset across classes also balances total fold lengths.
+    pub fn stratified(y: &[usize], k: usize, seed: u64) -> Result<Self, Error>
+        ensures rows { (it : _) → result ≡ Ok it → specs.size it.rows ≡ length y.now }
+    {
+        let order = row_order(y.len(), k, Some(seed))?;
+        let order = arranged(&order, &picked(y, &order));
+        let mut turns = Vec::with_capacity(order.len());
+        let mut i = 0usize;
+        while i < order.len() {
+            turns.push(i % k);
+            i += 1;
+        }
+        let order = arranged(&order, &turns);
+        Ok(FoldPlan { rows: FoldRows::Ordered(order), count: k })
+    }
+
+    /// Assign whole groups, largest first, to the least populated fold.
+    /// Ties favor smaller group IDs, then smaller fold numbers.
+    pub fn grouped(groups: &[usize], k: usize) -> Result<Self, Error>
+        ensures rows { (it : _) → result ≡ Ok it → specs.size it.rows ≡ length groups.now }
+    {
+        let order = row_order(groups.len(), k, None)?;
+        let order = arranged(&order, groups);
+        let mut runs = runs(groups, &order);
+        if k > runs.len() { return Err(Error::InvalidSplit); }
+        runs.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut loads = BinaryHeap::new();
+        let mut id = 0usize;
+        while id < k {
+            loads.push(Reverse((0usize, id)));
+            id += 1;
+        }
+        let mut assignment = vec![0usize; groups.len()];
+        let mut r = 0usize;
+        while r < runs.len() {
+            let (size, start) = runs[r];
+            let Some(Reverse((load, id))) = loads.pop() else {
+                return Err(Error::InvalidSplit);
+            };
+            let mut i = start;
+            while i < start + size {
+                assignment[order[i]] = id;
+                i += 1;
+            }
+            loads.push(Reverse((load.saturating_add(size), id)));
+            r += 1;
+        }
+        Ok(FoldPlan { rows: FoldRows::Grouped(assignment), count: k })
+    }
+
+    pub fn len(&self) -> usize
+        ensures { result ≡ self.now.count }
+    { self.count }
+
+    pub fn rows(&self) -> usize
+        ensures { result ≡ specs.size self.now.rows }
+    {
+        match &self.rows {
+            FoldRows::Ordered(order) => order.len(),
+            FoldRows::Grouped(ids) => ids.len(),
+        }
+    }
+
+    /// Return the validation fold for every row in the original input order.
+    pub fn assignments(&self) -> Vec<usize>
+        ensures { length result ≡ specs.size self.now.rows }
+    {
+        match &self.rows {
+            FoldRows::Ordered(order) => {
+                let mut ids = vec![0usize; order.len()];
+                let mut i = 0usize;
+                while i < order.len() {
+                    ids[order[i]] = holdout::fold_for_row(order.len(), self.count, i);
+                    i += 1;
+                }
+                ids
+            }
+            FoldRows::Grouped(ids) => ids.to_vec(),
+        }
+    }
+
+    /// The rows of one fold, and all others. Each row is on exactly one side.
+    pub fn fold(&self, i: usize) -> Result<Split, Error>
+        ensures once {
+            (it : _) → result ≡ Ok it
+              → Perm (it.test ++ it.train) (counts.counting 0 (specs.size self.now.rows))
+        }
+    {
+        if i >= self.count { return Err(Error::InvalidSplit); }
+        match &self.rows {
+            FoldRows::Ordered(order) => {
+                let (start, stop) = holdout::fold_bounds(order.len(), self.count, i);
+                let (train, test) = holdout::split_rows(order, start, stop);
+                Ok(Split { train, test })
+            }
+            FoldRows::Grouped(ids) => {
+                let (test, train) = counting::members(ids, i);
+                Ok(Split { train, test })
+            }
+        }
+    }
+}

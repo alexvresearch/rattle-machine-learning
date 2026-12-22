@@ -1,0 +1,522 @@
+//! Dense linear estimators. The intercept is separate and never penalized.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod saved;
+
+use numeric::{linear, plain};
+use std::num::MaybeNan;
+use std::num::casts::FloatCast;
+use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
+
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from native.List use get_or, length };
+ghost { from std.Path use ◌≡◌ };
+
+type Float = MaybeNan<f64>;
+
+fn float(value: f64) -> Float
+    ensures { result ≡ numbers.number value }
+{ MaybeNan::new(value) }
+
+fn count(value: usize) -> Float {
+    FloatCast::cast(value)
+}
+
+fn all_finite(values: &[f64]) -> bool {
+    let mut i = 0usize;
+    while i < values.len() {
+        if !values[i].is_finite() {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// Streaming QR. The upper triangle is stored in rows of `size + 1`, with the
+// rotated response in the last column. Givens rotations absorb one weighted
+// row at a time.
+
+/// Start with sqrt(alpha) times the identity, excluding the intercept.
+fn triangle(size: usize, alpha: f64) -> Result<Vec<Float>, Error>
+    ensures long { (it : _) → result ≡ Ok it → (length it ≡ size * (size + 1)) }
+{
+    if !alpha.is_finite() || alpha < 0.0 {
+        return Err(Error::InvalidParameter);
+    }
+    let Some(span) = size.checked_add(1) else {
+        return Err(Error::Shape);
+    };
+    let Some(cells) = size.checked_mul(span) else {
+        return Err(Error::Shape);
+    };
+    let ridge = float(alpha).sqrt();
+    let mut out = vec![float(0.0); cells];
+    let mut i = 1usize;
+    while i < size {
+        out[i * span + i] = ridge;
+        i += 1;
+    }
+    Ok(out)
+}
+
+fn absorb(triangle: &mut [Float], row: &mut [Float], features: &[f64], weight: Float, response: Float)
+    requires wide { length row.old ≡ length features.now + 2 }
+    requires tall { length triangle.old ≡ (length features.now + 1) * (length features.now + 2) }
+{
+    let size = features.len() + 1;
+    let span = size + 1;
+    row[0] = weight;
+    let mut j = 0usize;
+    while j < features.len() {
+        row[j + 1] = float(features[j]) * weight;
+        j += 1;
+    }
+    row[size] = response;
+    let mut i = 0usize;
+    while i < size {
+        let b = row[i];
+        if !(b == float(0.0)) {
+            let start = i * span;
+            let a = triangle[start + i];
+            let r = float(plain(a).hypot(plain(b)));
+            let c = a / r;
+            let s = b / r;
+            triangle[start + i] = r;
+            let mut j = i + 1;
+            while j < span {
+                let u = triangle[start + j];
+                let v = row[j];
+                triangle[start + j] = c * u + s * v;
+                row[j] = c * v - s * u;
+                j += 1;
+            }
+        }
+        i += 1;
+    }
+}
+
+fn solve(triangle: &[Float], size: usize, rows: usize) -> Result<Vec<f64>, Error>
+    requires square { length triangle.now ≡ size * (size + 1) }
+    ensures long { (it : _) → result ≡ Ok it → length it ≡ size }
+{
+    let mut params = vec![0.0; size];
+    let most = if rows > size { rows } else { size };
+    let tolerance = float(f64::EPSILON) * count(most);
+    let mut i = size;
+    while i > 0 {
+        i -= 1;
+        let mut scale = float(0.0);
+        let mut j = 0usize;
+        while j <= i {
+            let value = triangle[j * (size + 1) + i];
+            if !plain(value).is_finite() {
+                return Err(Error::NonFinite);
+            }
+            scale = scale.max(value.abs());
+            j += 1;
+        }
+        let start = i * (size + 1);
+        let pivot = triangle[start + i];
+        if pivot.abs() <= tolerance * scale {
+            return Err(Error::Singular);
+        }
+        let mut rest = triangle[start + size];
+        let mut j = i + 1;
+        while j < size {
+            rest = rest - triangle[start + j] * float(params[j]);
+            j += 1;
+        }
+        let value = plain(rest / pivot);
+        if !value.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        params[i] = value;
+    }
+    Ok(params)
+}
+
+/// Least squares with an optional penalty on the slopes.
+#[derive(Clone, Debug, Drop)]
+pub struct Ridge {
+    alpha: f64,
+}
+
+impl Ridge {
+    /// Minimize the sum of squared residuals plus alpha times the squared slopes.
+    /// Set alpha to zero for ordinary least squares on a full-rank design.
+    pub fn new(alpha: f64) -> Self {
+        Self { alpha }
+    }
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct RidgeModel {
+    coefficients: Vec<f64>,
+    intercept: f64,
+    ghost wide: { 0 < length coefficients },
+}
+
+impl RidgeModel {
+    pub fn coefficients(&self) -> &[f64]
+        ensures { result.now ≡ self.now.coefficients }
+    { &self.coefficients }
+
+    pub fn intercept(&self) -> f64
+        ensures { result ≡ self.now.intercept }
+    { self.intercept }
+
+    /// Reconstruct a fitted predictor without running a solver.
+    pub fn from_parts(coefficients: Vec<f64>, intercept: f64) -> Result<Self, Error>
+        ensures kept { (it : _) → result ≡ Ok it → (it.coefficients ≡ coefficients) × (it.intercept ≡ intercept) }
+    {
+        if coefficients.is_empty() || !intercept.is_finite() || !all_finite(&coefficients) {
+            return Err(Error::InvalidModel);
+        }
+        Ok(Self { coefficients, intercept })
+    }
+
+    /// Split solved parameters, intercept first.
+    fn of(params: &[f64]) -> Self
+        requires some { 2 ≤ length params.now }
+        ensures width { length result.coefficients + 1 ≡ length params.now }
+    {
+        let mut coefficients = Vec::with_capacity(params.len() - 1);
+        coefficients.extend_from_slice(&params[1..]);
+        RidgeModel { intercept: params[0], coefficients }
+    }
+
+    /// The intercept plus each feature times its coefficient, for every row.
+    fn scores(&self, x: &Matrix) -> Result<Vec<f64>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures scores {
+            (it : _) → result ≡ Ok it → (i : ℕ) → i < x.now.height
+            → numbers.number (get_or it i numbers.zero)
+              ≡ specs.score self.now.intercept self.now.coefficients x.now.values x.now.width i
+        }
+    {
+        x.check_width(self.coefficients.len())?;
+        let mut out = Vec::with_capacity(x.rows());
+        let mut i = 0usize;
+        while i < x.rows() {
+            let score = linear(self.intercept, &self.coefficients, x.row(i));
+            if !score.is_finite() {
+                return Err(Error::NonFinite);
+            }
+            out.push(score);
+            i += 1;
+        }
+        Ok(out)
+    }
+}
+
+impl RegressorModel for RidgeModel {
+    fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
+        self.scores(x)
+    }
+}
+
+impl Regressor for Ridge {
+    type Model = RidgeModel;
+
+    fn fit(&self, x: &Matrix, y: &[f64]) -> Result<RidgeModel, Error> {
+        x.check_fit(y.len())?;
+        if !all_finite(y) {
+            return Err(Error::NonFinite);
+        }
+        if self.alpha == 0.0 && x.rows() <= x.cols() {
+            return Err(Error::Singular);
+        }
+        let Some(size) = x.cols().checked_add(1) else {
+            return Err(Error::Shape);
+        };
+        let mut upper = triangle(size, self.alpha)?;
+        let mut row = vec![float(0.0); size + 1];
+        let mut i = 0usize;
+        while i < y.len() {
+            absorb(&mut upper, &mut row, x.row(i), float(1.0), float(y[i]));
+            i += 1;
+        }
+        let params = solve(&upper, size, x.rows())?;
+        Ok(RidgeModel::of(&params))
+    }
+}
+
+/// Binary logistic regression with an L2 penalty on the slopes.
+#[derive(Clone, Debug, Drop)]
+pub struct LogisticRegression {
+    alpha: f64,
+    max_iter: usize,
+    tolerance: f64,
+}
+
+impl LogisticRegression {
+    /// Minimize summed binary log loss plus alpha/2 times the squared slopes.
+    pub fn new(alpha: f64) -> Self {
+        Self { alpha, max_iter: 100, tolerance: 1e-8 }
+    }
+
+    /// Stop when every component of the gradient is within tolerance.
+    pub fn with_solver(mut self, max_iter: usize, tolerance: f64) -> Self {
+        self.max_iter = max_iter;
+        self.tolerance = tolerance;
+        self
+    }
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct LogisticModel {
+    linear: RidgeModel,
+    classes: [usize; 2],
+    training: Option<(usize, bool)>,
+}
+
+impl LogisticModel {
+    pub fn coefficients(&self) -> &[f64]
+        ensures { result.now ≡ self.now.linear.coefficients }
+    { self.linear.coefficients() }
+
+    pub fn intercept(&self) -> f64
+        ensures { result ≡ self.now.linear.intercept }
+    { self.linear.intercept() }
+
+    pub fn classes(&self) -> [usize; 2]
+        ensures { result ≡ self.now.classes }
+    { self.classes }
+
+    /// Imported predictors have no training history.
+    pub fn iterations(&self) -> Option<usize> {
+        match self.training {
+            Some((rounds, _)) => Some(rounds),
+            None => None,
+        }
+    }
+
+    pub fn converged(&self) -> Option<bool> {
+        match self.training {
+            Some((_, converged)) => Some(converged),
+            None => None,
+        }
+    }
+
+    pub fn from_parts(coefficients: Vec<f64>, intercept: f64, classes: [usize; 2]) -> Result<Self, Error> {
+        if classes[0] >= classes[1] {
+            return Err(Error::InvalidModel);
+        }
+        let linear = RidgeModel::from_parts(coefficients, intercept)?;
+        Ok(Self { linear, classes, training: None })
+    }
+
+    /// Probability of the larger class label for each row.
+    pub fn predict_proba(&self, x: &Matrix) -> Result<Vec<f64>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+    {
+        let mut scores = self.linear.scores(x)?;
+        let mut i = 0usize;
+        while i < scores.len() {
+            scores[i] = plain(sigmoid(scores[i]));
+            i += 1;
+        }
+        Ok(scores)
+    }
+
+    /// The larger label where the score is above zero, otherwise the smaller.
+    fn labels(&self, x: &Matrix) -> Result<Vec<usize>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures labels {
+            (it : _) → result ≡ Ok it → (i : ℕ) → i < x.now.height
+            → get_or it i 0 ≡ specs.label self.now.classes
+                (specs.score self.now.linear.intercept self.now.linear.coefficients x.now.values x.now.width i)
+        }
+    {
+        let scores = self.linear.scores(x)?;
+        let mut labels = Vec::with_capacity(scores.len());
+        let mut i = 0usize;
+        while i < scores.len() {
+            labels.push(if scores[i] > 0.0 { self.classes[1] } else { self.classes[0] });
+            i += 1;
+        }
+        Ok(labels)
+    }
+}
+
+impl ClassifierModel for LogisticModel {
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
+        self.labels(x)
+    }
+}
+
+fn sigmoid(z: f64) -> Float {
+    let tail = float((-z.abs()).exp());
+    let one = float(1.0);
+    if z < 0.0 { tail / (one + tail) } else { one / (one + tail) }
+}
+
+fn loss(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64) -> Float
+    requires rows { length y.now ≤ x.now.height }
+    requires wide { length params.now ≡ x.now.width + 1 }
+{
+    let mut total = float(0.0);
+    let mut j = 1usize;
+    while j < params.len() {
+        let w = float(params[j]);
+        total = total + (float(0.5) * float(alpha) * w) * w;
+        j += 1;
+    }
+    let mut i = 0usize;
+    while i < y.len() {
+        let z = linear(params[0], &params[1..], x.row(i));
+        let margin = if y[i] == positive { z } else { -z };
+        let tail = (-margin.abs()).exp();
+        total = total + (float((-margin).max(0.0)) + float(tail.ln_1p()));
+        i += 1;
+    }
+    total
+}
+
+/// The two labels in ascending order, or `None` unless there are exactly two.
+fn two_labels(y: &[usize]) -> Option<(usize, usize)>
+{
+    if y.is_empty() {
+        return None;
+    }
+    let mut lo = y[0];
+    let mut hi = y[0];
+    let mut i = 1usize;
+    while i < y.len() {
+        if y[i] < lo { lo = y[i]; }
+        if y[i] > hi { hi = y[i]; }
+        i += 1;
+    }
+    if lo == hi {
+        return None;
+    }
+    let mut i = 0usize;
+    while i < y.len() {
+        if y[i] != lo && y[i] != hi {
+            return None;
+        }
+        i += 1;
+    }
+    Some((lo, hi))
+}
+
+fn halfway(candidate: &mut [f64], params: &[f64])
+    requires paired { length candidate.old ≡ length params.now }
+{
+    let mut j = 0usize;
+    while j < params.len() {
+        candidate[j] = plain(float(0.5) * float(params[j]) + float(0.5) * float(candidate[j]));
+        j += 1;
+    }
+}
+
+/// One Newton step is a penalized weighted least-squares fit. `None` means
+/// that every component of the gradient is already within tolerance.
+fn step(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64, tolerance: f64) -> Result<Option<Vec<Float>>, Error>
+    requires rows { length y.now ≤ x.now.height }
+    requires wide { length params.now ≡ x.now.width + 1 }
+    ensures long { (it : _) → result ≡ Ok (Some it) → length it ≡ length params.now * (length params.now + 1) }
+{
+    let size = params.len();
+    let mut upper = triangle(size, alpha)?;
+    let mut buffer = vec![float(0.0); size + 1];
+    let mut grad = vec![float(0.0); size];
+    let mut j = 1usize;
+    while j < size {
+        grad[j] = float(params[j]) * float(alpha);
+        j += 1;
+    }
+    let mut i = 0usize;
+    while i < y.len() {
+        let row = x.row(i);
+        let z = linear(params[0], &params[1..], row);
+        if !z.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        let p = sigmoid(z);
+        let q = sigmoid(-z);
+        let residual = if y[i] == positive { q } else { -p };
+        grad[0] = grad[0] - residual;
+        let mut j = 0usize;
+        while j < row.len() {
+            grad[j + 1] = grad[j + 1] - float(row[j]) * residual;
+            j += 1;
+        }
+        // Bound the working response when a predicted probability saturates.
+        let weight = (p * q).max(float(f64::EPSILON)).sqrt();
+        absorb(&mut upper, &mut buffer, row, weight, float(z) * weight + residual / weight);
+        i += 1;
+    }
+    let mut settled = true;
+    let mut j = 0usize;
+    while j < size {
+        let value = plain(grad[j]);
+        if !value.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        if !(value.abs() <= tolerance) {
+            settled = false;
+        }
+        j += 1;
+    }
+    Ok(if settled { None } else { Some(upper) })
+}
+
+impl Classifier for LogisticRegression {
+    type Model = LogisticModel;
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<LogisticModel, Error> {
+        x.check_fit(y.len())?;
+        if !self.alpha.is_finite() || self.alpha < 0.0 || self.max_iter == 0
+            || !self.tolerance.is_finite() || self.tolerance <= 0.0
+        {
+            return Err(Error::InvalidParameter);
+        }
+        let Some((lo, hi)) = two_labels(y) else {
+            return Err(Error::InvalidLabel);
+        };
+        let Some(size) = x.cols().checked_add(1) else {
+            return Err(Error::Shape);
+        };
+        let mut params = vec![0.0; size];
+        let mut objective = loss(x, y, hi, &params, self.alpha);
+        let mut rounds = 0usize;
+        let mut converged = false;
+        loop {
+            let Some(upper) = step(x, y, hi, &params, self.alpha, self.tolerance)? else {
+                converged = true;
+                break;
+            };
+            if rounds == self.max_iter {
+                break;
+            }
+            let mut candidate = solve(&upper, size, x.rows())?;
+            let mut next = loss(x, y, hi, &candidate, self.alpha);
+            // Summing one term per row can hide a tiny improvement at the
+            // optimum. Leave room for rounding, then check the gradient again.
+            let terms = count(x.rows().saturating_add(size));
+            let bound = objective + float(2.0) * float(f64::EPSILON) * terms * objective;
+            let mut tries = 0usize;
+            while tries < 40 && !(plain(next).is_finite() && next <= bound) {
+                halfway(&mut candidate, &params);
+                next = loss(x, y, hi, &candidate, self.alpha);
+                tries += 1;
+            }
+            if !plain(next).is_finite() {
+                return Err(Error::NonFinite);
+            }
+            if next > bound {
+                break;
+            }
+            params = candidate;
+            objective = next;
+            rounds += 1;
+        }
+        Ok(LogisticModel { linear: RidgeModel::of(&params), classes: [lo, hi], training: Some((rounds, converged)) })
+    }
+}

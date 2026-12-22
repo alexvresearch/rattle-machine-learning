@@ -1,0 +1,173 @@
+//! The dense table that every estimator reads, and the library's errors.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+ghost { use Rattle.counting.specs as counting_specs };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌ };
+ghost { from RattleGenerated.Prelude use Ok };
+ghost { from native.List use drop, length, take };
+ghost { from std.Path use ◌≡◌ };
+
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum Error {
+    Shape,
+    Empty,
+    NonFinite,
+    LengthMismatch,
+    FeatureMismatch,
+    InvalidParameter,
+    InvalidLabel,
+    Singular,
+    InvalidSplit,
+    InvalidModel,
+    UnknownCategory,
+    MissingColumn,
+}
+
+/// A dense, row-major feature table. NaN represents a missing measurement.
+#[derive(Clone, Debug, Drop, PartialEq)]
+pub struct Matrix {
+    height: usize,
+    width: usize,
+    values: Vec<f64>,
+    ghost shape: { height * width ≡ length values },
+    ghost wide: { 0 < width },
+}
+
+impl Matrix {
+    pub fn new(rows: usize, cols: usize, data: Vec<f64>) -> Result<Self, Error>
+        ensures kept { (it : _) → result ≡ Ok it → (it.height ≡ rows) × (it.width ≡ cols) × (it.values ≡ «data») }
+    {
+        if cols == 0 {
+            return Err(Error::Shape);
+        }
+        let Some(cells) = rows.checked_mul(cols) else {
+            return Err(Error::Shape);
+        };
+        if cells != data.len() {
+            return Err(Error::Shape);
+        }
+        let mut i = 0usize;
+        while i < data.len() {
+            if data[i].is_infinite() {
+                return Err(Error::NonFinite);
+            }
+            i += 1;
+        }
+        Ok(Self { height: rows, width: cols, values: data })
+    }
+
+    pub fn rows(&self) -> usize
+        ensures { result ≡ self.now.height }
+    { self.height }
+
+    pub fn cols(&self) -> usize
+        ensures { result ≡ self.now.width }
+    { self.width }
+
+    pub fn data(&self) -> &[f64]
+        ensures { result.now ≡ self.now.values }
+    { &self.values }
+
+    /// As with slice indexing, i must be less than rows().
+    pub fn row(&self, i: usize) -> &[f64]
+        requires inside { i < self.now.height }
+        ensures { result.now ≡ take self.now.width (drop (i * self.now.width) self.now.values) }
+    {
+        assert!(i < self.height);
+        let start = i * self.width;
+        &self.values[start..start + self.width]
+    }
+
+    /// Copy the rows at these indices, in this order.
+    pub fn select(&self, indices: &[usize]) -> Result<Self, Error>
+        ensures picked {
+            (it : _) → result ≡ Ok it → (it.height ≡ length indices.now) × (it.width ≡ self.now.width)
+              × (it.values ≡ counting_specs.gathered self.now.values self.now.width indices.now)
+        }
+    {
+        if indices.len().checked_mul(self.width).is_none() {
+            return Err(Error::Shape);
+        }
+        let mut i = 0usize;
+        while i < indices.len() {
+            if indices[i] >= self.height {
+                return Err(Error::InvalidSplit);
+            }
+            i += 1;
+        }
+        let values = counting::gather(&self.values, self.width, indices);
+        Ok(Self { height: indices.len(), width: self.width, values })
+    }
+
+    pub fn validate(&self) -> Result<(), Error> {
+        for value in &self.values {
+            if !value.is_finite() {
+                return Err(Error::NonFinite);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn check_width(&self, expected: usize) -> Result<(), Error>
+        ensures same { result ≡ Ok tt → self.now.width ≡ expected }
+    {
+        if self.width != expected { return Err(Error::FeatureMismatch); }
+        self.validate()
+    }
+
+    pub fn check_fit(&self, len: usize) -> Result<(), Error>
+        ensures same { result ≡ Ok tt → self.now.height ≡ len }
+        ensures some { result ≡ Ok tt → 0 < len }
+    {
+        if self.height == 0 { return Err(Error::Empty); }
+        if self.height != len { return Err(Error::LengthMismatch); }
+        self.validate()
+    }
+
+    /// Append feature columns in row order.
+    pub fn hstack(&self, other: &Matrix) -> Result<Matrix, Error>
+        ensures sized { (it : _) → result ≡ Ok it → (it.height ≡ self.now.height) × (it.width ≡ self.now.width + other.now.width) }
+    {
+        if self.height != other.height { return Err(Error::LengthMismatch); }
+        let Some(cols) = self.width.checked_add(other.width) else {
+            return Err(Error::Shape);
+        };
+        let Some(cells) = cols.checked_mul(self.height) else {
+            return Err(Error::Shape);
+        };
+        let mut joined = Vec::with_capacity(cells);
+        let mut i = 0usize;
+        while i < self.height {
+            joined.extend_from_slice(self.row(i));
+            joined.extend_from_slice(other.row(i));
+            i += 1;
+        }
+        Matrix::new(self.height, cols, joined)
+    }
+}
+
+/// Learns class labels from a table.
+pub trait Classifier {
+    type Model: ClassifierModel + Drop;
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<Self::Model, Error>;
+}
+
+/// Predicts one class label per row.
+pub trait ClassifierModel {
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height };
+}
+
+/// Learns numeric targets from a table.
+pub trait Regressor {
+    type Model: RegressorModel + Drop;
+    fn fit(&self, x: &Matrix, y: &[f64]) -> Result<Self::Model, Error>;
+}
+
+/// Predicts one number per row.
+pub trait RegressorModel {
+    fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height };
+}

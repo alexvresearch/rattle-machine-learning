@@ -1,0 +1,168 @@
+//! Which rows to start from.
+
+use crate::{count, float, Float};
+use draws::Draws;
+use numeric::{plain, squared};
+use std::num::casts::FloatCast;
+use tables::Matrix;
+
+ghost { from Prim.Native.Nat use ◌<◌ };
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+
+/// Row zero, then each time the row farthest from its nearest seed.
+pub(crate) fn farthest_first(x: &Matrix, k: usize) -> Vec<usize>
+    requires some { 0 < x.now.height }
+    requires many { 0 < k }
+    ensures { length result ≡ k }
+{
+    let mut last = 0usize;
+    let mut seeds = Vec::with_capacity(k);
+    seeds.push(last);
+    let mut distances = vec![f64::INFINITY; x.rows()];
+    while seeds.len() < k {
+        last = farthest(x, last, &mut distances);
+        seeds.push(last);
+    }
+    seeds
+}
+
+/// Shorten each distance to the new seed, then find the largest.
+fn farthest(x: &Matrix, last: usize, distances: &mut [f64]) -> usize
+    requires seed { last < x.now.height }
+    requires each { length distances.old ≡ x.now.height }
+    ensures { result < x.now.height }
+{
+    let mut best = 0usize;
+    let mut i = 0usize;
+    while i < x.rows() {
+        let d = squared(x.row(i), x.row(last));
+        if d < distances[i] { distances[i] = d; }
+        if distances[i] > distances[best] { best = i; }
+        i += 1;
+    }
+    best
+}
+
+/// Two more than the natural logarithm, rounded down.
+fn trials(k: usize) -> usize {
+    let log = float(plain(count(k)).ln());
+    let mut n = 2usize;
+    // The logarithm of a 64-bit number is below 45.
+    while n < 64 && count(n - 1) <= log {
+        n += 1;
+    }
+    n
+}
+
+/// Greedy k-means++. Draw several rows with probability proportional to
+/// squared distance and keep the one that leaves the smallest total.
+pub(crate) fn plus_plus(x: &Matrix, k: usize, draws: &mut Draws) -> Vec<usize>
+    requires some { 0 < x.now.height }
+    requires many { 0 < k }
+    ensures { length result ≡ k }
+{
+    let rows = x.rows();
+    let trials = trials(k);
+    let first = draws.index(rows);
+    let mut seeds = Vec::with_capacity(k);
+    seeds.push(first);
+    let mut distances = vec![f64::INFINITY; rows];
+    let mut trial = vec![0.0; rows];
+    let mut kept = vec![0.0; rows];
+    let _ = shorten(x, first, &distances, &mut trial);
+    std::mem::swap(&mut distances, &mut trial);
+    while seeds.len() < k {
+        let mut choice = 0usize;
+        let mut lowest = (f64::INFINITY, f64::INFINITY);
+        let mut t = 0usize;
+        while t < trials {
+            let candidate = weighted(&distances, draws);
+            let cost = shorten(x, candidate, &distances, &mut trial);
+            if t == 0 || cost.0 < lowest.0 || (cost.0 == lowest.0 && cost.1 < lowest.1) {
+                choice = candidate;
+                lowest = cost;
+                std::mem::swap(&mut kept, &mut trial);
+            }
+            t += 1;
+        }
+        seeds.push(choice);
+        std::mem::swap(&mut distances, &mut kept);
+    }
+    seeds
+}
+
+/// What each distance would be with this row as another seed. Two
+/// overflowing sums can hide a better candidate whose final inertia is
+/// finite, so the second number breaks those ties in common units.
+fn shorten(x: &Matrix, seed: usize, distances: &[f64], out: &mut [f64]) -> (f64, f64)
+    requires seed { seed < x.now.height }
+    requires each { length distances.now ≡ x.now.height }
+    requires room { length out.old ≡ x.now.height }
+{
+    let mut total = float(0.0);
+    let mut i = 0usize;
+    while i < x.rows() {
+        let d = distances[i].min(squared(x.row(i), x.row(seed)));
+        out[i] = d;
+        total = total + float(d);
+        i += 1;
+    }
+    let total = plain(total);
+    if total.is_finite() { return (total, 0.0); }
+    let mut scaled = float(0.0);
+    let mut i = 0usize;
+    while i < out.len() {
+        scaled = scaled + float(out[i]) / float(f64::MAX);
+        i += 1;
+    }
+    (total, plain(scaled))
+}
+
+/// Dividing by the largest weight keeps the total finite. When squared
+/// distances overflow, choose uniformly among the overflowing rows.
+#[inline]
+fn share(weight: f64, largest: f64) -> Float {
+    if largest.is_finite() {
+        float(weight) / float(largest)
+    } else if weight.is_finite() {
+        float(0.0)
+    } else {
+        float(1.0)
+    }
+}
+
+/// A place drawn with probability proportional to its weight.
+fn weighted(weights: &[f64], draws: &mut Draws) -> usize
+    requires some { 0 < length weights.now }
+    ensures { result < length weights.now }
+{
+    let mut largest = 0.0f64;
+    let mut i = 0usize;
+    while i < weights.len() {
+        largest = largest.max(weights[i]);
+        i += 1;
+    }
+    if largest == 0.0 { return draws.index(weights.len()); }
+    let mut total = float(0.0);
+    let mut i = 0usize;
+    while i < weights.len() {
+        total = total + share(weights[i], largest);
+        i += 1;
+    }
+    let draw: Float = FloatCast::cast(draws.next() >> 11);
+    let zero = float(0.0);
+    let mut left = draw / float(9007199254740992.0) * total;
+    let mut last = 0usize;
+    let mut i = 0usize;
+    while i < weights.len() {
+        let weight = share(weights[i], largest);
+        if weight != zero {
+            if left < weight { return i; }
+            left = left - weight;
+            last = i;
+        }
+        i += 1;
+    }
+    last
+}

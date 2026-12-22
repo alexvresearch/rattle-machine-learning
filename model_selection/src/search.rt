@@ -1,0 +1,107 @@
+//! The best of several candidates, fitted on all rows.
+
+use crate::{backtest_classifier, backtest_regressor, cross_validate_classifier, cross_validate_regressor};
+use crate::{FoldPlan, TimePlan};
+use tables::{Classifier, Error, Matrix, Regressor};
+
+ghost { from Prim.Native.Nat use ◌<◌ };
+ghost { from RattleGenerated.Prelude use Ok, ⊤ };
+ghost { from native.List use length };
+
+#[derive(Debug, Clone, Drop)]
+pub struct SearchResult<M> {
+    pub best_index: usize,
+    pub mean_scores: Vec<f64>,
+    pub model: M,
+}
+
+/// The scores so far, and the first of the best.
+#[derive(Drop)]
+struct Race {
+    scores: Vec<f64>,
+    best: usize,
+    top: f64,
+    maximize: bool,
+}
+
+impl Race {
+    fn new(maximize: bool) -> Self
+        ensures { length result.scores ≡ 0 }
+    { Race { scores: Vec::new(), best: 0, top: 0.0, maximize } }
+
+    fn enter(&mut self, score: f64) -> Result<(), Error>
+        ensures long { result ≡ Ok tt → length self.new.scores ≡ length self.old.scores + 1 }
+        ensures best {
+            result ≡ Ok tt → (length self.old.scores ≡ 0) ⊎ (self.old.best < length self.old.scores)
+              → self.new.best < length self.new.scores
+        }
+    {
+        if !score.is_finite() { return Err(Error::NonFinite); }
+        if self.scores.len() == 0 || (if self.maximize { score > self.top } else { score < self.top }) {
+            self.best = self.scores.len();
+            self.top = score;
+        }
+        self.scores.push(score);
+        Ok(())
+    }
+}
+
+/// Maximize mean fold accuracy. Refit the first winner on all supplied rows.
+pub fn search_classifier<E: Classifier>(candidates: &[E], x: &Matrix, y: &[usize], plan: &FoldPlan)
+    -> Result<SearchResult<E::Model>, Error>
+    panics_only_if { ⊤ }
+    ensures best { (it : _) → result ≡ Ok it → it.best_index < length candidates.now }
+{
+    if candidates.len() == 0 { return Err(Error::Empty); }
+    let mut race = Race::new(true);
+    while race.scores.len() < candidates.len() {
+        race.enter(cross_validate_classifier(&candidates[race.scores.len()], x, y, plan)?.mean_score())?;
+    }
+    let model = candidates[race.best].fit(x, y)?;
+    Ok(SearchResult { best_index: race.best, mean_scores: race.scores, model })
+}
+
+/// Minimize mean fold MSE. Refit the first winner on all supplied rows.
+pub fn search_regressor<E: Regressor>(candidates: &[E], x: &Matrix, y: &[f64], plan: &FoldPlan)
+    -> Result<SearchResult<E::Model>, Error>
+    panics_only_if { ⊤ }
+    ensures best { (it : _) → result ≡ Ok it → it.best_index < length candidates.now }
+{
+    if candidates.len() == 0 { return Err(Error::Empty); }
+    let mut race = Race::new(false);
+    while race.scores.len() < candidates.len() {
+        race.enter(cross_validate_regressor(&candidates[race.scores.len()], x, y, plan)?.mean_score())?;
+    }
+    let model = candidates[race.best].fit(x, y)?;
+    Ok(SearchResult { best_index: race.best, mean_scores: race.scores, model })
+}
+
+/// Maximize mean forward accuracy. Refit the first winner on all supplied rows.
+pub fn search_time_classifier<E: Classifier>(candidates: &[E], x: &Matrix, y: &[usize], plan: &TimePlan)
+    -> Result<SearchResult<E::Model>, Error>
+    panics_only_if { ⊤ }
+    ensures best { (it : _) → result ≡ Ok it → it.best_index < length candidates.now }
+{
+    if candidates.len() == 0 { return Err(Error::Empty); }
+    let mut race = Race::new(true);
+    while race.scores.len() < candidates.len() {
+        race.enter(backtest_classifier(&candidates[race.scores.len()], x, y, plan)?.mean_score())?;
+    }
+    let model = candidates[race.best].fit(x, y)?;
+    Ok(SearchResult { best_index: race.best, mean_scores: race.scores, model })
+}
+
+/// Minimize mean forward MSE. Refit the first winner on all supplied rows.
+pub fn search_time_regressor<E: Regressor>(candidates: &[E], x: &Matrix, y: &[f64], plan: &TimePlan)
+    -> Result<SearchResult<E::Model>, Error>
+    panics_only_if { ⊤ }
+    ensures best { (it : _) → result ≡ Ok it → it.best_index < length candidates.now }
+{
+    if candidates.len() == 0 { return Err(Error::Empty); }
+    let mut race = Race::new(false);
+    while race.scores.len() < candidates.len() {
+        race.enter(backtest_regressor(&candidates[race.scores.len()], x, y, plan)?.mean_score())?;
+    }
+    let model = candidates[race.best].fit(x, y)?;
+    Ok(SearchResult { best_index: race.best, mean_scores: race.scores, model })
+}

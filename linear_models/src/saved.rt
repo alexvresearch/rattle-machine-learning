@@ -1,0 +1,78 @@
+//! The byte form of a linear predictor without transforms.
+
+use crate::{LogisticModel, RidgeModel};
+use tables::Error;
+use wire::{floats, put_size, Reader, Snapshot};
+
+const RIDGE: u8 = 1;
+const LOGISTIC: u8 = 2;
+
+// The three zeros say that no transform is stored.
+fn heading(kind: u8, width: usize) -> Vec<u8> {
+    let mut bytes = vec![b'R', b'M', b'L', b'1', kind, 0, 0, 0];
+    put_size(&mut bytes, width);
+    bytes
+}
+
+fn body(bytes: &mut Vec<u8>, intercept: f64, coefficients: &[f64]) {
+    floats(bytes, &[intercept]);
+    floats(bytes, coefficients);
+}
+
+/// Read the heading, then return the number of coefficients.
+fn open(r: &mut Reader, kind: u8) -> Result<usize, Error> {
+    let name = r.take(8)?;
+    if name[0] != b'R' || name[1] != b'M' || name[2] != b'L' || name[3] != b'1' || name[4] != kind
+        || name[5] != 0 || name[6] != 0 || name[7] != 0 {
+        return Err(Error::InvalidModel);
+    }
+    r.size()
+}
+
+/// The intercept, then exactly `width` coefficients and nothing more.
+fn finish(r: &mut Reader, width: usize) -> Result<(f64, Vec<f64>), Error> {
+    let intercept = r.number()?;
+    let coefficients = r.vector(width)?;
+    if !r.left.is_empty() {
+        return Err(Error::InvalidModel);
+    }
+    Ok((intercept, coefficients))
+}
+
+impl Snapshot for RidgeModel {
+    fn input_width(&self) -> usize { self.coefficients.len() }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = heading(RIDGE, self.coefficients.len());
+        body(&mut bytes, self.intercept, &self.coefficients);
+        bytes
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        let width = open(&mut r, RIDGE)?;
+        let (intercept, coefficients) = finish(&mut r, width)?;
+        RidgeModel::from_parts(coefficients, intercept)
+    }
+}
+
+impl Snapshot for LogisticModel {
+    fn input_width(&self) -> usize { self.linear.coefficients.len() }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = heading(LOGISTIC, self.linear.coefficients.len());
+        put_size(&mut bytes, self.classes[0]);
+        put_size(&mut bytes, self.classes[1]);
+        body(&mut bytes, self.linear.intercept, &self.linear.coefficients);
+        bytes
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        let width = open(&mut r, LOGISTIC)?;
+        let first = r.size()?;
+        let second = r.size()?;
+        let (intercept, coefficients) = finish(&mut r, width)?;
+        LogisticModel::from_parts(coefficients, intercept, [first, second])
+    }
+}

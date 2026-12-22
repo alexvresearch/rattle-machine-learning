@@ -1,0 +1,148 @@
+-- Keeping the first extreme value, and filling a table cell by cell.
+mod Choices where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.numeric.specs use First, farther, smaller, zero
+from RattleIeee.Compare use eq, le, lt
+from RattleIeee.Float use Float, canonicalize, fin, inf, is_nan, nan
+from RattleSep.Proofs.Ieee.Chain use le_of_not-lt, lt_of_lt_of_le
+from RattleSep.Proofs.Ieee.Class use NotNan
+from RattleSep.Proofs.Ieee.Numbers use is_true
+from RattleTriples.Tests use T
+from native.List use get_or, get_or-append, get_or-append_right, length, length-append
+from std.Bool use Bool, false, not, true, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+holds : (b : Bool) → b ≡ true → T b
+holds b is = subst T (sym is) tt
+
+fails : (b : Bool) → b ≡ false → T (not b)
+fails b is = subst (λ it. T (not it)) (sym is) tt
+
+lt_le : (x y : Float) → lt x y ≡ true → T (le x y)
+lt_le x y is = holds (lt x y || eq x y) (ap (λ it. it || eq x y) is)
+
+lt_left : (x y : Float) → lt x y ≡ true → NotNan x
+lt_left (nan _ _ _) y is = grind only is
+lt_left (inf _) y is = tt
+lt_left (fin _ _ _) y is = tt
+
+lt_right : (x y : Float) → lt x y ≡ true → NotNan y
+lt_right x (inf _) is = tt
+lt_right x (fin _ _ _) is = tt
+lt_right (nan _ _ _) (nan _ _ _) is = grind only is
+lt_right (inf _) (nan _ _ _) is = grind only is
+lt_right (fin _ _ _) (nan _ _ _) is = grind only is
+
+itself : (x : Float) → lt x x ≡ false
+itself (nan _ _ _) = refl
+itself (inf false) = refl
+itself (inf true) = refl
+itself (fin false m e) = grind
+itself (fin true m e) = grind
+
+pub same-order : (x y : Float) → lt (canonicalize x) (canonicalize y) ≡ lt x y
+same-order (nan _ _ _) y = refl
+same-order (inf _) (nan _ _ _) = refl
+same-order (inf _) (inf _) = refl
+same-order (inf _) (fin _ _ _) = refl
+same-order (fin _ _ _) (nan _ _ _) = refl
+same-order (fin _ _ _) (inf _) = refl
+same-order (fin _ _ _) (fin _ _ _) = refl
+
+or_not : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+or_not true = inl refl
+or_not false = inr refl
+
+-- What a strict order needs for the first extreme value.
+pub record Strict (below : Float → Float → Bool) : Type 0 where
+  irreflexive : (x : Float) → below x x ≡ false
+  chain : (x y z : Float) → below x y ≡ true → below y z ≡ true → below x z ≡ true
+  past : (x y z : Float) → is_nan y ≡ false → below x y ≡ false → below x z ≡ true → below y z ≡ true
+
+lt_chain : (x y z : Float) → lt x y ≡ true → lt y z ≡ true → lt x z ≡ true
+lt_chain x y z first second =
+    is_true (lt x z) (lt_of_lt_of_le x y z (holds (lt x y) first) (lt_le y z second))
+
+pub smaller-strict : Strict smaller
+smaller-strict = record {
+  irreflexive = itself;
+  chain = lt_chain;
+  past = λ x y z number not_below above. elim (or_not (lt y z)) [
+    | inl is ↦ is
+    | inr is ↦
+        let up = le_of_not-lt y z (fails (is_nan y) number) (lt_right x z above) (fails (lt y z) is) in
+        let more = is_true (lt x y) (lt_of_lt_of_le x z y (holds (lt x z) above) up) in
+        grind only (more, not_below)
+    ];
+}
+
+pub farther-strict : Strict farther
+farther-strict = record {
+  irreflexive = itself;
+  chain = λ x y z first second. lt_chain z y x second first;
+  past = λ x y z number not_below above.
+    is_true (lt z y) (lt_of_lt_of_le z x y (holds (lt z x) above)
+      (le_of_not-lt y x (fails (is_nan y) number) (lt_right z x above) (fails (lt y x) not_below)));
+}
+
+mod _ {below : Float → Float → Bool} (strict : Strict below) (value : ℕ → Float) (count best : ℕ) where
+  pub first-kept : First below value count best → below (value best) (value count) ≡ false
+      → First below value (count + 1) best
+  first-kept before not_better =
+      ( λ i inside.
+          let cases : (i < count) ⊎ (i ≡ count) = omega only inside in
+          elim cases [
+            | inl old ↦ before.0 i old
+            | inr new ↦ ap (λ it. below (value best) (value it)) new ∙ not_better
+            ]
+      , before.1 )
+
+  pub first-moved : First below value count best → below (value best) (value count) ≡ true
+      → First below value (count + 1) count
+  first-moved before better =
+      ( λ i inside.
+          let cases : (i < count) ⊎ (i ≡ count) = omega only inside in
+          elim cases [
+            | inl old ↦ elim (or_not (below (value count) (value i))) [
+                | inr is ↦ is
+                | inl is ↦
+                    let more = strict.chain (value best) (value count) (value i) better is in
+                    let none = before.0 i old in grind only (more, none)
+                ]
+            | inr new ↦ ap (λ it. below (value count) (value it)) new ∙ strict.irreflexive (value count)
+            ]
+      , λ i inside number. strict.past (value best) (value i) (value count) number (before.0 i inside) better )
+
+  pub first-same : (count' : ℕ) → count ≡ count' → First below value count best → First below value count' best
+  first-same count' same = subst (λ it. First below value it best) same
+
+-- The first `i` cells are done.
+abbrev pub Partly : (ℕ → Float → Float) → (Float → Float → Type 0) → List Float → List Float → ℕ → Type 0
+Partly gives Is inputs outputs i =
+    (i ≤ length inputs) × (length outputs ≡ i)
+      × ((k : ℕ) → k < i → Is (get_or outputs k zero) (gives k (get_or inputs k zero)))
+
+pub partly-next : (gives : ℕ → Float → Float) (Is : Float → Float → Type 0) (inputs outputs : List Float) (i : ℕ) (out : Float)
+    → Partly gives Is inputs outputs i → i < length inputs
+    → Is out (gives i (get_or inputs i zero))
+    → Partly gives Is inputs (outputs ++ [ out ]) (i + 1)
+partly-next gives Is inputs outputs i out before inside now =
+    let long = before.1 in
+    ( omega only inside
+    , length-append outputs [ out ] ∙ ap (◌+ 1) long
+    , λ k early.
+        let cases : (k < i) ⊎ (k ≡ i) = omega only early in
+        elim cases [
+          | inl old ↦ subst (λ it. Is it (gives k (get_or inputs k zero)))
+              (sym (get_or-append outputs [ out ] zero k (omega only (old, long)))) (before.2 k old)
+          | inr new ↦ subst (λ it. Is (get_or (outputs ++ [ out ]) it zero) (gives it (get_or inputs it zero))) (sym new)
+              (subst (λ it. Is it (gives i (get_or inputs i zero)))
+                (sym (get_or-append_right outputs [ out ] zero i (omega only long)
+                  ∙ ap (λ it. get_or [ out ] it zero) (zeroth i (length outputs) long)))
+                now)
+          ] )
+  where
+    zeroth : (i n : ℕ) → n ≡ i → i - n ≡ 0
+    zeroth i n same = omega only same

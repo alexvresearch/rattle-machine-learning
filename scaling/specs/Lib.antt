@@ -1,0 +1,55 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌
+from Rattle.numeric.specs use number
+from Rattle.numeric.specs use zero as nought
+from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
+from RattleIeee.Compare use eq
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64, fin, is_nan
+from RattleIntegers.Integer use pos
+from native.List use get_or
+from std.Bool use cond
+from std.List use List
+
+abbrev pub float : ℕ → Float
+float n = of_int binary64 (pos n)
+
+-- One more value for a column's mean and its sum of squared distances.
+-- `count` includes the new value.
+abbrev pub step : ℕ → Float → Float × Float → Float × Float
+step count value (mean, square) =
+    let gap = sub binary64 (number value) mean in
+    let moved = add binary64 mean (div binary64 gap (float count)) in
+    (moved, add binary64 square (mul binary64 gap (sub binary64 (number value) moved)))
+
+abbrev pub cell : List Float → ℕ → ℕ → ℕ → Float
+cell table width row column = get_or table (row * width + column) nought
+
+-- A column's mean and sum of squared distances over its first rows.
+abbrev pub running : List Float → ℕ → ℕ → ℕ → Float × Float
+running _ _ _ zero = (nought, nought)
+running table width column (suc rows) =
+    step (suc rows) (cell table width rows column) (running table width column rows)
+
+-- What two lists hold for one column.
+abbrev pub state : List Float → List Float → ℕ → Float × Float
+state means squares j = (number (get_or means j nought), number (get_or squares j nought))
+
+-- The scale for a sum of squared distances. A constant column gets one.
+abbrev pub deviation : ℕ → Float → Float
+deviation rows square =
+    let root = sqrt binary64 (div binary64 (number square) (float rows)) in
+    cond (eq root nought) (float 1) root
+
+-- One more value for a column's count and mean. A missing value changes neither.
+abbrev pub learned : Float → ℕ × Float → ℕ × Float
+learned value (count, mean) =
+    cond (is_nan value) (count, mean)
+      (count + 1, add binary64 mean (div binary64 (sub binary64 (number value) mean) (float (count + 1))))
+
+abbrev pub seen : List ℕ → List Float → ℕ → ℕ × Float
+seen counts means j = (get_or counts j 0, number (get_or means j nought))
+
+abbrev pub known : List Float → ℕ → ℕ → ℕ → ℕ × Float
+known _ _ _ zero = (0, nought)
+known table width column (suc rows) =
+    learned (cell table width rows column) (known table width column rows)

@@ -1,0 +1,55 @@
+use linear_models::{Ridge, RidgeModel};
+use mixed_tables::{Column, FittedMixed, MixedPipeline, Table};
+use model_selection::FoldPlan;
+use tables::Error;
+use wire::Snapshot;
+
+fn sample() -> Table {
+    Table::new(vec![
+        ("size", Column::Numeric(vec![1.0, f64::NAN, 3.0, 4.0])),
+        ("city", Column::categorical(&["rome", "oslo", "rome", "lima"])),
+        ("age", Column::Numeric(vec![5.0, 6.0, 7.0, 8.0])),
+    ]).unwrap()
+}
+
+fn main() {
+    let x = sample();
+    let y = [1.0, 2.0, 3.0, 4.0];
+    let model = MixedPipeline::new(Ridge::new(0.1)).impute().fit_regressor(&x, &y).unwrap();
+    // One cell for each number, and one for each sorted label.
+    assert_eq!(model.schema().width(), 5);
+    let laid = model.transform(&x).unwrap();
+    assert_eq!(laid.row(1), &[8.0 / 3.0, 0.0, 1.0, 0.0, 6.0][..]);
+    assert_eq!(laid.row(3), &[4.0, 1.0, 0.0, 0.0, 8.0][..]);
+
+    let picked = x.select(&[3usize, 0]).unwrap();
+    assert_eq!(picked.rows(), 2);
+    assert_eq!(model.transform(&picked).unwrap().row(0), laid.row(3));
+    assert_eq!(x.select(&[4usize]).unwrap_err(), Error::InvalidSplit);
+
+    let bytes = model.to_bytes();
+    let again = FittedMixed::<RidgeModel>::from_bytes(&bytes).unwrap();
+    assert_eq!(again.predict_regressor(&x).unwrap(), model.predict_regressor(&x).unwrap());
+    assert_eq!(again.to_bytes(), bytes);
+    for len in 0..bytes.len() { assert!(FittedMixed::<RidgeModel>::from_bytes(&bytes[..len]).is_err()); }
+
+    let other = Table::new(vec![
+        ("size", Column::Numeric(vec![1.0])),
+        ("city", Column::categorical(&["cairo"])),
+        ("age", Column::Numeric(vec![5.0])),
+    ]).unwrap();
+    assert_eq!(model.transform(&other).unwrap_err(), Error::UnknownCategory);
+    let open = MixedPipeline::new(Ridge::new(0.1)).impute().ignore_unknown().fit_regressor(&x, &y).unwrap();
+    assert_eq!(open.transform(&other).unwrap().row(0), &[1.0, 0.0, 0.0, 0.0, 5.0][..]);
+
+    let plan = FoldPlan::k_fold(4, 2).unwrap();
+    let scored = MixedPipeline::new(Ridge::new(0.1)).impute().ignore_unknown().cross_validate_regressor(&x, &y, &plan).unwrap();
+    assert_eq!(scored.predictions.len(), 4);
+
+    assert_eq!(Table::new(vec![]).unwrap_err(), Error::Shape);
+    let twice = vec![("a", Column::Numeric(vec![1.0])), ("a", Column::Numeric(vec![2.0]))];
+    assert_eq!(Table::new(twice).unwrap_err(), Error::InvalidParameter);
+    let uneven = vec![("a", Column::Numeric(vec![1.0])), ("b", Column::Numeric(vec![]))];
+    assert_eq!(Table::new(uneven).unwrap_err(), Error::LengthMismatch);
+    println!("mixed table tests passed");
+}

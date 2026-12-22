@@ -1,0 +1,58 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.tables.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.counting.specs use Among, gathered
+from native.List use drop, drop-take, get_elem?, length, length-append, length-drop, length-take_of_le, take
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub ruleset default_tactic = (auto)
+
+pub impl-Matrix-row-returns : goal.impl-Matrix-row-returns-goal
+impl-Matrix-row-returns known =
+    let width = known.args.self.now.width in
+    let table = known.args.self.now.values in
+    let first = known.args.i * width in
+    known.index.ensures.value ∙ ap (λ it. drop it (take (it + width) known.deref.result.now)) known.start.is
+      ∙ ap (λ it. drop first (take (first + width) it)) known.deref.ensures.value
+      ∙ drop-take first (first + width) table
+      ∙ ap (λ it. take it (drop first table)) omega
+
+-- Whole rows inside the table keep their width.
+gathered-length : {A : Type 0} (table : List A) (width : ℕ) (rows : List ℕ)
+    → ((row : ℕ) → Among row rows → (row + 1) * width ≤ length table)
+    → length rows * width ≡ length (gathered table width rows)
+gathered-length table width [] fits = omega
+gathered-length table width (row ∷ rows) fits =
+    let rest = gathered-length table width rows (λ it among. fits it (suc among.0, among.1)) in
+    let first : row * width + width ≤ length table = grind (fits row (0, refl)) in
+    let cut : length (take width (drop (row * width) table)) ≡ width =
+      length-take_of_le width (drop (row * width) table) (omega only (first, length-drop (row * width) table)) in
+    let both = length-append (take width (drop (row * width) table)) (gathered table width rows) in
+    grind (rest, cut, both)
+
+select-fits : (known : goal.impl-Matrix-select-at-gather-values-requires-clause-inside)
+    → (row : ℕ) → Among row known.args.indices.now → (row + 1) * known.args.self.now.width ≤ length known.args.self.now.values
+select-fits known row among =
+    let reach = at_bound known.args.indices.now among.0 among.1 in
+    let long = known.len-2.ensures.value in
+    let below = known.loop-i.invariant.known among.0 row (omega only (reach, long, known.loop-i-test.is)) among.1 in
+    let shape = known.ranges.self-invariant in
+    grind (below, shape)
+
+pub impl-Matrix-select-gather-values-requires-clause-inside : goal.impl-Matrix-select-gather-values-requires-clause-inside-goal
+impl-Matrix-select-gather-values-requires-clause-inside known = λ row among.
+    subst (λ it. (row + 1) * known.args.self.now.width ≤ length it) (sym known.deref.ensures.value) (select-fits known row among)
+
+pub impl-Matrix-select-invariant_of-result : goal.impl-Matrix-select-invariant_of-result-goal
+impl-Matrix-select-invariant_of-result known =
+    let fits = impl-Matrix-select-gather-values-requires-clause-inside known.at-gather-values-requires-clause-inside in
+    record {
+      shape = ap (λ it. it * known.args.self.now.width) known.len-3.ensures.value
+        ∙ gathered-length known.deref.result.now known.args.self.now.width known.args.indices.now fits
+        ∙ ap length (sym known.gather-values.ensures.value);
+      wide = known.ranges.self-invariant.wide;
+    }

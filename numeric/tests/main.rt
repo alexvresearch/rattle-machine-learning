@@ -1,0 +1,45 @@
+use numeric::{fill, largest, linear, lookup, nearest, restore, squared, standardize, Node};
+
+fn main() {
+    let nan = f64::NAN;
+    assert_eq!(largest(&[1.0, 3.0, 3.0, 2.0]), 1);
+    assert_eq!(largest(&[-0.0, 0.0]), 0);
+    assert_eq!(largest(&[f64::NEG_INFINITY, nan, -1.0, f64::INFINITY]), 3);
+    assert_eq!(largest(&[nan, 2.0]), 0);
+
+    // The same operations in the same order give the same bits.
+    let a = [0.1, 1e150, -3.25, 5e-324];
+    let b = [0.3, -1e150, 7.5, 0.0];
+    let mut sum = 0.0f64;
+    let mut dot = 0.7f64;
+    for i in 0..4 {
+        let d = a[i] - b[i];
+        sum += d * d;
+        dot += a[i] * b[i];
+    }
+    assert_eq!(squared(&a, &b).to_bits(), sum.to_bits());
+    assert_eq!(linear(0.7, &b, &a).to_bits(), dot.to_bits());
+    assert!(squared(&[f64::INFINITY], &[f64::INFINITY]).is_nan());
+
+    assert_eq!(nearest(&[1.0], &[3.0, 2.0, 0.0]), (1, 1.0));
+    assert_eq!(nearest(&[0.0, 0.0], &[3.0, 4.0, 1.0, 1.0]), (1, 2.0));
+    assert_eq!(nearest(&[1.0], &[nan, 1.0]).0, 0);
+
+    let table = [1.0, nan, 3.0, 4.0];
+    assert_eq!(fill(&table, &[9.0, 8.0]), vec![1.0, 8.0, 3.0, 4.0]);
+    let scaled = standardize(&[1.0, 6.0, 3.0, 4.0], &[2.0, 5.0], &[1.0, 0.5]);
+    assert_eq!(scaled, vec![-1.0, 2.0, 1.0, -2.0]);
+    assert_eq!(restore(&scaled, &[2.0, 5.0], &[1.0, 0.5]), vec![1.0, 6.0, 3.0, 4.0]);
+
+    let nodes = [
+        Node::Split { feature: 1, threshold: 0.5, left: 1 },
+        Node::Leaf('a'),
+        Node::Split { feature: 0, threshold: -1.0, left: 3 },
+        Node::Leaf('b'),
+        Node::Leaf('c'),
+    ];
+    assert_eq!(*lookup(&nodes, &[0.0, 0.5]), 'a');
+    assert_eq!(*lookup(&nodes, &[-1.0, 0.75]), 'b');
+    assert_eq!(*lookup(&nodes, &[0.0, 0.75]), 'c');
+    println!("prediction kernels match direct checks");
+}

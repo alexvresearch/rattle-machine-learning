@@ -1,0 +1,123 @@
+-- What holds of each item of a list, through the ways our code changes one.
+mod Lists where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.counting.specs use Decodes
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from RattleGenerated.Prelude use Some
+from Rattle.core.specs.Traits.Cmp use list_eq
+from native.Bool use eqb
+from std.Bool use Bool, false, true
+from native.Bridge use le_prop
+from native.List use
+    drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length, length-set, replicate, set, take
+from std.List use
+    eq-or-mem_of_mem-cons, List, Mem, mem-cons_of_mem, mem-cons_self, not-mem-nil, [], ◌∷◌, ◌++◌, Perm
+use std.List.Perm
+use std.Logic.Or
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+abbrev pub Each : {A : Type 0} → (A → Type 0) → List A → Type 0
+Each {A} P list = (i : ℕ) (item : A) → get_elem? list i ≡ Some item → P item
+
+pub read : {A : Type 0} (list : List A) (i : ℕ) (x default : A) → get_elem? list i ≡ Some x → get_or list i default ≡ x
+read list i x default at =
+    let same = get_elem?-eq-get_or list default (at_bound list i at) in grind only (same, at)
+
+pub each-none : {A : Type 0} {P : A → Type 0} → Each P []
+each-none i item at = absurd (grind only at)
+
+pub snoc-at : {A : Type 0} (list : List A) (last : A) (i : ℕ) (x : A)
+    → get_elem? (list ++ [ last ]) i ≡ Some x → (get_elem? list i ≡ Some x) ⊎ (x ≡ last)
+snoc-at [] last zero x at = inr (grind only at)
+snoc-at [] last (suc i) x at = absurd (grind only at)
+snoc-at (first ∷ rest) last zero x at = inl at
+snoc-at (first ∷ rest) last (suc i) x at = snoc-at rest last i x at
+
+pub each-snoc : {A : Type 0} {P : A → Type 0} (list : List A) (last : A) → P last → Each P list → Each P (list ++ [ last ])
+each-snoc {P = P} list last good before i item at = elim (snoc-at list last i item at) [
+    | inl old ↦ before i item old
+    | inr new ↦ subst P (sym new) good
+    ]
+
+pub snoc-long : {A : Type 0} (list : List A) (last : A) → length (list ++ [ last ]) ≡ length list + 1
+snoc-long [] last = refl
+snoc-long (first ∷ rest) last = let before = snoc-long rest last in omega only before
+
+pub each-set : {A : Type 0} {P : A → Type 0} (list : List A) (place : ℕ) (value : A) → P value → Each P list
+    → Each P (set list place value)
+each-set [] place value good before i item at = absurd (grind only at)
+each-set {P = P} (first ∷ rest) zero value good before zero item at =
+    let same : value ≡ item = grind only at in subst P same good
+each-set (first ∷ rest) zero value good before (suc i) item at = before (suc i) item at
+each-set (first ∷ rest) (suc place) value good before zero item at = before zero item at
+each-set (first ∷ rest) (suc place) value good before (suc i) item at =
+    each-set rest place value good (λ j. before (suc j)) i item at
+
+pub each-drop : {A : Type 0} {P : A → Type 0} (n : ℕ) (list : List A) → Each P list → Each P (drop n list)
+each-drop zero list before = before
+each-drop (suc n) [] before = before
+each-drop (suc n) (first ∷ rest) before = each-drop n rest (λ j. before (suc j))
+
+pub each-take : {A : Type 0} {P : A → Type 0} (n : ℕ) (list : List A) → Each P list → Each P (take n list)
+each-take zero list before i item at = absurd (grind only at)
+each-take (suc n) [] before i item at = before i item at
+each-take (suc n) (first ∷ rest) before zero item at = before zero item at
+each-take (suc n) (first ∷ rest) before (suc i) item at = each-take n rest (λ j. before (suc j)) i item at
+
+at-mem : {A : Type 0} (list : List A) (i : ℕ) (item : A) → get_elem? list i ≡ Some item → Mem item list
+at-mem [] i item at = absurd (grind only at)
+at-mem (first ∷ rest) zero item at =
+    let same : first ≡ item = grind only at in subst (λ it. Mem item (it ∷ rest)) (sym same) mem-cons_self
+at-mem (first ∷ rest) (suc i) item at = mem-cons_of_mem first (at-mem rest i item at)
+
+mem-under : {A : Type 0} {limit : ℕ} (list : List (A × ℕ)) (item : A × ℕ) → Each (λ it. it.1 < limit) list → Mem item list
+    → item.1 < limit
+mem-under [] item before here = absurd (not-mem-nil here)
+mem-under {A} {limit} (first ∷ rest) item before here =
+    Or.elim le_prop (eq-or-mem_of_mem-cons here)
+      (λ same. subst (λ (it : A × ℕ). it.1 < limit) (sym same) (before zero first refl))
+      (λ later. mem-under rest item (λ j. before (suc j)) later)
+
+-- Sorting keeps the bound on the rows that pairs name.
+pub sorted-under : {A : Type 0} {limit : ℕ} (old new : List (A × ℕ)) → Perm old new → Each (λ it. it.1 < limit) old
+    → Each (λ it. it.1 < limit) new
+sorted-under old new same before i item at =
+    mem-under old item before (Perm.subset (Perm.symm same) item (at-mem new i item at))
+
+pub nones : (size j : ℕ) → ◌≡◌ {A = ℕ} (get_or (replicate size 0) j 0) 0
+unfolding replicate
+nones zero j = refl
+nones (suc size) zero = refl
+nones (suc size) (suc j) = nones size j
+
+pub drop-next : {A : Type 0} (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → drop i list ≡ x ∷ drop (suc i) list
+drop-next [] i x at = absurd (grind only at)
+drop-next (first ∷ rest) zero x at =
+    let same : first ≡ x = grind only at in ap (λ it. it ∷ rest) same
+drop-next (first ∷ rest) (suc i) x at = drop-next rest i x at
+
+pub drop-set : {A : Type 0} (list : List A) (i : ℕ) (value : A) → drop (suc i) (set list i value) ≡ drop (suc i) list
+drop-set [] i value = refl
+drop-set (first ∷ rest) zero value = refl
+drop-set (first ∷ rest) (suc i) value = drop-set rest i value
+
+pub codes-below : (classes ids values : List ℕ) → Decodes classes ids values → Each (λ it. it < length classes) ids
+codes-below classes ids values codes i id at =
+    let below : i < length values = let within = at_bound ids i at in let long = codes.0 in omega only (within, long) in
+    let found = codes.1 i (get_or values i 0) (get_elem?-eq-get_or values 0 below) in
+    let same : id ≡ found.0 = grind only (at, found.1) in
+    subst (λ it. it < length classes) (sym same) (at_bound classes found.0 found.2)
+
+pub at-below : {limit : ℕ} (list : List ℕ) (i : ℕ) → i < length list → Each (λ it. it < limit) list → get_or list i 0 < limit
+at-below list i inside before = before i (get_or list i 0) (get_elem?-eq-get_or list 0 inside)
+
+-- Two lists that `==` finds equal are the same.
+pub lists-same : {eq : ℕ → ℕ → Bool} → ((a b : ℕ) → eq a b ≡ true → a ≡ b) → (one other : List ℕ)
+    → list_eq eq one other ≡ true → one ≡ other
+lists-same law [] [] same = refl
+lists-same law [] (_ ∷ _) same = absurd (grind only same)
+lists-same law (_ ∷ _) [] same = absurd (grind only same)
+lists-same {eq = eq} law (a ∷ one) (b ∷ other) same =
+    let both : (eq a b ≡ true) × (list_eq eq one other ≡ true) = grind only same in
+    ap (λ it. it ∷ one) (law a b both.0) ∙ ap (λ it. b ∷ it) (lists-same law one other both.1)

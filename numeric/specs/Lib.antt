@@ -1,0 +1,94 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌%◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Some
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Compare use le, lt
+from RattleIeee.Float use Float, binary64, canonicalize, fin, is_nan
+from RattleIntegers.Integer use pos
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+from Rattle.numeric.types use Node, Leaf, Split
+
+-- The same number. Every NaN becomes one NaN.
+abbrev pub number : Float → Float
+number = canonicalize
+
+abbrev pub zero : Float
+zero = fin false 0 (pos 0)
+
+mod _ {L : Type 0} where
+  -- Each split tests a real column, and its children come after it.
+  abbrev pub IsTree : ℕ → List (Node L) → Type 0
+  IsTree width nodes =
+      (0 < length nodes)
+        × ((i feature left : ℕ) (threshold : Float)
+            → get_elem? nodes i ≡ Some (Split feature threshold left)
+            → (feature < width) × (i < left) × (left + 1 < length nodes))
+
+  -- `path` lists the nodes visited after `i`. The last one is the leaf.
+  abbrev pub Follows : List (Node L) → List Float → List ℕ → ℕ → L → Type 0
+  Follows nodes row [] i leaf = get_elem? nodes i ≡ Some (Leaf leaf)
+  Follows nodes row (next ∷ path) i leaf =
+      (feature : ℕ) × (threshold : Float) × (left : ℕ)
+        × (get_elem? nodes i ≡ Some (Split feature threshold left))
+        × (next ≡ cond (le (get_or row feature zero) threshold) left (left + 1))
+        × Follows nodes row path next leaf
+
+-- No place in 0..count has a value above the one at `best`, and each number
+-- before `best` has a value below it.
+abbrev pub First : (Float → Float → Bool) → (ℕ → Float) → ℕ → ℕ → Type 0
+First below value count best =
+    ((i : ℕ) → i < count → below (value best) (value i) ≡ false)
+      × ((i : ℕ) → i < best → is_nan (value i) ≡ false → below (value i) (value best) ≡ true)
+
+abbrev pub smaller : Float → Float → Bool
+smaller a b = lt a b
+
+abbrev pub farther : Float → Float → Bool
+farther a b = lt b a
+
+abbrev pub item : List Float → ℕ → Float
+item list i = get_or list i zero
+
+abbrev pub squares : Float → List Float → List Float → Float
+squares total [] _ = total
+squares total (_ ∷ _) [] = total
+squares total (a ∷ rest) (b ∷ more) =
+    squares
+      (add binary64 total
+        (mul binary64 (sub binary64 (number a) (number b)) (sub binary64 (number a) (number b))))
+      rest more
+
+abbrev pub squared : List Float → List Float → Float
+squared = squares zero
+
+abbrev pub distance : List Float → List Float → ℕ → Float
+distance row centers c = squared row (take (length row) (drop (c * length row) centers))
+
+abbrev pub linear : Float → List Float → List Float → Float
+linear total _ [] = total
+linear total [] (_ ∷ _) = total
+linear total (weight ∷ weights) (value ∷ values) =
+    linear (add binary64 total (mul binary64 (number value) (number weight))) weights values
+
+-- One output per cell. Each relates to what `gives` says for its place and value.
+abbrev pub Cells : (ℕ → Float → Float) → (Float → Float → Type 0) → List Float → List Float → Type 0
+Cells gives Is inputs outputs =
+    (length outputs ≡ length inputs)
+      × ((i : ℕ) → i < length inputs → Is (get_or outputs i zero) (gives i (get_or inputs i zero)))
+
+abbrev pub filled : List Float → ℕ → Float → Float
+filled columns i value = cond (is_nan value) (get_or columns (i % length columns) zero) value
+
+abbrev pub standard : List Float → List Float → ℕ → Float → Float
+standard means scales i value =
+    div binary64
+      (sub binary64 (number value) (number (get_or means (i % length means) zero)))
+      (number (get_or scales (i % length means) zero))
+
+abbrev pub restored : List Float → List Float → ℕ → Float → Float
+restored means scales i value =
+    add binary64
+      (mul binary64 (number value) (number (get_or scales (i % length means) zero)))
+      (number (get_or means (i % length means) zero))

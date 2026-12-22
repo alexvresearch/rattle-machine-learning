@@ -1,0 +1,204 @@
+//! Least-squares trees.
+
+use crate::grow::{grow, Answer, Sample, Search, Target, Tree};
+use crate::order::Orders;
+use crate::{count, float, midpoint, Float};
+use numeric::plain;
+use tables::{Error, Matrix, Regressor, RegressorModel};
+use wire::Reader;
+
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ◌<◌ };
+ghost { from RattleGenerated.Prelude use Ok, ⊤ };
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+
+/// Least-squares tree. Each leaf predicts the mean of its training targets.
+#[derive(Clone, Copy, Debug, Drop)]
+pub struct DecisionTreeRegressor {
+    max_depth: usize,
+    min_leaf: usize,
+}
+
+impl Answer for f64 {
+    ghost fits = { λ _ _. ⊤ };
+    fn write(&self, out: &mut Vec<u8>) { wire::floats(out, &[*self]); }
+    fn read(r: &mut Reader, _classes: usize) -> Result<Self, Error> { r.number() }
+}
+
+/// Targets with a common shift and scale, which keep squared differences
+/// finite and the relative gains of the features as they were.
+#[derive(Drop)]
+struct SquaredError<'a> {
+    targets: &'a [f64],
+    scaled: Vec<Float>,
+    // The mean of the sorted rows from each place on.
+    suffix: Vec<Float>,
+    ghost scaled: { length scaled ≡ length targets.now },
+    ghost suffix: { length suffix ≡ length targets.now },
+}
+
+impl<'a> SquaredError<'a> {
+    fn new(targets: &'a [f64], rows: &[usize]) -> Self
+        requires some { 0 < length rows.now }
+        requires named { specs.Below (length targets.now) rows.now }
+        ensures { result.targets ≡ targets }
+    {
+        let mut low = targets[rows[0]];
+        let mut high = targets[rows[0]];
+        let mut i = 0usize;
+        while i < rows.len() {
+            let y = targets[rows[i]];
+            low = low.min(y);
+            high = high.max(y);
+            i += 1;
+        }
+        let center = float(midpoint(low, high));
+        let scale = if low == high {
+            float(1.0)
+        } else {
+            float(plain(float(high) - center).max(plain(center - float(low))))
+        };
+        let mut scaled = Vec::with_capacity(targets.len());
+        let mut i = 0usize;
+        while i < targets.len() {
+            scaled.push((float(targets[i]) - center) / scale);
+            i += 1;
+        }
+        SquaredError { targets, scaled, suffix: vec![float(0.0); targets.len()] }
+    }
+}
+
+/// Move a mean by a weighted step towards a value. Very large numbers with
+/// opposite signs need the slower form.
+#[inline]
+pub(crate) fn toward(mean: f64, value: f64, size: usize) -> f64 {
+    let weight = float(1.0) / count(size);
+    let step = float(value) - float(mean);
+    plain(if plain(step).is_finite() {
+        float(mean) + weight * step
+    } else {
+        float(mean) * (float(1.0) - weight) + float(value) * weight
+    })
+}
+
+impl<'a> Target for SquaredError<'a> {
+    type Leaf = f64;
+    ghost size = { λ it. length it.targets.now };
+    ghost groups = { λ _. 0 };
+
+    fn pure(&self, rows: &[usize]) -> bool {
+        let first = self.targets[rows[0]];
+        let mut i = 1usize;
+        while i < rows.len() {
+            if self.targets[rows[i]] != first { return false; }
+            i += 1;
+        }
+        true
+    }
+
+    fn leaf(&mut self, rows: &[usize]) -> f64 {
+        let mut mean = self.targets[rows[0]];
+        let mut i = 1usize;
+        while i < rows.len() {
+            mean = toward(mean, self.targets[rows[i]], i + 1);
+            i += 1;
+        }
+        mean
+    }
+
+    fn score(&mut self, search: &mut Search, feature: usize, sorted: &[(f64, usize)]) {
+        let n = sorted.len();
+        let mut right = float(0.0);
+        let mut i = n;
+        while i > 1 {
+            i -= 1;
+            right = right + (self.scaled[sorted[i].1] - right) / count(n - i);
+            self.suffix[i] = right;
+        }
+        let mut left = float(0.0);
+        let mut i = 1usize;
+        while i < n {
+            left = left + (self.scaled[sorted[i - 1].1] - left) / count(i);
+            // The decrease in squared error equals nL * nR / n times
+            // the squared distance between the two child means.
+            let gap = left - self.suffix[i];
+            search.consider(feature, sorted, i, gap * gap * (count(i) * count(n - i) / count(n)));
+            i += 1;
+        }
+    }
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct RegressionTree {
+    pub(crate) tree: Tree<f64>,
+    ghost shape: { numbers.IsTree (length tree.importances) tree.nodes },
+}
+
+pub(crate) fn finite(values: &[f64]) -> bool {
+    let mut i = 0usize;
+    while i < values.len() {
+        if !values[i].is_finite() { return false; }
+        i += 1;
+    }
+    true
+}
+
+impl DecisionTreeRegressor {
+    pub fn new(max_depth: usize) -> Self { DecisionTreeRegressor { max_depth, min_leaf: 1 } }
+
+    pub fn with_min_samples_leaf(mut self, size: usize) -> Self {
+        self.min_leaf = size;
+        self
+    }
+
+    pub(crate) fn fit_sample(&self, x: &Matrix, y: &[f64], sample: Sample, orders: &mut Orders) -> RegressionTree
+        requires some { 0 < x.now.height }
+        requires each { length sample.rows ≡ x.now.height }
+        requires paired { length y.now ≡ x.now.height }
+        ensures { length result.tree.importances ≡ x.now.width }
+    {
+        let mut target = SquaredError::new(y, &sample.rows);
+        let tree = grow(x, self.max_depth, self.min_leaf, sample, &mut target, orders);
+        RegressionTree { tree }
+    }
+}
+
+impl Regressor for DecisionTreeRegressor {
+    type Model = RegressionTree;
+
+    fn fit(&self, x: &Matrix, y: &[f64]) -> Result<RegressionTree, Error> {
+        x.check_fit(y.len())?;
+        if self.min_leaf == 0 { return Err(Error::InvalidParameter); }
+        if !finite(y) { return Err(Error::NonFinite); }
+        Ok(self.fit_sample(x, y, Sample::all(x), &mut Orders::single()))
+    }
+}
+
+impl RegressorModel for RegressionTree {
+    fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
+        x.check_width(self.tree.importances.len())?;
+        let mut values = Vec::with_capacity(x.rows());
+        let mut i = 0usize;
+        while i < x.rows() {
+            values.push(self.value(x.row(i)));
+            i += 1;
+        }
+        Ok(values)
+    }
+}
+
+impl RegressionTree {
+    pub(crate) fn value(&self, row: &[f64]) -> f64
+        requires { length row.now ≡ length self.now.tree.importances }
+    {
+        *self.tree.lookup(row)
+    }
+
+    pub fn depth(&self) -> usize { self.tree.depth }
+    pub fn leaf_count(&self) -> usize { self.tree.leaf_count() }
+
+    pub fn feature_importances(&self) -> &[f64]
+        ensures { result.now ≡ self.now.tree.importances }
+    { &self.tree.importances }
+}

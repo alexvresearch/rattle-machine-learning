@@ -1,0 +1,135 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from Rattle.core.specs.Numbers.F64 use abs
+from Rattle.core.specs.Numbers.F64.Plain use greatest
+from Rattle.counting.specs use Among, both, count, pairs
+from Rattle.numeric.specs use number
+from Rattle.numeric.specs use zero as nought
+from Rattle.scores.types use ClassificationReport, ClassScores
+from RattleGenerated.Prelude use Some
+from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
+from RattleIeee.Compare use eq
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub float : ℕ → Float
+float n = of_int binary64 (pos n)
+
+abbrev pub ratio : ℕ → ℕ → Float
+ratio part whole = div binary64 (float part) (float whole)
+
+abbrev pub positive : ℕ → ℕ
+positive n = cond (eqb n 0) 1 n
+
+-- A part of nothing is zero.
+abbrev pub share : ℕ → ℕ → Float
+share part whole = ratio part (positive whole)
+
+-- F1 from the rows that are both, the rows of the class and the rows predicted as it.
+abbrev pub balance : ℕ → ℕ → ℕ → Float
+balance hits support claimed =
+    div binary64 (mul binary64 (float 2) (float hits)) (float (positive (support + claimed)))
+
+abbrev pub hits : List ℕ → List ℕ → ℕ → ℕ
+hits actual predicted label = pairs (both label label) actual predicted
+
+abbrev pub Scores : ℕ → ℕ → ℕ → ℕ → ClassScores → Type 0
+Scores label support claimed right row =
+    (row.label ≡ label) × (row.support ≡ support)
+      × (number row.precision ≡ share right claimed)
+      × (number row.recall ≡ share right support)
+      × (number row.f1 ≡ balance right support claimed)
+
+abbrev pub Scored : List ℕ → List ℕ → ℕ → ClassScores → Type 0
+Scored actual predicted label =
+    Scores label (count label actual) (count label predicted) (hits actual predicted label)
+
+abbrev pub labels : List ClassScores → List ℕ
+labels [] = []
+labels (row ∷ rest) = row.label ∷ labels rest
+
+-- Add one field of every row, from left to right.
+abbrev pub total : (ClassScores → Float) → Float → List ClassScores → Float
+total field sum [] = sum
+total field sum (row ∷ rest) = total field (add binary64 sum (number (field row))) rest
+
+abbrev pub average : (ClassScores → Float) → List ClassScores → Float
+average field rows = div binary64 (total field nought rows) (float (length rows))
+
+abbrev pub Averaged : ClassificationReport → Type 0
+Averaged it =
+    (number it.macro_precision ≡ average (λ row. row.precision) it.classes)
+      × (number it.macro_recall ≡ average (λ row. row.recall) it.classes)
+      × (number it.macro_f1 ≡ average (λ row. row.f1) it.classes)
+
+-- Every label is `high` or one lower label, and both occur.
+abbrev pub Binary : List ℕ → ℕ → Type 0
+Binary values high =
+    (low : ℕ) × (low < high) × Among low values × Among high values
+      × ((i value : ℕ) → get_elem? values i ≡ Some value → (value ≡ low) ⊎ (value ≡ high))
+
+abbrev pub gaps : List Float → List Float → List Float
+gaps [] _ = []
+gaps (_ ∷ _) [] = []
+gaps (a ∷ rest) (b ∷ more) = sub binary64 (number a) (number b) ∷ gaps rest more
+
+abbrev pub away : Float → Float → List Float → List Float
+away _ _ [] = []
+away origin offset (a ∷ rest) =
+    sub binary64 (sub binary64 (number a) origin) offset ∷ away origin offset rest
+
+-- The largest absolute value.
+abbrev pub peak : Float → List Float → Float
+peak top [] = top
+peak top (gap ∷ rest) = peak (greatest top (abs gap)) rest
+
+abbrev pub part : Bool → Float → Float
+part squared z = cond squared (mul binary64 z z) (abs z)
+
+abbrev pub parts : Bool → Float → Float → List Float → Float
+parts _ _ sum [] = sum
+parts squared scale sum (gap ∷ rest) =
+    parts squared scale (add binary64 sum (part squared (div binary64 gap scale))) rest
+
+-- The mean absolute or squared value after dividing by the largest.
+abbrev pub mean : Bool → List Float → Float
+mean squared gaps =
+    let scale = peak nought gaps in
+    cond (eq scale nought) nought
+      (div binary64 (parts squared (number scale) nought gaps) (float (length gaps)))
+
+abbrev pub absolute : List Float → Float
+absolute gaps = mul binary64 (peak nought gaps) (mean false gaps)
+
+abbrev pub square : List Float → Float
+square gaps = mul binary64 (peak nought gaps) (mul binary64 (mean true gaps) (peak nought gaps))
+
+abbrev pub root : List Float → Float
+root gaps = mul binary64 (peak nought gaps) (sqrt binary64 (mean true gaps))
+
+abbrev pub shares : Float → ℕ → Float → List Float → Float
+shares _ _ sum [] = sum
+shares origin n sum (a ∷ rest) =
+    shares origin n (add binary64 sum (div binary64 (sub binary64 (number a) origin) (float n))) rest
+
+abbrev pub origin : List Float → Float
+origin [] = nought
+origin (a ∷ _) = number a
+
+-- One minus the squared error over the squared distance from the mean.
+abbrev pub determination : List Float → List Float → Float
+determination actual predicted =
+    let wrong = gaps actual predicted in
+    let first = origin actual in
+    let apart = away first (shares first (length actual) nought actual) actual in
+    let ratio = div binary64 (peak nought wrong) (peak nought apart) in
+    cond (eq (peak nought wrong) nought) (float 1)
+      (cond (eq (peak nought apart) nought) nought
+        (sub binary64 (float 1)
+          (mul binary64 (mul binary64 ratio (div binary64 (mean true wrong) (mean true apart))) ratio)))

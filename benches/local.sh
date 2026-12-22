@@ -3,10 +3,11 @@ set -eu
 cd "$(dirname "$0")/.."
 export COPYFILE_DISABLE=1
 image=python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+. ./crates.sh
 rattle=$(sed -n 's/^image=//p' run)
 deps=rattle-machine-learning-py312-$(cksum < benches/requirements.txt | awk '{print $1}')
 rev=$(git rev-parse --verify HEAD 2>/dev/null || echo unversioned)
-if test -n "$(git status --porcelain -- src holdout/src run benches 2>/dev/null)"; then
+if test -n "$(git status --porcelain -- src $sources crates.sh run benches 2>/dev/null)"; then
     rev="$rev-dirty"
 fi
 case "$(uname -s)" in
@@ -39,10 +40,9 @@ elif test "${1-}" = --forests; then
     mkdir -p .work/bench
     old=$(mktemp -d .work/bench/baseline.XXXXXX)
     trap 'rm -rf "$old"' EXIT
-    git archive "$baseline" src holdout/src | tar -xf - -C "$old"
-    mkdir "$old/benches"
-    cp run "$old/"
-    cp benches/workflows.rt "$old/benches/"
+    git archive "$baseline" run src holdout/src | tar -xf - -C "$old"
+    mkdir "$old/benchmarks"
+    cp benches/workflows.rt "$old/benchmarks/"
     "$old/run" build-benchmark workflows >&2
     extra=.work/bench/baseline
     mv "$old/.work/bench/workflows" "$extra"

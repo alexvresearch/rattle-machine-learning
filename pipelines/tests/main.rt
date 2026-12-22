@@ -1,0 +1,41 @@
+use linear_models::{LogisticRegression, Ridge};
+use pipelines::{load_logistic, load_ridge, save_logistic, save_ridge, FittedPipeline, Pipeline, Steps};
+use linear_models::RidgeModel;
+use tables::{Classifier, ClassifierModel, Matrix, Regressor, RegressorModel};
+use wire::Snapshot;
+
+fn main() {
+    let x = Matrix::new(4, 2, vec![1.0, 10.0, f64::NAN, 20.0, 3.0, 30.0, 5.0, 40.0]).unwrap();
+    let y = [1.0, 2.0, 3.0, 4.0];
+    let labels = [0usize, 0, 7, 7];
+    let model = Pipeline::new(Ridge::new(0.1)).impute().standardize().fit(&x, &y).unwrap();
+    assert_eq!(model.imputer().unwrap().means(), &[3.0, 25.0][..]);
+    let before = model.predict(&x).unwrap();
+    // The steps run first, so the estimator sees only what they made.
+    assert_eq!(model.estimator().predict(&model.transform(&x).unwrap()).unwrap(), before);
+
+    let bytes = save_ridge(&model);
+    assert_eq!(&bytes[..8], &[b'R', b'M', b'L', b'1', 1, 1, 1, 0][..]);
+    assert_eq!(load_ridge(&bytes).unwrap().predict(&x).unwrap(), before);
+    let nested = model.to_bytes();
+    assert_eq!(FittedPipeline::<RidgeModel>::from_bytes(&nested).unwrap().predict(&x).unwrap(), before);
+    for len in 0..bytes.len() { assert!(load_ridge(&bytes[..len]).is_err()); }
+    for len in 0..nested.len() { assert!(FittedPipeline::<RidgeModel>::from_bytes(&nested[..len]).is_err()); }
+    let mut longer = bytes.clone();
+    longer.push(0);
+    assert!(load_ridge(&longer).is_err());
+    assert!(load_logistic(&bytes).is_err());
+
+    let sorter = Pipeline::new(LogisticRegression::new(0.1)).impute().fit(&x, &labels).unwrap();
+    assert!(sorter.scaler().is_none());
+    let again = load_logistic(&save_logistic(&sorter)).unwrap();
+    assert_eq!(again.predict(&x).unwrap(), sorter.predict(&x).unwrap());
+
+    // Without steps the table goes through as it is, and missing values are refused.
+    let whole = Matrix::new(3, 1, vec![1.0, 2.0, 4.0]).unwrap();
+    let plain = Pipeline::new(Ridge::new(0.0)).fit(&whole, &[2.0, 4.0, 8.0]).unwrap();
+    assert_eq!(plain.transform(&whole).unwrap(), whole);
+    assert!(Steps::none().apply(&whole).unwrap().is_none());
+    assert!(Pipeline::new(Ridge::new(0.1)).fit(&x, &y).is_err());
+    println!("pipeline tests passed");
+}
