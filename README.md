@@ -31,7 +31,7 @@ with AVX2, under translation on Apple silicon. The community macOS port
 is untested.
 
 ```sh
-git clone --branch v0.1.0 https://github.com/alexvresearch/rattle-machine-learning.git
+git clone --branch v0.1.1 https://github.com/alexvresearch/rattle-machine-learning.git
 cd rattle-machine-learning
 ./run
 ```
