@@ -232,6 +232,26 @@ impl<'a> Criterion for Gini<'a> {
     }
 
     fn score(&mut self, search: &mut Search, feature: usize, sorted: &[(f64, usize)]) {
+        // With two classes and at most 2^26 observations all squared
+        // counts are exactly representable. Keep both counts in registers.
+        if self.left.len() == 2 && sorted.len() <= (1usize << 26) {
+            let n = sorted.len() as u64;
+            let ones: u64 = sorted.iter().map(|&(_, id)| self.labels[id] as u64).sum();
+            let zeros = n - ones;
+            let before = (ones * ones + zeros * zeros) as f64 / n as f64;
+            let mut left = 0u64;
+            search.sweep(feature, sorted, |i, id| {
+                let i = i as u64;
+                left += self.labels[id] as u64;
+                let right = ones - left;
+                let other_left = i - left;
+                let other_right = zeros - other_left;
+                let a = left * left + other_left * other_left;
+                let b = right * right + other_right * other_right;
+                a as f64 / i as f64 + b as f64 / (n - i) as f64 - before
+            });
+            return;
+        }
         // The weighted Gini cost is n - sum(counts squared) / n.
         // Increment and decrement those sums in constant time per row.
         let mut right_sq = 0.0;
