@@ -22,8 +22,9 @@ pub struct KMeansModel {
 }
 
 impl KMeans {
+    /// Use one greedy k-means++ start with seed zero.
     pub fn new(k: usize) -> Self {
-        Self { k, max_iter: 300, tol: 1e-4, plus_plus: None }
+        Self { k, max_iter: 300, tol: 1e-4, plus_plus: Some((0, 1)) }
     }
 
     pub fn with_max_iter(mut self, n: usize) -> Self {
@@ -45,6 +46,13 @@ impl KMeans {
         self
     }
 
+    /// Start with row zero, then choose the point farthest from its nearest
+    /// seed. Ties favor earlier rows. This replaces any k-means++ settings.
+    pub fn with_farthest_first(mut self) -> Self {
+        self.plus_plus = None;
+        self
+    }
+
     fn validate(&self, x: &Matrix) -> Result<(), Error> {
         if x.rows() == 0 { return Err(Error::Empty); }
         if self.k == 0 || self.k > x.rows() || self.max_iter == 0 ||
@@ -54,9 +62,7 @@ impl KMeans {
         x.validate()
     }
 
-    /// By default, seed the first center with row zero and each next center
-    /// with the row farthest from its nearest seed. Ties favor the earlier
-    /// input row. After with_kmeans_plus_plus, run from each random seeding and
+    /// Run from the chosen initialization. For repeated greedy starts,
     /// keep the lowest inertia. Ties favor the earlier start.
     /// If there are fewer than k distinct points, some centers can coincide.
     pub fn fit(&self, x: &Matrix) -> Result<KMeansModel, Error> {

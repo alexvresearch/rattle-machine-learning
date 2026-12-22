@@ -45,7 +45,7 @@ def rattle_pair(x, mode, seed):
 
 
 def farthest(x):
-    """Reproduce Rattle's default starting rule with NumPy inside the timer."""
+    """Reproduce Rattle's farthest-first rule with NumPy inside the timer."""
     import numpy as np
 
     ids = [0]
