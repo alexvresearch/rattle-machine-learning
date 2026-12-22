@@ -38,7 +38,20 @@ fn compare(rows: usize, width: usize, seed: u64, bootstrap: bool) {
     assert_eq!(r.fit(&x, &values).unwrap().to_bytes(), expected.to_bytes());
 }
 
+fn many_ranks() {
+    // Cross the two-byte boundary with every feature value distinct.
+    let n = 65537usize;
+    let data: Vec<_> = (0..n).map(|i| ((i * 13) % n) as f64).collect();
+    let labels: Vec<_> = data.iter().map(|&v| (v > 15000.0) as usize).collect();
+    let x = Matrix::new(n, 1, data).unwrap();
+    let config = RandomForestClassifier::new(3).with_seed(42).with_max_depth(2);
+    let jobs = (0..3).map(|i| config.fit_tree(&x, &labels, i)).collect();
+    let reference = config.assemble(jobs).unwrap();
+    assert_eq!(config.fit(&x, &labels).unwrap().to_bytes(), reference.to_bytes());
+}
+
 fn main() {
+    many_ranks();
     compare(16, 4, 0, true);
     compare(511, 5, 123, false);
     compare(4096, 6, 761, true);

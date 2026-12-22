@@ -21,6 +21,32 @@ impl Ranks {
         }
         Self { by_row, levels: level + 1 }
     }
+
+    // For dispersed ranks two stable passes keep the counters small.
+    fn radix(&self, rows: &[usize], bits: usize, counts: &mut [usize],
+             scratch: &mut Vec<usize>, out: &mut Vec<(f64, usize)>, x: &Matrix, feature: usize) {
+        let mask = (1usize << bits) - 1;
+        let (low, high) = counts.split_at_mut(mask + 1);
+        for &id in rows {
+            let rank = self.by_row[id] as usize;
+            low[rank & mask] += 1;
+            high[rank >> bits] += 1;
+        }
+        offsets(low);
+        offsets(high);
+        scratch.resize(rows.len(), 0);
+        for &id in rows {
+            let j = &mut low[self.by_row[id] as usize & mask];
+            scratch[*j] = id;
+            *j += 1;
+        }
+        out.resize(rows.len(), (0.0, 0));
+        for &id in scratch.iter() {
+            let j = &mut high[self.by_row[id] as usize >> bits];
+            out[*j] = (x.row(id)[feature], id);
+            *j += 1;
+        }
+    }
 }
 
 // Only batch training reuses the same input across multiple trees. Keep
@@ -29,17 +55,18 @@ pub(crate) struct Orders {
     columns: Vec<Option<Ranks>>,
     remaining: usize,
     positions: Vec<usize>,
+    scratch: Vec<usize>,
 }
 
 impl Orders {
     pub(crate) fn single() -> Self {
-        Self { columns: Vec::new(), remaining: 0, positions: Vec::new() }
+        Self { columns: Vec::new(), remaining: 0, positions: Vec::new(), scratch: Vec::new() }
     }
 
     pub(crate) fn forest(x: &Matrix, trees: usize) -> Self {
         let budget = 16 * 1024 * 1024;
         if trees < 3 || x.rows() < 256 || x.rows() > budget { return Self::single(); }
-        Self { columns: vec![None; x.cols()], remaining: budget, positions: Vec::new() }
+        Self { columns: vec![None; x.cols()], remaining: budget, positions: Vec::new(), scratch: Vec::new() }
     }
 
     pub(super) fn sort(&mut self, x: &Matrix, feature: usize, rows: &[usize],
@@ -60,12 +87,7 @@ impl Orders {
                     for &id in rows {
                         positions[ranks.by_row[id] as usize] += 1;
                     }
-                    let mut start = 0;
-                    for count in positions.iter_mut() {
-                        let next = start + *count;
-                        *count = start;
-                        start = next;
-                    }
+                    offsets(positions);
                     // Scatter in current node order, preserving bootstrap
                     // duplicates and the summation order of tied targets.
                     out.resize(rows.len(), (0.0, 0));
@@ -76,6 +98,17 @@ impl Orders {
                     }
                     return;
                 }
+                // Two digits cover all ranks, including a full 24-bit budget.
+                let bits = if ranks.levels <= 65536 { 8 }
+                    else if ranks.levels <= 1048576 { 10 } else { 12 };
+                let buckets = 1usize << bits;
+                if rows.len() >= buckets {
+                    let counts = &mut self.positions;
+                    counts.resize(2 * buckets, 0);
+                    counts.fill(0);
+                    ranks.radix(rows, bits, counts, &mut self.scratch, out, x, feature);
+                    return;
+                }
             }
         }
         out.clear();
@@ -83,5 +116,14 @@ impl Orders {
             out.push((x.row(id)[feature], id));
         }
         out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    }
+}
+
+fn offsets(counts: &mut [usize]) {
+    let mut start = 0;
+    for count in counts {
+        let next = start + *count;
+        *count = start;
+        start = next;
     }
 }
