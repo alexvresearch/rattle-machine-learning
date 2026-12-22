@@ -119,10 +119,10 @@ A batch `fit` can reuse the order of each feature across trees. It caches
 up to 64 MiB of ranks for the duration of that fit. The limit covers the
 rank arrays alone. Temporary sorting buffers and the trees use additional
 memory. Equal values keep their order within the current node, including
-repeated bootstrap rows. The [training comparison](benchmarks/forests.md)
+repeated bootstrap rows. The [training comparison](benches/forests.md)
 checks saved models against the earlier implementation.
 
-For [parallel fitting](integrations/train.rt), map `fit_tree(x, y, i)` over
+For [parallel fitting](examples/integrations/train.rt), map `fit_tree(x, y, i)` over
 `0..estimator.n_trees()` and pass the resulting vector of `Result<IndexedTree<_>, Error>`
 to `assemble(jobs)`. Use the same training rows and targets for every job.
 Assembly checks options, indices, feature widths and class alignment, then

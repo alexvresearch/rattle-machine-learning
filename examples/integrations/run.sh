@@ -1,7 +1,7 @@
 #!/bin/sh
 # Resolve published sources with Git. The compiler and example run offline.
 set -eu
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 image=$(sed -n 's/^image=//p' run)
 mkdir -p .work/links
 
@@ -22,7 +22,7 @@ snapshot() {
 
 snapshot rattle-dataframe a4267de554d44ce812761d25c24771edf348a535 src
 snapshot rattle-parallel 627475c5dbdb7f38cf2d1c8ac1ef0fa949f4d62a src layout/src gather/src
-COPYFILE_DISABLE=1 tar -cf - src holdout/src integrations/train.rt integrations/parts.csv \
+COPYFILE_DISABLE=1 tar -cf - src holdout/src examples/integrations/train.rt examples/integrations/parts.csv \
     .work/links/rattle-dataframe.tar .work/links/rattle-parallel.tar |
     docker run --rm -i --network none --cap-drop ALL --platform linux/amd64 "$image" sh -ec '
         tar --no-same-owner --warning=no-unknown-keyword -xf -
@@ -44,6 +44,6 @@ COPYFILE_DISABLE=1 tar -cf - src holdout/src integrations/train.rt integrations/
             "dataframe=$PWD/rattle-dataframe/src/lib.rt,core,os,std" \
             "holdout=$PWD/holdout/src/lib.rt,core,os,std" \
             "learning=$PWD/src/lib.rt,core,os,std,holdout" \
-            "app=$PWD/integrations/train.rt,core,os,std,learning,parallel,dataframe"
+            "app=$PWD/examples/integrations/train.rt,core,os,std,learning,parallel,dataframe"
         exec timeout -k 3s 120s /tmp/app
     '

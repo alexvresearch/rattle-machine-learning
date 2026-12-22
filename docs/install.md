@@ -66,9 +66,9 @@ and the included `holdout` module. The public target sets `proved = False`.
 Run `./run prove` to check the [holdout index contracts](../CONTRIBUTING.md#proof-coverage).
 
 Only the [CSV workflow](README.md#use-all-three-libraries) needs DataFrame and
-Parallel. Its [runner](../integrations/run.sh) uses the pinned commits from
+Parallel. Its [runner](../examples/integrations/run.sh) uses the pinned commits from
 sibling checkouts or fetches them with Git.
 
-The [benchmark comparisons](../benchmarks/protocol.md) use Python. For
+The [benchmark comparisons](../benches/protocol.md) use Python. For
 `./run benchmark --forests`, use a full Git clone. The comparison reads
 an earlier implementation from Git history, which the source archive omits.

@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | Classify new rows from similar examples | `KNeighborsClassifier` | [Quick start](../examples/quickstart.rt) |
 | Fit a line or regularize the coefficients | `Ridge` | [Select a penalty and reload the model](../examples/regression.rt) |
-| Predict the probability of a binary label | `LogisticRegression` | [Read and classify CSV rows](../integrations/train.rt) |
+| Predict the probability of a binary label | `LogisticRegression` | [Read and classify CSV rows](../examples/integrations/train.rt) |
 | Learn a series of threshold decisions | `DecisionTreeClassifier`, `DecisionTreeRegressor` | [Tree examples in the test suite](../tests/tree.rt) |
 | Train a forest on named numeric and categorical columns | `MixedPipeline`, `RandomForestClassifier` | [Group machines and save a model](../examples/forest.rt) |
 | Predict a future observation | `TimePlan`, `backtest_regressor` | [Forecast daily orders](../examples/forecast.rt) |
@@ -72,7 +72,7 @@ numbers can change with the seed.
 Use `with_farthest_first()` to reproduce the earlier rule that starts at
 row zero and repeatedly selects the point farthest from its nearest
 center. Use `fit_from(&x, &initial)` to run once from your own centers. The
-[seeding comparison](../benchmarks/seeding.md) measures the cost of
+[seeding comparison](../benches/seeding.md) measures the cost of
 additional starts and their effect on four grids with outliers.
 
 ## Compare models
@@ -150,8 +150,8 @@ shows that interface.
 ./run workflow
 ```
 
-The [training program](../integrations/train.rt) reads the
-[example CSV](../integrations/parts.csv) through
+The [training program](../examples/integrations/train.rt) reads the
+[example CSV](../examples/integrations/parts.csv) through
 [Rattle DataFrame](https://github.com/alexvresearch/rattle-dataframe).
 [Rattle Parallel](https://github.com/alexvresearch/rattle-parallel) runs
 the logistic parameter search and tree evaluation on one pool. Both use
@@ -163,7 +163,7 @@ indices to workers and `assemble` places the results back in index order.
 The example checks probabilities, regression predictions and saved bytes
 against sequential fits with one, two and four workers.
 
-The [runner](../integrations/run.sh) pins
+The [runner](../examples/integrations/run.sh) pins
 [DataFrame v0.1.1](https://github.com/alexvresearch/rattle-dataframe/tree/v0.1.1)
 and [Parallel v0.1.0](https://github.com/alexvresearch/rattle-parallel/tree/v0.1.0).
 It uses those exact commits from sibling repositories when available

@@ -4,9 +4,9 @@ cd "$(dirname "$0")/.."
 export COPYFILE_DISABLE=1
 image=python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
 rattle=$(sed -n 's/^image=//p' run)
-deps=rattle-machine-learning-py312-$(cksum < benchmarks/requirements.txt | awk '{print $1}')
+deps=rattle-machine-learning-py312-$(cksum < benches/requirements.txt | awk '{print $1}')
 rev=$(git rev-parse --verify HEAD 2>/dev/null || echo unversioned)
-if test -n "$(git status --porcelain -- src holdout/src run benchmarks 2>/dev/null)"; then
+if test -n "$(git status --porcelain -- src holdout/src run benches 2>/dev/null)"; then
     rev="$rev-dirty"
 fi
 case "$(uname -s)" in
@@ -40,9 +40,9 @@ elif test "${1-}" = --forests; then
     old=$(mktemp -d .work/bench/baseline.XXXXXX)
     trap 'rm -rf "$old"' EXIT
     git archive "$baseline" src holdout/src | tar -xf - -C "$old"
-    mkdir "$old/benchmarks"
+    mkdir "$old/benches"
     cp run "$old/"
-    cp benchmarks/workflows.rt "$old/benchmarks/"
+    cp benches/workflows.rt "$old/benches/"
     "$old/run" build-benchmark workflows >&2
     extra=.work/bench/baseline
     mv "$old/.work/bench/workflows" "$extra"
@@ -55,13 +55,13 @@ docker run --rm -i --platform linux/amd64 --cap-drop ALL -v "$deps:/deps" "$imag
             --upgrade --target /deps -r /tmp/requirements.txt
         touch /deps/ready
     fi
-' < benchmarks/requirements.txt >&2
-tar -cf - ".work/bench/$worker" ${extra:+"$extra"} benchmarks/compare.py benchmarks/workflows.py \
-    benchmarks/timing.py benchmarks/seeding.py benchmarks/forests.py |
+' < benches/requirements.txt >&2
+tar -cf - ".work/bench/$worker" ${extra:+"$extra"} benches/compare.py benches/workflows.py \
+    benches/timing.py benches/seeding.py benches/forests.py |
     docker run --rm -i --platform linux/amd64 --network none --cap-drop ALL \
         -v "$deps:/deps:ro" -e PYTHONPATH=/deps -e HOST_CPU="$cpu" -w /src \
         -e PYTHON_IMAGE="$image" -e RATTLE_IMAGE="$rattle" -e REVISION="$rev" -e DRIVER="$driver" -e BASELINE="$baseline" \
         "$image" sh -ec '
             tar --no-same-owner --warning=no-unknown-keyword -xf -
-            exec python -B "benchmarks/$DRIVER.py" "$@"
+            exec python -B "benches/$DRIVER.py" "$@"
         ' sh "$@"

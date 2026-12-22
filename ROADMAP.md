@@ -26,7 +26,7 @@ and separately fitted models.
 3. Add multiclass linear classification and metrics for class imbalance.
 4. Measure forest fitting and batch prediction on native x86-64 hardware
    and real datasets. Compare parallel fits under matched CPU budgets.
-   The [serial comparison](benchmarks/forests.md) uses synthetic data and
+   The [serial comparison](benches/forests.md) uses synthetic data and
    translated Linux x86-64.
 
 ## Later

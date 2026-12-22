@@ -14,7 +14,7 @@ does not require a shared host directory.
 | `./run benchmark --smoke` | Check the original four workloads against scikit-learn |
 | `./run benchmark --workflows --smoke` | Check both forests, a mixed pipeline, rolling predictions and a tree snapshot |
 | `./run benchmark --workflows --smoke --skewed` | Repeat with tied features and a frequent category |
-| `./run benchmark --forests --smoke` | Compare forest snapshots and predictions with the [baseline revision](benchmarks/forests.md) and score against scikit-learn |
+| `./run benchmark --forests --smoke` | Compare forest snapshots and predictions with the [baseline revision](benches/forests.md) and score against scikit-learn |
 | `./run benchmark --seeding --smoke` | Check initialization, assignments and inertia against scikit-learn |
 
 ## Change a model
@@ -28,7 +28,7 @@ does not require a shared host directory.
    a test and verify the training state stays fixed.
 4. Update [the API reference](API.md) and run `./run check`. Include the
    command and its result in a pull request. For performance changes,
-   choose the relevant [benchmark](benchmarks/README.md) and compare both
+   choose the relevant [benchmark](benches/README.md) and compare both
    revisions with other CPU-intensive work idle.
 
 ## Proof coverage
@@ -52,4 +52,4 @@ Shuffling, stratification, group assignment, timestamp windows, fitted
 transforms, numerical algorithms and the full pipelines have runtime tests.
 The [learning target](BUILD.bazel) uses `proved = False`. Example and
 benchmark binaries compile with `--unproved`. See [time and group tests](tests/time.rt),
-[mixed backtests](tests/mixed_time.rt) and the [worker-count checks](integrations/train.rt).
+[mixed backtests](tests/mixed_time.rt) and the [worker-count checks](examples/integrations/train.rt).

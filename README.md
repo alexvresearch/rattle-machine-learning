@@ -82,7 +82,7 @@ fn main() {
 | Forecast orders with a reporting delay | [forecast.rt](examples/forecast.rt) | [Time windows](docs/README.md#forecast-with-a-reporting-delay) |
 | Compare K-means starts on data with outliers | [cluster_starts.rt](examples/cluster_starts.rt) | [Starting centers](docs/README.md#choose-k-means-starting-centers) |
 
-Run `./run examples/forest.rt` or choose another file from [examples/](examples/). The [CSV workflow](integrations/train.rt)
+Run `./run examples/forest.rt` or choose another file from [examples/](examples/). The [CSV workflow](examples/integrations/train.rt)
 uses Rattle DataFrame to read the data and Rattle Parallel to fit trees
 concurrently. Try it with `./run workflow`.
 
@@ -114,8 +114,8 @@ used four 2,048-row windows and 64 predictions per window. We ran seven
 rounds on one Linux x86-64 Docker CPU under Rosetta on an Apple M4 Pro.
 Translation can affect the two libraries differently. See
 [the tested revision, 23e15ae](https://github.com/alexvresearch/rattle-machine-learning/tree/23e15aea1b002d61ca2e4dae693205ed1b8e13db),
-[timing ranges and method](benchmarks/README.md#fit-and-predict-on-4096-rows)
-and [raw samples](benchmarks/comparison.json).
+[timing ranges and method](benches/README.md#fit-and-predict-on-4096-rows)
+and [raw samples](benches/comparison.json).
 
 ## K-means with outliers
 
@@ -150,7 +150,7 @@ time at seed 0 and checked recovery across seeds 0 through 19.
 | Greedy k-means++, ten starts | 0.512 ms | 3.836 ms | 20/20 | 20/20 |
 
 Farthest first is deterministic. The Python benchmark supplied an
-equivalent NumPy initializer for that row. The [seeding protocol](benchmarks/seeding.md)
+equivalent NumPy initializer for that row. The [seeding protocol](benches/seeding.md)
 explains the 404-point dataset and the recovery check.
 
 </details>
@@ -159,7 +159,7 @@ explains the 404-point dataset and the recovery check.
 
 - [User guide](docs/README.md) and [API reference](API.md) for the `learning` crate.
 - [Model snapshots](API.md#persistence) for supported formats and stored data.
-- [Benchmark results](benchmarks/README.md) and [forest training comparisons](benchmarks/forests.md) for timings and prediction quality.
+- [Benchmark results](benches/README.md) and [forest training comparisons](benches/forests.md) for timings and prediction quality.
 
 [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Project history](docs/history.md)
 
