@@ -1,0 +1,32 @@
+#![dialect(Rust)]
+use learning::Matrix;
+use learning::cluster::KMeans;
+use std::time::Instant;
+
+fn main() {
+    let args: Vec<_> = std::env::args().collect();
+    let seed: u64 = args[2].parse().unwrap();
+    let starts = if args[1] == "farthest" { None } else { Some(args[1].parse::<usize>().unwrap()) };
+    let mut data = Vec::new();
+    for i in 0..400 {
+        let (cell, group) = (i / 4, i % 4);
+        data.push((cell % 10) as f64 * 0.2 + (group % 2) as f64 * 20.0);
+        data.push((cell / 10) as f64 * 0.2 + (group / 2) as f64 * 20.0);
+    }
+    data.extend_from_slice(&[-45.0, -45.0, 65.0, -45.0, -45.0, 65.0, 65.0, 65.0]);
+    let x = Matrix::new(404, 2, data).unwrap();
+    for _ in 0..2 {
+        let start = Instant::now();
+        let mut estimator = KMeans::new(4).with_tol(0.0);
+        if let Some(n) = starts {
+            estimator = estimator.with_kmeans_plus_plus(seed, n);
+        }
+        let model = estimator.fit(&x).unwrap();
+        let ns = start.elapsed().as_nanos();
+        assert_eq!(model.predict(&x).unwrap(), model.labels());
+        print!("{ns} {:.17} {}", model.inertia(), model.iterations());
+        for v in model.centers().data() { print!(" {v:.17}"); }
+        for id in model.labels() { print!(" {id}"); }
+        println!();
+    }
+}

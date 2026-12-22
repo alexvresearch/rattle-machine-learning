@@ -1,12 +1,9 @@
 """Measure fitting and prediction separately, or serializing and reloading a tree."""
 
 import argparse
-import hashlib
 import json
 import math
-import os
 import pickle
-import platform
 import subprocess
 import sys
 import time
@@ -14,6 +11,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from compare import HELD_OUT, dataset, summarize
+from timing import environment, finish
 
 WORKER = Path(".work/bench/workflows")
 CASES = ("forest", "regression", "mixed", "time", "snapshot")
@@ -237,34 +235,7 @@ def main():
     if len(set(args.cases)) != len(args.cases):
         parser.error("choose each case only once")
 
-    cpus = sorted(os.sched_getaffinity(0))
-    os.sched_setaffinity(0, {cpus[-1]})
-    for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "BLIS_NUM_THREADS"):
-        os.environ[variable] = "1"
-    import numpy
-    import scipy
-    import sklearn
-    from threadpoolctl import threadpool_info
-
-    quota = Path("/sys/fs/cgroup/cpu.max")
-    report = {
-        **vars(args),
-        "held_out": HELD_OUT,
-        "revision": os.environ["REVISION"],
-        "host": os.environ["HOST_CPU"],
-        "guest": f"{platform.machine()} Linux {platform.release()}",
-        "rattle_image": os.environ["RATTLE_IMAGE"],
-        "python_image": os.environ["PYTHON_IMAGE"],
-        "worker_sha256": hashlib.sha256(WORKER.read_bytes()).hexdigest(),
-        "python": platform.python_version(),
-        "numpy": numpy.__version__,
-        "scipy": scipy.__version__,
-        "sklearn": sklearn.__version__,
-        "available_cpus": cpus,
-        "cpus": sorted(os.sched_getaffinity(0)),
-        "cpu_max": quota.read_text().strip() if quota.is_file() else None,
-        "load_before": os.getloadavg(),
-    }
+    report = {**vars(args), "held_out": HELD_OUT, **environment(WORKER)}
     rows, target, labels = workflow_data(args.size, args.skewed)
     results = []
     for case in args.cases:
@@ -272,13 +243,7 @@ def main():
         results.append(row)
         print(f"{case} checked {row['values_compared']} values", file=sys.stderr)
 
-    pools = threadpool_info()
-    if any(pool["num_threads"] != 1 for pool in pools):
-        raise RuntimeError(f"unexpected thread allocation {pools}")
-    report["thread_pools"] = [
-        {k: pool[k] for k in ("internal_api", "version", "num_threads")} for pool in pools
-    ]
-    report["load_after"] = os.getloadavg()
+    finish(report)
     report["results"] = results
     report["values_compared"] = sum(row["values_compared"] for row in results)
     if args.smoke:

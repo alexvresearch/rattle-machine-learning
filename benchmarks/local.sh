@@ -20,6 +20,10 @@ if test "${1-}" = --workflows; then
     shift
     worker=workflows
     driver=workflows
+elif test "${1-}" = --seeding; then
+    shift
+    worker=seeding
+    driver=seeding
 fi
 ./run build-benchmark "$worker" >&2
 docker run --rm -i --platform linux/amd64 --cap-drop ALL -v "$deps:/deps" "$image" sh -ec '
@@ -30,7 +34,7 @@ docker run --rm -i --platform linux/amd64 --cap-drop ALL -v "$deps:/deps" "$imag
         touch /deps/ready
     fi
 ' < benchmarks/requirements.txt >&2
-tar -cf - ".work/bench/$worker" benchmarks/compare.py benchmarks/workflows.py |
+tar -cf - ".work/bench/$worker" benchmarks/compare.py benchmarks/workflows.py benchmarks/timing.py benchmarks/seeding.py |
     docker run --rm -i --platform linux/amd64 --network none --cap-drop ALL \
         -v "$deps:/deps:ro" -e PYTHONPATH=/deps -e HOST_CPU="$cpu" -w /src \
         -e PYTHON_IMAGE="$image" -e RATTLE_IMAGE="$rattle" -e REVISION="$rev" -e DRIVER="$driver" \
