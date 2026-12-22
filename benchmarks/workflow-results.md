@@ -2,6 +2,9 @@
 
 [Protocol](workflows.md) · [Rattle program](workflows.rt) · [Python driver](workflows.py) · [Other benchmarks](README.md)
 
+These measurements used [1030351](https://github.com/alexvresearch/rattle-machine-learning/tree/10303516675a7ddc4d79d63a6f591c9f1642303b).
+See the [updated forest comparison](forests.md) for the newer batch fit.
+
 Rattle had lower median batch prediction times in all four prediction
 workloads at both sizes. The fit results depended on the input. On the
 larger, skewed data, scikit-learn trained both forests and the four rolling

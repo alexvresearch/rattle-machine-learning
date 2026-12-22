@@ -1,6 +1,20 @@
 # Training and prediction benchmarks
 
-## Workflow results
+## Random forests
+
+[Compare forest training before and after optimization](forests.md)
+on three synthetic inputs. Median training time fell 38–52% across
+the six cases on one translated x86-64 CPU. The report includes held-out
+scores, scikit-learn timings and [all nine rounds](forests.json).
+Both Rattle builds produced identical model bytes and predictions.
+
+## K-means seeding
+
+[Compare three initialization settings](seeding.md) on four grids with
+outliers. The test checks inertia and cluster membership over 20 seeds,
+and measures the time spent fitting from one or ten starts.
+
+## Earlier workflow results
 
 [Compare training, batch prediction and snapshots](workflow-results.md)
 on 4,096 rows and 16,384 rows with skewed features. The comparison includes
@@ -8,18 +22,12 @@ classification and regression forests, a mixed numeric and categorical
 pipeline, rolling evaluation and tree serialization. It reports prediction
 differences and model sizes alongside timings.
 
-At the larger size, Rattle predicted 256 rows in 0.101 ms for the forest
-classifier and scikit-learn took 0.885 ms. Training those models took
+On the larger input, the earlier Rattle classifier predicted 256 rows
+in 0.101 ms and scikit-learn took 0.885 ms. Training those models took
 83.24 ms and 75.68 ms respectively. Both measurements are medians of
 seven rounds on a single guest CPU under Rosetta.
 
 [Workflow protocol](workflows.md) · [Standard input](workflows.json) · [Skewed input](skewed.json)
-
-## K-means seeding
-
-[Compare three initialization settings](seeding.md) on four grids with
-outliers. The test checks inertia and cluster membership over 20 seeds,
-and measures the time spent fitting from one or ten starts.
 
 ## Original workloads
 
@@ -92,6 +100,10 @@ Use Docker on Linux x86-64. The first comparison downloads the pinned
 container runs offline.
 
 ```sh
+./run benchmark --forests --smoke
+./run benchmark --forests > /tmp/forests.json
+./run benchmark --seeding --smoke
+./run benchmark --seeding > /tmp/seeding.json
 ./run benchmark --smoke
 ./run benchmark > /tmp/results.json
 ./run benchmark --workflows --smoke
