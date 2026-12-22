@@ -2,10 +2,11 @@
 
 ## Try an example with Docker
 
-Use a shell with Git, tar and a Docker engine that can run Linux x86-64 with AVX2.
+Use Git, tar and Docker with Linux x86-64 and AVX2 support. On Apple silicon
+the Linux container runs under translation. The community macOS port is untested.
 
 ```sh
-git clone https://github.com/alexvresearch/rattle-machine-learning.git
+git clone --branch v0.1.0 https://github.com/alexvresearch/rattle-machine-learning.git
 cd rattle-machine-learning
 ./run
 ```
@@ -27,7 +28,7 @@ In your application's `MODULE.bazel`, declare the module.
 module(name = "sample")
 
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattle_machine_learning")
+bazel_dep(name = "rattle_machine_learning", version = "0.1.0")
 local_path_override(
     module_name = "rattle_machine_learning",
     path = "../rattle-machine-learning",
@@ -60,7 +61,14 @@ bazel build --override_module=rattle="$RATTLE_MODULE" //:sample
 ./bazel-bin/sample
 ```
 
-The sample imports `learning`. The core library needs Rattle's standard
-library and the included holdout module. Python is used only for the
-[comparison](../benchmarks/protocol.md). DataFrame and Parallel are optional
-for the [CSV workflow](README.md#use-all-three-libraries).
+The sample imports `learning`. The core library uses Rattle's standard library
+and the included `holdout` module. The public target sets `proved = False`.
+Run `./run prove` to check the [holdout index contracts](../CONTRIBUTING.md#proof-coverage).
+
+Only the [CSV workflow](README.md#use-all-three-libraries) needs DataFrame and
+Parallel. Its [runner](../integrations/run.sh) uses the pinned commits from
+sibling checkouts or fetches them with Git.
+
+The [benchmark comparisons](../benchmarks/protocol.md) use Python. For
+`./run benchmark --forests`, use a full Git clone. The comparison reads
+an earlier implementation from Git history, which the source archive omits.
