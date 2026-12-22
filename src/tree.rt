@@ -1,5 +1,7 @@
 //! Classification and regression trees over dense numeric features.
 use crate::random::Draws;
+mod order;
+pub(crate) use order::Orders;
 use crate::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
 
 #[derive(Clone, Debug)]
@@ -102,7 +104,7 @@ impl Sample {
 }
 
 fn grow<C: Criterion>(
-    x: &Matrix, max_depth: usize, min_leaf: usize, mut sample: Sample, mut target: C,
+    x: &Matrix, max_depth: usize, min_leaf: usize, mut sample: Sample, mut target: C, orders: &mut Orders,
 ) -> Tree<C::Leaf> {
     let mut columns: Vec<_> = (0..x.cols()).collect();
     let mut sorted: Vec<(f64, usize)> = Vec::with_capacity(x.rows());
@@ -126,11 +128,7 @@ fn grow<C: Criterion>(
                     columns.swap(j, other);
                 }
                 let feature = columns[j];
-                sorted.clear();
-                for &id in rows.iter() {
-                    sorted.push((x.row(id)[feature], id));
-                }
-                sorted.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+                orders.sort(x, feature, rows, &mut sorted);
                 target.score(&mut search, feature, &sorted);
             }
         }
@@ -271,18 +269,18 @@ impl Classifier for DecisionTreeClassifier {
     fn fit(&self, x: &Matrix, y: &[usize]) -> Result<ClassificationTree, Error> {
         x.check_fit(y.len())?;
         if self.min_leaf == 0 { return Err(Error::InvalidParameter); }
-        Ok(self.fit_sample(x, &Labels::new(y), Sample::all(x)))
+        Ok(self.fit_sample(x, &Labels::new(y), Sample::all(x), &mut Orders::single()))
     }
 }
 
 impl DecisionTreeClassifier {
-    pub(crate) fn fit_sample(&self, x: &Matrix, y: &Labels, sample: Sample) -> ClassificationTree {
+    pub(crate) fn fit_sample(&self, x: &Matrix, y: &Labels, sample: Sample, orders: &mut Orders) -> ClassificationTree {
         let counts = Gini {
             labels: &y.encoded,
             left: vec![0; y.classes.len()],
             right: vec![0; y.classes.len()],
         };
-        let tree = grow(x, self.max_depth, self.min_leaf, sample, counts);
+        let tree = grow(x, self.max_depth, self.min_leaf, sample, counts, orders);
         ClassificationTree { tree, classes: y.classes.clone() }
     }
 }
@@ -412,14 +410,14 @@ impl Regressor for DecisionTreeRegressor {
         x.check_fit(y.len())?;
         if self.min_leaf == 0 { return Err(Error::InvalidParameter); }
         if y.iter().any(|v| !v.is_finite()) { return Err(Error::NonFinite); }
-        Ok(self.fit_sample(x, y, Sample::all(x)))
+        Ok(self.fit_sample(x, y, Sample::all(x), &mut Orders::single()))
     }
 }
 
 impl DecisionTreeRegressor {
-    pub(crate) fn fit_sample(&self, x: &Matrix, y: &[f64], sample: Sample) -> RegressionTree {
+    pub(crate) fn fit_sample(&self, x: &Matrix, y: &[f64], sample: Sample, orders: &mut Orders) -> RegressionTree {
         let target = SquaredError::new(y, &sample.rows);
-        let tree = grow(x, self.max_depth, self.min_leaf, sample, target);
+        let tree = grow(x, self.max_depth, self.min_leaf, sample, target, orders);
         RegressionTree { tree }
     }
 }

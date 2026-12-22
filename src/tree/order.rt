@@ -1,0 +1,87 @@
+//! Stable feature ordering for repeated splits on one immutable matrix.
+use crate::Matrix;
+
+#[derive(Clone)]
+struct Ranks {
+    by_row: Vec<u32>,
+    levels: usize,
+}
+
+impl Ranks {
+    fn build(x: &Matrix, feature: usize) -> Self {
+        let mut pairs: Vec<_> = (0..x.rows()).map(|i| (x.row(i)[feature], i)).collect();
+        // The order among equal values here is immaterial. They get the
+        // same rank, including both signs of zero.
+        pairs.sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        let mut by_row = vec![0u32; x.rows()];
+        let mut level = 0;
+        for i in 0..pairs.len() {
+            if i > 0 && pairs[i].0 != pairs[i - 1].0 { level += 1; }
+            by_row[pairs[i].1] = level as u32;
+        }
+        Self { by_row, levels: level + 1 }
+    }
+}
+
+// Only batch training reuses the same input across multiple trees. Keep
+// at most 64 MiB of ranks, populated on demand for features actually tried.
+pub(crate) struct Orders {
+    columns: Vec<Option<Ranks>>,
+    remaining: usize,
+    positions: Vec<usize>,
+}
+
+impl Orders {
+    pub(crate) fn single() -> Self {
+        Self { columns: Vec::new(), remaining: 0, positions: Vec::new() }
+    }
+
+    pub(crate) fn forest(x: &Matrix, trees: usize) -> Self {
+        let budget = 16 * 1024 * 1024;
+        if trees < 3 || x.rows() < 256 || x.rows() > budget { return Self::single(); }
+        Self { columns: vec![None; x.cols()], remaining: budget, positions: Vec::new() }
+    }
+
+    pub(super) fn sort(&mut self, x: &Matrix, feature: usize, rows: &[usize],
+                       out: &mut Vec<(f64, usize)>) {
+        if rows.len() >= 128 && !self.columns.is_empty() {
+            let column = &mut self.columns[feature];
+            if column.is_none() && x.rows() <= self.remaining && rows.len() >= x.rows() / 4 {
+                *column = Some(Ranks::build(x, feature));
+                self.remaining -= x.rows();
+            }
+            if let Some(ranks) = column {
+                // Clearing all positions costs more than a small local sort
+                // when a deep node covers few of the column's distinct values.
+                if ranks.levels <= 4 * rows.len() && ranks.levels <= 65536 {
+                    let positions = &mut self.positions;
+                    positions.resize(ranks.levels, 0);
+                    positions.fill(0);
+                    for &id in rows {
+                        positions[ranks.by_row[id] as usize] += 1;
+                    }
+                    let mut start = 0;
+                    for count in positions.iter_mut() {
+                        let next = start + *count;
+                        *count = start;
+                        start = next;
+                    }
+                    // Scatter in current node order, preserving bootstrap
+                    // duplicates and the summation order of tied targets.
+                    out.resize(rows.len(), (0.0, 0));
+                    for &id in rows {
+                        let index = &mut positions[ranks.by_row[id] as usize];
+                        out[*index] = (x.row(id)[feature], id);
+                        *index += 1;
+                    }
+                    return;
+                }
+            }
+        }
+        out.clear();
+        for &id in rows {
+            out.push((x.row(id)[feature], id));
+        }
+        out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    }
+}
