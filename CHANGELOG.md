@@ -12,8 +12,10 @@ First versioned release of Rattle Machine Learning. Depend on
 - Fit imputers, scalers and one-hot encoders on training rows. Build numeric
   or mixed pipelines with explicit handling for unknown categories.
 - Fit ridge regression, binary logistic regression, nearest neighbors,
-  decision trees, seeded random forests and k-means. Choose farthest-first,
-  explicit centers or repeated greedy k-means++ starts for clustering.
+  decision trees, seeded random forests and k-means. Clustering defaults to
+  one greedy k-means++ start with seed 0. Refit results and cluster numbers
+  can differ from earlier development builds. Use `with_farthest_first()`
+  for the old initialization, or provide explicit centers or repeated starts.
 - Use ordered, shuffled, stratified or grouped folds. Backtest with expanding
   or rolling time windows and an optional gap. Score and refit candidates
   with cross-validation.

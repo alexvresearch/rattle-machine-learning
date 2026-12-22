@@ -105,15 +105,18 @@ and [raw samples](benchmarks/comparison.json).
 ## K-means with outliers
 
 The timing above uses the same three starting centers for both libraries.
-When you omit the centers, Rattle starts at the first row and picks
-the farthest points next. A distant outlier can take a center that would
-otherwise represent a dense group.
+By default, `KMeans::new(4).fit(&points)` uses one greedy k-means++ start
+with seed 0. For the earlier behavior, use `with_farthest_first()`. That
+rule starts at the first row and picks the farthest points next. A distant
+outlier can take a center that would otherwise represent a dense group.
 
 Use `KMeans::new(4).with_kmeans_plus_plus(42, 10).fit(&points)` to try
 ten initializations with seed 42. The fit keeps the lowest inertia, the
 sum of squared distances to the assigned centers. In the
 [example with 2,000 points and eight outliers](examples/cluster_starts.rt),
-inertia fell from 408,810.99 to 12,807.85 and all four groups were recovered.
+the default and the ten-start fit both reached inertia 12,807.85.
+Farthest-first gave 408,810.99. The example checks that the ten-start
+fit kept all four groups together.
 
 ```sh
 ./run examples/cluster_starts.rt

@@ -60,16 +60,18 @@ strings, then append its output with `Matrix::hstack`.
 
 ## Choose K-means starting centers
 
-`KMeans::new(4).fit(&x)` keeps the original deterministic rule. It starts
-at row zero and repeatedly selects the point farthest from its nearest
-center. If distant outliers pull centers away from dense groups, try
+`KMeans::new(4).fit(&x)` runs greedy k-means++ once with seed 0.
+Repeated fits on the same rows give the same result. To compare several
+starting configurations, try
 `KMeans::new(4).with_kmeans_plus_plus(42, 10).fit(&x)`. The first argument
 is a seed and the second is the number of starts. The fit keeps the
 lowest inertia. Inspect `inertia()`, `iterations()` and `converged()`
 on the returned model. Compare partitions by membership because cluster
 numbers can change with the seed.
 
-Use `fit_from(&x, &initial)` to run once from your own centers. The
+Use `with_farthest_first()` to reproduce the earlier rule that starts at
+row zero and repeatedly selects the point farthest from its nearest
+center. Use `fit_from(&x, &initial)` to run once from your own centers. The
 [seeding comparison](../benchmarks/seeding.md) measures the cost of
 additional starts and their effect on four grids with outliers.
 

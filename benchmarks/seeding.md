@@ -1,6 +1,6 @@
 # K-means initialization on data with outliers
 
-Four distant points pulled the default farthest-first fit away from the
+Four distant points pulled the farthest-first fit away from the
 four dense groups. Greedy k-means++ with ten starts recovered all four
 groups for every seed tested in both libraries. With one start, Rattle
 missed one of the 20 cases. Ten starts took more time in both libraries.
@@ -39,8 +39,10 @@ only the 400 grid points. Inertia sums the squared distances from **all
 404 points** to their assigned centers. Lower inertia is better.
 
 Both implementations use Lloyd's algorithm, four centers, zero tolerance
-and a 300-iteration limit. Rattle's default picks the first row and then
-the farthest remaining rows. The Python driver includes an equivalent
+and a 300-iteration limit. Farthest-first picks the first row and then
+the farthest remaining rows. It was the default on the measured revision.
+Version 0.1.0 uses one greedy start with seed 0 by default. The benchmark
+selects each rule explicitly. The Python driver includes an equivalent
 NumPy initializer inside the timer for that case. For the other cases
 the driver uses [scikit-learn KMeans](https://scikit-learn.org/1.8/modules/generated/sklearn.cluster.KMeans.html)
 with `init="k-means++"` and explicit `n_init` values of 1 and 10.

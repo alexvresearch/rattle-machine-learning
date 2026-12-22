@@ -145,18 +145,24 @@ inverse distance. Both models expose `kneighbors(x)`. The classifier exposes
 ### Clustering
 
 [learning::cluster](src/cluster.rt) exports `KMeans::new(k)`.
-`fit(x)` takes the first row and then the farthest remaining points as seeds.
-`fit_from(x, initial)` accepts a matrix of `k` initial centers.
+`fit(x)` uses one greedy k-means++ start with seed 0. This is equivalent to
+`with_kmeans_plus_plus(0, 1)`. Identical inputs and settings reproduce the
+same fitted model.
 `with_max_iter(n)` defaults to 300. `with_tol(t)` defaults to `1e-4` and
 compares absolute Euclidean movement of each center with the threshold.
 
-Farthest-first seeding is sensitive to outliers.
-`with_kmeans_plus_plus(seed, starts)` makes `fit` draw greedy k-means++ seeds
-instead. It runs Lloyd's algorithm from `starts` seedings and keeps the lowest
-inertia, choosing the earlier start on a tie. `starts` must be at least one,
-and fitting time grows with it. The same seed, configuration and rows
-reproduce the same model. Cluster numbers follow the seeding order, so they
-can differ between seeds. `fit_from` still runs once from the given centers.
+- `with_kmeans_plus_plus(seed, starts)` runs Lloyd's algorithm from `starts`
+  greedy seedings and keeps the lowest inertia. Ties favor the earlier
+  start. Use at least one start. Each additional start adds fitting work.
+- `with_farthest_first()` restores the earlier deterministic rule. Start
+  at row zero, then choose the point farthest from its nearest center.
+  Distance ties favor earlier rows. Outliers can attract centers.
+- The last initialization setting wins. `fit_from(x, initial)` always runs
+  once from the supplied matrix of `k` centers, ignoring both settings.
+
+Cluster numbers follow the seeding order and can change with the seed
+or initialization method. Loading an existing snapshot preserves its
+fitted centers and labels.
 
 When two candidate costs overflow, the initializer compares the sums
 again after scaling the individual squared distances. The fitted model
