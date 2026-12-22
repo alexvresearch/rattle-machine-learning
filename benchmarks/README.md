@@ -1,5 +1,53 @@
 # Training and prediction benchmarks
 
+## Fit and predict on 4,096 rows
+
+[Raw reports](comparison.json) · [Tested revision 23e15ae](https://github.com/alexvresearch/rattle-machine-learning/tree/23e15aea1b002d61ca2e4dae693205ed1b8e13db) · [Basic models](protocol.md) · [Workflows](workflows.md) · [Starting centers](seeding.md)
+
+Each cell shows **median milliseconds (minimum–maximum)** over seven
+rounds. The first four cases time a fit and a batch of 256 predictions
+or transformations together. For the next four, add the fit and predict
+times within each round before taking the median. This preserves the
+pairing of slow and fast phases.
+
+| Workload | Rattle | scikit-learn 1.8.0 |
+| --- | ---: | ---: |
+| Standard scaling | 0.058 (0.053–0.072) | 0.609 (0.569–0.899) |
+| Ridge regression | 0.483 (0.471–0.501) | 0.525 (0.501–0.904) |
+| Five-neighbor classification | 9.783 (9.523–10.068) | 4.014 (3.833–4.725) |
+| K-means, fixed centers | 4.849 (4.582–5.101) | 2.745 (2.435–2.988) |
+| Random forest classification | 11.508 (10.813–11.908) | 33.083 (30.987–33.689) |
+| Random forest regression | 23.251 (22.919–23.671) | 41.429 (39.542–62.423) |
+| One-hot encoding, scaling and ridge | 1.213 (1.063–1.284) | 4.415 (3.363–4.898) |
+| Ridge, four rolling windows | 0.939 (0.917–1.112) | 1.808 (1.678–2.317) |
+
+- All three reports use one guest CPU on an Apple M4 Pro running x86-64
+  Linux Docker through Rosetta. Rattle used `-O3 --unproved`. Python 3.12.16
+  used NumPy 2.5.5 and SciPy 1.18.1. Native thread pools used one thread.
+  The engines alternated order with one warmup before each measurement.
+  Startup, input generation, printing and output checks were outside the timers.
+- Both forests use 11 trees, bootstrap sampling and a depth limit of seven.
+  The mixed pipeline has two numeric columns and one categorical column.
+  Rolling regression sums four fits on windows of 2,048 rows and four
+  predictions on 64 rows each, with a three-row gap.
+- Class labels and fixed-center cluster IDs matched exactly. The forest
+  regressor had a root mean squared error of 0.10406 in Rattle and 0.08268
+  in scikit-learn. For ridge, mixed and rolling predictions the maximum
+  absolute differences were 2.40e-14, 1.84e-14 and 1.42e-14 respectively.
+  Scaling covered six columns and checked the first, with a maximum
+  absolute difference of 5.33e-15.
+- Five-neighbor classification took 9.783 ms here and 5.626 ms in the
+  [earlier Rattle run](results.json). The runs used different revisions
+  and ran separately. They do not isolate the cause of the difference.
+- The fixed-center case runs Lloyd's algorithm once from the same three
+  rows. The separate seeding report measures fit alone on 404 points
+  with four centers. It includes the cost of choosing those centers.
+
+To reproduce the [README tables](../README.md), run `./run benchmark`,
+`./run benchmark --workflows` and `./run benchmark --seeding` with
+other CPU-intensive jobs idle. The `base`, `workflows` and `seeding`
+keys in [comparison.json](comparison.json) contain the three outputs.
+
 ## Random forests
 
 [Compare forest training before and after optimization](forests.md)
@@ -29,7 +77,7 @@ seven rounds on a single guest CPU under Rosetta.
 
 [Workflow protocol](workflows.md) · [Standard input](workflows.json) · [Skewed input](skewed.json)
 
-## Original workloads
+## Earlier basic model results
 
 On the earlier single-CPU Linux Docker run, Rattle had lower median times for
 standard scaling and ridge regression. Scikit-learn had lower medians for
