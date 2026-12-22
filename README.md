@@ -29,10 +29,12 @@ and [Rattle Parallel](https://github.com/alexvresearch/rattle-parallel).
 ## Installation
 
 [Add the library to a Rattle project](docs/install.md#add-the-library-to-a-rattle-project)
-or try it with Docker on Linux x86-64 with AVX2.
+or try the example with Docker. The pinned toolchain runs on Linux x86-64
+with AVX2, under translation on Apple silicon. The community macOS port
+is untested. The runner builds examples with `--unproved`.
 
 ```sh
-git clone https://github.com/alexvresearch/rattle-machine-learning.git
+git clone --branch v0.1.0 https://github.com/alexvresearch/rattle-machine-learning.git
 cd rattle-machine-learning
 ./run
 ```
@@ -146,7 +148,8 @@ See how [forest training](benchmarks/forests.md) compares with scikit-learn
 and how [K-means initialization](benchmarks/seeding.md) affects cluster
 recovery. The [benchmark index](benchmarks/README.md) includes prediction
 times, snapshot sizes and raw samples. [Proof coverage](CONTRIBUTING.md#proof-coverage)
-lists the checked fold calculations.
+lists the checked fold calculations. The [changelog](CHANGELOG.md)
+summarizes the features and limits of 0.1.0.
 
 ## Contributing
 
