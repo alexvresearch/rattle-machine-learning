@@ -14,6 +14,8 @@ does not require a shared host directory.
 | `./run benchmark --smoke` | Check the original four workloads against scikit-learn |
 | `./run benchmark --workflows --smoke` | Check both forests, a mixed pipeline, rolling predictions and a tree snapshot |
 | `./run benchmark --workflows --smoke --skewed` | Repeat with tied features and a frequent category |
+| `./run benchmark --forests --smoke` | Compare forest snapshots and predictions with the [baseline revision](benchmarks/forests.md) and score against scikit-learn |
+| `./run benchmark --seeding --smoke` | Check initialization, assignments and inertia against scikit-learn |
 
 ## Change a model
 
@@ -26,8 +28,8 @@ does not require a shared host directory.
    a test and verify the training state stays fixed.
 4. Update [the API reference](API.md) and run `./run check`. Include the
    command and its result in a pull request. For performance changes,
-   run the [original](benchmarks/protocol.md) or [workflow](benchmarks/workflows.md)
-   benchmarks on both revisions. Keep other CPU-intensive work idle.
+   choose the relevant [benchmark](benchmarks/README.md) and compare both
+   revisions with other CPU-intensive work idle.
 
 ## Proof coverage
 

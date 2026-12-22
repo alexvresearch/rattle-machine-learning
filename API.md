@@ -115,11 +115,19 @@ probabilities in sorted `classes()` order, including zero for a class
 absent from a bootstrap sample. `predict_proba(x)` returns the full matrix.
 Ties select the lowest class ID.
 
+A batch `fit` can reuse the order of each feature across trees. It caches
+up to 64 MiB of ranks for the duration of that fit. The limit covers the
+rank arrays alone. Temporary sorting buffers and the trees use additional
+memory. Equal values keep their order within the current node, including
+repeated bootstrap rows. The [training comparison](benchmarks/forests.md)
+checks saved models against the earlier implementation.
+
 For [parallel fitting](integrations/train.rt), map `fit_tree(x, y, i)` over
 `0..estimator.n_trees()` and pass the resulting vector of `Result<IndexedTree<_>, Error>`
 to `assemble(jobs)`. Use the same training rows and targets for every job.
 Assembly checks options, indices, feature widths and class alignment, then
 combines trees in index order. It cannot verify that the data were identical.
+Individual `fit_tree` calls do not share the batch rank cache.
 
 ### Nearest neighbors
 

@@ -46,3 +46,18 @@ Each link points to the commit that introduced or changed a capability.
 - [The forecast and alarm examples](https://github.com/alexvresearch/rattle-machine-learning/commit/49e6b17fb5efab7c3d17aee518352d310b9bb6ec) show how to apply the new interfaces.
   [Workflow benchmarks](https://github.com/alexvresearch/rattle-machine-learning/commit/e0267d9f7d46a38eb972d67ca350747d4163b424) time fitting and prediction separately and measure snapshot size and latency.
   [Skewed inputs](https://github.com/alexvresearch/rattle-machine-learning/commit/5467c30f13281e5bed3e9fdb0eb0b9167b4ff7e2) introduce repeated values and uneven category frequencies.
+
+## Initialization and training time
+
+- [Greedy k-means++](https://github.com/alexvresearch/rattle-machine-learning/commit/bf5d61567c9a07fa87d10c06290960f0682aa958)
+  added seeded restarts while preserving farthest-first initialization by default.
+  [The seeding comparison](https://github.com/alexvresearch/rattle-machine-learning/commit/6dfc8759074e9d61f83f14a07f5df117dd61736d)
+  measures recovery of four groups in the presence of outliers.
+- Batch forests now [validate inputs once](https://github.com/alexvresearch/rattle-machine-learning/commit/a064b209d7122be79c4aac5a50fd73fee891e5ee)
+  and [share feature ranks](https://github.com/alexvresearch/rattle-machine-learning/commit/86071a0b2c1f3126676dfd6310ed71e0fd8b0b33)
+  across trees. [Two stable passes](https://github.com/alexvresearch/rattle-machine-learning/commit/1e8585626278c457728ecf1eeb985623572b61ff)
+  cover features with many distinct values.
+- [Binary split scoring](https://github.com/alexvresearch/rattle-machine-learning/commit/8858270841dad935424dbdcf7ec5a889059b8b10)
+  uses exact integer counts for nodes of up to 67,108,864 observations.
+  [The forest comparison](https://github.com/alexvresearch/rattle-machine-learning/commit/0d0328687e1f86ab676265f03cd8e66ce8746da6)
+  checks fitted model bytes and times both Rattle revisions alongside scikit-learn.

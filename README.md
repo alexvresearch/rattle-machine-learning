@@ -75,9 +75,11 @@ or [forecast daily orders](examples/forecast.rt). The API reference covers
 [clustering](API.md#clustering), [model selection](API.md#selection),
 [time windows](API.md#time-windows), [metrics](API.md#metrics) and [persistence](API.md#persistence).
 
-See [proof coverage](CONTRIBUTING.md#proof-coverage) for the checked
-fold calculations and [benchmarks](benchmarks/README.md) for training,
-batch prediction, snapshot timings and raw samples.
+See how [forest training](benchmarks/forests.md) compares with scikit-learn
+and how [K-means initialization](benchmarks/seeding.md) affects cluster
+recovery. The [benchmark index](benchmarks/README.md) includes prediction
+times, snapshot sizes and raw samples. [Proof coverage](CONTRIBUTING.md#proof-coverage)
+lists the checked fold calculations.
 
 ## Contributing
 
