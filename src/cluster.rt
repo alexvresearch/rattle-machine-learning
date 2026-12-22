@@ -1,4 +1,5 @@
 use crate::{Error, Matrix};
+use crate::random::Draws;
 mod snapshot;
 
 /// Lloyd's algorithm on dense features, using squared Euclidean distance.
@@ -7,6 +8,8 @@ pub struct KMeans {
     k: usize,
     max_iter: usize,
     tol: f64,
+    // Seed and number of starts when k-means++ is selected.
+    plus_plus: Option<(u64, usize)>,
 }
 
 #[derive(Clone, Debug)]
@@ -20,7 +23,7 @@ pub struct KMeansModel {
 
 impl KMeans {
     pub fn new(k: usize) -> Self {
-        Self { k, max_iter: 300, tol: 1e-4 }
+        Self { k, max_iter: 300, tol: 1e-4, plus_plus: None }
     }
 
     pub fn with_max_iter(mut self, n: usize) -> Self {
@@ -34,6 +37,14 @@ impl KMeans {
         self
     }
 
+    /// Make fit try this many greedy k-means++ seedings, which must be at
+    /// least one. The same seed, configuration and rows reproduce the same
+    /// model. fit_from is unaffected.
+    pub fn with_kmeans_plus_plus(mut self, seed: u64, starts: usize) -> Self {
+        self.plus_plus = Some((seed, starts));
+        self
+    }
+
     fn validate(&self, x: &Matrix) -> Result<(), Error> {
         if x.rows() == 0 { return Err(Error::Empty); }
         if self.k == 0 || self.k > x.rows() || self.max_iter == 0 ||
@@ -43,11 +54,16 @@ impl KMeans {
         x.validate()
     }
 
-    /// Seed the first center with row zero and each next center with the row
-    /// farthest from its nearest seed. Ties favor the earlier input row.
+    /// By default, seed the first center with row zero and each next center
+    /// with the row farthest from its nearest seed. Ties favor the earlier
+    /// input row. After with_kmeans_plus_plus, run from each random seeding and
+    /// keep the lowest inertia. Ties favor the earlier start.
     /// If there are fewer than k distinct points, some centers can coincide.
     pub fn fit(&self, x: &Matrix) -> Result<KMeansModel, Error> {
         self.validate(x)?;
+        if let Some((seed, starts)) = self.plus_plus {
+            return self.fit_plus_plus(x, seed, starts);
+        }
         let mut seeds = vec![0usize];
         let mut distances = vec![f64::INFINITY; x.rows()];
         while seeds.len() < self.k {
@@ -61,6 +77,57 @@ impl KMeans {
             seeds.push(farthest);
         }
         self.run(x, x.select(&seeds)?)
+    }
+
+    // A failed start is discarded if another one succeeds.
+    fn fit_plus_plus(&self, x: &Matrix, seed: u64, starts: usize) -> Result<KMeansModel, Error> {
+        if starts == 0 { return Err(Error::InvalidParameter); }
+        let mut draws = Draws::new(seed);
+        let mut best = self.run(x, x.select(&self.plus_plus_seeds(x, &mut draws))?);
+        for _ in 1..starts {
+            let next = self.run(x, x.select(&self.plus_plus_seeds(x, &mut draws))?);
+            let better = match (&next, &best) {
+                (Ok(new), Ok(old)) => new.inertia < old.inertia,
+                (Ok(_), Err(_)) => true,
+                _ => false,
+            };
+            if better { best = next; }
+        }
+        best
+    }
+
+    // Greedy k-means++. Draw several rows with probability proportional to
+    // squared distance and keep the one that leaves the smallest total.
+    fn plus_plus_seeds(&self, x: &Matrix, draws: &mut Draws) -> Vec<usize> {
+        let trials = 2 + (self.k as f64).ln() as usize;
+        let mut seeds = vec![draws.index(x.rows())];
+        let mut distances = vec![0.0; x.rows()];
+        for i in 0..x.rows() {
+            distances[i] = squared(x.row(i), x.row(seeds[0]));
+        }
+        let mut trial = vec![0.0; x.rows()];
+        let mut kept = vec![0.0; x.rows()];
+        while seeds.len() < self.k {
+            let mut choice = 0;
+            let mut lowest = f64::INFINITY;
+            for t in 0..trials {
+                let candidate = weighted(&distances, draws);
+                let center = x.row(candidate);
+                let mut total = 0.0;
+                for i in 0..x.rows() {
+                    trial[i] = distances[i].min(squared(x.row(i), center));
+                    total += trial[i];
+                }
+                if t == 0 || total < lowest {
+                    choice = candidate;
+                    lowest = total;
+                    kept.copy_from_slice(&trial);
+                }
+            }
+            seeds.push(choice);
+            distances.copy_from_slice(&kept);
+        }
+        seeds
     }
 
     /// Start with one explicit row per cluster. The input centers are unchanged.
@@ -154,6 +221,28 @@ impl KMeansModel {
         }
         Ok(labels)
     }
+}
+
+// Dividing by the largest weight keeps the total finite. When squared
+// distances overflow, choose uniformly among the overflowing rows.
+fn weighted(weights: &[f64], draws: &mut Draws) -> usize {
+    let largest = weights.iter().copied().fold(0.0, f64::max);
+    if largest == 0.0 { return draws.index(weights.len()); }
+    let scale = |w: f64| {
+        if largest.is_finite() { w / largest } else if w.is_finite() { 0.0 } else { 1.0 }
+    };
+    let total: f64 = weights.iter().map(|w| scale(*w)).sum();
+    let unit = (draws.next() >> 11) as f64 / (1u64 << 53) as f64;
+    let mut left = unit * total;
+    let mut last = 0;
+    for (i, &w) in weights.iter().enumerate() {
+        let w = scale(w);
+        if w == 0.0 { continue; }
+        if left < w { return i; }
+        left -= w;
+        last = i;
+    }
+    last
 }
 
 fn squared(a: &[f64], b: &[f64]) -> f64 {

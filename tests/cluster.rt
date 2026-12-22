@@ -1,6 +1,7 @@
 #![dialect(Rust)]
 use learning::{Error, Matrix};
-use learning::cluster::{KMeans, silhouette_score};
+use learning::cluster::{KMeans, KMeansModel, silhouette_score};
+use learning::persistence::Snapshot;
 
 fn square_pairs() {
     let x = Matrix::new(4, 2, vec![0.0, 0.0, 0.0, 2.0, 6.0, 0.0, 6.0, 2.0]).unwrap();
@@ -33,6 +34,95 @@ fn farthest_first() {
     let exact = KMeans::new(3).fit(&ties).unwrap();
     assert_eq!(exact.labels(), &[0, 1, 2]);
     assert_eq!(exact.inertia(), 0.0);
+}
+
+fn outliers() {
+    // Four 10-by-10 grids, 20 units apart, and four distant single rows.
+    let mut values = Vec::new();
+    for i in 0..400 {
+        let (cell, group) = (i / 4, i % 4);
+        values.push((cell % 10) as f64 * 0.2 + (group % 2) as f64 * 20.0);
+        values.push((cell / 10) as f64 * 0.2 + (group / 2) as f64 * 20.0);
+    }
+    values.extend_from_slice(&[-45.0, -45.0, 65.0, -45.0, -45.0, 65.0, 65.0, 65.0]);
+    let x = Matrix::new(404, 2, values).unwrap();
+    // One seed row from each grid gives the grouping that fit should find.
+    let reference = KMeans::new(4).fit_from(&x, &x.select(&[0, 1, 2, 3]).unwrap()).unwrap();
+    let default = KMeans::new(4).fit(&x).unwrap();
+    for seed in 0..20 {
+        let kmeans = KMeans::new(4).with_kmeans_plus_plus(seed, 10);
+        let model = kmeans.fit(&x).unwrap();
+        assert!(model.inertia() < default.inertia());
+        assert!(model.inertia() <= reference.inertia() * (1.0 + 1e-9));
+        let labels = model.labels();
+        for i in 0..400 { assert_eq!(labels[i], labels[i % 4]); }
+        for i in 0..4 {
+            for j in 0..i { assert!(labels[i] != labels[j]); }
+        }
+        assert_eq!(labels, model.predict(&x).unwrap().as_slice());
+        let again = kmeans.fit(&x).unwrap();
+        assert_eq!(again.centers(), model.centers());
+        assert_eq!(again.labels(), labels);
+        assert_eq!(again.inertia(), model.inertia());
+        let single = KMeans::new(4).with_kmeans_plus_plus(seed, 1).fit(&x).unwrap();
+        assert!(model.inertia() <= single.inertia());
+    }
+}
+
+fn plus_plus_edges() {
+    // Squared distances overflow in the first case and vanish in the second.
+    for scale in [1e160, 1e-170] {
+        let x = Matrix::new(4, 1, vec![-scale, -scale, scale, scale]).unwrap();
+        let model = KMeans::new(2).with_kmeans_plus_plus(0, 10).fit(&x).unwrap();
+        assert_eq!(model.inertia(), 0.0);
+        assert_eq!(model.labels(), model.predict(&x).unwrap().as_slice());
+        if scale > 1.0 {
+            assert_eq!(model.labels()[0], model.labels()[1]);
+            assert_eq!(model.labels()[2], model.labels()[3]);
+            assert!(model.labels()[0] != model.labels()[2]);
+        }
+    }
+
+    // The sum of the initial squared distances overflows, but a perfect
+    // two-center solution is representable. Later equal starts lose the tie.
+    let large = Matrix::new(4, 1, vec![0.0, 0.0, 1e154, 1e154]).unwrap();
+    let first = KMeans::new(2).with_kmeans_plus_plus(7, 1).fit(&large).unwrap();
+    let best = KMeans::new(2).with_kmeans_plus_plus(7, 10).fit(&large).unwrap();
+    assert_eq!(first.inertia(), 0.0);
+    assert_eq!(best.to_bytes(), first.to_bytes());
+    let restored = KMeansModel::from_bytes(&best.to_bytes()).unwrap();
+    assert_eq!(restored.predict(&large).unwrap(), best.labels());
+
+    // Three centers for two distinct values.
+    let x = Matrix::new(6, 1, vec![0.0, 0.0, 0.0, 9.0, 9.0, 9.0]).unwrap();
+    let model = KMeans::new(3).with_kmeans_plus_plus(0, 10).fit(&x).unwrap();
+    assert_eq!(model.inertia(), 0.0);
+    assert_eq!(model.labels(), model.predict(&x).unwrap().as_slice());
+    for i in 0..3 {
+        assert_eq!(model.labels()[i], model.labels()[0]);
+        assert_eq!(model.labels()[i + 3], model.labels()[3]);
+    }
+    assert!(model.labels()[0] != model.labels()[3]);
+    let identical = Matrix::new(4, 1, vec![1e308; 4]).unwrap();
+    let all = KMeans::new(4).with_kmeans_plus_plus(0, 10).fit(&identical).unwrap();
+    assert_eq!(all.labels(), &[0, 0, 0, 0]);
+    assert_eq!(all.centers(), &identical);
+
+    let extremes = Matrix::new(2, 1, vec![-1e308, 1e308]).unwrap();
+    let one = KMeans::new(1).with_kmeans_plus_plus(0, 10);
+    assert_eq!(one.fit(&extremes).unwrap_err(), Error::NonFinite);
+}
+
+fn explicit_centers() {
+    let x = Matrix::new(6, 1, vec![0.0, 1.0, 2.0, 10.0, 11.0, 12.0]).unwrap();
+    let seeds = x.select(&[3, 0]).unwrap();
+    // Zero starts is rejected by fit only. fit_from does no seeding.
+    let kmeans = KMeans::new(2).with_kmeans_plus_plus(7, 0);
+    assert_eq!(kmeans.fit(&x).unwrap_err(), Error::InvalidParameter);
+    let model = kmeans.fit_from(&x, &seeds).unwrap();
+    assert_eq!(model.centers().data(), &[11.0, 1.0]);
+    assert_eq!(model.labels(), &[1, 1, 1, 0, 0, 0]);
+    assert_eq!(model.inertia(), 4.0);
 }
 
 fn stopping() {
@@ -136,6 +226,9 @@ fn three_clouds() {
 fn main() {
     square_pairs();
     farthest_first();
+    outliers();
+    plus_plus_edges();
+    explicit_centers();
     stopping();
     duplicate_centers();
     silhouettes();

@@ -142,6 +142,14 @@ inverse distance. Both models expose `kneighbors(x)`. The classifier exposes
 `with_max_iter(n)` defaults to 300. `with_tol(t)` defaults to `1e-4` and
 compares absolute Euclidean movement of each center with the threshold.
 
+Farthest-first seeding is sensitive to outliers.
+`with_kmeans_plus_plus(seed, starts)` makes `fit` draw greedy k-means++ seeds
+instead. It runs Lloyd's algorithm from `starts` seedings and keeps the lowest
+inertia, choosing the earlier start on a tie. `starts` must be at least one,
+and fitting time grows with it. The same seed, configuration and rows
+reproduce the same model. Cluster numbers follow the seeding order, so they
+can differ between seeds. `fit_from` still runs once from the given centers.
+
 `KMeansModel` exposes `centers()`, `labels()`, `inertia()`, `iterations()`,
 `converged()` and `predict(x)`. Ties select the lowest center index.
 Duplicates can leave fewer than `k` distinct occupied clusters.
