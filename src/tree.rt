@@ -181,13 +181,30 @@ struct Vote {
     probabilities: Vec<(usize, f64)>,
 }
 
-struct Gini {
-    labels: Vec<usize>,
+// A bootstrap draw may miss a class. Encode all targets once and preserve
+// the full vocabulary for every member, even if its leaf votes are sparse.
+pub(crate) struct Labels {
+    classes: Vec<usize>,
+    encoded: Vec<usize>,
+}
+
+impl Labels {
+    pub(crate) fn new(y: &[usize]) -> Self {
+        let mut classes = y.to_vec();
+        classes.sort_unstable();
+        classes.dedup();
+        let encoded = y.iter().map(|v| classes.binary_search(v).unwrap()).collect();
+        Self { classes, encoded }
+    }
+}
+
+struct Gini<'a> {
+    labels: &'a [usize],
     left: Vec<usize>,
     right: Vec<usize>,
 }
 
-impl Criterion for Gini {
+impl<'a> Criterion for Gini<'a> {
     type Leaf = Vote;
 
     fn pure(&self, rows: &[usize]) -> bool {
@@ -254,23 +271,19 @@ impl Classifier for DecisionTreeClassifier {
     fn fit(&self, x: &Matrix, y: &[usize]) -> Result<ClassificationTree, Error> {
         x.check_fit(y.len())?;
         if self.min_leaf == 0 { return Err(Error::InvalidParameter); }
-        Ok(self.fit_sample(x, y, Sample::all(x)))
+        Ok(self.fit_sample(x, &Labels::new(y), Sample::all(x)))
     }
 }
 
 impl DecisionTreeClassifier {
-    pub(crate) fn fit_sample(&self, x: &Matrix, y: &[usize], sample: Sample) -> ClassificationTree {
-        // Keep the full class vocabulary even if a bootstrap draw omits a class.
-        let mut classes = y.to_vec();
-        classes.sort();
-        classes.dedup();
+    pub(crate) fn fit_sample(&self, x: &Matrix, y: &Labels, sample: Sample) -> ClassificationTree {
         let counts = Gini {
-            labels: y.iter().map(|v| classes.binary_search(v).unwrap()).collect(),
-            left: vec![0; classes.len()],
-            right: vec![0; classes.len()],
+            labels: &y.encoded,
+            left: vec![0; y.classes.len()],
+            right: vec![0; y.classes.len()],
         };
         let tree = grow(x, self.max_depth, self.min_leaf, sample, counts);
-        ClassificationTree { tree, classes }
+        ClassificationTree { tree, classes: y.classes.clone() }
     }
 }
 

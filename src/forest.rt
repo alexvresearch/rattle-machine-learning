@@ -1,6 +1,6 @@
 //! Seeded forests. Tree indices determine draws and aggregation order.
 use crate::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
-use crate::tree::{ClassificationTree, DecisionTreeClassifier, DecisionTreeRegressor, RegressionTree, Sample};
+use crate::tree::{ClassificationTree, DecisionTreeClassifier, DecisionTreeRegressor, RegressionTree, Labels, Sample};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Options {
@@ -63,6 +63,14 @@ fn importances<'a>(mut members: impl Iterator<Item = &'a [f64]>) -> Result<Vec<f
 pub struct RandomForestClassifier(Options);
 
 impl RandomForestClassifier {
+    fn member(&self, x: &Matrix, y: &Labels, index: usize)
+        -> Result<ClassificationTree, Error>
+    {
+        let sample = self.0.sample(x, index, (x.cols() as f64).sqrt() as usize)?;
+        Ok(DecisionTreeClassifier::new(self.0.depth)
+            .with_min_samples_leaf(self.0.leaf).fit_sample(x, y, sample))
+    }
+
     pub fn new(n_trees: usize) -> Self { Self(Options::new(n_trees)) }
     pub fn n_trees(&self) -> usize { self.0.n }
     pub fn with_seed(mut self, seed: u64) -> Self { self.0.seed = seed; self }
@@ -76,9 +84,7 @@ impl RandomForestClassifier {
         -> Result<IndexedTree<ClassificationTree>, Error>
     {
         x.check_fit(y.len())?;
-        let sample = self.0.sample(x, index, (x.cols() as f64).sqrt() as usize)?;
-        let tree = DecisionTreeClassifier::new(self.0.depth)
-            .with_min_samples_leaf(self.0.leaf).fit_sample(x, y, sample);
+        let tree = self.member(x, &Labels::new(y), index)?;
         Ok(IndexedTree { options: self.0, index, tree })
     }
 
@@ -95,7 +101,9 @@ impl Classifier for RandomForestClassifier {
 
     fn fit(&self, x: &Matrix, y: &[usize]) -> Result<Self::Model, Error> {
         if self.n_trees() == 0 { return Err(Error::InvalidParameter); }
-        let trees = (0..self.n_trees()).map(|i| self.fit_tree(x, y, i).map(|job| job.tree))
+        x.check_fit(y.len())?;
+        let labels = Labels::new(y);
+        let trees = (0..self.n_trees()).map(|i| self.member(x, &labels, i))
             .collect::<Result<Vec<_>, _>>()?;
         ClassificationForest::from_trees(trees)
     }
@@ -161,6 +169,14 @@ impl ClassifierModel for ClassificationForest {
 pub struct RandomForestRegressor(Options);
 
 impl RandomForestRegressor {
+    fn member(&self, x: &Matrix, y: &[f64], index: usize)
+        -> Result<RegressionTree, Error>
+    {
+        let sample = self.0.sample(x, index, x.cols())?;
+        Ok(DecisionTreeRegressor::new(self.0.depth)
+            .with_min_samples_leaf(self.0.leaf).fit_sample(x, y, sample))
+    }
+
     pub fn new(n_trees: usize) -> Self { Self(Options::new(n_trees)) }
     pub fn n_trees(&self) -> usize { self.0.n }
     pub fn with_seed(mut self, seed: u64) -> Self { self.0.seed = seed; self }
@@ -175,9 +191,7 @@ impl RandomForestRegressor {
     {
         x.check_fit(y.len())?;
         if y.iter().any(|v| !v.is_finite()) { return Err(Error::NonFinite); }
-        let sample = self.0.sample(x, index, x.cols())?;
-        let tree = DecisionTreeRegressor::new(self.0.depth)
-            .with_min_samples_leaf(self.0.leaf).fit_sample(x, y, sample);
+        let tree = self.member(x, y, index)?;
         Ok(IndexedTree { options: self.0, index, tree })
     }
 
@@ -194,7 +208,9 @@ impl Regressor for RandomForestRegressor {
 
     fn fit(&self, x: &Matrix, y: &[f64]) -> Result<Self::Model, Error> {
         if self.n_trees() == 0 { return Err(Error::InvalidParameter); }
-        let trees = (0..self.n_trees()).map(|i| self.fit_tree(x, y, i).map(|job| job.tree))
+        x.check_fit(y.len())?;
+        if y.iter().any(|v| !v.is_finite()) { return Err(Error::NonFinite); }
+        let trees = (0..self.n_trees()).map(|i| self.member(x, y, i))
             .collect::<Result<Vec<_>, _>>()?;
         RegressionForest::from_trees(trees)
     }
