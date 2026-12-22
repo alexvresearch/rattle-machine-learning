@@ -61,3 +61,5 @@ Each link points to the commit that introduced or changed a capability.
   uses exact integer counts for nodes of up to 67,108,864 observations.
   [The forest comparison](https://github.com/alexvresearch/rattle-machine-learning/commit/0d0328687e1f86ab676265f03cd8e66ce8746da6)
   checks fitted model bytes and times both Rattle revisions alongside scikit-learn.
+- [Scaled candidate costs](https://github.com/alexvresearch/rattle-machine-learning/commit/9c36779df0bd19bf2e7763a9e8567489d7bf8297)
+  let greedy seeding distinguish two overflowing sums when a finite fit is possible.

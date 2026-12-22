@@ -5,21 +5,28 @@ four dense groups. Greedy k-means++ with ten starts recovered all four
 groups for every seed tested in both libraries. With one start, Rattle
 missed one of the 20 cases. Ten starts took more time in both libraries.
 
-[Raw samples and inertia by seed](seeding.json) · [Tested revision c1c36ec](https://github.com/alexvresearch/rattle-machine-learning/tree/c1c36ec649fc7b7b52a69f1f4a4369531794bc3c) · [Rattle worker](seeding.rt) · [Python driver](seeding.py)
+[Raw samples and inertia by seed](seeding.json) · [Tested revision 9c36779](https://github.com/alexvresearch/rattle-machine-learning/tree/9c36779df0bd19bf2e7763a9e8567489d7bf8297) · [Rattle worker](seeding.rt) · [Python driver](seeding.py)
 
 | Engine | Initialization | Fit, ms | All groups recovered | Inertia range |
 | --- | --- | ---: | ---: | ---: |
-| Rattle | Farthest first | 0.0305 (0.0290–0.0342) | 0/1 | 86498.03 |
-| scikit-learn | Farthest first | 0.6364 (0.4525–1.0292) | 0/1 | 86498.03 |
-| Rattle | Greedy, one start | 0.0587 (0.0477–0.0741) | 19/20 | 16310.02–34178.22 |
-| scikit-learn | Greedy, one start | 0.7485 (0.6634–0.9639) | 20/20 | 16310.02 |
-| Rattle | Greedy, ten starts | 0.5255 (0.4863–0.5572) | 20/20 | 16310.02 |
-| scikit-learn | Greedy, ten starts | 3.3841 (3.3094–5.7434) | 20/20 | 16310.02 |
+| Rattle | Farthest first | 0.0292 (0.0266–0.0293) | 0/1 | 86498.03 |
+| scikit-learn | Farthest first | 0.5588 (0.5254–1.0753) | 0/1 | 86498.03 |
+| Rattle | Greedy, one start | 0.0506 (0.0457–0.0620) | 19/20 | 16310.02–34178.22 |
+| scikit-learn | Greedy, one start | 0.7526 (0.6676–0.9873) | 20/20 | 16310.02 |
+| Rattle | Greedy, ten starts | 0.5017 (0.4745–0.6330) | 20/20 | 16310.02 |
+| scikit-learn | Greedy, ten starts | 4.2545 (3.7094–4.5742) | 20/20 | 16310.02 |
 
 Fit times show the median and range of seven rounds at seed 0. Quality
 checks use seeds 0 through 19. Farthest first uses no random draws, so
 its quality check has one result. Rattle's single-start miss was at seed
 10. Equal seed values do not synchronize draws between libraries.
+
+An [earlier run](https://github.com/alexvresearch/rattle-machine-learning/blob/6dfc8759074e9d61f83f14a07f5df117dd61736d/benchmarks/seeding.md)
+preceded a [fix for overflow in candidate costs](https://github.com/alexvresearch/rattle-machine-learning/commit/9c36779df0bd19bf2e7763a9e8567489d7bf8297).
+All grid recovery counts, iterations and inertia values matched across
+the two runs. The ten-start medians were 0.5255 and 0.5017 ms for Rattle
+and 3.3841 and 4.2545 ms for scikit-learn. The two runs were separate,
+so their timing differences include variation between runs.
 
 ## What the check measures
 

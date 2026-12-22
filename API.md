@@ -158,6 +158,12 @@ and fitting time grows with it. The same seed, configuration and rows
 reproduce the same model. Cluster numbers follow the seeding order, so they
 can differ between seeds. `fit_from` still runs once from the given centers.
 
+When two candidate costs overflow, the initializer compares the sums
+again after scaling the individual squared distances. The fitted model
+still needs finite center movements and inertia. If a start fails, the
+fit can use another successful start. At extreme scales, rescale features
+to keep individual squared distances representable.
+
 `KMeansModel` exposes `centers()`, `labels()`, `inertia()`, `iterations()`,
 `converged()` and `predict(x)`. Ties select the lowest center index.
 Duplicates can leave fewer than `k` distinct occupied clusters.
