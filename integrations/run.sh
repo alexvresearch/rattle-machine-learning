@@ -20,8 +20,8 @@ snapshot() {
     git -C "$checkout" archive --prefix="$project/" "$revision" "$@" > ".work/links/$project.tar"
 }
 
-snapshot rattle-dataframe 0d5ae38e2e6e95953d23440d798f229477bebebb src
-snapshot rattle-parallel 491e962afdbf7c16106ef6e5197ad3f9288743ce src layout/src gather/src
+snapshot rattle-dataframe a4267de554d44ce812761d25c24771edf348a535 src
+snapshot rattle-parallel 627475c5dbdb7f38cf2d1c8ac1ef0fa949f4d62a src layout/src gather/src
 COPYFILE_DISABLE=1 tar -cf - src holdout/src integrations/train.rt integrations/parts.csv \
     .work/links/rattle-dataframe.tar .work/links/rattle-parallel.tar |
     docker run --rm -i --network none --cap-drop ALL --platform linux/amd64 "$image" sh -ec '

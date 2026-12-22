@@ -163,8 +163,11 @@ indices to workers and `assemble` places the results back in index order.
 The example checks probabilities, regression predictions and saved bytes
 against sequential fits with one, two and four workers.
 
-The [runner](../integrations/run.sh) uses pinned commits from sibling
-repositories when available and otherwise fetches those revisions with Git.
+The [runner](../integrations/run.sh) pins
+[DataFrame v0.1.1](https://github.com/alexvresearch/rattle-dataframe/tree/v0.1.1)
+and [Parallel v0.1.0](https://github.com/alexvresearch/rattle-parallel/tree/v0.1.0).
+It uses those exact commits from sibling repositories when available
+and otherwise fetches them with Git.
 The model file lives in the disposable example container. The example
 illustrates the workflow on 12 synthetic rows. Its scores do not measure
 accuracy on real parts.
