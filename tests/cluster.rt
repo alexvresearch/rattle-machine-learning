@@ -93,6 +93,16 @@ fn plus_plus_edges() {
     let restored = KMeansModel::from_bytes(&best.to_bytes()).unwrap();
     assert_eq!(restored.predict(&large).unwrap(), best.labels());
 
+    // Both candidate costs overflow at seed 7. Starting the second center
+    // at 1.3e154 yields a finite fit, while 5.5e153 leads to infinite inertia.
+    let mut values = vec![0.0; 2];
+    values.resize(8, 5.5e153);
+    values.resize(17, 1.3e154);
+    let extremes = Matrix::new(17, 1, values).unwrap();
+    let fit = KMeans::new(2).with_kmeans_plus_plus(7, 1).fit(&extremes).unwrap();
+    assert!((fit.inertia() / 4.5375e307 - 1.0).abs() < 1e-14);
+    assert_eq!(fit.labels(), &[0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+
     // Three centers for two distinct values.
     let x = Matrix::new(6, 1, vec![0.0, 0.0, 0.0, 9.0, 9.0, 9.0]).unwrap();
     let model = KMeans::new(3).with_kmeans_plus_plus(0, 10).fit(&x).unwrap();
