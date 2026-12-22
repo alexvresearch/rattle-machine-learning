@@ -2,42 +2,43 @@
   <img src="assets/learning.svg" width="96" alt="">
 </p>
 <h1 align="center">Machine learning for Rattle</h1>
+<p align="center">Train models, compare predictions on held-out data and save fitted pipelines.</p>
 <p align="center">
-  <strong><a href="docs/README.md">Documentation</a></strong> ·
+  <a href="https://github.com/alexvresearch/rattle-machine-learning/releases/latest"><img src="https://img.shields.io/github/v/release/alexvresearch/rattle-machine-learning" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/alexvresearch/rattle-machine-learning" alt="Apache License 2.0"></a>
+</p>
+<p align="center">
+  <strong><a href="#quick-start">Quick start</a></strong> ·
+  <a href="docs/README.md">Documentation</a> ·
   <a href="API.md">API reference</a> ·
-  <a href="examples/">Examples</a> ·
+  <a href="#examples">Examples</a> ·
   <a href="#compare-with-scikit-learn">Benchmarks</a> ·
-  <a href="ROADMAP.md">Roadmap</a> ·
-  <a href="docs/history.md">Project history</a>
+  <a href="#contributing">Get help</a>
 </p>
 
 **rattle-machine-learning** brings familiar [scikit-learn](https://scikit-learn.org/)
-workflows to [Rattle](https://github.com/anthropics/rattle). Train classifiers,
-regressors and random forests on numeric and categorical data. Cluster
-observations, compare models on held-out rows and save fitted pipelines.
-
-A [mixed pipeline](docs/README.md#fit-numeric-and-categorical-columns-together)
-learns scaling statistics and categories from the training rows. Fit it
-inside each validation fold to keep held-out rows out of preprocessing.
-Then [save the fitted pipeline](docs/README.md#save-a-model) and reuse it
-in a Rattle application without Python.
-
-Use the `learning` crate on its own or [read a CSV and compare models in parallel](integrations/train.rt)
-with [Rattle DataFrame](https://github.com/alexvresearch/rattle-dataframe)
-and [Rattle Parallel](https://github.com/alexvresearch/rattle-parallel).
+workflows to [Rattle](https://github.com/anthropics/rattle). Fit a
+[mixed pipeline](docs/README.md#fit-numeric-and-categorical-columns-together)
+inside each validation fold so it learns scales and categories only from
+training rows. Save those transformations with the model and reuse them
+on new data without Python.
 
 ## Installation
 
 [Add the library to a Rattle project](docs/install.md#add-the-library-to-a-rattle-project)
 or try the example with Docker. The pinned toolchain runs on Linux x86-64
 with AVX2, under translation on Apple silicon. The community macOS port
-is untested. The runner builds examples with `--unproved`.
+is untested.
 
 ```sh
 git clone --branch v0.1.0 https://github.com/alexvresearch/rattle-machine-learning.git
 cd rattle-machine-learning
 ./run
 ```
+
+The runner builds examples with `--unproved`. Separately, `./run prove`
+checks [23 AnTT postconditions](CONTRIBUTING.md#proof-coverage) for holdout
+indices and fold boundaries. Model fitting and prediction have runtime tests.
 
 ## Quick start
 
@@ -72,6 +73,19 @@ fn main() {
 [0, 1]
 ```
 
+## Examples
+
+| Task | Example | Guide |
+| --- | --- | --- |
+| Compare ridge penalties across folds | [regression.rt](examples/regression.rt) | [Model selection](docs/README.md#compare-models) |
+| Train and reload a forest on mixed columns | [forest.rt](examples/forest.rt) | [Saving a model](docs/README.md#save-a-model) |
+| Forecast orders with a reporting delay | [forecast.rt](examples/forecast.rt) | [Time windows](docs/README.md#forecast-with-a-reporting-delay) |
+| Compare K-means starts on data with outliers | [cluster_starts.rt](examples/cluster_starts.rt) | [Starting centers](docs/README.md#choose-k-means-starting-centers) |
+
+Run `./run examples/forest.rt` or choose another file from [examples/](examples/). The [CSV workflow](integrations/train.rt)
+uses Rattle DataFrame to read the data and Rattle Parallel to fit trees
+concurrently. Try it with `./run workflow`.
+
 ## Compare with scikit-learn
 
 These are **median milliseconds** for a fresh fit and 256 predictions or
@@ -98,22 +112,24 @@ the same seed.
 Each run used 4,096 training rows, except for rolling validation, which
 used four 2,048-row windows and 64 predictions per window. We ran seven
 rounds on one Linux x86-64 Docker CPU under Rosetta on an Apple M4 Pro.
-Translation can affect the two libraries differently. See the
+Translation can affect the two libraries differently. See
+[the tested revision, 23e15ae](https://github.com/alexvresearch/rattle-machine-learning/tree/23e15aea1b002d61ca2e4dae693205ed1b8e13db),
 [timing ranges and method](benchmarks/README.md#fit-and-predict-on-4096-rows)
 and [raw samples](benchmarks/comparison.json).
 
 ## K-means with outliers
 
-The timing above uses the same three starting centers for both libraries.
-By default, `KMeans::new(4).fit(&points)` uses one greedy k-means++ start
-with seed 0. For the earlier behavior, use `with_farthest_first()`. That
-rule starts at the first row and picks the farthest points next. A distant
-outlier can take a center that would otherwise represent a dense group.
+The comparison above fixes the starting centers. By default,
+`KMeans::new(4).fit(&points)` uses one greedy k-means++ start with seed 0.
+For ten starts, use `KMeans::new(4).with_kmeans_plus_plus(42, 10).fit(&points)`.
+The fit keeps the lowest inertia, the sum of squared distances to the
+assigned centers. The earlier `with_farthest_first()` rule starts at the
+first row and can spend a center on a distant outlier.
 
-Use `KMeans::new(4).with_kmeans_plus_plus(42, 10).fit(&points)` to try
-ten initializations with seed 42. The fit keeps the lowest inertia, the
-sum of squared distances to the assigned centers. In the
-[example with 2,000 points and eight outliers](examples/cluster_starts.rt),
+<details>
+<summary>Compare fit times, inertia and cluster recovery across starting methods</summary>
+
+In the [example with 2,000 points and eight outliers](examples/cluster_starts.rt),
 the default and the ten-start fit both reached inertia 12,807.85.
 Farthest-first gave 408,810.99. The example checks that the ten-start
 fit kept all four groups together.
@@ -137,26 +153,21 @@ Farthest first is deterministic. The Python benchmark supplied an
 equivalent NumPy initializer for that row. The [seeding protocol](benchmarks/seeding.md)
 explains the 404-point dataset and the recovery check.
 
+</details>
+
 ## Documentation
 
-Start with the [guide](docs/README.md), [train and reload a forest](examples/forest.rt)
-or [forecast daily orders](examples/forecast.rt). The API reference covers
-[preprocessing](API.md#features), [mixed columns](API.md#mixed-columns),
-[linear models](API.md#linear-models), [random forests](API.md#random-forests),
-[decision trees](API.md#decision-trees), [nearest neighbors](API.md#nearest-neighbors),
-[clustering](API.md#clustering), [model selection](API.md#selection),
-[time windows](API.md#time-windows), [metrics](API.md#metrics) and [persistence](API.md#persistence).
+- [User guide](docs/README.md) and [API reference](API.md) for the `learning` crate.
+- [Model snapshots](API.md#persistence) for supported formats and stored data.
+- [Benchmark results](benchmarks/README.md) and [forest training comparisons](benchmarks/forests.md) for timings and prediction quality.
 
-See how [forest training](benchmarks/forests.md) compares with scikit-learn
-and how [K-means initialization](benchmarks/seeding.md) affects cluster
-recovery. The [benchmark index](benchmarks/README.md) includes prediction
-times, snapshot sizes and raw samples. [Proof coverage](CONTRIBUTING.md#proof-coverage)
-lists the checked fold calculations. The [changelog](CHANGELOG.md)
-summarizes the features and limits of 0.1.0.
+[Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Project history](docs/history.md)
 
 ## Contributing
 
-See the [contribution guide](CONTRIBUTING.md) for local checks and pull requests.
+[Ask a usage question](https://github.com/alexvresearch/rattle-machine-learning/discussions),
+[report a bug](https://github.com/alexvresearch/rattle-machine-learning/issues)
+or read the [contribution guide](CONTRIBUTING.md) for local checks and pull requests.
 
 ## License
 
