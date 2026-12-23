@@ -12,7 +12,10 @@ pub use steps::Steps;
 use scaling::{MeanImputer, StandardScaler};
 use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
 
+ghost { use Rattle.tables.types as tables_types };
 ghost { from RattleGenerated.Prelude use Ok };
+ghost { from std.Bool use false, true };
+ghost { from std.Path use ◌≡◌ };
 
 /// Configure a training recipe. Each fit learns new statistics from its input.
 #[derive(Clone, Debug, Drop)]
@@ -29,16 +32,22 @@ pub struct FittedPipeline<M> {
 }
 
 impl<E> Pipeline<E> {
-    pub fn new(estimator: E) -> Self {
+    pub fn new(estimator: E) -> Self
+        ensures { (result.estimator ≡ estimator) × (result.fill ≡ false) × (result.scale ≡ false) }
+    {
         Pipeline { estimator, fill: false, scale: false }
     }
 
-    pub fn impute(mut self) -> Self {
+    pub fn impute(mut self) -> Self
+        ensures { (result.estimator ≡ self.estimator) × (result.fill ≡ true) × (result.scale ≡ self.scale) }
+    {
         self.fill = true;
         self
     }
 
-    pub fn standardize(mut self) -> Self {
+    pub fn standardize(mut self) -> Self
+        ensures { (result.estimator ≡ self.estimator) × (result.fill ≡ self.fill) × (result.scale ≡ true) }
+    {
         self.scale = true;
         self
     }
@@ -55,6 +64,7 @@ impl<M> FittedPipeline<M> {
     /// Apply the stored steps without learning from new rows.
     pub fn transform(&self, x: &Matrix) -> Result<Matrix, Error>
         ensures size { (it : _) → result ≡ Ok it → (it.height ≡ x.now.height) × (it.width ≡ x.now.width) }
+        ensures applied { (it : _) → result ≡ Ok it → specs.Applied self.now.steps x.now it }
     {
         match self.steps.apply(x)? {
             Some(values) => Ok(values),
@@ -65,6 +75,12 @@ impl<M> FittedPipeline<M> {
 
 impl<E: Classifier> Classifier for Pipeline<E> {
     type Model = FittedPipeline<E::Model>;
+    // The estimator is fitted to the table that the learned steps give.
+    ghost fits = {
+        λ self x y model.
+            (values : tables_types.Matrix) × specs.Learned self.fill self.scale x model.steps values
+              × E-Classifier.fits self.estimator values y model.estimator
+    };
 
     fn fit(&self, x: &Matrix, y: &[usize]) -> Result<Self::Model, Error> {
         let (steps, values) = Steps::fit(self.fill, self.scale, x)?;
@@ -78,6 +94,12 @@ impl<E: Classifier> Classifier for Pipeline<E> {
 
 impl<E: Regressor> Regressor for Pipeline<E> {
     type Model = FittedPipeline<E::Model>;
+    // The estimator is fitted to the table that the learned steps give.
+    ghost fits = {
+        λ self x y model.
+            (values : tables_types.Matrix) × specs.Learned self.fill self.scale x model.steps values
+              × E-Regressor.fits self.estimator values y model.estimator
+    };
 
     fn fit(&self, x: &Matrix, y: &[f64]) -> Result<Self::Model, Error> {
         let (steps, values) = Steps::fit(self.fill, self.scale, x)?;
@@ -90,6 +112,12 @@ impl<E: Regressor> Regressor for Pipeline<E> {
 }
 
 impl<M: ClassifierModel> ClassifierModel for FittedPipeline<M> {
+    // The estimator predicts from the table that the stored steps give.
+    ghost predicts = {
+        λ self x answers.
+            (values : tables_types.Matrix) × specs.Applied self.steps x values × M-ClassifierModel.predicts self.estimator values answers
+    };
+
     fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
         match &self.steps.apply(x)? {
             Some(values) => self.estimator.predict(values),
@@ -99,6 +127,12 @@ impl<M: ClassifierModel> ClassifierModel for FittedPipeline<M> {
 }
 
 impl<M: RegressorModel> RegressorModel for FittedPipeline<M> {
+    // The estimator predicts from the table that the stored steps give.
+    ghost predicts = {
+        λ self x answers.
+            (values : tables_types.Matrix) × specs.Applied self.steps x values × M-RegressorModel.predicts self.estimator values answers
+    };
+
     fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
         match &self.steps.apply(x)? {
             Some(values) => self.estimator.predict(values),

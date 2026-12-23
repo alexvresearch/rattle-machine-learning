@@ -1,4 +1,7 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌
+from Rattle.scaling.types use MeanImputer, StandardScaler
+from Rattle.tables.types use Matrix
+use Rattle.numeric.specs as numbers
 from Rattle.numeric.specs use number
 from Rattle.numeric.specs use zero as nought
 from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
@@ -6,9 +9,10 @@ from RattleIeee.Compare use eq
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64, fin, is_nan
 from RattleIntegers.Integer use pos
-from native.List use get_or
+from native.List use get_or, length
 from std.Bool use cond
 from std.List use List
+from std.Path use ◌≡◌
 
 abbrev pub float : ℕ → Float
 float n = of_int binary64 (pos n)
@@ -53,3 +57,29 @@ abbrev pub known : List Float → ℕ → ℕ → ℕ → ℕ × Float
 known _ _ _ zero = (0, nought)
 known table width column (suc rows) =
     learned (cell table width rows column) (known table width column rows)
+
+-- ---- Fitted steps as a whole
+
+-- The scaler of a table: each column's mean and scale.
+abbrev pub ScalerOf : Matrix → StandardScaler → Type 0
+ScalerOf x step =
+    (length step.means ≡ x.width)
+      × ((j : ℕ) → j < x.width → number (get_or step.means j nought) ≡ (running x.values x.width j x.height).0)
+      × ((j : ℕ) → j < x.width → number (get_or step.scales j nought) ≡ deviation x.height (running x.values x.width j x.height).1)
+
+-- The imputer of a table: each column's mean of the values that are there.
+abbrev pub ImputerOf : Matrix → MeanImputer → Type 0
+ImputerOf x step =
+    (length step.means ≡ x.width)
+      × ((j : ℕ) → j < x.width → (0 < (known x.values x.width j x.height).0)
+          × (number (get_or step.means j nought) ≡ (known x.values x.width j x.height).1))
+
+abbrev pub Scaled : StandardScaler → Matrix → Matrix → Type 0
+Scaled step x out =
+    (out.height ≡ x.height) × (out.width ≡ x.width)
+      × numbers.Cells (numbers.standard step.means step.scales) (λ out value. number out ≡ value) x.values out.values
+
+abbrev pub Filled : MeanImputer → Matrix → Matrix → Type 0
+Filled step x out =
+    (out.height ≡ x.height) × (out.width ≡ x.width)
+      × numbers.Cells (numbers.filled step.means) (λ out value. out ≡ value) x.values out.values

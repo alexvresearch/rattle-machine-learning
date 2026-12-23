@@ -4,7 +4,8 @@ use scaling::{MeanImputer, StandardScaler};
 use tables::{Error, Matrix};
 use wire::{floats, Reader};
 
-ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from RattleGenerated.Prelude use None, Ok, Some };
+ghost { from std.Path use ◌≡◌ };
 ghost { from native.List use length };
 
 /// Fill missing values, then scale. Either step can be left out.
@@ -16,7 +17,9 @@ pub struct Steps {
 
 impl Steps {
     /// No steps at all.
-    pub fn none() -> Self { Steps { imputer: None, scaler: None } }
+    pub fn none() -> Self
+        ensures { (result.imputer ≡ None) × (result.scaler ≡ None) }
+    { Steps { imputer: None, scaler: None } }
 
     /// Learn the wanted steps, and return what they make of `x`. With no step
     /// there is nothing to return.
@@ -25,6 +28,7 @@ impl Steps {
             (it : _) (values : _) → result ≡ Ok it → it.1 ≡ Some values
               → (values.height ≡ x.now.height) × (values.width ≡ x.now.width)
         }
+        ensures learned { (it : _) → result ≡ Ok it → specs.Learned fill scale x.now it.0 (specs.changed x.now it.1) }
     {
         let mut imputer = None;
         let mut scaler = None;
@@ -56,6 +60,7 @@ impl Steps {
             (it : _) (values : _) → result ≡ Ok it → it ≡ Some values
               → (values.height ≡ x.now.height) × (values.width ≡ x.now.width)
         }
+        ensures applied { (it : _) → result ≡ Ok it → specs.Applied self.now x.now (specs.changed x.now it) }
     {
         match (&self.imputer, &self.scaler) {
             (Some(fill), Some(scale)) => Ok(Some(scale.transform(&fill.transform(x)?)?)),

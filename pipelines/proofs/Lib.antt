@@ -1,6 +1,120 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.pipelines.crate.needs {𝓁} as goal
+use Rattle.pipelines.specs as specs
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.scaling.types use MeanImputer, StandardScaler
+from Rattle.tables.types use Matrix
+from RattleGenerated.Prelude use None, Ok, Option, Some
+from std.Bool use Bool, false, true
+from std.Logic use inl, inr
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
 
 pub ruleset default_tactic = (auto)
+
+-- Put the parts of a fitted step where the branch left them.
+filled-by : (fill : Bool) (x : Matrix) (imputer : Option MeanImputer) (values : Option Matrix) (wanted : Bool)
+    (step : Option MeanImputer) (made : Option Matrix) → fill ≡ wanted → imputer ≡ step → values ≡ made
+    → specs.FillFrom wanted x step × specs.FillStep step x (specs.changed x made)
+    → specs.FillFrom fill x imputer × specs.FillStep imputer x (specs.changed x values)
+filled-by fill x imputer values wanted step made fills steps mades holds =
+    subst (λ it. specs.FillFrom it x imputer × specs.FillStep imputer x (specs.changed x values)) (sym fills)
+      (subst (λ it. specs.FillFrom wanted x it × specs.FillStep it x (specs.changed x values)) (sym steps)
+        (subst (λ it. specs.FillFrom wanted x step × specs.FillStep step x (specs.changed x it)) (sym mades) holds))
+
+scaled-by : (scale : Bool) (x filled : Matrix) (scaler : Option StandardScaler) (values : Option Matrix) (wanted : Bool)
+    (step : Option StandardScaler) (made : Option Matrix) → scale ≡ wanted → scaler ≡ step → values ≡ made
+    → specs.ScaleFrom wanted filled step × specs.ScaleStep step filled (specs.changed x made)
+    → specs.ScaleFrom scale filled scaler × specs.ScaleStep scaler filled (specs.changed x values)
+scaled-by scale x filled scaler values wanted step made scales steps mades holds =
+    subst (λ it. specs.ScaleFrom it filled scaler × specs.ScaleStep scaler filled (specs.changed x values)) (sym scales)
+      (subst (λ it. specs.ScaleFrom wanted filled it × specs.ScaleStep it filled (specs.changed x values)) (sym steps)
+        (subst (λ it. specs.ScaleFrom wanted filled step × specs.ScaleStep step filled (specs.changed x it)) (sym mades) holds))
+
+pub steps-impl-Steps-fit-returns-clause-learned : goal.steps-impl-Steps-fit-returns-clause-learned-goal
+steps-impl-Steps-fit-returns-clause-learned known it is =
+    let x = known.args.x.now in
+    let filled = specs.changed x known.if-fill.values in
+    let first : specs.FillFrom known.args.fill x known.if-fill.imputer × specs.FillStep known.if-fill.imputer x filled =
+      elim known.if-fill.branch [
+        | inl way ↦
+            let step = way.in_ok-step.field-0 in
+            let size = way.transform.ensures.size way.in_ok-transform.field-0 way.in_ok-transform.is in
+            filled-by known.args.fill x known.if-fill.imputer known.if-fill.values true (Some step) (Some way.in_ok-transform.field-0)
+              way.if-fill.is way.imputer-is way.values-is
+              ( (way.fit-step.ensures.width step way.in_ok-step.is, way.fit-step.ensures.means step way.in_ok-step.is)
+              , (size.0, size.1, way.transform.ensures.cells way.in_ok-transform.field-0 way.in_ok-transform.is) )
+        | inr way ↦
+            filled-by known.args.fill x known.if-fill.imputer known.if-fill.values false None None
+              way.if-fill.is way.imputer-is way.values-is (refl, refl)
+        ] in
+    let second : specs.ScaleFrom known.args.scale filled known.if-scale.scaler
+        × specs.ScaleStep known.if-scale.scaler filled (specs.changed x known.if-scale.values) =
+      elim known.if-scale.branch [
+        | inl way ↦
+            let step = way.in_ok-step-2.field-0 in
+            let out = way.in_ok-scaled.field-0 in
+            let input : way.match-values.filled.now ≡ filled = elim way.match-values.branch [
+                | inl seen ↦ ap (λ it. it.now) seen.filled-is ∙ sym (ap (specs.changed x) seen.in-Some.is)
+                | inr seen ↦ ap (λ it. it.now) seen.filled-is ∙ sym (ap (specs.changed x) seen.in-None.is)
+                ] in
+            let size = way.transform-scaled.ensures.size out way.in_ok-scaled.is in
+            scaled-by known.args.scale x filled known.if-scale.scaler known.if-scale.values true (Some step) (Some out)
+              way.if-scale.is way.scaler-is way.values-is
+              (subst (λ it. specs.ScaleFrom true it (Some step) × specs.ScaleStep (Some step) it out) input
+                ( ( way.fit-step-then-scale.ensures.width step way.in_ok-step-2.is
+                  , way.fit-step-then-scale.ensures.means step way.in_ok-step-2.is
+                  , way.fit-step-then-scale.ensures.scales step way.in_ok-step-2.is )
+                , (size.0, size.1, way.transform-scaled.ensures.cells out way.in_ok-scaled.is) ))
+        | inr way ↦
+            scaled-by known.args.scale x filled known.if-scale.scaler known.if-scale.values false None known.if-fill.values
+              way.if-scale.is way.scaler-is way.values-is (refl, refl)
+        ] in
+    let made : (record { imputer = known.if-fill.imputer; scaler = known.if-scale.scaler }, known.if-scale.values) ≡ it = grind only is in
+    subst (λ it. specs.Learned known.args.fill known.args.scale x it.0 (specs.changed x it.1)) made
+      (filled, first.0, first.1, second.0, second.1)
+
+pub steps-impl-Steps-apply-returns-clause-applied : goal.steps-impl-Steps-apply-returns-clause-applied-goal
+steps-impl-Steps-apply-returns-clause-applied known it is =
+    let x = known.args.x.now in
+    let steps = known.args.self.now in
+    elim known.match.branch [
+      | inl fill ↦ elim fill.match-in-Some.branch [
+          | inl way ↦
+              let middle = way.in_ok-transform.field-0 in
+              let out = way.in_ok-transform-2.field-0 in
+              let made : Some out ≡ it = grind only (sym (fill.value-is ∙ way.value-is) ∙ is) in
+              let size = way.transform.ensures.size middle way.in_ok-transform.is in
+              let size-2 = way.transform-in-Some.ensures.size out way.in_ok-transform-2.is in
+              subst (λ it. specs.Applied steps x (specs.changed x it)) made
+                ( middle
+                , subst (λ it. specs.FillStep it x middle) (sym fill.in-Some.is)
+                    (size.0, size.1, way.transform.ensures.cells middle way.in_ok-transform.is)
+                , subst (λ it. specs.ScaleStep it middle out) (sym way.in-Some-2.is)
+                    (size-2.0, size-2.1, way.transform-in-Some.ensures.cells out way.in_ok-transform-2.is) )
+          | inr way ↦
+              let out = way.in_ok-transform-3.field-0 in
+              let made : Some out ≡ it = grind only (sym (fill.value-is ∙ way.value-is) ∙ is) in
+              let size = way.transform-in-None.ensures.size out way.in_ok-transform-3.is in
+              subst (λ it. specs.Applied steps x (specs.changed x it)) made
+                ( out
+                , subst (λ it. specs.FillStep it x out) (sym fill.in-Some.is)
+                    (size.0, size.1, way.transform-in-None.ensures.cells out way.in_ok-transform-3.is)
+                , subst (λ it. specs.ScaleStep it out out) (sym way.in-None.is) refl )
+          ]
+      | inr fill ↦ elim fill.match-in-None.branch [
+          | inl way ↦
+              let out = way.in_ok-transform-4.field-0 in
+              let made : Some out ≡ it = grind only (sym (fill.value-is ∙ way.value-is) ∙ is) in
+              let size = way.transform-in-Some-2.ensures.size out way.in_ok-transform-4.is in
+              subst (λ it. specs.Applied steps x (specs.changed x it)) made
+                ( x, subst (λ it. specs.FillStep it x x) (sym fill.in-None-2.is) refl
+                , subst (λ it. specs.ScaleStep it x out) (sym way.in-Some-3.is)
+                    (size.0, size.1, way.transform-in-Some-2.ensures.cells out way.in_ok-transform-4.is) )
+          | inr way ↦
+              let made : None ≡ it = grind only (sym (fill.value-is ∙ way.value-is) ∙ is) in
+              subst (λ it. specs.Applied steps x (specs.changed x it)) made
+                ( x, subst (λ it. specs.FillStep it x x) (sym fill.in-None-2.is) refl
+                , subst (λ it. specs.ScaleStep it x x) (sym way.in-None-3.is) refl )
+          ]
+      ]

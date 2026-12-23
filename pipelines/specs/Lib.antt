@@ -1,0 +1,42 @@
+from Rattle.pipelines.types use steps-Steps
+from Rattle.scaling.specs use Filled, ImputerOf, Scaled, ScalerOf
+from Rattle.scaling.types use MeanImputer, StandardScaler
+from Rattle.tables.types use Matrix
+from RattleGenerated.Prelude use None, Option, Some
+from std.Bool use Bool, false, true
+from std.Path use ◌≡◌
+
+-- What a step that may be left out makes of a table.
+abbrev pub FillStep : Option MeanImputer → Matrix → Matrix → Type 0
+FillStep None x out = out ≡ x
+FillStep (Some step) x out = Filled step x out
+
+abbrev pub ScaleStep : Option StandardScaler → Matrix → Matrix → Type 0
+ScaleStep None x out = out ≡ x
+ScaleStep (Some step) x out = Scaled step x out
+
+-- Missing values are filled first, then the columns are scaled.
+abbrev pub Applied : steps-Steps → Matrix → Matrix → Type 0
+Applied steps x out = (filled : Matrix) × FillStep steps.imputer x filled × ScaleStep steps.scaler filled out
+
+-- A wanted step is there and was learned from this table.
+abbrev pub FillFrom : Bool → Matrix → Option MeanImputer → Type 0
+FillFrom true x (Some step) = ImputerOf x step
+FillFrom true x None = ⊥
+FillFrom false x step = step ≡ None
+
+abbrev pub ScaleFrom : Bool → Matrix → Option StandardScaler → Type 0
+ScaleFrom true x (Some step) = ScalerOf x step
+ScaleFrom true x None = ⊥
+ScaleFrom false x step = step ≡ None
+
+-- The scaler learns from the filled table.
+abbrev pub Learned : Bool → Bool → Matrix → steps-Steps → Matrix → Type 0
+Learned fill scale x steps out =
+    (filled : Matrix) × FillFrom fill x steps.imputer × FillStep steps.imputer x filled
+      × ScaleFrom scale filled steps.scaler × ScaleStep steps.scaler filled out
+
+-- No result means that the table stays as it was.
+abbrev pub changed : Matrix → Option Matrix → Matrix
+changed x None = x
+changed x (Some out) = out
