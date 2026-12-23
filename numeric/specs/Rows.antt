@@ -1,0 +1,143 @@
+-- Rows of a table that grows, and values that differ only in how a NaN is written.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+use Rattle.numeric.specs as numbers
+from RattleGenerated.Prelude use Some
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, fin, inf, is_nan, nan
+from native.List use drop, get_elem?, get_or, length, take
+from native.Nat use mul-le-mul_right
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, sym
+
+pub take-all : {A : Type 0} (n : ℕ) (list : List A) → length list ≤ n → take n list ≡ list
+take-all zero [] most = refl
+take-all zero (_ ∷ _) most = absurd (omega only most)
+take-all (suc n) [] most = refl
+take-all (suc n) (first ∷ rest) most = ap (λ it. first ∷ it) (take-all n rest (omega only most))
+
+-- The first places of a longer list are those of the list.
+pub early-same : {A : Type 0} (one two : List A) (i : ℕ) → i < length one → get_elem? (one ++ two) i ≡ get_elem? one i
+early-same (first ∷ rest) two zero less = refl
+early-same (first ∷ rest) two (suc i) less = early-same rest two i (omega only less)
+early-same [] two i less = absurd (omega only less)
+
+pub place-last : {A : Type 0} (list : List A) (last : A) (n : ℕ) → n ≡ length list → get_elem? (list ++ [ last ]) n ≡ Some last
+place-last [] last zero is = refl
+place-last [] last (suc n) is = absurd (omega only is)
+place-last (first ∷ rest) last zero is = absurd (omega only is)
+place-last (first ∷ rest) last (suc n) is = place-last rest last n (omega only is)
+
+some-or : {A : Type 0} (list : List A) (i : ℕ) (default : A) → i < length list → get_elem? list i ≡ Some (get_or list i default)
+some-or [] i default less = absurd (omega only less)
+some-or (first ∷ rest) zero default less = refl
+some-or (first ∷ rest) (suc i) default less = some-or rest i default (omega only less)
+
+read-or : {A : Type 0} (list : List A) (i : ℕ) (x default : A) → get_elem? list i ≡ Some x → get_or list i default ≡ x
+read-or (first ∷ rest) zero x default at = grind only at
+read-or (first ∷ rest) (suc i) x default at = read-or rest i x default at
+read-or [] i x default at = absurd (grind only at)
+
+pub get-early : {A : Type 0} (one two : List A) (i : ℕ) (default : A) → i < length one → get_or (one ++ two) i default ≡ get_or one i default
+get-early one two i default less = read-or (one ++ two) i _ default (early-same one two i less ∙ some-or one i default less)
+
+pub get-last : {A : Type 0} (one : List A) (last : A) (i : ℕ) (default : A) → i ≡ length one → get_or (one ++ [ last ]) i default ≡ last
+get-last one last i default is = read-or (one ++ [ last ]) i last default (place-last one last i is)
+
+drop-front : {A : Type 0} (n : ℕ) (one two : List A) → n ≤ length one → drop n (one ++ two) ≡ drop n one ++ two
+drop-front zero one two most = refl
+drop-front (suc n) [] two most = absurd (omega only most)
+drop-front (suc n) (first ∷ rest) two most = drop-front n rest two (omega only most)
+
+take-front : {A : Type 0} (n : ℕ) (one two : List A) → n ≤ length one → take n (one ++ two) ≡ take n one
+take-front zero one two most = refl
+take-front (suc n) [] two most = absurd (omega only most)
+take-front (suc n) (first ∷ rest) two most = ap (λ it. first ∷ it) (take-front n rest two (omega only most))
+
+drop-size : {A : Type 0} (n : ℕ) (list : List A) → length (drop n list) ≡ length list - n
+drop-size zero list = omega
+drop-size (suc n) [] = omega
+drop-size (suc n) (first ∷ rest) = let later = drop-size n rest in omega only later
+
+drop-whole : {A : Type 0} (list : List A) → drop (length list) list ≡ []
+drop-whole [] = refl
+drop-whole (first ∷ rest) = drop-whole rest
+
+pub row-early : (width count i : ℕ) (table row : List Float) → length table ≡ count * width → i < count
+    → numbers.row_of width (table ++ row) i ≡ numbers.row_of width table i
+row-early width count i table row long less =
+    ap (take width) (drop-front (i * width) table row (omega only (room, long, step)))
+      ∙ take-front width (drop (i * width) table) row (let size = drop-size (i * width) table in omega only (size, room, long, step))
+  where
+    room : suc i * width ≤ count * width
+    room = mul-le-mul_right width (omega only less)
+    step : suc i * width ≡ i * width + width
+    step = grind
+
+pub row-last : (width count i : ℕ) (table row : List Float) → length table ≡ count * width → i ≡ count → length row ≡ width
+    → numbers.row_of width (table ++ row) i ≡ row
+row-last width count i table row long is size =
+    ap (λ it. take width (drop it (table ++ row))) (ap (λ it. it * width) is ∙ sym long)
+      ∙ ap (take width) (drop-front (length table) table row (omega) ∙ ap (λ it. it ++ row) (drop-whole table))
+      ∙ take-all width row (omega only size)
+
+pub table-long : (width count next : ℕ) (table row : List Float) → length table ≡ count * width → length row ≡ width → next ≡ count + 1
+    → length table + length row ≡ next * width
+table-long width count next table row long size is = long-step ∙ ap (λ it. it * width) (sym is)
+  where
+    step : (count + 1) * width ≡ count * width + width
+    step = grind
+    long-step : length table + length row ≡ (count + 1) * width
+    long-step = omega only (long, size, step)
+
+pub place-or : {A : Type 0} (list : List A) (last : A) (i : ℕ) (it : A) → get_elem? (list ++ [ last ]) i ≡ Some it
+    → (get_elem? list i ≡ Some it) ⊎ ((i ≡ length list) × (it ≡ last))
+place-or [] last zero it at = inr (refl, grind only at)
+place-or [] last (suc i) it at = absurd (grind only at)
+place-or (first ∷ rest) last zero it at = inl at
+place-or (first ∷ rest) last (suc i) it at = elim (place-or rest last i it at) [
+  | inl old ↦ inl old
+  | inr new ↦ inr (ap suc new.0, new.1)
+  ]
+
+pub number-below : (x y : Float) → lt x (numbers.number y) ≡ lt x y
+number-below (fin _ _ _) (fin _ _ _) = refl
+number-below (fin _ _ _) (inf _) = refl
+number-below (fin _ _ _) (nan _ _ _) = refl
+number-below (inf _) (fin _ _ _) = refl
+number-below (inf _) (inf _) = refl
+number-below (inf _) (nan _ _ _) = refl
+number-below (nan _ _ _) (fin _ _ _) = refl
+number-below (nan _ _ _) (inf _) = refl
+number-below (nan _ _ _) (nan _ _ _) = refl
+
+pub number-twice : (x : Float) → numbers.number (numbers.number x) ≡ numbers.number x
+number-twice (fin _ _ _) = refl
+number-twice (inf _) = refl
+number-twice (nan _ _ _) = refl
+
+pub nan-number : (x : Float) → is_nan (numbers.number x) ≡ is_nan x
+nan-number (fin _ _ _) = refl
+nan-number (inf _) = refl
+nan-number (nan _ _ _) = refl
+
+pub below-both : (x y : Float) → lt (numbers.number x) (numbers.number y) ≡ lt x y
+below-both x y = number-below (numbers.number x) y ∙ first x y
+  where
+    first : (x y : Float) → lt (numbers.number x) y ≡ lt x y
+    first (fin _ _ _) y = refl
+    first (inf _) y = refl
+    first (nan _ _ _) (fin _ _ _) = refl
+    first (nan _ _ _) (inf _) = refl
+    first (nan _ _ _) (nan _ _ _) = refl
+
+pub first-number : (v w : ℕ → Float) (count best : ℕ) → ((c : ℕ) → c < count → numbers.number (v c) ≡ w c) → best < count
+    → numbers.First numbers.smaller v count best → numbers.First numbers.smaller w count best
+first-number v w count best same inside first =
+    ( λ i less. ap₂ lt (sym (same best inside)) (sym (same i less)) ∙ below-both (v best) (v i) ∙ first.0 i less
+    , λ i less real.
+        let row : i < count = omega only (less, inside) in
+        ap₂ lt (sym (same i row)) (sym (same best inside)) ∙ below-both (v i) (v best)
+          ∙ first.1 i less (sym (nan-number (v i)) ∙ ap is_nan (same i row) ∙ real) )

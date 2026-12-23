@@ -3,9 +3,9 @@ mod Forests where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
 from Rattle.numeric.types use Leaf, Node, Split
+from Rattle.numeric.specs.Rows use
+    number-twice, place-or
 from Rattle.tree_models.crate.proofs.Lists use read, snoc-long
-from Rattle.tree_models.crate.proofs.Models use below-both, nan-number
-from Rattle.tree_models.crate.proofs.Votes use number-twice
 from Rattle.tree_models.specs use Answers, Reached, added, leaves, look, mean_of, piled, polled, toward
 from Rattle.tree_models.specs use float as float_from
 from Rattle.tree_models.types use classifier-Vote
@@ -123,16 +123,6 @@ rewritten-next f start now i j value done later inside next is =
 
 -- ---- One leaf per tree
 
-pub place-or : {A : Type 0} (list : List A) (last : A) (i : ℕ) (it : A) → get_elem? (list ++ [ last ]) i ≡ Some it
-    → (get_elem? list i ≡ Some it) ⊎ ((i ≡ length list) × (it ≡ last))
-place-or [] last zero it at = inr (refl, grind only at)
-place-or [] last (suc i) it at = absurd (grind only at)
-place-or (first ∷ rest) last zero it at = inl at
-place-or (first ∷ rest) last (suc i) it at = elim (place-or rest last i it at) [
-  | inl old ↦ inl old
-  | inr new ↦ inr (ap suc new.0, new.1)
-  ]
-
 pub answers-none : {T L : Type 0} (nodes : T → List (Node L)) (row : List Float) → Answers nodes [] row []
 answers-none nodes row = (refl, λ t tree leaf at. absurd (grind only at))
 
@@ -166,11 +156,3 @@ polled-snoc (first ∷ rest) leaf c sum = polled-snoc rest leaf c (added first.p
 
 -- ---- The largest value, however a NaN is written
 
-pub first-number : (v w : ℕ → Float) (count best : ℕ) → ((c : ℕ) → c < count → numbers.number (v c) ≡ w c) → best < count
-    → numbers.First numbers.smaller v count best → numbers.First numbers.smaller w count best
-first-number v w count best same inside first =
-    ( λ i less. ap₂ lt (sym (same best inside)) (sym (same i less)) ∙ below-both (v best) (v i) ∙ first.0 i less
-    , λ i less real.
-        let row : i < count = omega only (less, inside) in
-        ap₂ lt (sym (same i row)) (sym (same best inside)) ∙ below-both (v i) (v best)
-          ∙ first.1 i less (sym (nan-number (v i)) ∙ ap is_nan (same i row) ∙ real) )
