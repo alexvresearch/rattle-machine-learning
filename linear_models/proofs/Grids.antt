@@ -1,0 +1,230 @@
+-- The solver's flat table, read by row and column.
+mod Grids where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.numeric.specs use item, number
+from Rattle.numeric.specs use zero as nought
+from Rattle.linear_models.specs use
+    Agrees, AgreesLine, Grid, Line, Solves, carried, cells, cleared, entry, mixed, reach, remaining, turned
+from RattleIeee.Arithmetic use div, mul, sub
+from RattleIeee.Compare use eq
+from RattleIeee.Float use Float, binary64
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use get_or-set-ne, get_or-set_same, length, set
+from native.Nat use mul-le-mul_right
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+pub is-below : (a b : ℕ) → a < b → ltb a b ≡ true
+is-below a b less = (ltb-eq-true_iff a b).1 less
+
+pub not-below : (a b : ℕ) → b ≤ a → ltb a b ≡ false
+not-below a b less = (ltb-eq-false_iff a b).1 less
+
+pub is-same : (a b : ℕ) → a ≡ b → eqb a b ≡ true
+is-same a b same = (eqb-eq-true_iff a b).1 same
+
+pub not-same : (a b : ℕ) → a ≢ b → eqb a b ≡ false
+not-same a b differ = (eqb-eq-false_iff a b).1 differ
+
+pub order-of : (a b : ℕ) → (a < b) ⊎ ((a ≡ b) ⊎ (b < a))
+order-of a b = omega
+
+next-row : (k w : ℕ) → suc k * w ≡ k * w + w
+next-row k w = grind
+
+-- A cell of an earlier row comes before every cell of a later one.
+pub earlier-row : (w k l i : ℕ) → l < w → k < i → k * w + l < i * w
+earlier-row w k l i less before =
+    let rows : suc k * w ≤ i * w = mul-le-mul_right w before in
+    let step = next-row k w in
+    omega only (rows, step, less)
+
+pub other-cell : (w k l i j : ℕ) → l < w → j < w → (k ≢ i) ⊎ (l ≢ j) → i * w + j ≢ k * w + l
+other-cell w k l i j less-l less-j differ same = elim (order-of k i) [
+  | inl before ↦ let up = earlier-row w k l i less-l before in absurd (omega only (up, same))
+  | inr rest ↦ elim rest [
+      | inl equal ↦ elim differ [
+          | inl never ↦ absurd (never equal)
+          | inr never ↦
+              let rows = ap (λ it. it * w) equal in
+              absurd (never (omega only (same, rows)))
+          ]
+      | inr after ↦ let up = earlier-row w i j k less-j after in absurd (omega only (up, same))
+      ]
+  ]
+
+pub in-table : (size i j : ℕ) → i < size → j < size + 1 → i * (size + 1) + j < size * (size + 1)
+in-table size i j row column = earlier-row (size + 1) i j size column row
+
+pub at-most : (i j : ℕ) → (i ≡ j) ⊎ (j < i) → j ≤ i
+at-most i j either = omega only either
+
+pub remaining-same : (one two : Grid) (params others : List Float) (i from count : ℕ) (total : Float)
+    → ((j : ℕ) → from ≤ j → j < from + count → one i j ≡ two i j)
+    → ((j : ℕ) → from ≤ j → j < from + count → item params j ≡ item others j)
+    → remaining one params i from count total ≡ remaining two others i from count total
+remaining-same one two params others i from zero total grids items = refl
+remaining-same one two params others i from (suc count) total grids items =
+    ap (remaining one params i (suc from) count)
+        (ap₂ (λ a b. sub binary64 total (mul binary64 a (number b))) (grids from (omega) (omega)) (items from (omega) (omega)))
+      ∙ remaining-same one two params others i (suc from) count
+          (sub binary64 total (mul binary64 (two i from) (number (item others from))))
+          (λ j low high. grids j (omega only low) (omega only high))
+          (λ j low high. items j (omega only low) (omega only high))
+
+past-all : (size i j : ℕ) → i < size → j < suc i + (size - suc i) → j < size
+past-all size i j inside less = omega only (inside, less)
+
+pub solves-same : (size : ℕ) (grid : Grid) (table params : List Float) → Agrees size grid table
+    → Solves size (cells size table) params → Solves size grid params
+solves-same size grid table params same solved =
+    ( solved.0
+    , λ i inside.
+        solved.1 i inside
+          ∙ ap₂ (λ a b. div binary64 a b)
+              (remaining-same (cells size table) grid params params i (suc i) (size - suc i) (cells size table i size)
+                  (λ j low high. same i j inside (wider size i j inside high)) (λ j _ _. refl)
+                ∙ ap (remaining grid params i (suc i) (size - suc i)) (same i size inside (omega)))
+              (same i i inside (omega only inside)) )
+  where
+    wider : (size i j : ℕ) → i < size → j < suc i + (size - suc i) → j < size + 1
+    wider size i j inside less = omega only (inside, less)
+
+kept-if : (test : Bool) (a b : Float) → test ≡ true → cond test a b ≡ a
+kept-if test a b is = ap (λ it. cond it a b) is
+
+pub turn-none : (size i : ℕ) (grid : Grid) (line : Line) (table row : List Float)
+    → eq (line i) nought ≡ true → Agrees size grid table → AgreesLine size line row
+    → Agrees size (turned i grid line) table × AgreesLine size (carried i grid line) row
+turn-none size i grid line table row none grids lines =
+    ( λ k j inside column. grids k j inside column ∙ sym (kept-if (eq (line i) nought) (grid k j) _ none)
+    , λ j column. lines j column ∙ sym (kept-if (eq (line i) nought) (line j) _ none) )
+
+pub turn-one : (size i : ℕ) (grid : Grid) (line : Line) (table after row row-after : List Float)
+    → i < size → length table ≡ size * (size + 1)
+    → eq (item row i) nought ≡ false → Agrees size grid table → AgreesLine size line row
+    → ((k : ℕ) → i < k → k < size + 1 → item after (i * (size + 1) + k)
+        ≡ mixed (cells size table i i) (item row i)
+            (item (set table (i * (size + 1) + i) (reach (cells size table i i) (item row i))) (i * (size + 1) + k)) (item row k))
+    → ((k : ℕ) → i < k → k < size + 1 → item row-after k
+        ≡ cleared (cells size table i i) (item row i)
+            (item (set table (i * (size + 1) + i) (reach (cells size table i i) (item row i))) (i * (size + 1) + k)) (item row k))
+    → ((n : ℕ) → (n ≤ i * (size + 1) + i) ⊎ (i * (size + 1) + (size + 1) ≤ n)
+        → item after n ≡ item (set table (i * (size + 1) + i) (reach (cells size table i i) (item row i))) n)
+    → ((k : ℕ) → (k ≤ i) ⊎ (size + 1 ≤ k) → item row-after k ≡ item row k)
+    → Agrees size (turned i grid line) after × AgreesLine size (carried i grid line) row-after
+turn-one size i grid line table after row row-after inside long some grids lines moved cleared-is kept held =
+    (cell, place)
+  where
+    i-column : i < size + 1
+    i-column = omega only inside
+    some' : eq (line i) nought ≡ false
+    some' = ap (λ it. eq it nought) (sym (lines i i-column)) ∙ some
+    old : (k j : ℕ) → k < size → j < size + 1 → (k ≢ i) ⊎ (j ≢ i)
+      → item (set table (i * (size + 1) + i) (reach (cells size table i i) (item row i))) (k * (size + 1) + j) ≡ grid k j
+    old k j row-in column differ =
+        get_or-set-ne table (i * (size + 1) + i) (k * (size + 1) + j) (reach (cells size table i i) (item row i)) nought
+            (other-cell (size + 1) k j i i column i-column differ)
+          ∙ grids k j row-in column
+    corner : cells size table i i ≡ grid i i
+    corner = grids i i inside i-column
+    pivot : item row i ≡ line i
+    pivot = lines i i-column
+    not-self : (a b : ℕ) → a < b → b ≢ a
+    not-self a b less same = absurd (omega only (less, same))
+    place : AgreesLine size (carried i grid line) row-after
+    place j column = elim (order-of i j) [
+      | inl past ↦
+          cleared-is j past column
+            ∙ ap₂ (λ a b. cleared (cells size table i i) (item row i) a b) (old i j inside column (inr (not-self i j past))) (lines j column)
+            ∙ ap₂ (λ a b. cleared a b (grid i j) (line j)) corner pivot
+            ∙ sym (ap (λ it. cond it (line j) (cond (ltb i j) (cleared (grid i i) (line i) (grid i j) (line j)) (line j))) some'
+                ∙ ap (λ it. cond it (cleared (grid i i) (line i) (grid i j) (line j)) (line j)) (is-below i j past))
+      | inr rest ↦
+          let less : j ≤ i = at-most i j rest in
+          held j (inl less) ∙ lines j column
+            ∙ sym (ap (λ it. cond it (line j) (cond (ltb i j) (cleared (grid i i) (line i) (grid i j) (line j)) (line j))) some'
+                ∙ ap (λ it. cond it (cleared (grid i i) (line i) (grid i j) (line j)) (line j)) (not-below i j less))
+      ]
+    later-row : (i k : ℕ) → i < k → i * (size + 1) + (size + 1) ≤ k * (size + 1)
+    later-row i k less =
+        let rows : suc i * (size + 1) ≤ k * (size + 1) = mul-le-mul_right (size + 1) less in
+        let step = next-row i (size + 1) in
+        omega only (rows, step)
+    away : (k j : ℕ) → k ≢ i → turned i grid line k j ≡ grid k j
+    away k j differ =
+        ap (λ it. cond it (grid k j)
+              (cond (eqb k i)
+                (cond (ltb i j) (mixed (grid i i) (line i) (grid i j) (line j)) (cond (eqb i j) (reach (grid i i) (line i)) (grid k j)))
+                (grid k j))) some'
+          ∙ ap (λ it. cond it
+                (cond (ltb i j) (mixed (grid i i) (line i) (grid i j) (line j)) (cond (eqb i j) (reach (grid i i) (line i)) (grid k j)))
+                (grid k j)) (not-same k i differ)
+    inner : (j : ℕ) → turned i grid line i j
+      ≡ cond (ltb i j) (mixed (grid i i) (line i) (grid i j) (line j)) (cond (eqb i j) (reach (grid i i) (line i)) (grid i j))
+    inner j =
+        ap (λ it. cond it (grid i j)
+              (cond (eqb i i)
+                (cond (ltb i j) (mixed (grid i i) (line i) (grid i j) (line j)) (cond (eqb i j) (reach (grid i i) (line i)) (grid i j)))
+                (grid i j))) some'
+          ∙ ap (λ it. cond it
+                (cond (ltb i j) (mixed (grid i i) (line i) (grid i j) (line j)) (cond (eqb i j) (reach (grid i i) (line i)) (grid i j)))
+                (grid i j)) (is-same i i refl)
+    here : (j : ℕ) → j < size + 1 → cells size after i j ≡ turned i grid line i j
+    here j column = elim (order-of i j) [
+      | inl past ↦
+          moved j past column
+            ∙ ap₂ (λ a b. mixed (cells size table i i) (item row i) a b) (old i j inside column (inr (not-self i j past))) (lines j column)
+            ∙ ap₂ (λ a b. mixed a b (grid i j) (line j)) corner pivot
+            ∙ sym (inner j
+                ∙ ap (λ it. cond it (mixed (grid i i) (line i) (grid i j) (line j)) (cond (eqb i j) (reach (grid i i) (line i)) (grid i j)))
+                    (is-below i j past))
+      | inr rest ↦ elim rest [
+          | inl same ↦ subst (λ it. cells size after i it ≡ turned i grid line i it) same (corner-is)
+          | inr less ↦
+              kept (i * (size + 1) + j) (inl (omega only less)) ∙ old i j inside column (inr (λ same. absurd (omega only (less, same))))
+                ∙ sym (inner j
+                    ∙ ap (λ it. cond it (mixed (grid i i) (line i) (grid i j) (line j)) (cond (eqb i j) (reach (grid i i) (line i)) (grid i j)))
+                        (not-below i j (omega only less))
+                    ∙ ap (λ it. cond it (reach (grid i i) (line i)) (grid i j)) (not-same i j (λ same. absurd (omega only (less, same)))))
+          ]
+      ]
+      where
+        corner-is : cells size after i i ≡ turned i grid line i i
+        corner-is =
+            kept (i * (size + 1) + i) (inl (omega))
+              ∙ get_or-set_same table (i * (size + 1) + i) (reach (cells size table i i) (item row i)) nought
+                  (subst (λ it. i * (size + 1) + i < it) (sym long) (in-table size i i inside i-column))
+              ∙ ap₂ reach corner pivot
+              ∙ sym (inner i
+                  ∙ ap (λ it. cond it (mixed (grid i i) (line i) (grid i i) (line i)) (cond (eqb i i) (reach (grid i i) (line i)) (grid i i)))
+                      (not-below i i (omega))
+                  ∙ ap (λ it. cond it (reach (grid i i) (line i)) (grid i i)) (is-same i i refl))
+    cell : Agrees size (turned i grid line) after
+    cell k j row-in column = elim (order-of k i) [
+      | inl before ↦
+          let first = earlier-row (size + 1) k j i column before in
+          kept (k * (size + 1) + j) (inl (omega only first)) ∙ old k j row-in column (inl (λ same. absurd (omega only (before, same))))
+            ∙ sym (away k j (λ same. absurd (omega only (before, same))))
+      | inr rest ↦ elim rest [
+          | inr later ↦
+              let last = later-row i k later in
+              kept (k * (size + 1) + j) (inr (omega only last)) ∙ old k j row-in column (inl (λ same. absurd (omega only (later, same))))
+                ∙ sym (away k j (λ same. absurd (omega only (later, same))))
+          | inl same ↦ subst (λ it. cells size after it j ≡ turned i grid line it j) (sym same) (here j column)
+          ]
+      ]
+
+-- The new line: the weight, the weighted features and the response.
+pub entry-feature : (features : List Float) (weight response : Float) (j : ℕ) → j < length features
+    → entry features weight response (suc j) ≡ mul binary64 (number (item features j)) weight
+entry-feature features weight response j less =
+    ap (λ it. cond it (mul binary64 (number (item features j)) weight) response) (is-below j (length features) less)
+
+pub entry-last : (features : List Float) (weight response : Float)
+    → entry features weight response (suc (length features)) ≡ response
+entry-last features weight response =
+    ap (λ it. cond it (mul binary64 (number (item features (length features))) weight) response)
+      (not-below (length features) (length features) (omega))
