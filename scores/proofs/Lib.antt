@@ -11,14 +11,15 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
 from Rattle.scores.types use ClassScores
 from Rattle.scores.crate.proofs.Ranks use
-    all-marked, area-of, by-score, lower-start, marked-next, none-tied, num, ordered, ranked-next, ranked-start, tally-step
+    all-marked, area-of, by-score, lower-start, marked-at, marked-next, none-tied, num, ordered, ranked-next, ranked-start, tally-step
 use Rattle.numeric.specs.Order as order
 from Rattle.core.specs.Lemmas.Lists use moves_to
 from Rattle.scores.crate.proofs.Rows use
     averaged, away-length, gaps-length, labels-snoc, read, snoc-at, take-next, total-snoc
 from RattleGenerated.Prelude use Some
 from RattleIeee.Arithmetic use add, div, mul
-from RattleIeee.Float use Float, binary64
+from RattleIeee.Float use Float, binary64, fin, inf, is_nan, nan
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from native.Bool use eqb
 from native.List use length-append, drop, drop_of_length-le, get_elem?, get_or, length, take, take_of_length-le
 from RattleIeee.Compare use eq, lt
@@ -308,6 +309,22 @@ roc_auc_score-loop-i-3-preserved known =
       misses = omega only (second, misses, miss-step, now-misses, k1);
       lower = omega only (lower, lower-step, now-lower, k2);
     }
+
+finite-real : (x : Float) → is_finite x ≡ true → is_nan x ≡ false
+finite-real (fin _ _ _) _ = refl
+finite-real (inf _) _ = refl
+finite-real (nan _ _ _) never = absurd (grind only never)
+
+pub roc_auc_score-sort_unstable_by-requires : goal.roc_auc_score-sort_unstable_by-requires-goal
+roc_auc_score-sort_unstable_by-requires known state x y _ first second =
+    let high = known.in_ok-positive.field-0 in
+    let actual = known.args.actual.now in
+    let scores = known.args.scores.now in
+    let start = known.deref_mut.ensures.before ∙ all-marked high actual scores known.loop-i.i known.loop-i.order
+      (subst (λ it. it ≤ known.loop-i.i) known.len-2.ensures.value known.loop-i-test.is) known.loop-i.invariant.rows in
+    let finite = known.decisions-positive.ensures.finite high known.in_ok-positive.is in
+    record { lower = ( finite-real x.0 (finite first.0 x.0 (marked-at high actual scores first.0 x (ap (λ it. get_elem? it first.0) (sym start) ∙ first.1)))
+    , finite-real y.0 (finite second.0 y.0 (marked-at high actual scores second.0 y (ap (λ it. get_elem? it second.0) (sym start) ∙ second.1))) ); }
 
 pub roc_auc_score-loop-i-2-preserved : goal.roc_auc_score-loop-i-2-preserved-goal
 roc_auc_score-loop-i-2-preserved known =

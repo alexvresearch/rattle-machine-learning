@@ -7,6 +7,8 @@
 use std::cmp::Ordering;
 use std::num::MaybeNan;
 
+ghost { from RattleIeee.Float use is_nan };
+ghost { from std.Bool use false };
 ghost { from native.List use get_elem?, length };
 
 /// A node of a binary tree stored in one list. The children of a split are
@@ -47,11 +49,23 @@ pub fn plain(value: MaybeNan<f64>) -> f64
 pub fn rising(a: f64, b: f64) -> Ordering
     ensures { result ≡ specs.rising a b }
 {
-    if a < b { return Ordering::Less; }
+    // Sorting only asks whether this is `Less`, so that takes two quick tests.
+    if !(a >= b) & !a.is_nan() { return Ordering::Less; }
     if a > b { return Ordering::Greater; }
-    // Only a NaN is neither below, above nor equal.
     if a == b { return Ordering::Equal; }
-    a.is_nan().cmp(&b.is_nan())
+    if b.is_nan() { Ordering::Equal } else { Ordering::Greater }
+}
+
+/// The same order for two numbers. It takes a single test, so sorts are faster.
+#[inline(always)]
+pub fn rising_numbers(a: f64, b: f64) -> Ordering
+    requires { (is_nan a ≡ false) × (is_nan b ≡ false) }
+    ensures { result ≡ specs.rising a b }
+{
+    match a.partial_cmp(&b) {
+        Some(order) => order,
+        None => Ordering::Equal,
+    }
 }
 
 /// The first of the largest values. A NaN is never larger.

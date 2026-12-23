@@ -43,6 +43,7 @@ from Rattle.tree_models.crate.proofs.Trees use
     Apart, apart-more, deepest-more, earned-more, positive-is, range-kept, ruled-more, two-more
 from Rattle.numeric.specs.Order use rising-total
 from Rattle.core.specs.Traits.Cmp use IsAtMost, IsTotalOrder, nat_cmp
+from Rattle.core.specs.Traits.Cmp use IsSorted
 from Rattle.core.specs.Lemmas.Lists use moves_to
 from RattleIeee.Arithmetic use add, div, mul, sub
 from RattleIeee.Compare use eq, le, lt
@@ -506,9 +507,7 @@ order-impl-Orders-sort-build-requires-clause-some known =
 
 pub order-impl-Orders-sort-returns-clause-named : goal.order-impl-Orders-sort-returns-clause-named-goal
 order-impl-Orders-sort-returns-clause-named known =
-    let named = subst (specs.Named known.args.x.now.height) (sym known.deref_mut-2.ensures.before) known.pairs-2.ensures.named in
-    subst (specs.Named known.args.x.now.height) known.deref_mut-2.ensures.after
-      (sorted-under known.deref_mut-2.result.old known.deref_mut-2.result.new known.sort_by.ensures.permutes named)
+    sorted-under known.borrow-pairs-2.new known.args.out.new known.arrange.ensures.permutes known.pairs-2.ensures.named
 
 by-value : IsTotalOrder (λ (x y : Float × ℕ). numbers.rising x.0 y.0)
 by-value = record {
@@ -804,8 +803,7 @@ order-impl-Orders-sort-returns-then-len-buckets-clause-permutes known =
 
 pub order-impl-Orders-sort-returns-clause-permutes : goal.order-impl-Orders-sort-returns-clause-permutes-goal
 order-impl-Orders-sort-returns-clause-permutes known =
-    Perm.symm (subst (λ it. Perm it known.args.out.new) (known.deref_mut-2.ensures.before ∙ known.pairs-2.ensures.valued)
-      (subst (Perm known.deref_mut-2.result.old) known.deref_mut-2.ensures.after known.sort_by.ensures.permutes))
+    Perm.symm (subst (λ it. Perm it known.args.out.new) known.pairs-2.ensures.valued known.arrange.ensures.permutes)
 
 pub order-impl-Orders-sort-returns-then-levels-le65536-clause-ascending : goal.order-impl-Orders-sort-returns-then-levels-le65536-clause-ascending-goal
 order-impl-Orders-sort-returns-then-levels-le65536-clause-ascending known =
@@ -868,10 +866,24 @@ order-impl-Orders-sort-returns-then-len-buckets-clause-ascending known =
         known.deref-then-len-buckets-4.result.now mine.1 (below-moved (Perm.symm same) known.requires.named)
         (subst (specs.Ordered (λ a b. get_or ranks.by_row a 0 ≤ get_or ranks.by_row b 0)) (sym order) (two-passes ranks.by_row bits size rows)))
 
+pub order-real-returns : goal.order-real-returns-goal
+order-real-returns known _ i pair at =
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let inside = at_bound known.args.pairs.now i at in
+    known.loop-i.invariant.numbers i pair (omega only (inside, test, long)) at
+
+pub order-arrange-returns-clause-sorted : goal.order-arrange-returns-clause-sorted-goal
+order-arrange-returns-clause-sorted known =
+    elim known.if-real.branch [
+      | inl way ↦ subst (IsSorted (λ x y. numbers.rising x.0 y.0)) way.deref_mut.ensures.after
+          (way.sort_by.ensures.sorts (λ x y. numbers.rising x.0 y.0) (by-value, λ before two result after reached made. (λ less. sym made.lower ∙ less, λ less. made.lower ∙ less))).0
+      | inr way ↦ subst (IsSorted (λ x y. numbers.rising x.0 y.0)) way.deref_mut-else-real.ensures.after
+          (way.sort_by-else-real.ensures.sorts (λ x y. numbers.rising x.0 y.0) (by-value, λ before two result after reached made. (λ less. sym made.lower ∙ less, λ less. made.lower ∙ less))).0
+      ]
+
 pub order-impl-Orders-sort-returns-clause-ascending : goal.order-impl-Orders-sort-returns-clause-ascending-goal
-order-impl-Orders-sort-returns-clause-ascending known =
-    subst specs.Ascending known.deref_mut-2.ensures.after
-      (known.sort_by.ensures.sorts (λ x y. numbers.rising x.0 y.0) (by-value, λ before two result after reached made. (λ less. sym made.lower ∙ less, λ less. made.lower ∙ less))).0
+order-impl-Orders-sort-returns-clause-ascending known = known.arrange.ensures.sorted
 
 -- ---- Growing
 

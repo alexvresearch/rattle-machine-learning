@@ -7,6 +7,9 @@ ghost { use Rattle.numeric.specs as numbers };
 ghost { from native.List use get_elem?, get_or, length };
 ghost { from RattleGenerated.Prelude use Some };
 ghost { from std.List use [], Perm };
+ghost { from Rattle.core.specs.Traits.Cmp use IsSorted };
+ghost { from RattleIeee.Float use is_nan };
+ghost { from std.Bool use false, true };
 ghost { from std.Path use ◌≡◌ };
 
 /// Each row's rank in one column. Equal values share a rank.
@@ -139,6 +142,39 @@ fn pairs(x: &Matrix, feature: usize, rows: &[usize], out: &mut Vec<(f64, usize)>
     }
 }
 
+/// Whether no value is a NaN.
+fn real(pairs: &[(f64, usize)]) -> bool
+    ensures { result ≡ true → (i : ℕ) (pair : _) → get_elem? pairs.now i ≡ Some pair → is_nan pair.0 ≡ false }
+{
+    let mut i = 0usize;
+    while i < pairs.len() {
+        if pairs[i].0.is_nan() { return false; }
+        i += 1;
+    }
+    true
+}
+
+/// Sort by value. Tied rows keep their order.
+fn arrange(out: &mut Vec<(f64, usize)>)
+    ensures long { length out.new ≡ length out.old }
+    ensures permutes { Perm out.old out.new }
+    ensures sorted { IsSorted (λ x y. numbers.rising x.0 y.0) out.new }
+{
+    // Training values are never NaN, and without them the test is quicker.
+    if real(out) {
+        out.sort_by(
+            |a, b|
+                requires { (is_nan a.now.0 ≡ false) × (is_nan b.now.0 ≡ false) }
+                ensures { result ≡ numbers.rising a.now.0 b.now.0 }
+                { numeric::rising_numbers(a.0, b.0) },
+        );
+    } else {
+        out.sort_by(
+            |a, b| ensures { result ≡ numbers.rising a.now.0 b.now.0 } { numeric::rising(a.0, b.0) },
+        );
+    }
+}
+
 // Only batch training reuses the same input across multiple trees. Keep
 // at most 64 MiB of ranks, made on demand for features actually tried.
 #[derive(Drop)]
@@ -212,8 +248,6 @@ impl Orders {
             }
         }
         pairs(x, feature, rows, out);
-        out.sort_by(
-            |a, b| ensures { result ≡ numbers.rising a.now.0 b.now.0 } { numeric::rising(a.0, b.0) },
-        );
+        arrange(out);
     }
 }

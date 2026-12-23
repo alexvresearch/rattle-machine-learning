@@ -13,7 +13,8 @@ ghost { use Rattle.numeric.specs as numbers };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
 ghost { from RattleGenerated.Prelude use Ok, Some };
 ghost { from RattleIeee.Arithmetic use div };
-ghost { from RattleIeee.Float use binary64 };
+ghost { from RattleIeee.Float use binary64, is_nan };
+ghost { from std.Bool use false };
 ghost { from native.Bool use eqb };
 ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.List use ◌++◌ };
@@ -240,7 +241,10 @@ pub fn roc_auc_score(actual: &[usize], scores: &[f64]) -> Result<f64, Error>
         i += 1;
     }
     order.sort_unstable_by(
-        |a, b| ensures { result ≡ numbers.rising a.now.0 b.now.0 } { numeric::rising(a.0, b.0) },
+        |a, b|
+            requires { (is_nan a.now.0 ≡ false) × (is_nan b.now.0 ≡ false) }
+            ensures { result ≡ numbers.rising a.now.0 b.now.0 }
+            { numeric::rising_numbers(a.0, b.0) },
     );
 
     // Each positive beats all lower-scoring negatives. Count equal scores
