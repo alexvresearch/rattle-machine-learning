@@ -6,13 +6,14 @@ use Rattle.numeric.specs as numbers
 use Rattle.wire.specs as wire
 from Rattle.core.specs.Numbers.F64 use rounded
 from RattleIntegers.Integer use pos
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use Ok, Some, ⊤
 from native.List use get_elem?, get_or, length
 from RattleIeee.Float use Float, binary64
 from RattleIeee.Arithmetic use div
-from std.Bool use true
+from std.Bool use false, true
 from std.List use List, ◌++◌
+from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
 abbrev pub impl-KMeans-fit : goal.impl-KMeans-fit-given {0}
@@ -22,6 +23,8 @@ impl-KMeans-fit = record {
     centers : (it : _) → now.best ≡ Ok it → (it.centers.height ≡ now.self.now.k) × (it.centers.width ≡ now.x.now.width);
     trained : (it : _) → now.best ≡ Ok it
       → specs.Trained now.x.now.width now.x.now.values now.self.now.k now.x.now.height it.centers.values it.labels it.inertia;
+    stopped : (it : _) → now.best ≡ Ok it
+      → (start : List Float) × specs.Stopped now.self.now now.x.now.width now.x.now.values now.x.now.height start it;
   };
 }
 
@@ -33,6 +36,12 @@ impl-KMeans-run = record {
     ran : now.converged ≡ true → 0 < now.iterations;
     step : 0 < now.iterations
       → (before : List Float) × specs.Step now.x.now.width now.x.now.values now.self.now.k now.x.now.height before now.centers.values;
+    few : now.iterations ≤ now.self.now.max_iter;
+    walked : (now.iterations ≡ 0) × (now.converged ≡ false) × (now.centers.values ≡ now.args.initial.values)
+      ⊎ ((n : ℕ) × (before : List Float) × (now.iterations ≡ suc n)
+        × specs.Walked now.x.now.width now.x.now.values now.self.now.k now.x.now.height now.args.initial.values n before
+        × specs.Step now.x.now.width now.x.now.values now.self.now.k now.x.now.height before now.centers.values
+        × (now.converged ≡ specs.still now.self.now.tol now.x.now.width before now.centers.values now.self.now.k));
   };
   loop-i = λ now. record {
     inside : now.i ≤ now.x.now.height;
@@ -182,4 +191,12 @@ abbrev pub saved-impl-Snapshot-for-KMeansModel-from_bytes : goal.saved-impl-Snap
 saved-impl-Snapshot-for-KMeansModel-from_bytes = record {
   loop-labels = λ now. (length now.labels ≤ now.n) × specs.Below now.k now.labels
     × (now.r-initial.left.now ≡ wire.words now.labels ++ now.r.left.now);
+}
+
+abbrev pub settled : goal.settled-given {0}
+settled = record {
+  loop-c = λ now. record {
+    inside : now.c ≤ now.old.now.height;
+    so_far : now.still ≡ specs.still now.tol now.old.now.width now.old.now.values now.new.now.values now.c;
+  };
 }

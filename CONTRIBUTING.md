@@ -61,8 +61,6 @@ The [counting crate](counting/src/lib.rt) covers labels and row plans.
 | `gather` | Copy exactly the requested rows of a table. |
 
 The [numeric crate](numeric/src/lib.rt) covers prediction and transforms.
-Its contracts name the exact 64-bit floating-point operations and their
-order. They make no claim about the distance to a real-number result.
 
 | Function | What its contract covers |
 | --- | --- |
@@ -71,27 +69,37 @@ order. They make no claim about the distance to a real-number result.
 | `squared`, `linear` | Equal a left-to-right sum of squared differences or products. |
 | `fill`, `standardize`, `restore` | Give each cell from its value and its column's statistics. |
 
-The other crates build on these.
+Every public function of the other crates has a contract too. Some get theirs
+from the trait that they implement.
 
 | Crate | What its contracts cover |
 | --- | --- |
-| [tables](tables/src/lib.rt) | A matrix always holds height times width values. `row` and `select` return the right rows. `hstack` has its size only. |
-| [wire](wire/src/lib.rt) | The exact bytes that are written, and what is left after each read. |
-| [scaling](scaling/src/lib.rt) | The learned means and scales, and every cell of a transform. One-hot encoding has its size only. |
-| [scores](scores/src/lib.rt) | Accuracy, the confusion matrix, precision, recall, F1, the report, MAE, MSE, RMSE and R². |
-| [linear_models](linear_models/src/lib.rt) | Predictions from the coefficients, and the label that each score gives. |
-| [model_selection](model_selection/src/lib.rt) | Each row lands on exactly one side of every split. Every training row of a time window comes before its test rows. Cross-validation returns one prediction per row. A search returns the index of a candidate. |
-| [pipelines](pipelines/src/lib.rt), [mixed_tables](mixed_tables/src/lib.rt) | Equal column lengths, and the size of each transformed table. |
-| [neighbor_models](neighbor_models/src/lib.rt), [cluster_models](cluster_models/src/lib.rt), [tree_models](tree_models/src/lib.rt) | One prediction per row, and valid trees after a fit or a load. |
+| [tables](tables/src/lib.rt) | A matrix always holds height times width values. `row`, `select` and `hstack` return the right cells. `validate` accepts only finite cells. |
+| [draws](draws/src/lib.rt) | Each number is the one that SplitMix64 gives for the seed. |
+| [scaling](scaling/src/lib.rt) | The learned means, scales and categories, and every cell of a transform. |
+| [scores](scores/src/lib.rt) | Every metric equals its formula. ROC AUC is the share of pairs that the positives win, where a tie counts half. |
+| [linear_models](linear_models/src/lib.rt) | Ridge coefficients are what the stated Givens rotations and back substitution give. If a logistic fit reports that it converged, every part of its gradient is within the tolerance. Predictions and probabilities follow from the coefficients. |
+| [neighbor_models](neighbor_models/src/lib.rt) | The neighbors are the k nearest rows, and ties go to the earlier row. Classes, probabilities and means follow from their weights. |
+| [cluster_models](cluster_models/src/lib.rt) | The centers come from the reported number of Lloyd steps. Each row has the first of its nearest centers. Inertia is the sum of the squared distances. The silhouette score equals its formula. |
+| [tree_models](tree_models/src/lib.rt) | Each split is the best one among the columns that were tried. Leaves hold the class shares or the mean of their rows. Forests combine their trees as stated. |
+| [model_selection](model_selection/src/lib.rt) | Each row is tested once over all folds. Stratified folds differ by at most one row per class, and groups stay whole. Time windows train only on earlier periods. Each prediction comes from a model that was fitted on the other rows. A search returns the first of the best candidates. |
+| [pipelines](pipelines/src/lib.rt), [mixed_tables](mixed_tables/src/lib.rt) | Every step learns from the training rows alone, also inside cross-validation and backtests. Every cell of a transformed table is stated. |
+| [wire](wire/src/lib.rt) and saved models | The exact bytes that are written. A file that loads is a model that saves as the same bytes. |
+
+The contracts name the exact 64-bit floating-point operations and their
+order. They make no claim about the distance to a real-number result.
 
 These have runtime tests only:
 
-- The coefficients that a linear fit finds, the clusters of k-means, the splits
-  that a tree picks, and that the returned neighbors are the nearest.
-- `roc_auc_score`, `log_loss`, the probabilities and the silhouette score.
-- That each row is tested once over all folds, that classes are balanced, and
-  that groups stay together.
-- That a saved model loads as the same model.
+- That a logistic fit converges, and how close a rounded solution is to the
+  exact one.
+- How k-means picks its starting rows, and that it keeps the start with the
+  lowest inertia. No contract says that the clustering is the best possible.
+- That grouped folds come out close in size.
+- That a file from a fitted model is accepted when it is loaded. The depth of
+  a loaded tree and the winning class of each leaf are computed again, and
+  only tests compare them with the fitted ones.
+- That repeated column names are refused.
 
 A contract says what a successful call returns. It does not say when a call
 succeeds. Example, test and benchmark programs compile with `--unproved`. See

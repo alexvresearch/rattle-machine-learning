@@ -22,6 +22,8 @@ ghost { from native.List use get_elem?, get_or, length };
 ghost { from Rattle.core.specs.Numbers.F64 use rounded };
 ghost { from RattleIntegers.Integer use pos };
 ghost { from std.Bool use false, true };
+ghost { from std.List use List };
+ghost { from RattleIeee.Float use Float };
 ghost { from std.Path use ◌≡◌ };
 
 type Float = MaybeNan<f64>;
@@ -118,6 +120,7 @@ impl KMeans {
             (it : _) → result ≡ Ok it
               → specs.Trained x.now.width x.now.values self.now.k x.now.height it.centers.values it.labels it.inertia
         }
+        ensures stopped { (it : _) → result ≡ Ok it → (start : List Float) × specs.Stopped self.now x.now.width x.now.values x.now.height start it }
     {
         self.check(x)?;
         let Some((seed, starts)) = self.plus_plus else {
@@ -149,6 +152,7 @@ impl KMeans {
             (it : _) → result ≡ Ok it
               → specs.Trained x.now.width x.now.values self.now.k x.now.height it.centers.values it.labels it.inertia
         }
+        ensures stopped { (it : _) → result ≡ Ok it → specs.Stopped self.now x.now.width x.now.values x.now.height initial.now.values it }
     {
         self.check(x)?;
         if initial.rows() != self.k { return Err(Error::Shape); }
@@ -167,6 +171,7 @@ impl KMeans {
             (it : _) → result ≡ Ok it
               → specs.Trained x.now.width x.now.values self.now.k x.now.height it.centers.values it.labels it.inertia
         }
+        ensures stopped { (it : _) → result ≡ Ok it → (start : List Float) × specs.Stopped self.now x.now.width x.now.values x.now.height start it }
     {
         self.run(x, x.select(seeds)?)
     }
@@ -183,6 +188,7 @@ impl KMeans {
             (it : _) → result ≡ Ok it
               → specs.Trained x.now.width x.now.values self.now.k x.now.height it.centers.values it.labels it.inertia
         }
+        ensures stopped { (it : _) → result ≡ Ok it → specs.Stopped self.now x.now.width x.now.values x.now.height initial.values it }
     {
         let Some(cells) = self.k.checked_mul(x.cols()) else {
             return Err(Error::Shape);
@@ -361,6 +367,9 @@ fn blend(mean: &mut [f64], row: &[f64], size: Float)
 fn settled(old: &Matrix, new: &Matrix, tol: f64) -> Result<bool, Error>
     requires tall { old.now.height ≡ new.now.height }
     requires wide { old.now.width ≡ new.now.width }
+    ensures {
+        (it : _) → result ≡ Ok it → it ≡ specs.still tol old.now.width old.now.values new.now.values old.now.height
+    }
 {
     let limit = float(tol) * float(tol);
     let mut still = true;

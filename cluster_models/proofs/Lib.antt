@@ -621,6 +621,13 @@ impl-KMeans-run-loop-iterations-preserved known =
       subst (specs.Means x.width x.values second k x.height) (sym made.2)
         (subst (λ it. specs.Means x.width x.values it k x.height known.means.result) known.deref-then-not-converged.ensures.value
           known.means.ensures.means) in
+    let start = known.args.initial.values in
+    let here = known.loop-iterations.centers.values in
+    let walk : specs.Walked x.width x.values k x.height start known.loop-iterations.iterations here =
+      elim before.walked [
+        | inl fresh ↦ subst (λ n. specs.Walked x.width x.values k x.height start n here) (sym fresh.0) fresh.2
+        | inr past ↦ subst (λ n. specs.Walked x.width x.values k x.height start n here) (sym past.2) (past.1, past.3, past.4)
+        ] in
     record {
       tall = made.0;
       wide = made.1 ∙ known.cols-then-not-converged.ensures.value;
@@ -628,7 +635,18 @@ impl-KMeans-run-loop-iterations-preserved known =
       step = λ _. (known.loop-iterations.centers.values, (first, second, long, known.fill_empty.ensures.long ∙ long,
         subst (λ it. specs.Assigned x.width x.values known.loop-iterations.centers.values it first) before.tall near,
         known.fill_empty.ensures.filled, means_));
+      few = let test = known.if-iterations-max_iter.is in omega only (next, test);
+      walked = inr (known.loop-iterations.iterations, known.loop-iterations.centers.values, next ∙ up known.loop-iterations.iterations
+        , walk
+        , (first, second, long, known.fill_empty.ensures.long ∙ long,
+            subst (λ it. specs.Assigned x.width x.values known.loop-iterations.centers.values it first) before.tall near,
+            known.fill_empty.ensures.filled, means_)
+        , known.settled-converged.ensures.value known.in_ok-converged.field-0 known.in_ok-converged.is
+            ∙ ap₂ (λ w n. specs.still known.args.self.now.tol w known.loop-iterations.centers.values known.in_ok-updated.field-0.values n) before.wide before.tall);
     }
+  where
+    up : (n : ℕ) → n + 1 ≡ suc n
+    up n = omega
 
 pub impl-KMeans-run-loop-i-preserved : goal.impl-KMeans-run-loop-i-preserved-goal
 impl-KMeans-run-loop-i-preserved known =

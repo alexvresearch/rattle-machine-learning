@@ -1,12 +1,14 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.tables.crate.needs {𝓁} as goal
+use Rattle.tables.specs as specs
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.counting.specs use Among, gathered
+from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
 from native.List use drop, drop-take, get_elem?, length, length-append, length-drop, length-take_of_le, take
-from std.List use List, [], ◌∷◌, ◌++◌
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc
 from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
 
 pub ruleset default_tactic = (auto)
@@ -62,3 +64,23 @@ impl-Matrix-validate-returns-clause-finite known _ i cell at =
     let test = known.loop-i-test.is in
     let long = known.len.ensures.value in
     known.loop-i.invariant.finite i cell (let inside = at_bound known.args.self.now.values i at in omega only (inside, test, long)) at
+
+pub impl-Matrix-hstack-loop-i-preserved : goal.impl-Matrix-hstack-loop-i-preserved-goal
+impl-Matrix-hstack-loop-i-preserved known =
+    let old = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let next = known.i.is in
+    let self = known.args.self.now in
+    let other = known.args.other.now in
+    let row = known.loop-i.i in
+    let one : known.borrow-extend_from_slice.new ≡ known.loop-i.joined ++ specs.line self.width self.values row =
+      known.extend_from_slice.ensures.value.2 ∙ ap (λ it. known.loop-i.joined ++ it) (all_equal same-number _ _ known.extend_from_slice.ensures.value.1 ∙ known.row.ensures.value) in
+    let two : known.borrow-extend_from_slice-2.new ≡ known.borrow-extend_from_slice.new ++ specs.line other.width other.values row =
+      known.extend_from_slice-2.ensures.value.2 ∙ ap (λ it. known.borrow-extend_from_slice.new ++ it) (all_equal same-number _ _ known.extend_from_slice-2.ensures.value.1 ∙ known.row-2.ensures.value) in
+    let up : known.i.result ≡ suc row = omega only next in
+    record {
+      inside = omega only (test, next);
+      cells = two ∙ ap (λ it. it ++ specs.line other.width other.values row) (one ∙ ap (λ it. it ++ specs.line self.width self.values row) old.cells)
+        ∙ append_assoc (specs.beside self.width self.values other.width other.values row) (specs.line self.width self.values row) (specs.line other.width other.values row)
+        ∙ ap (specs.beside self.width self.values other.width other.values) (sym up);
+    }

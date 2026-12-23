@@ -31,7 +31,7 @@ with AVX2, under translation on Apple silicon. The library declares that
 target, so it doesn't support the community macOS port.
 
 ```sh
-git clone --branch v0.2.0 https://github.com/alexvresearch/rattle-machine-learning.git
+git clone --branch v0.3.0 https://github.com/alexvresearch/rattle-machine-learning.git
 cd rattle-machine-learning
 ./run
 ```

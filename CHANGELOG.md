@@ -2,6 +2,14 @@
 
 [Installation](docs/install.md) · [User guide](docs/README.md) · [Roadmap](ROADMAP.md) · [Project history](docs/history.md)
 
+## 0.3.0
+
+- Prove what every public function returns, from the splits and metrics to
+  fitted models, cross-validation and saved files. The
+  [proof coverage](CONTRIBUTING.md#proof-coverage) says what each contract
+  covers and what still has runtime tests only.
+- Keep the public paths, results and saved model bytes of 0.2.0.
+
 ## 0.2.0
 
 - Rewrite the library, tests, examples and benchmarks in plain Rattle. No

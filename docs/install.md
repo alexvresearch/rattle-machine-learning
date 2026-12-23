@@ -6,7 +6,7 @@ Use Git, tar and Docker with Linux x86-64 and AVX2 support. On Apple silicon
 the Linux container runs under translation. The community macOS port is untested.
 
 ```sh
-git clone --branch v0.2.0 https://github.com/alexvresearch/rattle-machine-learning.git
+git clone --branch v0.3.0 https://github.com/alexvresearch/rattle-machine-learning.git
 cd rattle-machine-learning
 ./run
 ```
@@ -28,7 +28,7 @@ In your application's `MODULE.bazel`, declare the module.
 module(name = "sample")
 
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattle_machine_learning", version = "0.2.0")
+bazel_dep(name = "rattle_machine_learning", version = "0.3.0")
 local_path_override(
     module_name = "rattle_machine_learning",
     path = "../rattle-machine-learning",

@@ -1,12 +1,12 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.F64 use rounded, to_bits
 from Rattle.core.specs.Numbers.F64.Plain use greatest, least
 from Rattle.numeric.specs use First, distance, farther, number, row_of
 use Rattle.numeric.specs as numbers
 use Rattle.wire.specs as wire
-from Rattle.cluster_models.types use KMeansModel
+from Rattle.cluster_models.types use KMeans, KMeansModel
 from RattleGenerated.Prelude use Some
-from RattleIeee.Arithmetic use add, div, sqrt, sub
+from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
 from RattleIeee.Compare use lt
 from RattleIeee.Float use Float, binary64, inf
 from RattleIntegers.Integer use pos
@@ -81,6 +81,31 @@ pub record Trained (width : ℕ) (table : List Float) (count rows : ℕ) (center
   pub step : (before : List Float) × Step width table count rows before centers
   pub assigned : Assigned width table centers count labels
   pub total : number inertia ≡ cost width table centers labels rows
+
+-- ---- When a fit stops
+
+-- Whether none of the first centers moved farther than the tolerance.
+abbrev pub still : (tolerance : Float) (width : ℕ) (old new : List Float) → ℕ → Bool
+still tolerance width old new zero = true
+still tolerance width old new (suc c) =
+    cond (lt (mul binary64 tolerance tolerance) (numbers.squared (row_of width old c) (row_of width new c))) false
+      (still tolerance width old new c)
+
+-- The centers after so many steps from the start.
+abbrev pub Walked : (width : ℕ) (table : List Float) (count rows : ℕ) (start : List Float) → ℕ → List Float → Type 0
+Walked width table count rows start zero centers = centers ≡ start
+Walked width table count rows start (suc n) centers =
+    (before : List Float) × Walked width table count rows start n before × Step width table count rows before centers
+
+-- A fit takes the steps that it reports, up to its limit. It has converged
+-- when the last one moved no center too far, and only then stops early.
+abbrev pub Stopped : KMeans → (width : ℕ) (table : List Float) (rows : ℕ) (start : List Float) → KMeansModel → Type 0
+Stopped settings width table rows start it =
+    (n : ℕ) × (before : List Float) × (it.iterations ≡ suc n) × (it.iterations ≤ settings.max_iter)
+      × Walked width table settings.k rows start n before
+      × Step width table settings.k rows before it.centers.values
+      × (it.converged ≡ still settings.tol width before it.centers.values settings.k)
+      × (it.converged ≡ false → it.iterations ≡ settings.max_iter)
 
 -- ---- How well separated the clusters are
 
