@@ -2,10 +2,11 @@ from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌
 use Rattle.counting.specs as counts
 from Rattle.model_selection.types use folds-FoldRows, Grouped, Ordered, time-Window
 from RattleGenerated.Prelude use Some, ⊤
-from native.Bool use eqb
+from native.Bool use eqb, leb, ltb
 from native.List use drop, get_elem?, get_or, length, take
-from std.Bool use cond, not
+from std.Bool use cond, not, ◌&&◌
 from std.List use List, [], ◌∷◌, ◌++◌, Perm
+from std.Logic use ◌≢◌
 from std.Path use ◌≡◌
 
 -- Every item is below `limit`.
@@ -86,3 +87,28 @@ having label y (row ∷ rows) = cond (eqb (get_or y row 0) label) 1 0 + having l
 abbrev pub Balanced : List ℕ → folds-FoldRows → ℕ → Type 0
 Balanced y rows count =
     (label f g : ℕ) → f < count → g < count → having label y (tests rows count f) ≤ having label y (tests rows count g) + 1
+
+-- The group of the row at a place.
+abbrev pub kind : (groups order : List ℕ) → ℕ → ℕ
+kind groups order place = get_or groups (get_or order place 0) 0
+
+-- How many runs cover a place.
+abbrev pub covering : ℕ → List (ℕ × ℕ) → ℕ
+covering place [] = 0
+covering place (run ∷ rest) = cond (leb run.1 place && ltb place (run.1 + run.0)) 1 0 + covering place rest
+
+-- A run has a row, and the row after it is of another group.
+abbrev pub Closed : (groups order : List ℕ) → ℕ × ℕ → Type 0
+Closed groups order run =
+    (last : ℕ) × (run.1 + run.0 ≡ last + 1) × (run.1 ≤ last)
+      × (last + 1 < length order → kind groups order last ≢ kind groups order (last + 1))
+
+-- Rows of one group are in one fold.
+abbrev pub Whole : List ℕ → folds-FoldRows → Type 0
+Whole groups (Ordered _) = ⊥
+Whole groups (Grouped ids) =
+    (i j group : ℕ) → get_elem? groups i ≡ Some group → get_elem? groups j ≡ Some group → get_elem? ids i ≡ get_elem? ids j
+
+-- Every fold tests some row.
+abbrev pub Filled : folds-FoldRows → ℕ → Type 0
+Filled rows count = (fold : ℕ) → fold < count → 0 < length (tests rows count fold)

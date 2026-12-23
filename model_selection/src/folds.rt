@@ -8,7 +8,7 @@ ghost { use Rattle.counting.specs as counts };
 ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌ };
 ghost { from RattleGenerated.Prelude use None, Ok, Some };
 ghost { from Rattle.model_selection.types use Ordered };
-ghost { from native.List use length };
+ghost { from native.List use get_elem?, length };
 ghost { from std.Path use ◌≡◌ };
 ghost { from std.List use Perm, ◌++◌ };
 
@@ -53,6 +53,7 @@ pub struct FoldPlan {
     count: usize,
     ghost once: { specs.Once rows },
     ghost enough: { (2 ≤ count) × (count ≤ specs.size rows) },
+    ghost filled: { specs.Filled rows count },
 }
 
 fn row_order(rows: usize, k: usize, seed: Option<u64>) -> Result<Vec<usize>, Error>
@@ -108,6 +109,8 @@ pub(crate) fn picked<T: Copy>(values: &[T], rows: &[usize]) -> Vec<T>
 fn runs(groups: &[usize], order: &[usize]) -> Vec<(usize, usize)>
     requires inside { specs.Below (length groups.now) order.now }
     ensures inside { specs.Runs (length order.now) result }
+    ensures once { (place : ℕ) → place < length order.now → specs.covering place result ≡ 1 }
+    ensures closed { (i : ℕ) (run : _) → get_elem? result i ≡ Some run → specs.Closed groups.now order.now run }
 {
     let mut runs = Vec::new();
     let mut start = 0usize;
@@ -120,6 +123,25 @@ fn runs(groups: &[usize], order: &[usize]) -> Vec<(usize, usize)>
         end += 1;
     }
     runs
+}
+
+/// Assign the rows at places `start` up to `stop` to a fold.
+fn deal(assignment: &mut Vec<usize>, order: &[usize], start: usize, stop: usize, id: usize)
+    requires inside { (start ≤ stop) × (stop ≤ length order.now) × specs.Below (length assignment.old) order.now }
+    ensures long { length assignment.new ≡ length assignment.old }
+    ensures put {
+        (p row : ℕ) → start ≤ p → p < stop → get_elem? order.now p ≡ Some row → get_elem? assignment.new row ≡ Some id
+    }
+    ensures others {
+        (row : ℕ) → ((p : ℕ) → start ≤ p → p < stop → get_elem? order.now p ≡ Some row → ⊥)
+        → get_elem? assignment.new row ≡ get_elem? assignment.old row
+    }
+{
+    let mut i = start;
+    while i < stop {
+        assignment[order[i]] = id;
+        i += 1;
+    }
 }
 
 impl FoldPlan {
@@ -165,6 +187,8 @@ impl FoldPlan {
     /// Ties favor smaller group IDs, then smaller fold numbers.
     pub fn grouped(groups: &[usize], k: usize) -> Result<Self, Error>
         ensures rows { (it : _) → result ≡ Ok it → specs.size it.rows ≡ length groups.now }
+        ensures count { (it : _) → result ≡ Ok it → it.count ≡ k }
+        ensures whole { (it : _) → result ≡ Ok it → specs.Whole groups.now it.rows }
     {
         let order = row_order(groups.len(), k, None)?;
         let order = arranged(&order, groups);
@@ -184,11 +208,7 @@ impl FoldPlan {
             let Some(Reverse((load, id))) = loads.pop() else {
                 return Err(Error::InvalidSplit);
             };
-            let mut i = start;
-            while i < start + size {
-                assignment[order[i]] = id;
-                i += 1;
-            }
+            deal(&mut assignment, &order, start, start + size, id);
             loads.push(Reverse((load.saturating_add(size), id)));
             r += 1;
         }
@@ -236,6 +256,7 @@ impl FoldPlan {
         ensures test { (it : _) → result ≡ Ok it → it.test ≡ specs.tests self.now.rows self.now.count i }
         ensures train { (it : _) → result ≡ Ok it → it.train ≡ specs.trains self.now.rows self.now.count i }
         ensures there { (it : _) → result ≡ Ok it → i < self.now.count }
+        ensures some { (it : _) → result ≡ Ok it → (0 < length it.test) × (0 < length it.train) }
     {
         if i >= self.count { return Err(Error::InvalidSplit); }
         match &self.rows {

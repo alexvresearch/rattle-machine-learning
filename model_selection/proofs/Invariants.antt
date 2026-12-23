@@ -5,7 +5,9 @@ use Rattle.model_selection.specs as specs
 use Rattle.model_selection.types as types
 from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use Some, ⊤
-from Rattle.model_selection.crate.proofs.Strata use turning
+from Rattle.model_selection.crate.proofs.Blocks use weighs
+from Rattle.model_selection.crate.proofs.Groups use Dealt, empty, Fair, heavy, named, size
+from Rattle.model_selection.crate.proofs.Strata use below, turning
 from native.List use get_elem?, length, take
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -32,6 +34,12 @@ folds-runs = record {
     order : now.start < now.end;
     inside : now.end ≤ length now.order.now + 1;
     runs : specs.Runs (length now.order.now) now.runs;
+    done : now.end ≡ length now.order.now + 1 → now.start ≡ length now.order.now;
+    uniform : (place : ℕ) → now.start ≤ place → place < now.end → place < length now.order.now
+      → specs.kind now.groups.now now.order.now place ≡ specs.kind now.groups.now now.order.now now.start;
+    once : (place : ℕ) → place < now.start → specs.covering place now.runs ≡ 1;
+    ahead : (place : ℕ) → now.start ≤ place → specs.covering place now.runs ≡ 0;
+    closed : (i : ℕ) (run : _) → get_elem? now.runs i ≡ Some run → specs.Closed now.groups.now now.order.now run;
   };
 }
 
@@ -42,9 +50,31 @@ folds-impl-FoldPlan-stratified = record {
 
 abbrev pub folds-impl-FoldPlan-grouped : goal.folds-impl-FoldPlan-grouped-given {0}
 folds-impl-FoldPlan-grouped = record {
-  loop-id = λ _. ⊤;
-  loop-r = λ now. length now.assignment ≡ length now.groups.now;
-  loop-i = λ now. length now.assignment ≡ length now.groups.now;
+  loop-id = λ now. record {
+    inside : now.id ≤ now.k;
+    ids : (fold : ℕ) → weighs (named fold) now.loads ≡ below fold now.id;
+    zeros : weighs empty now.loads ≤ now.id;
+    light : weighs size now.loads ≡ 0;
+  };
+  loop-r = λ now. record {
+    long : length now.assignment ≡ length now.groups.now;
+    fair : Fair now.k now.r now.loads;
+    placed : (s : ℕ) (run : ℕ × ℕ) → s < now.r → get_elem? now.runs s ≡ Some run
+      → (id : ℕ) × Dealt now.assignment now.order run id;
+    loaded : (fold : ℕ) → 0 < weighs (heavy fold) now.loads
+      → (s : ℕ) × (run : ℕ × ℕ) × (s < now.r) × (get_elem? now.runs s ≡ Some run) × Dealt now.assignment now.order run fold;
+  };
+}
+
+abbrev pub folds-deal : goal.folds-deal-given {0}
+folds-deal = record {
+  loop-i = λ now. record {
+    inside : (now.start ≤ now.i) × (now.i ≤ now.stop);
+    long : length now.assignment.old ≡ length now.args.assignment.old;
+    put : (p row : ℕ) → now.start ≤ p → p < now.i → get_elem? now.order.now p ≡ Some row → get_elem? now.assignment.old row ≡ Some now.id;
+    others : (row : ℕ) → ((p : ℕ) → now.start ≤ p → p < now.i → get_elem? now.order.now p ≡ Some row → ⊥)
+      → get_elem? now.assignment.old row ≡ get_elem? now.args.assignment.old row;
+  };
 }
 
 abbrev pub folds-impl-FoldPlan-assignments : goal.folds-impl-FoldPlan-assignments-given {0}

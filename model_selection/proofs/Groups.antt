@@ -1,0 +1,402 @@
+-- Whole groups dealt to folds.
+mod Groups where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Lists use moves_to
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some, same_or_not
+from Rattle.core.specs.Traits.Cmp use Greater, IsAtMost
+from Rattle.core.types use cmp-Reverse
+use Rattle.counting.specs as counts
+from Rattle.model_selection.crate.proofs.Blocks use
+    is, is-same, one-place, positions-at, start-end, start-grows, weighs, weighs-one, weighs-perm, weighs-two
+from Rattle.model_selection.crate.proofs.Lists use read
+from Rattle.model_selection.crate.proofs.Strata use below, by-below, Climbs, start-width
+from Rattle.model_selection.specs use Closed, covering, Filled, kind, start, tests, trains
+from Rattle.model_selection.types use Grouped, Ordered
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_or, length, length-append, length-drop, length-take, take
+from native.Nat use div-add-mod, mod-lt
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, Mem, mem-cons_of_mem, mem-cons_self, [], ◌∷◌, ◌++◌, Perm, Permᴰ
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+-- ---- Runs that cover a place
+
+abbrev pub covers : ℕ → ℕ × ℕ → ℕ
+covers place run = cond (leb run.1 place && ltb place (run.1 + run.0)) 1 0
+
+pub covers-in : (place : ℕ) (run : ℕ × ℕ) → run.1 ≤ place → place < run.1 + run.0 → covers place run ≡ 1
+covers-in place run low high = grind only (low, high)
+
+covers-out : (place : ℕ) (run : ℕ × ℕ) → (place < run.1) ⊎ (run.1 + run.0 ≤ place) → covers place run ≡ 0
+covers-out place run (inl low) = grind only low
+covers-out place run (inr high) = grind only high
+
+covering-is : (place : ℕ) (runs : List (ℕ × ℕ)) → covering place runs ≡ weighs (covers place) runs
+covering-is place [] = refl
+covering-is place (run ∷ rest) = ap (λ it. covers place run + it) (covering-is place rest)
+
+pub covering-perm : (place : ℕ) (old new : List (ℕ × ℕ)) → Perm old new → covering place old ≡ covering place new
+covering-perm place old new same = covering-is place old ∙ weighs-perm (covers place) same ∙ sym (covering-is place new)
+
+pub covering-snoc : (place : ℕ) (runs : List (ℕ × ℕ)) (run : ℕ × ℕ) → covering place (runs ++ [ run ]) ≡ covering place runs + covers place run
+covering-snoc place [] run = omega
+covering-snoc place (first ∷ rest) run = let later = covering-snoc place rest run in omega only later
+
+pub snoc-in : (place : ℕ) (runs : List (ℕ × ℕ)) (run : ℕ × ℕ) → run.1 ≤ place → place < run.1 + run.0
+    → covering place (runs ++ [ run ]) ≡ covering place runs + 1
+snoc-in place runs run low high = covering-snoc place runs run ∙ ap (λ it. covering place runs + it) (covers-in place run low high)
+
+pub snoc-out : (place : ℕ) (runs : List (ℕ × ℕ)) (run : ℕ × ℕ) → (place < run.1) ⊎ (run.1 + run.0 ≤ place)
+    → covering place (runs ++ [ run ]) ≡ covering place runs
+snoc-out place runs run out = covering-snoc place runs run ∙ (let none = covers-out place run out in omega only none)
+
+pub find-run : (place : ℕ) (runs : List (ℕ × ℕ)) → 0 < covering place runs
+    → (s : ℕ) × (run : ℕ × ℕ) × (get_elem? runs s ≡ Some run) × (run.1 ≤ place) × (place < run.1 + run.0)
+find-run place [] some = absurd (omega only some)
+find-run place (run ∷ rest) some =
+    let cases : ((run.1 ≤ place) × (place < run.1 + run.0)) ⊎ ((place < run.1) ⊎ (run.1 + run.0 ≤ place)) = omega in
+    elim cases [
+      | inl here ↦ (0, run, refl, here.0, here.1)
+      | inr out ↦
+          let none = covers-out place run out in
+          let later = find-run place rest (omega only (some, none)) in (suc later.0, later.1, later.2, later.3, later.4)
+      ]
+
+-- A place that one run covers is in no other run.
+pub one-run : (place : ℕ) (runs : List (ℕ × ℕ)) (s r : ℕ) (one other : ℕ × ℕ) → covering place runs ≡ 1
+    → get_elem? runs s ≡ Some one → get_elem? runs r ≡ Some other → one.1 ≤ place → place < one.1 + one.0
+    → other.1 ≤ place → place < other.1 + other.0 → s ≡ r
+one-run place runs s r one other once at-s at-r low-1 high-1 low-2 high-2 =
+    let a = covers-in place one low-1 high-1 in
+    let b = covers-in place other low-2 high-2 in
+    let all = covering-is place runs in
+    let cases : (s ≡ r) ⊎ ((s < r) ⊎ (r < s)) = omega in
+    elim cases [
+      | inl same ↦ same
+      | inr apart ↦ elim apart [
+          | inl less ↦ let two = weighs-two (covers place) runs s r one other less at-s at-r in absurd (omega only (two, a, b, all, once))
+          | inr more ↦ let two = weighs-two (covers place) runs r s other one more at-r at-s in absurd (omega only (two, a, b, all, once))
+          ]
+      ]
+
+-- A run's rows are all in one fold.
+abbrev pub Dealt : (ids order : List ℕ) → ℕ × ℕ → ℕ → Type 0
+Dealt ids order run id =
+    (p row : ℕ) → run.1 ≤ p → p < run.1 + run.0 → get_elem? order p ≡ Some row → get_elem? ids row ≡ Some id
+
+-- ---- Loads
+
+abbrev Load : Type 0
+Load = cmp-Reverse (ℕ × ℕ)
+
+abbrev pub named : ℕ → Load → ℕ
+named fold load = is fold load.field-0.1
+
+abbrev pub empty : Load → ℕ
+empty load = cond (eqb load.field-0.0 0) 1 0
+
+abbrev pub heavy : ℕ → Load → ℕ
+heavy fold load = cond (eqb load.field-0.0 0) 0 (is fold load.field-0.1)
+
+abbrev pub size : Load → ℕ
+size load = load.field-0.0
+
+light-heavy : (fold : ℕ) (load : Load) → size load ≡ 0 → heavy fold load ≡ 0
+light-heavy fold load none = grind only none
+
+heavy-is : (fold : ℕ) (load : Load) → 0 < size load → (heavy fold load ≡ named fold load) × (empty load ≡ 0)
+heavy-is fold load some = (grind only some, grind only some)
+
+pub no-heavy : (fold : ℕ) (loads : List Load) → weighs size loads ≡ 0 → weighs (heavy fold) loads ≡ 0
+no-heavy fold [] none = refl
+no-heavy fold (load ∷ rest) none =
+    let one = light-heavy fold load (omega only none) in
+    let later = no-heavy fold rest (omega only none) in omega only (one, later)
+
+pub named-split : (fold : ℕ) (loads : List Load) → weighs (named fold) loads ≤ weighs (heavy fold) loads + weighs empty loads
+named-split fold [] = omega
+named-split fold (load ∷ rest) =
+    let later = named-split fold rest in
+    let cases : (size load ≡ 0) ⊎ (0 < size load) = omega in
+    let small : is fold load.field-0.1 ≤ 1 = elim (same_or_not load.field-0.1 fold) [
+      | inl same ↦ let one = ap (is fold) same ∙ is-same fold in omega only one
+      | inr other ↦ let none : is fold load.field-0.1 ≡ 0 = grind only other in omega only none
+      ] in
+    elim cases [
+      | inl none ↦ let one : empty load ≡ 1 = grind only none in omega only (later, small, one)
+      | inr some ↦ let both = heavy-is fold load some in omega only (later, both)
+      ]
+
+all-loaded : (loads : List Load) → ((load : Load) → Mem load loads → 0 < size load) → weighs empty loads ≡ 0
+all-loaded [] all = refl
+all-loaded (load ∷ rest) all =
+    let one = (heavy-is 0 load (all load mem-cons_self)).1 in
+    let later = all-loaded rest (λ it in-rest. all it (mem-cons_of_mem load in-rest)) in omega only (one, later)
+
+-- What a deal keeps true of the loads after `r` runs.
+pub record Fair (k r : ℕ) (loads : List Load) : Type 0 where
+  pub ids : (fold : ℕ) → weighs (named fold) loads ≡ below fold k
+  pub zeros : (weighs empty loads ≡ 0) ⊎ (weighs empty loads + r ≤ k)
+
+pub fold-below : {k r : ℕ} (loads rest : List Load) (top : Load) → Fair k r loads → Perm (top ∷ rest) loads → top.field-0.1 < k
+fold-below {k} loads rest top fair same =
+    let id = top.field-0.1 in
+    let all = weighs-perm (named id) same in
+    let one = is-same id in
+    let ids = fair.ids id in
+    elim (by-below id k) [ | inl less ↦ less.0 | inr more ↦ absurd (let none = more.1 in omega only (all, one, ids, none)) ]
+
+pub fair-next : {k r : ℕ} (loads rest new : List Load) (top next : Load) → Fair k r loads → Perm (top ∷ rest) loads
+    → Perm new (next ∷ rest) → next.field-0.1 ≡ top.field-0.1 → 0 < size next
+    → ((load : Load) → Mem load loads → size top ≤ size load) → Fair k (r + 1) new
+fair-next {k} {r} loads rest new top next fair took put same some least = record {
+    ids = λ fold.
+      let one = weighs-perm (named fold) took in
+      let two = weighs-perm (named fold) put in
+      let equal = ap (is fold) same in
+      let old = fair.ids fold in omega only (one, two, equal, old);
+    zeros =
+      let one = weighs-perm empty took in
+      let two = weighs-perm empty put in
+      let light = (heavy-is 0 next some).1 in
+      let cases : (size top ≡ 0) ⊎ (0 < size top) = omega in
+      elim cases [
+        | inl none ↦
+            let was : empty top ≡ 1 = grind only none in
+            let before = fair.zeros in omega only (one, two, light, was, before)
+        | inr full ↦
+            let zero-is = all-loaded loads (λ load inside. let more = least load inside in omega only (more, full)) in
+            omega only (one, two, light, zero-is)
+        ];
+  }
+
+pub other-heavy : (fold : ℕ) (loads rest new : List Load) (top next : Load) → Perm (top ∷ rest) loads → Perm new (next ∷ rest)
+    → next.field-0.1 ≡ top.field-0.1 → fold ≢ top.field-0.1 → 0 < weighs (heavy fold) new → 0 < weighs (heavy fold) loads
+other-heavy fold loads rest new top next took put same other some =
+    let one = weighs-perm (heavy fold) took in
+    let two = weighs-perm (heavy fold) put in
+    let away : next.field-0.1 ≢ fold = λ is. other (sym is ∙ same) in
+    let none : heavy fold next ≡ 0 = grind only away in omega only (one, two, none, some)
+
+pub fair-start : {k id : ℕ} (loads : List Load) → id ≡ k → ((fold : ℕ) → weighs (named fold) loads ≡ below fold id)
+    → weighs empty loads ≤ id → Fair k 0 loads
+fair-start loads all ids zeros = record {
+    ids = λ fold. ids fold ∙ ap (below fold) all;
+    zeros = inr (omega only (zeros, all));
+  }
+
+-- ---- Places of rows
+
+pub find-row : (row : ℕ) (list : List ℕ) → 0 < weighs (is row) list → counts.Among row list
+find-row row [] some = absurd (omega only some)
+find-row row (first ∷ rest) some = elim (same_or_not first row) [
+    | inl same ↦ (0, ap Some same)
+    | inr other ↦
+        let none : is row first ≡ 0 = grind only other in
+        let later = find-row row rest (omega only (none, some)) in (suc later.0, later.1)
+    ]
+
+counting-has : (row base rows : ℕ) → base ≤ row → row < base + rows → 0 < weighs (is row) (counts.counting base rows)
+counting-has row base zero low high = absurd (omega only (low, high))
+counting-has row base (suc rows) low high = elim (same_or_not base row) [
+    | inl same ↦ let one = ap (is row) same ∙ is-same row in omega only one
+    | inr other ↦ let later = counting-has row (base + 1) rows (omega only (low, other)) (omega only high) in omega only later
+    ]
+
+-- A list that has each row once has every row.
+pub place-of : (rows : ℕ) (order : List ℕ) → Perm order (counts.counting 0 rows) → (row : ℕ) → row < rows → counts.Among row order
+place-of rows order once row less =
+    let all = weighs-perm (is row) once in
+    let has = counting-has row 0 rows omega (omega only less) in find-row row order (omega only (all, has))
+
+pub counting-at : (base rows i row : ℕ) → get_elem? (counts.counting base rows) i ≡ Some row → row ≡ base + i
+counting-at base zero i row at = absurd (grind only at)
+counting-at base (suc rows) zero row at = let same : base ≡ row = grind only at in omega only same
+counting-at base (suc rows) (suc i) row at = let later = counting-at (base + 1) rows i row at in omega only later
+
+pub kinds-rise : (groups order : List ℕ) → Climbs groups order → (a b : ℕ) → a ≤ b → b < length order
+    → kind groups order a ≤ kind groups order b
+kinds-rise groups order climbs a b less inside =
+    let cases : (a ≡ b) ⊎ (a < b) = omega only less in
+    elim cases [
+      | inl same ↦ let equal = ap (kind groups order) same in omega only equal
+      | inr under ↦
+          let one = has_some order a (omega only (less, inside)) in
+          let two = has_some order b inside in
+          let rise = climbs a b one.0 two.0 under one.1 two.1 in
+          let first = ap (λ it. get_or groups it 0) (read order a one.0 0 one.1) in
+          let second = ap (λ it. get_or groups it 0) (read order b two.0 0 two.1) in
+          omega only (rise, first, second)
+      ]
+
+pub kind-at : (groups order : List ℕ) (place row group : ℕ) → get_elem? order place ≡ Some row → get_elem? groups row ≡ Some group
+    → kind groups order place ≡ group
+kind-at groups order place row group at-p at-r =
+    ap (λ it. get_or groups it 0) (read order place row 0 at-p) ∙ read groups row group 0 at-r
+
+-- Of two places with one group, the run of the first covers the second.
+pub same-run : (groups order : List ℕ) (run : ℕ × ℕ) (p q : ℕ) → Climbs groups order → Closed groups order run → p ≤ q
+    → q < length order → kind groups order p ≡ kind groups order q → run.1 ≤ p → p < run.1 + run.0 → q < run.1 + run.0
+same-run groups order run p q climbs closed less inside same low high =
+    let last = closed.0 in
+    let is-end = closed.1 in
+    let cases : (q < run.1 + run.0) ⊎ (last + 1 ≤ q) = omega only is-end in
+    elim cases [
+      | inl fine ↦ fine
+      | inr past ↦
+          let one = kinds-rise groups order climbs p last (omega only (high, is-end)) (omega only (past, inside)) in
+          let two = kinds-rise groups order climbs last (last + 1) omega (omega only (past, inside)) in
+          let three = kinds-rise groups order climbs (last + 1) q past inside in
+          absurd (closed.3 (omega only (past, inside)) (omega only (one, two, three, same)))
+      ]
+
+-- ---- Folds that have rows
+
+longer : (base : ℕ) (b : Bool) (list : List ℕ) → 0 < length list → 0 < length (cond b [ base ] [] ++ list)
+longer base true list some = omega
+longer base false list some = some
+
+pub positions-has : (test : ℕ → Bool) (base : ℕ) (ids : List ℕ) (i x : ℕ) → get_elem? ids i ≡ Some x → test x ≡ true
+    → 0 < length (counts.positions test base ids)
+positions-has test base [] i x at passed = absurd (grind only at)
+positions-has test base (first ∷ rest) zero x at passed =
+    let same : first ≡ x = grind only at in
+    let good : test first ≡ true = ap test same ∙ passed in
+    subst (λ b. 0 < length (cond b [ base ] [] ++ counts.positions test (base + 1) rest)) (sym good) omega
+positions-has test base (first ∷ rest) (suc i) x at passed =
+    longer base (test first) (counts.positions test (base + 1) rest) (positions-has test (base + 1) rest i x at passed)
+
+some-each : (rows k : ℕ) → (2 ≤ k) × (k ≤ rows) → 0 < rows / k
+some-each rows k enough = quotient (rows / k) (rows % k) (div-add-mod rows k) (mod-lt rows (omega only enough))
+  where
+    quotient : (q r : ℕ) → k * q + r ≡ rows → r < k → 0 < q
+    quotient zero r whole small = let none : k * 0 ≡ 0 = grind in absurd (omega only (whole, small, none, enough))
+    quotient (suc q) r whole small = omega
+
+pub blocks-filled : (order : List ℕ) (k : ℕ) → (2 ≤ k) × (k ≤ length order) → Filled (Ordered order) k
+blocks-filled order k enough fold less =
+    let n = length order in
+    let a = start n k fold in
+    let b = start n k (fold + 1) in
+    let far = start-grows n k (fold + 1) (k - (fold + 1)) in
+    let same = ap (start n k) (let it : fold + 1 + (k - (fold + 1)) ≡ k = omega only less in it) in
+    let end = start-end n k (omega only enough) in
+    let width = start-width k n fold in
+    let some = some-each n k enough in
+    let one = length-drop a (take b order) in
+    let two = length-take b order in
+    omega only (far, same, end, width, some, one, two)
+
+-- With two folds or more, some row is left to train on.
+pub blocks-trained : (order : List ℕ) (k fold : ℕ) → (2 ≤ k) × (k ≤ length order) → fold < k → 0 < length (trains (Ordered order) k fold)
+blocks-trained order k fold enough less =
+    let n = length order in
+    let a = start n k fold in
+    let b = start n k (fold + 1) in
+    let some = some-each n k enough in
+    let end = start-end n k (omega only enough) in
+    let one = length-take a order in
+    let two = length-drop b order in
+    let sum = length-append (take a order) (drop b order) in
+    let cases : (fold ≡ 0) ⊎ (0 < fold) = omega in
+    elim cases [
+      | inl none ↦
+          let first = ap (λ it. start n k (it + 1)) none in
+          let next = start-width k n 1 in
+          let far = start-grows n k 2 (k - 2) in
+          let same = ap (start n k) (let it : 2 + (k - 2) ≡ k = omega only enough in it) in
+          let two-is : start n k (1 + 1) ≡ start n k 2 = refl in
+          let one-is : start n k (0 + 1) ≡ start n k 1 = refl in
+          omega only (first, next, far, same, end, some, two, sum, two-is, one-is)
+      | inr later ↦
+          let next = start-width k n (fold - 1) in
+          let same = ap (start n k) (let it : fold - 1 + 1 ≡ fold = omega only later in it) in
+          let most = start-grows n k fold (k - fold) in
+          let far = ap (start n k) (let it : fold + (k - fold) ≡ k = omega only less in it) in
+          omega only (next, same, some, one, sum, end, most, far)
+      ]
+
+pub groups-trained : (ids : List ℕ) (k fold : ℕ) → 2 ≤ k → Filled (Grouped ids) k → 0 < length (trains (Grouped ids) k fold)
+groups-trained ids k fold enough filled =
+    let other : (g : ℕ) × (g < k) × (g ≢ fold) =
+      let cases : (fold ≡ 0) ⊎ (0 < fold) = omega in
+      elim cases [
+        | inl none ↦ (1, omega only enough, λ same. omega only (same, none))
+        | inr some ↦ (0, omega only enough, λ same. omega only (same, some))
+        ] in
+    let some = filled other.0 other.1 in
+    let first = has_some (tests (Grouped ids) k other.0) 0 some in
+    let found = positions-at (λ it. eqb it other.0) 0 ids first.0 (0, first.1) in
+    let value : found.1 ≡ other.0 = let passed = found.4 in grind only passed in
+    let apart : found.1 ≢ fold = λ same. other.2 (sym value ∙ same) in
+    positions-has (λ it. not (eqb it fold)) 0 ids found.0 found.1 found.3 (grind only apart)
+
+-- ---- The runs after they are sorted
+
+pub record Runs (groups order : List ℕ) (runs : List (ℕ × ℕ)) : Type 0 where
+  pub once : (place : ℕ) → place < length order → covering place runs ≡ 1
+  pub closed : (s : ℕ) (run : ℕ × ℕ) → get_elem? runs s ≡ Some run → Closed groups order run
+  pub inside : (s : ℕ) (run : ℕ × ℕ) → get_elem? runs s ≡ Some run → run.1 + run.0 ≤ length order
+
+pub sorted-runs : (groups order shown : List ℕ) (runs old new kept : List (ℕ × ℕ)) → shown ≡ order
+    → ((place : ℕ) → place < length shown → covering place runs ≡ 1)
+    → ((s : ℕ) (run : ℕ × ℕ) → get_elem? runs s ≡ Some run → Closed groups shown run)
+    → ((s : ℕ) (run : ℕ × ℕ) → get_elem? runs s ≡ Some run → run.1 + run.0 ≤ length shown)
+    → old ≡ runs → Permᴰ old new → new ≡ kept → Runs groups order kept
+sorted-runs groups order shown runs old new kept same once closed inside before moves after =
+    subst (λ it. Runs groups it kept) same (subst (Runs groups shown) after (record {
+      once = λ place less. sym (covering-perm place old new ∣ moves ∣₁) ∙ ap (covering place) before ∙ once place less;
+      closed = λ s run at. let from = moves_to (Permᴰ.symm moves) s run at in closed from.0 run (ap (λ it. get_elem? it from.0) (sym before) ∙ from.1);
+      inside = λ s run at. let from = moves_to (Permᴰ.symm moves) s run at in inside from.0 run (ap (λ it. get_elem? it from.0) (sym before) ∙ from.1);
+    }))
+
+-- A deal of one run leaves the rows of every other run.
+pub still-dealt : {groups order : List ℕ} {runs : List (ℕ × ℕ)} (rows : ℕ) (old new : List ℕ) (s r : ℕ) (run mine : ℕ × ℕ) (id : ℕ)
+    → Runs groups order runs → Perm order (counts.counting 0 rows) → get_elem? runs s ≡ Some run → get_elem? runs r ≡ Some mine → s ≢ r
+    → ((row : ℕ) → ((p : ℕ) → mine.1 ≤ p → p < mine.1 + mine.0 → get_elem? order p ≡ Some row → ⊥) → get_elem? new row ≡ get_elem? old row)
+    → Dealt old order run id → Dealt new order run id
+still-dealt {order = order} {runs = runs} rows old new s r run mine id facts once at-s at-r apart others dealt p row low high at =
+    others row (λ q low-2 high-2 at-q.
+      let same = one-place rows order once p q row at at-q in
+      apart (one-run p runs s r run mine (facts.once p (at_bound order p at)) at-s at-r low high (omega only (low-2, same)) (omega only (high-2, same))))
+      ∙ dealt p row low high at
+
+-- Two rows of one group are in one fold once every run is dealt.
+pub one-fold-each : (groups order ids : List ℕ) (runs : List (ℕ × ℕ)) (rows : ℕ) → Runs groups order runs → Climbs groups order
+    → Perm order (counts.counting 0 rows) → length order ≡ rows
+    → ((s : ℕ) (run : ℕ × ℕ) → get_elem? runs s ≡ Some run → (id : ℕ) × Dealt ids order run id)
+    → (i j group : ℕ) → i < rows → j < rows → get_elem? groups i ≡ Some group → get_elem? groups j ≡ Some group
+    → get_elem? ids i ≡ get_elem? ids j
+one-fold-each groups order ids runs rows facts climbs once long dealt i j group less-i less-j at-i at-j =
+    let one = place-of rows order once i less-i in
+    let two = place-of rows order once j less-j in
+    let cases : (one.0 ≤ two.0) ⊎ (two.0 ≤ one.0) = omega in
+    elim cases [
+      | inl fine ↦ go i j one.0 two.0 fine one.1 two.1 at-i at-j
+      | inr back ↦ sym (go j i two.0 one.0 back two.1 one.1 at-j at-i)
+      ]
+  where
+    go : (i j p q : ℕ) → p ≤ q → get_elem? order p ≡ Some i → get_elem? order q ≡ Some j → get_elem? groups i ≡ Some group
+        → get_elem? groups j ≡ Some group → get_elem? ids i ≡ get_elem? ids j
+    go i j p q less at-p at-q at-i at-j =
+        let inside = at_bound order q at-q in
+        let covered = facts.once p (omega only (less, inside)) in
+        let found = find-run p runs (omega only covered) in
+        let mine = dealt found.0 found.1 found.2 in
+        let same = kind-at groups order p i group at-p at-i ∙ sym (kind-at groups order q j group at-q at-j) in
+        let high = same-run groups order found.1 p q climbs (facts.closed found.0 found.1 found.2) less inside same found.3 found.4 in
+        mine.1 p i found.3 found.4 at-p ∙ sym (mine.1 q j (omega only (less, found.3)) high at-q)
+
+-- A fold with a run has a row.
+pub dealt-fills : (groups order ids : List ℕ) (runs : List (ℕ × ℕ)) (k fold s : ℕ) (run : ℕ × ℕ) → Runs groups order runs
+    → get_elem? runs s ≡ Some run → Dealt ids order run fold → 0 < length (tests (Grouped ids) k fold)
+dealt-fills groups order ids runs k fold s run facts at dealt =
+    let closed = facts.closed s run at in
+    let inside = facts.inside s run at in
+    let is-end = closed.1 in
+    let first = has_some order run.1 (omega only (is-end, closed.2, inside)) in
+    let there = dealt run.1 first.0 omega (omega only (is-end, closed.2)) first.1 in
+    positions-has (λ it. eqb it fold) 0 ids first.0 fold there (let same : eqb fold fold ≡ true = grind in same)
