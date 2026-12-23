@@ -11,15 +11,19 @@ use std::num::MaybeNan;
 use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
 
 ghost { use Rattle.tables.types as tables_types };
-ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌ };
+ghost { use Rattle.numeric.specs as numeric_specs };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
+ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
+ghost { from RattleIeee.Float use Float };
 ghost { from RattleGenerated.Prelude use Ok, Some };
 ghost { from native.List use get_elem?, length };
+ghost { from std.Bool use true };
 ghost { from std.Path use ◌≡◌ };
 
-type Float = MaybeNan<f64>;
-
 #[inline(always)]
-fn float(value: f64) -> Float { MaybeNan::new(value) }
+fn float(value: f64) -> MaybeNan<f64>
+    ensures { result ≡ numeric_specs.number value }
+{ MaybeNan::new(value) }
 
 #[derive(Clone, Copy, Debug, Drop, PartialEq)]
 pub struct Neighbor {
@@ -41,7 +45,8 @@ pub struct NearestNeighbors {
 #[inline]
 fn offer(heap: &mut BinaryHeap<(u64, usize)>, k: usize, key: (u64, usize))
     ensures {
-        (limit : ℕ) → specs.Within limit heap.old → key.1 < limit → specs.Within limit heap.new
+        (count : ℕ) (far : ℕ → Float) → 0 < k → is_finite (far count) ≡ true → key ≡ specs.key_of far count
+          → specs.Kept k count far heap.old → specs.Kept k (count + 1) far heap.new
     }
 {
     if heap.len() == k {
@@ -72,6 +77,11 @@ impl NearestNeighbors {
     /// Returns NonFinite if fewer than k distances fit in an f64.
     pub fn kneighbors(&self, x: &Matrix) -> Result<Vec<Vec<Neighbor>>, Error>
         ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures nearest {
+            (it : _) → result ≡ Ok it → (i : ℕ) (hits : _) → get_elem? it i ≡ Some hits
+              → specs.Nearest self.now.k self.now.train.height
+                  (specs.away (specs.row_of x.now.width x.now.values i) self.now.train.width self.now.train.values) hits
+        }
     {
         x.check_width(self.train.cols())?;
         let mut out = Vec::with_capacity(x.rows());
@@ -85,6 +95,10 @@ impl NearestNeighbors {
 
     fn nearest(&self, row: &[f64]) -> Result<Vec<Neighbor>, Error>
         requires wide { length row.now ≡ self.now.train.width }
+        ensures nearest {
+            (it : _) → result ≡ Ok it
+              → specs.Nearest self.now.k self.now.train.height (specs.away row.now self.now.train.width self.now.train.values) it
+        }
         ensures some { (it : _) → result ≡ Ok it → 0 < length it }
         ensures inside { (it : _) → result ≡ Ok it → specs.Rows self.now.train.height it }
     {
@@ -116,6 +130,7 @@ impl NearestNeighbors {
 
 fn euclidean(a: &[f64], b: &[f64]) -> f64
     requires paired { length a.now ≡ length b.now }
+    ensures { numeric_specs.number result ≡ specs.distance a.now b.now }
 {
     // Use ordinary squared differences when the sum is normal. Recompute
     // with a running scale if squaring lost range at either end of f64.
@@ -151,7 +166,7 @@ pub enum Weights {
 
 impl Weights {
     #[inline]
-    fn weight(self, nearest: f64, distance: f64) -> Float {
+    fn weight(self, nearest: f64, distance: f64) -> MaybeNan<f64> {
         match self {
             Weights::Uniform => float(1.0),
             // Scaling each inverse distance by the same factor prevents overflow.

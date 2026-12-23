@@ -2,23 +2,47 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.neighbor_models.crate.given {𝓁} as goal
 use Rattle.neighbor_models.specs as specs
+use Rattle.numeric.specs as numeric_specs
+from RattleGenerated.Prelude use Some
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
-from native.List use length
+from native.List use drop, get_elem?, length
+from Rattle.core.specs.Numbers.F64 use from_bits, to_bits
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from std.Bool use true
+from std.List use map, ◌++◌
 from std.Path use ◌≡◌
 
 abbrev pub impl-NearestNeighbors-kneighbors : goal.impl-NearestNeighbors-kneighbors-given {0}
 impl-NearestNeighbors-kneighbors = record {
-  loop-i = λ now. record { inside : now.i ≤ now.x.now.height; long : length now.out ≡ now.i; };
+  loop-i = λ now. record {
+    inside : now.i ≤ now.x.now.height;
+    long : length now.out ≡ now.i;
+    nearest : (i : ℕ) (hits : _) → get_elem? now.out i ≡ Some hits
+      → specs.Nearest now.self.now.k now.self.now.train.height
+          (specs.away (specs.row_of now.x.now.width now.x.now.values i) now.self.now.train.width now.self.now.train.values) hits;
+  };
 }
 
 abbrev pub impl-NearestNeighbors-nearest : goal.impl-NearestNeighbors-nearest-given {0}
 impl-NearestNeighbors-nearest = record {
-  loop-index = λ now. specs.Within now.self.now.train.height now.heap;
+  loop-index = λ now. record {
+    inside : now.index ≤ now.self.now.train.height;
+    exact : (row : ℕ) → row < now.index → is_finite (specs.away now.row.now now.self.now.train.width now.self.now.train.values row) ≡ true
+      → from_bits (to_bits (specs.away now.row.now now.self.now.train.width now.self.now.train.values row))
+        ≡ specs.away now.row.now now.self.now.train.width now.self.now.train.values row;
+    kept : specs.Kept now.self.now.k now.index
+      (specs.away now.row.now now.self.now.train.width now.self.now.train.values) now.heap;
+  };
   loop-i = λ now. record {
     inside : now.i ≤ length now.keys;
-    long : length now.hits ≡ now.i;
-    rows : specs.Rows now.self.now.train.height now.hits;
+    made : map specs.hit_of now.keys ≡ now.hits ++ map specs.hit_of (drop now.i now.keys);
   };
+}
+
+abbrev pub euclidean : goal.euclidean-given {0}
+euclidean = record {
+  loop-i = λ now. specs.stretched (now.sum, now.scale) (drop now.i now.a.now) (drop now.i now.b.now)
+    ≡ specs.stretched (numeric_specs.zero, numeric_specs.zero) now.a.now now.b.now;
 }
 
 abbrev pub impl-KNeighborsClassifierModel-votes : goal.impl-KNeighborsClassifierModel-votes-given {0}

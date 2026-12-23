@@ -1,0 +1,81 @@
+-- Distances that are not negative have the same order as their bit patterns.
+mod Ranks where
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleIeee.Bits use to_bits
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64, down, fin, up
+from RattleIeee.Round use size
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleSep.Proofs.Ieee.Digits use size-lt, size_mono, size_reaches
+from RattleSep.Proofs.Ieee.Nearest use div_mono
+from RattleSep.Proofs.Ieee.Numbers use pow-add, pow_mono, pow_pos
+from native.Bool use ltb
+from native.Nat use div-lt_iff_lt-mul, le-div_iff_mul-le, mul-le-mul_right
+from std.Bool use Bool, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+abbrev rank : ℕ → ℕ
+rank n = (size n - 53) * 2 ^ 52 + n / 2 ^ (size n - 53)
+
+below-top : (n : ℕ) → n / 2 ^ (size n - 53) < 2 ^ 53
+below-top n =
+    let k = size n - 53 in
+    let inside : size n ≤ k + 53 = omega in
+    (div-lt_iff_lt-mul (pow_pos k)).1 (omega only (size-lt n, pow_mono inside, pow-add 2 k 53))
+
+above-lead : (n : ℕ) → 0 < size n - 53 → 2 ^ 52 ≤ n / 2 ^ (size n - 53)
+above-lead n long =
+    let k = size n - 53 in
+    let lead : k + 52 < size n = omega only long in
+    (le-div_iff_mul-le (pow_pos k)).1 (omega only (size_reaches n (k + 52) lead, pow-add 2 k 52))
+
+rank-mono : (a b : ℕ) → a ≤ b → rank a ≤ rank b
+rank-mono a b ordered =
+    let sizes = size_mono a b ordered in
+    let cases : (size a - 53 ≡ size b - 53) ⊎ (size a - 53 < size b - 53) = omega only sizes in
+    elim cases [
+      | inl same ↦
+          let k = size b - 53 in
+          let shared : a / 2 ^ k ≤ b / 2 ^ k = div_mono a (2 ^ k) b (2 ^ k) (pow_pos k) (pow_pos k)
+            (scaled a b (2 ^ k) ordered) in
+          subst (λ it. it * 2 ^ 52 + a / 2 ^ it ≤ rank b) (sym same) (omega only shared)
+      | inr more ↦ omega only (more, below-top a, above-lead b (omega only more))
+      ]
+  where
+    scaled : (a b w : ℕ) → a ≤ b → a * w ≤ b * w
+    scaled a b w ordered = grind only ordered
+
+down-pos : (e : ℤ) → 0 < down e
+down-pos (pos _) = omega
+down-pos (negsuc k) = pow_pos (suc k)
+
+crossed : (a b c d w : ℕ) → a * d ≤ b * c → a * w * d ≤ b * w * c
+crossed a b c d w ordered = let wide = mul-le-mul_right w ordered in grind only wide
+
+not-less : (a b : ℕ) → ltb a b ≡ false → b ≤ a
+not-less a b is = grind only is
+
+-- The other way round, so that no two values with equal patterns matter.
+bits-mono : (m n : ℕ) (e d : ℤ) → lt (fin false n d) (fin false m e) ≡ false
+    → to_bits binary64 (fin false m e) ≤ to_bits binary64 (fin false n d)
+bits-mono m n e d is =
+    let ordered : m * up e * down d ≤ n * up d * down e = not-less _ _ is in
+    let whole : m * up e * 2 ^ 1074 / down e ≤ n * up d * 2 ^ 1074 / down d =
+      div_mono (m * up e * 2 ^ 1074) (down e) (n * up d * 2 ^ 1074) (down d) (down-pos e) (down-pos d)
+        (crossed (m * up e) (n * up d) (down e) (down d) (2 ^ 1074) ordered) in
+    let ranks = rank-mono _ _ whole in omega only ranks
+
+-- A distance: a finite value without a sign.
+pub data Plain : Float → Type 0 where
+  sized : (m : ℕ) (e : ℤ) → Plain (fin false m e)
+
+decide : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+decide true = inl refl
+decide false = inr refl
+
+pub bits-less : (x y : Float) → Plain x → Plain y → to_bits binary64 x < to_bits binary64 y → lt x y ≡ true
+bits-less _ _ (sized m e) (sized n d) fewer = elim (decide (lt (fin false m e) (fin false n d))) [
+    | inl is ↦ is
+    | inr is ↦ absurd (omega only (fewer, bits-mono n m d e is))
+    ]

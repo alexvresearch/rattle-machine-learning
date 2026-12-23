@@ -1,0 +1,95 @@
+-- The distance is computed step by step, and it has no sign.
+mod Distances where
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Numbers.F64 use abs, sqrt
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.neighbor_models.crate.proofs.Ranks use Plain
+from Rattle.neighbor_models.crate.proofs.Signs use
+    Unsigned, add-unsigned, div-unsigned, either, mul-unsigned, plain-of, sqrt-unsigned, square-unsigned
+from Rattle.neighbor_models.specs use distance, gap, one, rescaled, stretch, stretched, tiny
+from Rattle.numeric.specs use number, zero
+use Rattle.numeric.specs as numeric
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Compare use le, lt
+from RattleIeee.Float use Float, binary64, canonicalize, fin, inf, nan
+from RattleSep.Proofs.Ieee.Class use is_sign_negative-with_sign
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub same-le : (x y : Float) → le x (canonicalize y) ≡ le x y
+same-le (nan _ _ _) y = refl
+same-le (inf _) (nan _ _ _) = refl
+same-le (inf _) (inf _) = refl
+same-le (inf _) (fin _ _ _) = refl
+same-le (fin _ _ _) (nan _ _ _) = refl
+same-le (fin _ _ _) (inf _) = refl
+same-le (fin _ _ _) (fin _ _ _) = refl
+
+pub same-finite : (x : Float) → is_finite (canonicalize x) ≡ is_finite x
+same-finite (nan _ _ _) = refl
+same-finite (inf _) = refl
+same-finite (fin _ _ _) = refl
+
+pub same-value : (x : Float) → is_finite x ≡ true → canonicalize x ≡ x
+same-value (nan _ _ _) never = absurd (grind only never)
+same-value (inf _) never = absurd (grind only never)
+same-value (fin _ _ _) _ = refl
+
+pub direct : (a b : List Float) → le tiny (numeric.squared a b) ≡ true → is_finite (numeric.squared a b) ≡ true
+    → distance a b ≡ sqrt (numeric.squared a b)
+direct a b large finite =
+    ap (λ it. cond (it && is_finite (numeric.squared a b)) (sqrt (numeric.squared a b))
+      (rescaled (stretched (zero, zero) a b))) large
+    ∙ ap (λ it. cond it (sqrt (numeric.squared a b)) (rescaled (stretched (zero, zero) a b))) finite
+
+pub scaled : (a b : List Float) → (le tiny (numeric.squared a b) && is_finite (numeric.squared a b)) ≡ false
+    → distance a b ≡ rescaled (stretched (zero, zero) a b)
+scaled a b is = ap (λ it. cond it (sqrt (numeric.squared a b)) (rescaled (stretched (zero, zero) a b))) is
+
+gap-unsigned : (a b : Float) → Unsigned (gap a b)
+gap-unsigned a b = is_sign_negative-with_sign false (sub binary64 (number a) (number b))
+
+abbrev Both : Float × Float → Type 0
+Both pair = Unsigned pair.0 × Unsigned pair.1
+
+pick : (b : Bool) (x y : Float × Float) → Both x → Both y → Both (cond b x y)
+pick true _ _ first _ = first
+pick false _ _ _ second = second
+
+stretch-unsigned : (sum scale d : Float) → Unsigned sum → Unsigned scale → Unsigned d → Both (stretch (sum, scale) d)
+stretch-unsigned sum scale d sum_un scale_un d_un =
+    let down = div-unsigned scale d scale_un d_un in
+    let up = div-unsigned d scale d_un scale_un in
+    pick (lt scale d) _ _
+      ( add-unsigned one (mul binary64 (mul binary64 sum (div binary64 scale d)) (div binary64 scale d)) refl
+          (mul-unsigned (mul binary64 sum (div binary64 scale d)) (div binary64 scale d) (mul-unsigned sum (div binary64 scale d) sum_un down) down)
+      , d_un )
+      (pick (lt zero d) _ (sum, scale)
+        (add-unsigned sum _ sum_un (mul-unsigned (div binary64 d scale) (div binary64 d scale) up up), scale_un)
+        (sum_un, scale_un))
+
+stretched-unsigned : (a b : List Float) (pair : Float × Float) → Both pair → Both (stretched pair a b)
+stretched-unsigned [] _ pair both = both
+stretched-unsigned (_ ∷ _) [] pair both = both
+stretched-unsigned (a ∷ rest) (b ∷ more) pair both =
+    stretched-unsigned rest more (stretch pair (gap a b))
+      (stretch-unsigned pair.0 pair.1 (gap a b) both.0 both.1 (gap-unsigned a b))
+
+squares-unsigned : (a b : List Float) (total : Float) → Unsigned total → Unsigned (numeric.squares total a b)
+squares-unsigned [] _ total un = un
+squares-unsigned (_ ∷ _) [] total un = un
+squares-unsigned (a ∷ rest) (b ∷ more) total un =
+    squares-unsigned rest more _ (add-unsigned total _ un (square-unsigned (sub binary64 (number a) (number b))))
+
+distance-unsigned : (a b : List Float) → Unsigned (distance a b)
+distance-unsigned a b =
+    let pair = stretched-unsigned a b (zero, zero) (refl, refl) in
+    either (le tiny (numeric.squared a b) && is_finite (numeric.squared a b)) _ _
+      (sqrt-unsigned (numeric.squared a b) (squares-unsigned a b zero refl))
+      (mul-unsigned (stretched (zero, zero) a b).1 (sqrt (stretched (zero, zero) a b).0) pair.1
+        (sqrt-unsigned (stretched (zero, zero) a b).0 pair.0))
+
+pub distance-plain : (a b : List Float) → is_finite (distance a b) ≡ true → Plain (distance a b)
+distance-plain a b finite = plain-of (distance a b) finite (distance-unsigned a b)

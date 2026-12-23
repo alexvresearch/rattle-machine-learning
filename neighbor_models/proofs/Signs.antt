@@ -1,0 +1,96 @@
+-- A distance has no sign.
+mod Signs where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+from Rattle.neighbor_models.crate.proofs.Ranks use Plain, sized
+from RattleIeee.Arithmetic use add, div, mul, root_twice, sqrt
+from RattleIeee.Float use Float, binary64, canonical_nan, down, fin, inf, is_sign_negative, nan, up
+from RattleIeee.Round use round
+from RattleIntegers.Integer use ℤ
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from RattleSep.Proofs.Ieee.Class use is_sign_negative-with_sign
+from RattleSep.Proofs.Ieee.Signs use with_sign-round
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+abbrev pub Unsigned : Float → Type 0
+Unsigned x = is_sign_negative x ≡ false
+
+round-sign : (s : Bool) (a c : ℕ) → is_sign_negative (round binary64 s a c) ≡ s
+round-sign s a c =
+    ap is_sign_negative (sym (with_sign-round s binary64 s a c)) ∙ is_sign_negative-with_sign s (round binary64 s a c)
+
+pub either : (b : Bool) (x y : Float) → Unsigned x → Unsigned y → Unsigned (cond b x y)
+either true _ _ one _ = one
+either false _ _ _ other = other
+
+pub mul-unsigned : (x y : Float) → Unsigned x → Unsigned y → Unsigned (mul binary64 x y)
+mul-unsigned (nan _ _ _) _ _ _ = refl
+mul-unsigned (inf _) (nan _ _ _) _ _ = refl
+mul-unsigned (inf false) (inf false) _ _ = refl
+mul-unsigned (inf false) (fin false zero _) _ _ = refl
+mul-unsigned (inf false) (fin false (suc n) _) _ _ = either (eqb (suc n) 0) canonical_nan (inf false) refl refl
+mul-unsigned (fin _ _ _) (nan _ _ _) _ _ = refl
+mul-unsigned (fin false zero _) (inf false) _ _ = refl
+mul-unsigned (fin false (suc m) _) (inf false) _ _ = either (eqb (suc m) 0) canonical_nan (inf false) refl refl
+mul-unsigned (fin false m e) (fin false n d) _ _ =
+    round-sign false (m * up e * (n * up d)) (down e * down d)
+mul-unsigned (inf true) _ never _ = absurd (grind only never)
+mul-unsigned (fin true _ _) _ never _ = absurd (grind only never)
+mul-unsigned _ (inf true) _ never = absurd (grind only never)
+mul-unsigned _ (fin true _ _) _ never = absurd (grind only never)
+
+pub square-unsigned : (x : Float) → Unsigned (mul binary64 x x)
+square-unsigned (nan _ _ _) = refl
+square-unsigned (inf false) = refl
+square-unsigned (inf true) = refl
+square-unsigned (fin false m e) = round-sign false (m * up e * (m * up e)) (down e * down e)
+square-unsigned (fin true m e) = round-sign false (m * up e * (m * up e)) (down e * down e)
+
+pub add-unsigned : (x y : Float) → Unsigned x → Unsigned y → Unsigned (add binary64 x y)
+add-unsigned (nan _ _ _) _ _ _ = refl
+add-unsigned (inf _) (nan _ _ _) _ _ = refl
+add-unsigned (inf false) (inf false) _ _ = refl
+add-unsigned (inf false) (fin _ _ _) _ _ = refl
+add-unsigned (fin _ _ _) (nan _ _ _) _ _ = refl
+add-unsigned (fin _ _ _) (inf false) _ _ = refl
+add-unsigned (fin false m e) (fin false n d) _ _ =
+    round-sign false (m * up e * down d + n * up d * down e) (down e * down d)
+add-unsigned (inf true) _ never _ = absurd (grind only never)
+add-unsigned (fin true _ _) (fin _ _ _) never _ = absurd (grind only never)
+add-unsigned _ (inf true) _ never = absurd (grind only never)
+add-unsigned (fin false _ _) (fin true _ _) _ never = absurd (grind only never)
+
+pub div-unsigned : (x y : Float) → Unsigned x → Unsigned y → Unsigned (div binary64 x y)
+div-unsigned (nan _ _ _) _ _ _ = refl
+div-unsigned (inf _) (nan _ _ _) _ _ = refl
+div-unsigned (inf _) (inf _) _ _ = refl
+div-unsigned (inf false) (fin false _ _) _ _ = refl
+div-unsigned (fin _ _ _) (nan _ _ _) _ _ = refl
+div-unsigned (fin false _ _) (inf false) _ _ = refl
+div-unsigned (fin false zero _) (fin false zero _) _ _ = refl
+div-unsigned (fin false (suc m) _) (fin false zero _) _ _ = either (eqb (suc m) 0) canonical_nan (inf false) refl refl
+div-unsigned (fin false m e) (fin false (suc n) d) _ _ =
+    either (eqb (suc n) 0) (cond (eqb m 0) canonical_nan (inf false)) _
+      (either (eqb m 0) canonical_nan (inf false) refl refl)
+      (round-sign false (m * up e * down d) (suc n * up d * down e))
+div-unsigned (inf true) _ never _ = absurd (grind only never)
+div-unsigned (fin true _ _) _ never _ = absurd (grind only never)
+div-unsigned _ (inf true) _ never = absurd (grind only never)
+div-unsigned _ (fin true _ _) _ never = absurd (grind only never)
+
+pub sqrt-unsigned : (x : Float) → Unsigned x → Unsigned (sqrt binary64 x)
+sqrt-unsigned (nan _ _ _) _ = refl
+sqrt-unsigned (inf false) _ = refl
+sqrt-unsigned (inf true) _ = refl
+sqrt-unsigned (fin false zero _) _ = refl
+sqrt-unsigned (fin true zero _) never = never
+sqrt-unsigned (fin true (suc _) _) _ = refl
+sqrt-unsigned (fin false (suc m) e) _ =
+    round-sign false (root_twice (suc m * up e * 2 ^ 4542 / down e)) (2 ^ 2272)
+
+pub plain-of : (x : Float) → is_finite x ≡ true → Unsigned x → Plain x
+plain-of (fin false m e) _ _ = sized m e
+plain-of (fin true _ _) _ never = absurd (grind only never)
+plain-of (inf _) never _ = absurd (grind only never)
+plain-of (nan _ _ _) never _ = absurd (grind only never)

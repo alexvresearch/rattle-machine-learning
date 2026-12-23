@@ -1,0 +1,111 @@
+-- The sorted keys of a full heap are the nearest rows.
+mod Hits where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.F64 use from_bits, to_bits
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.neighbor_models.crate.proofs.Keys use Upto, at-mem, first-or-later
+from Rattle.neighbor_models.crate.proofs.Ranks use Plain, bits-less
+from Rattle.neighbor_models.specs use Before, Closer, Kept, Nearest, hit_of, key_of
+from Rattle.neighbor_models.types use Neighbor
+from RattleGenerated.Prelude use Some
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float
+from native.List use get_elem?, length, length-map, Perm-length-eq
+from std.Bool use true
+from std.List use List, Mem, Nodup, Nodup-cons, not-mem-nil, [], ◌∷◌, map, Perm
+use std.List.Perm
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+place : (keys : List (ℕ × ℕ)) (key : ℕ × ℕ) → Mem key keys → (i : ℕ) × (get_elem? keys i ≡ Some key)
+place [] key here = absurd (not-mem-nil here)
+place (first ∷ rest) key here = elim (first-or-later key first rest here) [
+    | inl is ↦ (0, ap (λ (it : ℕ × ℕ). Some it) (sym is))
+    | inr later ↦ let found = place rest key later in (suc found.0, found.1)
+    ]
+
+apart : (keys : List (ℕ × ℕ)) (i j : ℕ) (a b : ℕ × ℕ) → Nodup keys → i < j
+    → get_elem? keys i ≡ Some a → get_elem? keys j ≡ Some b → a ≡ b → ⊥
+apart [] i j a b _ _ at _ _ = absurd (grind only at)
+apart (first ∷ rest) i zero a b _ never _ _ _ = absurd (omega only never)
+apart (first ∷ rest) zero (suc j) a b once _ at other same =
+    let is : first ≡ a = grind only at in
+    (Nodup-cons.0 once).0 (subst (λ (it : ℕ × ℕ). Mem it rest) (sym (is ∙ same)) (at-mem rest j b other))
+apart (first ∷ rest) (suc i) (suc j) a b once less at other same =
+    apart rest i j a b (Nodup-cons.0 once).1 (omega only less) at other same
+
+from-map : (keys : List (ℕ × ℕ)) (i : ℕ) (hit : Neighbor) → get_elem? (map hit_of keys) i ≡ Some hit
+    → (key : ℕ × ℕ) × (get_elem? keys i ≡ Some key) × (hit_of key ≡ hit)
+from-map [] i hit at = absurd (grind only at)
+from-map (first ∷ rest) zero hit at = (first, refl, grind only at)
+from-map (first ∷ rest) (suc i) hit at = from-map rest i hit at
+
+to-map : (keys : List (ℕ × ℕ)) (i : ℕ) (key : ℕ × ℕ) → get_elem? keys i ≡ Some key
+    → get_elem? (map hit_of keys) i ≡ Some (hit_of key)
+to-map [] i key at = absurd (grind only at)
+to-map (first ∷ rest) zero key at =
+    let is : first ≡ key = grind only at in ap (λ (it : ℕ × ℕ). Some (hit_of it)) is
+to-map (first ∷ rest) (suc i) key at = to-map rest i key at
+
+mod _ (k count : ℕ) (far : ℕ → Float) (heap keys : List (ℕ × ℕ))
+    (plain : (row : ℕ) → is_finite (far row) ≡ true → Plain (far row))
+    (exact : (row : ℕ) → row < count → is_finite (far row) ≡ true → from_bits (to_bits (far row)) ≡ far row)
+    (kept : Kept k count far heap) (enough : k ≤ length heap) (same : Perm heap keys)
+    (sorted : (i j : ℕ) (a b : ℕ × ℕ) → i < j → get_elem? keys i ≡ Some a → get_elem? keys j ≡ Some b → Upto a b)
+    where
+  abbrev Real : ℕ × ℕ → Type 0
+  Real key = (key.1 < count) × (is_finite (far key.1) ≡ true) × (key ≡ key_of far key.1)
+
+  closer : (a b : ℕ × ℕ) → Real a → Real b → Before a b → Closer (from_bits a.0) a.1 (far b.1) b.1
+  closer a b one other before =
+      let a_is = ap (λ (it : ℕ × ℕ). it.0) one.2 in
+      let b_is = ap (λ (it : ℕ × ℕ). it.0) other.2 in
+      let a_far : from_bits a.0 ≡ far a.1 = ap from_bits a_is ∙ exact a.1 one.0 one.1 in
+      elim before [
+        | inl less ↦ inl (ap (λ it. lt it (far b.1)) a_far
+            ∙ bits-less (far a.1) (far b.1) (plain a.1 one.1) (plain b.1 other.1) (omega only (less, a_is, b_is)))
+        | inr tie ↦ inr (ap from_bits (tie.0 ∙ b_is) ∙ exact b.1 other.0 other.1, tie.1)
+        ]
+
+  real : (key : ℕ × ℕ) → Mem key keys → Real key
+  real key here = kept.real key (Perm.subset (Perm.symm same) key here)
+
+  pub nearest-rows : Nearest k count far (map hit_of keys)
+  nearest-rows = record {
+    amount = let long = Perm-length-eq same in let few = kept.few in let all = length-map keys hit_of in
+      omega only (long, few, all, enough);
+    real = λ i hit at.
+      let (key, found, is) = from-map keys i hit at in
+      let it = real key (at-mem keys i key found) in
+      let distance : from_bits key.0 ≡ far key.1 = ap (λ (it : ℕ × ℕ). from_bits it.0) it.2 ∙ exact key.1 it.0 it.1 in
+      subst (λ (hit : Neighbor). (hit.index < count) × (hit.distance ≡ far hit.index) × (is_finite hit.distance ≡ true)) is
+        (it.0, distance, ap is_finite distance ∙ it.1);
+    order = λ i j a b less at other.
+      let (one, found, one_is) = from-map keys i a at in
+      let (two, next, two_is) = from-map keys j b other in
+      let one_real = real one (at-mem keys i one found) in
+      let two_real = real two (at-mem keys j two next) in
+      let upto = sorted i j one two less found next in
+      let rows : (one.1 ≡ two.1) ⊎ ((one.1 < two.1) ⊎ (two.1 < one.1)) = omega in
+      let before : Before one two = elim rows [
+        | inl tie ↦ absurd (apart keys i j one two (Perm.nodup same kept.once) less found next
+            (one_real.2 ∙ ap (key_of far) tie ∙ sym two_real.2))
+        | inr differ ↦ omega only (upto, differ)
+        ] in
+      let two_far : from_bits two.0 ≡ far two.1 =
+        ap (λ (it : ℕ × ℕ). from_bits it.0) two_real.2 ∙ exact two.1 two_real.0 two_real.1 in
+      subst (λ (a : Neighbor). Closer a.distance a.index b.distance b.index) one_is
+        (subst (λ (b : Neighbor). Closer (from_bits one.0) one.1 b.distance b.index) two_is
+          (subst (λ it. Closer (from_bits one.0) one.1 it two.1) (sym two_far) (closer one two one_real two_real before)));
+    rest = λ row inside finite. elim (kept.rest row inside finite) [
+      | inl here ↦
+          let (i, found) = place keys (key_of far row) (Perm.subset same (key_of far row) here) in
+          inl (i, hit_of (key_of far row), to-map keys i (key_of far row) found, refl)
+      | inr full ↦ inr (λ i hit at.
+          let (key, found, is) = from-map keys i hit at in
+          let here = at-mem keys i key found in
+          subst (λ (hit : Neighbor). Closer hit.distance hit.index (far row) row) is
+            (closer key (key_of far row) (real key here) (inside, finite, refl)
+              (full.1 key (Perm.subset (Perm.symm same) key here))))
+      ];
+  }

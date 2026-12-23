@@ -1,79 +1,182 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Distances
+pub mod Hits
 pub mod Keys
+pub mod Ranks
+pub mod Signs
 use Rattle.neighbor_models.crate.needs {𝓁} as goal
 use Rattle.neighbor_models.specs as specs
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
-from Rattle.neighbor_models.crate.proofs.Keys use added, at-mem, dropped, none, rows-snoc, shuffled
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from Rattle.neighbor_models.crate.proofs.Keys use Upto, at-mem, kept-full, kept-more, kept-none, kept-skip, kept-swap, snoc-at
+from Rattle.neighbor_models.crate.proofs.Distances use distance-plain, same-finite, same-value
+from Rattle.neighbor_models.crate.proofs.Hits use nearest-rows
+from Rattle.neighbor_models.types use Neighbor
+from Rattle.core.specs.Numbers.F64 use from_bits, to_bits
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from RattleIeee.Float use binary64, canonicalize
+from RattleSep.Proofs.Ieee.Bits use of_bits-to_bits
+from std.Bool use false, true
 from RattleGenerated.Prelude use None, Option, Some
-from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, Perm-length-eq
-from std.List use List, Perm, ◌∷◌
-from std.Logic use inl, inr
+from native.List use drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, length, Perm-length-eq
+from std.List use List, Mem, Perm, map, [], ◌∷◌, ◌++◌, append_assoc, append-nil
+from std.Logic use inl, inr, ◌⊎◌
 use std.List.Perm
 use Rattle.std.specs.Collections.BinaryHeap as binary_heap
 from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
 
-pub ruleset default_tactic = (auto)
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, append_assoc, append-nil)
 
-popped : {limit : ℕ} {old new : List (ℕ × ℕ)} (top : Option (ℕ × ℕ)) → binary_heap.Takes old top new
-    → specs.Within limit old → specs.Within limit new
-popped {limit} None gone within = subst (specs.Within limit) (sym gone.1) (none limit)
-popped (Some first) same within = dropped first _ (shuffled (Perm.symm same) within)
+-- What the heap gives up is its last key.
+popped : (old rest : List (ℕ × ℕ)) (result : Option (ℕ × ℕ)) → binary_heap.Takes old result rest
+    → ((last key : ℕ × ℕ) → result ≡ Some last → Mem key old → Upto key last) → 0 < length old
+    → (last : ℕ × ℕ) × Perm (last ∷ rest) old × ((key : ℕ × ℕ) → Mem key old → Upto key last)
+popped old rest None gone _ some = let none = ap length gone.0 in absurd (omega only (none, some))
+popped old rest (Some last) same greatest _ = (last, same, λ key here. greatest last key refl here)
 
 pub offer-returns : goal.offer-returns-goal
-offer-returns known = λ limit within small.
-    let kept : specs.Within limit known.if-len-k.heap = elim known.if-len-k.branch [
-        | inl way ↦ subst (specs.Within limit) (sym way.heap-is) (popped way.pop.result way.pop.ensures.contents within)
-        | inr way ↦ subst (specs.Within limit) (sym way.heap-is) within
-        ] in
-    shuffled (Perm.symm known.push.ensures.value) (added known.args.key known.if-len-k.heap small kept)
+offer-returns known = λ count far some finite is kept.
+    let old = known.args.heap.old in
+    let key = specs.key_of far count in
+    let long = known.len.ensures.value in
+    let pushed : Perm known.args.heap.new (key ∷ known.if-len-k.heap) =
+      subst (λ (it : ℕ × ℕ). Perm known.args.heap.new (it ∷ known.if-len-k.heap)) is known.push.ensures.value in
+    elim known.if-len-k.branch [
+      | inl way ↦
+          let full : length old ≡ known.args.k = let it = way.if-len-k.is in omega only (long, it) in
+          let some_old : 0 < length old = omega only (full, some) in
+          let (last, parts, greatest) = popped old way.borrow-pop.new way.pop.result way.pop.ensures.contents
+            (λ last key same here. let it = way.pop.ensures.greatest last key same here in grind) some_old in
+          let sooner : specs.Before key last = elim way.after-match-peek.branch [
+            | inl seen ↦
+                let top = seen.in-Some.field-0.now in
+                let first : get_elem? old 0 ≡ Some top = let found = way.peek.ensures.found in let it = seen.in-Some.is in grind in
+                let upto = greatest top (at-mem old 0 top first) in
+                let less : specs.Before known.args.key top = grind in
+                let less' : specs.Before key top = subst (λ (it : ℕ × ℕ). specs.Before it top) is less in
+                omega only (less', upto)
+            | inr empty ↦ let found = way.peek.ensures.found in let it = empty.in-None.is in absurd (grind only (found, it, some_old))
+            ] in
+          kept-swap known.args.k far count old kept finite full last way.borrow-pop.new known.args.heap.new parts greatest sooner
+            (subst (λ it. Perm known.args.heap.new (key ∷ it)) way.heap-is pushed)
+      | inr way ↦
+          let room : length old < known.args.k = let few = kept.few in let it = way.if-len-k.is in omega only (long, few, it) in
+          kept-more known.args.k far count old kept finite room known.args.heap.new
+            (subst (λ it. Perm known.args.heap.new (key ∷ it)) way.heap-is pushed)
+      ]
+
+pub impl-NearestNeighbors-kneighbors-loop-i-preserved : goal.impl-NearestNeighbors-kneighbors-loop-i-preserved-goal
+impl-NearestNeighbors-kneighbors-loop-i-preserved known =
+    let model = known.args.self.now in
+    let x = known.args.x.now in
+    let before = known.loop-i.invariant in
+    let new = known.in_ok-nearest.field-0 in
+    let Row = λ (i : ℕ) (hits : List Neighbor).
+      specs.Nearest model.k model.train.height (specs.away (specs.row_of x.width x.values i) model.train.width model.train.values) hits in
+    let now : Row known.loop-i.i new =
+      subst (λ it. specs.Nearest model.k model.train.height (specs.away it model.train.width model.train.values) new)
+        known.row.ensures.value (known.nearest.ensures.nearest new known.in_ok-nearest.is) in
+    record {
+      inside = grind default_tactic;
+      long = grind default_tactic;
+      nearest = λ i hits at.
+        elim (snoc-at known.loop-i.out new i hits (ap (λ it. get_elem? it i) (sym known.push.ensures.value) ∙ at)) [
+          | inl old ↦ before.nearest i hits old
+          | inr last ↦ subst (Row i) last.1 (subst (λ it. Row it new) (sym (last.0 ∙ before.long)) now)
+          ];
+    }
 
 pub impl-NearestNeighbors-nearest-loop-index-init : goal.impl-NearestNeighbors-nearest-loop-index-init-goal
 impl-NearestNeighbors-nearest-loop-index-init known =
-    subst (specs.Within known.args.self.now.train.height) (sym known.with_capacity-heap.ensures.value)
-      (none known.args.self.now.train.height)
+    let far = specs.away known.args.row.now known.args.self.now.train.width known.args.self.now.train.values in
+    record {
+      inside = omega;
+      exact = λ row never _. absurd (omega only never);
+      kept = subst (specs.Kept known.args.self.now.k 0 far) (sym known.with_capacity-heap.ensures.value)
+        (kept-none known.args.self.now.k far);
+    }
 
 pub impl-NearestNeighbors-nearest-loop-index-preserved : goal.impl-NearestNeighbors-nearest-loop-index-preserved-goal
 impl-NearestNeighbors-nearest-loop-index-preserved known =
-    let limit = known.args.self.now.train.height in
-    let small : known.loop-index.index < limit = omega only (known.loop-index-test.is, known.rows.ensures.value) in
-    elim known.if-is_finite.branch [
-      | inl way ↦ subst (specs.Within limit) (sym way.heap-is)
-          (way.offer.ensures.value limit known.loop-index.invariant small)
-      | inr way ↦ subst (specs.Within limit) (sym way.heap-is) known.loop-index.invariant
-      ]
-
-pub impl-NearestNeighbors-nearest-loop-i-preserved : goal.impl-NearestNeighbors-nearest-loop-i-preserved-goal
-impl-NearestNeighbors-nearest-loop-i-preserved known =
-    let limit = known.args.self.now.train.height in
-    let keys = known.into_sorted_vec-keys.result in
-    let i = known.loop-i.i in
-    let key = known.element-value.value in
-    let before = known.loop-i.invariant in
-    let pushed = known.push.ensures.value in
-    let at : get_elem? keys i ≡ Some key = ap (λ it. get_elem? it i) (sym known.deref-bits.ensures.value) ∙ known.element-value.is in
-    let small : key.1 < limit =
-      shuffled known.into_sorted_vec-keys.ensures.value.0 known.loop-index.invariant key (at-mem keys i key at) in
+    let model = known.args.self.now in
+    let k = model.k in
+    let i = known.loop-index.index in
+    let far = specs.away known.args.row.now model.train.width model.train.values in
+    let before = known.loop-index.invariant in
+    let next = known.index.is in
+    let d = known.euclidean-distance.result in
+    let value : canonicalize d ≡ far i =
+      known.euclidean-distance.ensures.value ∙ ap (specs.distance known.args.row.now) known.row.ensures.value in
+    let finite : is_finite (far i) ≡ is_finite d = ap is_finite (sym value) ∙ same-finite d in
+    let below = known.loop-index-test.is in
+    let height = known.rows.ensures.value in
+    let exact : (row : ℕ) → row < i + 1 → is_finite (far row) ≡ true → from_bits (to_bits (far row)) ≡ far row =
+      λ row inside is.
+        let cases : (row < i) ⊎ (row ≡ i) = omega only inside in
+        elim cases [
+          | inl old ↦ before.exact row old is
+          | inr new ↦
+              let here : is_finite d ≡ true = sym finite ∙ ap (λ it. is_finite (far it)) (sym new) ∙ is in
+              let same : d ≡ far row = sym (same-value d here) ∙ value ∙ ap far (sym new) in
+              subst (λ it. from_bits (to_bits it) ≡ it) same (of_bits-to_bits binary64 d known.euclidean-distance.range.0)
+          ] in
+    let kept : specs.Kept k (i + 1) far known.if-is_finite.heap = elim known.if-is_finite.branch [
+        | inl way ↦
+            let is : is_finite d ≡ true = sym known.is_finite.ensures.value ∙ way.if-is_finite.is in
+            let same : d ≡ far i = sym (same-value d is) ∙ value in
+            subst (specs.Kept k (i + 1) far) (sym way.heap-is)
+              (way.offer.ensures.value i far known.ranges.self-invariant.some (finite ∙ is)
+                (λ j. (((way.to_bits.ensures.value ∙ ap to_bits same) j), i)) before.kept)
+        | inr way ↦
+            let is : is_finite d ≡ false = sym known.is_finite.ensures.value ∙ way.if-is_finite.is in
+            subst (specs.Kept k (i + 1) far) (sym way.heap-is)
+              (kept-skip k far i known.loop-index.heap before.kept (finite ∙ is))
+        ] in
     record {
-      inside = omega only (at_bound keys i at, known.i.is);
-      long = grind default_tactic;
-      rows = subst (specs.Rows limit) (sym pushed) (rows-snoc known.loop-i.hits _ small before.rows);
+      inside = omega only (next, below, height);
+      exact = subst (λ it. (row : ℕ) → row < it → is_finite (far row) ≡ true → from_bits (to_bits (far row)) ≡ far row) (sym next) exact;
+      kept = subst (λ it. specs.Kept k it far known.if-is_finite.heap) (sym next) kept;
     }
+
+pub impl-NearestNeighbors-nearest-returns-clause-nearest : goal.impl-NearestNeighbors-nearest-returns-clause-nearest-goal
+impl-NearestNeighbors-nearest-returns-clause-nearest known = λ it same.
+    let model = known.args.self.now in
+    let far = specs.away known.args.row.now model.train.width model.train.values in
+    let keys = known.into_sorted_vec-keys.result in
+    let before = known.loop-index.invariant in
+    let inside = before.inside in
+    let past = known.loop-index-test.is in
+    let height = known.rows.ensures.value in
+    let count : known.loop-index.index ≡ model.train.height = omega only (inside, past, height) in
+    let long = known.len.ensures.value in
+    let enough = known.if-len-k.is in
+    let is : it ≡ known.loop-i.hits = grind only same in
+    let ended : length keys ≤ known.loop-i.i → drop known.loop-i.i keys ≡ [] = λ over. grind only (drop_of_length-le, over) in
+    let made : map specs.hit_of keys ≡ known.loop-i.hits =
+      let last = known.loop-i-test.is in let all = known.len-3.ensures.value in
+      known.loop-i.invariant.made
+        ∙ ap (λ rest. known.loop-i.hits ++ map specs.hit_of rest) (ended (omega only (last, all)))
+        ∙ append-nil known.loop-i.hits in
+    let sorted : (i j : ℕ) (a b : ℕ × ℕ) → i < j → get_elem? keys i ≡ Some a → get_elem? keys j ≡ Some b → Upto a b =
+      λ i j a b less one other. let least = known.into_sorted_vec-keys.ensures.value.1 i j a b less one other in grind in
+    subst (λ hits. specs.Nearest model.k model.train.height far hits) (sym is)
+     (subst (λ it. specs.Nearest model.k it far known.loop-i.hits) count
+      (subst (specs.Nearest model.k known.loop-index.index far) made
+        (nearest-rows model.k known.loop-index.index far known.loop-index.heap keys
+          (λ row. distance-plain known.args.row.now (specs.row_of model.train.width model.train.values row))
+          before.exact before.kept (omega only (long, enough)) known.into_sorted_vec-keys.ensures.value.0 sorted)))
 
 pub impl-NearestNeighbors-nearest-returns-clause-some : goal.impl-NearestNeighbors-nearest-returns-clause-some-goal
 impl-NearestNeighbors-nearest-returns-clause-some known = λ it same.
-    let is : it ≡ known.loop-i.hits = grind only same in
-    let one = known.loop-i.invariant.long in
-    let past = known.loop-i-test.is in
-    let all = known.len-3.ensures.value in
-    let moved = Perm-length-eq known.into_sorted_vec-keys.ensures.value.0 in
-    let count = known.len.ensures.value in
-    let enough = known.if-len-k.is in
+    let long = (impl-NearestNeighbors-nearest-returns-clause-nearest known it same).amount in
     let some = known.ranges.self-invariant.some in
-    let long = ap length is in
-    omega only (long, one, past, all, moved, count, enough, some)
+    omega only (long, some)
+
+pub impl-NearestNeighbors-nearest-returns-clause-inside : goal.impl-NearestNeighbors-nearest-returns-clause-inside-goal
+impl-NearestNeighbors-nearest-returns-clause-inside known = λ it same i hit at.
+    ((impl-NearestNeighbors-nearest-returns-clause-nearest known it same).real i hit at).0
 
 pub impl-KNeighborsClassifierModel-from_search-invariant_of-result :
     goal.impl-KNeighborsClassifierModel-from_search-invariant_of-result-goal

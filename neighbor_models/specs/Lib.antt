@@ -1,13 +1,102 @@
-from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.F64 use abs, from_bits, sqrt, to_bits
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from Rattle.neighbor_models.types use Neighbor
+from Rattle.numeric.specs use number, zero
+use Rattle.numeric.specs as numeric
 from RattleGenerated.Prelude use Some
-from native.List use get_elem?
-from std.List use List, Mem
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Compare use le, lt
+from RattleIeee.Float use Float, binary64, fin
+from RattleIntegers.Integer use negsuc, pos
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, Mem, Nodup, [], ◌∷◌
+from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
--- Every key names a row below `limit`.
-abbrev pub Within : ℕ → List (ℕ × ℕ) → Type 0
-Within limit keys = (key : ℕ × ℕ) → Mem key keys → key.1 < limit
+-- ---- Euclidean distance
+
+abbrev pub one : Float
+one = fin false 1 (pos 0)
+
+-- The smallest normal number.
+abbrev pub tiny : Float
+tiny = fin false 1 (negsuc 1021)
+
+abbrev pub gap : Float → Float → Float
+gap a b = abs (sub binary64 (number a) (number b))
+
+-- A sum of squared ratios, and the largest gap so far, which they are ratios to.
+abbrev pub stretch : Float × Float → Float → Float × Float
+stretch (sum, scale) d =
+    cond (lt scale d)
+      (add binary64 one (mul binary64 (mul binary64 sum (div binary64 scale d)) (div binary64 scale d)), d)
+      (cond (lt zero d)
+        (add binary64 sum (mul binary64 (div binary64 d scale) (div binary64 d scale)), scale)
+        (sum, scale))
+
+abbrev pub stretched : Float × Float → List Float → List Float → Float × Float
+stretched so_far [] _ = so_far
+stretched so_far (_ ∷ _) [] = so_far
+stretched so_far (a ∷ rest) (b ∷ more) = stretched (stretch so_far (gap a b)) rest more
+
+abbrev pub rescaled : Float × Float → Float
+rescaled (sum, scale) = mul binary64 scale (sqrt sum)
+
+-- The root of the sum of squares. When that sum is too small or too large
+-- for a float, every gap is first divided by the largest one.
+abbrev pub distance : List Float → List Float → Float
+distance a b =
+    cond (le tiny (numeric.squared a b) && is_finite (numeric.squared a b))
+      (sqrt (numeric.squared a b))
+      (rescaled (stretched (zero, zero) a b))
+
+-- ---- The nearest rows
+
+-- Row i of a row-major table.
+abbrev pub row_of : ℕ → List Float → ℕ → List Float
+row_of width table i = take width (drop (i * width) table)
+
+abbrev pub away : List Float → ℕ → List Float → ℕ → Float
+away row width table i = distance row (row_of width table i)
+
+-- A tie goes to the earlier row.
+abbrev pub Closer : Float → ℕ → Float → ℕ → Type 0
+Closer d i e j = (lt d e ≡ true) ⊎ ((d ≡ e) × (i < j))
+
+-- `hits` are the k nearest of the rows 0..count, the nearest first. A row
+-- whose distance is too large for a float doesn't count.
+pub record Nearest (k count : ℕ) (far : ℕ → Float) (hits : List Neighbor) : Type 0 where
+  pub amount : length hits ≡ k
+  pub real : (i : ℕ) (hit : Neighbor) → get_elem? hits i ≡ Some hit
+      → (hit.index < count) × (hit.distance ≡ far hit.index) × (is_finite hit.distance ≡ true)
+  pub order : (i j : ℕ) (a b : Neighbor) → i < j → get_elem? hits i ≡ Some a → get_elem? hits j ≡ Some b
+      → Closer a.distance a.index b.distance b.index
+  pub rest : (row : ℕ) → row < count → is_finite (far row) ≡ true
+      → ((i : ℕ) × (hit : Neighbor) × (get_elem? hits i ≡ Some hit) × (hit.index ≡ row))
+        ⊎ ((i : ℕ) (hit : Neighbor) → get_elem? hits i ≡ Some hit → Closer hit.distance hit.index (far row) row)
+
+-- ---- The heap of keys, where a key is a distance's bits and its row
 
 abbrev pub Rows : ℕ → List Neighbor → Type 0
 Rows limit hits = (i : ℕ) (hit : Neighbor) → get_elem? hits i ≡ Some hit → hit.index < limit
+
+abbrev pub Before : ℕ × ℕ → ℕ × ℕ → Type 0
+Before a b = (a.0 < b.0) ⊎ ((a.0 ≡ b.0) × (a.1 < b.1))
+
+abbrev pub key_of : (ℕ → Float) → ℕ → ℕ × ℕ
+key_of far row = (to_bits (far row), row)
+
+abbrev pub hit_of : ℕ × ℕ → Neighbor
+hit_of key = record { index = key.1; distance = from_bits key.0 }
+
+-- `keys` are the k first keys of the rows 0..count, or all if there are fewer.
+pub record Kept (k count : ℕ) (far : ℕ → Float) (keys : List (ℕ × ℕ)) : Type 0 where
+  pub few : length keys ≤ k
+  pub once : Nodup keys
+  pub real : (key : ℕ × ℕ) → Mem key keys
+      → (key.1 < count) × (is_finite (far key.1) ≡ true) × (key ≡ key_of far key.1)
+  pub rest : (row : ℕ) → row < count → is_finite (far row) ≡ true
+      → Mem (key_of far row) keys
+        ⊎ ((length keys ≡ k) × ((key : ℕ × ℕ) → Mem key keys → Before key (key_of far row)))
