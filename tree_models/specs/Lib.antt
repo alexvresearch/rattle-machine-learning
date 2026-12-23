@@ -12,11 +12,13 @@ from native.Bool use eqb, leb, ltb
 from native.List use drop, get_elem?, get_or, length, take
 use Rattle.numeric.specs as numbers
 use Rattle.counting.specs as counting
+use Rattle.wire.specs as wire
+from Rattle.core.specs.Numbers.F64 use to_bits
 from Rattle.core.specs.Traits.Cmp use IsAtMost
 from std.Bool use Bool, cond, false, true
 from std.Logic use ◌↔◌, ◌⊎◌, ◌≢◌
 from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite, least
-from std.List use List, [], ◌∷◌, ◌++◌, Perm
+from std.List use List, [], ◌∷◌, ◌++◌, Perm, Permᴰ
 from std.Path use ◌≡◌
 
 -- Every item is below `limit`.
@@ -549,3 +551,67 @@ MeanMember options width values height targets tree =
     (rows : List ℕ) × (tried : ℕ) × (0 < options.leaf) × Drawn options.bootstrap height rows
       × Tries (λ tried. tried ≡ width) options.features tried
       × MeanTree width values options.depth options.leaf tried targets rows tree
+
+-- ---- Saved trees
+
+-- A split takes the next two places for its children.
+abbrev pub after : {L : Type 0} → ℕ → Node L → ℕ
+after next (Leaf _) = next
+after next (Split _ _ _) = next + 2
+
+-- The first free place once these nodes are down.
+abbrev pub reach : {L : Type 0} → ℕ → List (Node L) → ℕ
+reach next [] = next
+reach next (node ∷ rest) = reach (after next node) rest
+
+-- Children are numbered in the order that their parents come in, so a file
+-- needs no links.
+abbrev pub Linked : {L : Type 0} → List (Node L) → Type 0
+Linked nodes =
+    (i feature left : ℕ) (threshold : Float) → get_elem? nodes i ≡ Some (Split feature threshold left)
+      → left ≡ reach 1 (take i nodes)
+
+abbrev pub NodeSaved : {L : Type 0} → (L → List ℕ → Type 0) → ℕ → Node L → List ℕ → Type 0
+NodeSaved saves next (Leaf leaf) bytes = (own : List ℕ) × saves leaf own × (bytes ≡ 0 ∷ own)
+NodeSaved saves next (Split feature threshold left) bytes =
+    (left ≡ next) × (bytes ≡ 1 ∷ wire.word feature ++ wire.word (to_bits threshold))
+
+abbrev pub NodesSaved : {L : Type 0} → (L → List ℕ → Type 0) → ℕ → List (Node L) → List ℕ → Type 0
+NodesSaved saves next [] bytes = bytes ≡ []
+NodesSaved saves next (node ∷ rest) bytes =
+    (own : List ℕ) × (more : List ℕ) × NodeSaved saves next node own × NodesSaved saves (after next node) rest more
+      × (bytes ≡ own ++ more)
+
+-- `R M T 1`, the number of columns and of classes, the classes and the shares.
+abbrev pub tree_head : List ℕ → List Float → List ℕ
+tree_head classes importances =
+    82 ∷ 77 ∷ 84 ∷ 49 ∷ wire.word (length importances) ++ wire.word (length classes) ++ wire.words classes ++ wire.packed importances
+
+abbrev pub TreeSaved : {L : Type 0} → (L → List ℕ → Type 0) → List ℕ → grow-Tree L → List ℕ → Type 0
+TreeSaved saves classes tree bytes =
+    (own : List ℕ) × NodesSaved saves 1 tree.nodes own × (bytes ≡ tree_head classes tree.importances ++ own)
+
+abbrev pub shares : List (ℕ × Float) → List ℕ
+shares [] = []
+shares (share ∷ rest) = wire.word share.0 ++ wire.word (to_bits share.1) ++ shares rest
+
+-- A leaf writes its shares by rising class.
+abbrev pub VoteSaved : classifier-Vote → List ℕ → Type 0
+VoteSaved vote bytes =
+    (entries : List (ℕ × Float)) × Permᴰ entries vote.probabilities × Ordered (λ one two. one.0 ≤ two.0) entries
+      × (bytes ≡ wire.word (length entries) ++ shares entries)
+
+abbrev pub ValueSaved : Float → List ℕ → Type 0
+ValueSaved value bytes = bytes ≡ wire.word (to_bits value)
+
+-- Each tree's own bytes after their length.
+abbrev pub TreesSaved : {M : Type 0} → (M → List ℕ → Type 0) → List M → List ℕ → Type 0
+TreesSaved saves [] bytes = bytes ≡ []
+TreesSaved saves (tree ∷ rest) bytes =
+    (own : List ℕ) × (more : List ℕ) × saves tree own × TreesSaved saves rest more
+      × (bytes ≡ wire.word (length own) ++ own ++ more)
+
+-- `R F`, the kind of forest, `1`, the number of trees, and the trees.
+abbrev pub ForestSaved : {M : Type 0} → (M → List ℕ → Type 0) → ℕ → List M → List ℕ → Type 0
+ForestSaved saves name trees bytes =
+    (own : List ℕ) × TreesSaved saves trees own × (bytes ≡ 82 ∷ 70 ∷ name ∷ 49 ∷ wire.word (length trees) ++ own)

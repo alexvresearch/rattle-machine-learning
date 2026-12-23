@@ -23,10 +23,17 @@ pub(crate) trait Answer {
     // Whether it only names classes below a number.
     ghost fits: { ℕ → Self → Type 0 };
 
-    fn write(&self, out: &mut Vec<u8>);
+    // The bytes that it writes.
+    ghost saves: { Self → List ℕ → Type 0 };
+
+    fn write(&self, out: &mut Vec<u8>)
+        ensures saved { (own : List ℕ) × saves self.now own × (out.new ≡ out.old ++ own) };
 
     fn read(r: &mut Reader, classes: usize) -> Result<Self, Error>
-        ensures { (it : _) → result ≡ Ok it → fits classes it };
+        ensures { (it : _) → result ≡ Ok it → fits classes it }
+        ensures loaded {
+            (it : _) → result ≡ Ok it → (own : List ℕ) × saves it own × (r.old.left.now ≡ own ++ r.new.left.now)
+        };
 }
 
 #[derive(Clone, Debug, Drop)]
@@ -310,6 +317,7 @@ pub(crate) fn grow<T: Target>(
     ensures kept { specs.Kept x.now.width x.now.values x.now.height orders.new }
     ensures wide { length result.importances ≡ x.now.width }
     ensures tree { numbers.IsTree x.now.width result.nodes }
+    ensures linked { specs.Linked result.nodes }
     ensures named {
         (i : ℕ) (it : _) → get_elem? result.nodes i ≡ Some (Leaf it)
           → T-Leaf-Answer.fits (T-Target.groups target.old) it

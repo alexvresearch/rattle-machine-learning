@@ -1,0 +1,111 @@
+-- Nodes written one by one, and where their children go.
+mod Saving where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌, ◌<◌
+use Rattle.tree_models.specs as specs
+use Rattle.wire.specs as wire
+from Rattle.numeric.types use Leaf, Node, Split
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Numbers.F64 use to_bits
+from RattleGenerated.Prelude use Some
+from RattleIeee.Float use Float
+from native.List use drop, get_elem?, length, take
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub reach-snoc : {L : Type 0} (next : ℕ) (nodes : List (Node L)) (node : Node L)
+    → specs.reach next (nodes ++ [ node ]) ≡ specs.after (specs.reach next nodes) node
+reach-snoc next [] node = refl
+reach-snoc next (first ∷ rest) node = reach-snoc (specs.after next first) rest node
+
+pub nodes-snoc : {L : Type 0} (saves : L → List ℕ → Type 0) (next : ℕ) (nodes : List (Node L)) (node : Node L) (own more : List ℕ)
+    → specs.NodesSaved saves next nodes own → specs.NodeSaved saves (specs.reach next nodes) node more
+    → specs.NodesSaved saves next (nodes ++ [ node ]) (own ++ more)
+nodes-snoc saves next [] node own more before new =
+    (more, [], new, refl, ap (λ it. it ++ more) before ∙ sym (append-nil more))
+nodes-snoc saves next (first ∷ rest) node own more (one, tail, here, after, is) new =
+    (one, tail ++ more, here, nodes-snoc saves (specs.after next first) rest node tail more after new
+      , ap (λ it. it ++ more) is ∙ append_assoc one tail more)
+
+pub trees-snoc : {M : Type 0} (saves : M → List ℕ → Type 0) (trees : List M) (tree : M) (own more : List ℕ)
+    → specs.TreesSaved saves trees own → saves tree more
+    → specs.TreesSaved saves (trees ++ [ tree ]) (own ++ (wire.word (length more) ++ more))
+trees-snoc saves [] tree own more before new =
+    (more, [], new, refl, ap (λ it. it ++ (wire.word (length more) ++ more)) before ∙ sym (append-nil (wire.word (length more) ++ more)))
+trees-snoc saves (first ∷ rest) tree own more (one, tail, here, after, is) new =
+    (one, tail ++ (wire.word (length more) ++ more), here, trees-snoc saves rest tree tail more after new
+      , ap (λ it. it ++ (wire.word (length more) ++ more)) is
+          ∙ append_assoc (wire.word (length one) ++ one) tail (wire.word (length more) ++ more))
+
+take-early : {A : Type 0} (list : List A) (last : A) (i : ℕ) → i ≤ length list → take i (list ++ [ last ]) ≡ take i list
+take-early list last zero in-list = refl
+take-early [] last (suc i) in-list = absurd (omega only in-list)
+take-early (first ∷ rest) last (suc i) in-list = ap (λ (it : List _). first ∷ it) (take-early rest last i (omega only in-list))
+
+take-whole : {A : Type 0} (list : List A) (last : A) → take (length list) (list ++ [ last ]) ≡ list
+take-whole [] last = refl
+take-whole (first ∷ rest) last = ap (λ (it : List _). first ∷ it) (take-whole rest last)
+
+placed : {A : Type 0} (list : List A) (last : A) (i : ℕ) (item : A) → get_elem? (list ++ [ last ]) i ≡ Some item
+    → ((i < length list) × (get_elem? list i ≡ Some item)) ⊎ ((i ≡ length list) × (last ≡ item))
+placed [] last zero item at = inr (refl, grind only at)
+placed [] last (suc i) item at = absurd (grind only at)
+placed (first ∷ rest) last zero item at = inl (omega, at)
+placed (first ∷ rest) last (suc i) item at = elim (placed rest last i item at) [
+    | inl it ↦ inl ((let less = it.0 in omega only less), it.1)
+    | inr it ↦ inr (ap suc it.0, it.1)
+    ]
+
+pub no-links : {L : Type 0} → specs.Linked {L = L} []
+no-links i feature left threshold at = absurd (grind only at)
+
+pub link-more : {L : Type 0} (nodes : List (Node L)) (node : Node L) → specs.Linked nodes
+    → ((feature left : ℕ) (threshold : Float) → node ≡ Split feature threshold left → left ≡ specs.reach 1 nodes)
+    → specs.Linked (nodes ++ [ node ])
+link-more nodes node linked new i feature left threshold at = elim (placed nodes node i (Split feature threshold left) at) [
+    | inl it ↦ linked i feature left threshold it.1
+        ∙ ap (specs.reach 1) (sym (take-early nodes node i (let less = it.0 in omega only less)))
+    | inr it ↦ new feature left threshold it.1
+        ∙ ap (specs.reach 1) (sym (ap (λ n. take n (nodes ++ [ node ])) it.0 ∙ take-whole nodes node))
+    ]
+
+pub shares-snoc : (list : List (ℕ × Float)) (item : ℕ × Float)
+    → specs.shares (list ++ [ item ]) ≡ specs.shares list ++ (wire.word item.0 ++ wire.word (to_bits item.1))
+shares-snoc [] item = append-nil (wire.word item.0 ++ wire.word (to_bits item.1))
+shares-snoc (first ∷ rest) item =
+    ap (λ it. wire.word first.0 ++ wire.word (to_bits first.1) ++ it) (shares-snoc rest item)
+      ∙ sym (append_assoc (wire.word first.0 ++ wire.word (to_bits first.1)) (specs.shares rest) (wire.word item.0 ++ wire.word (to_bits item.1)))
+
+take-suc : {A : Type 0} (list : List A) (i : ℕ) (item : A) → get_elem? list i ≡ Some item → take (suc i) list ≡ take i list ++ [ item ]
+take-suc [] i item at = absurd (grind only at)
+take-suc (first ∷ rest) zero item at = grind only at
+take-suc (first ∷ rest) (suc i) item at = ap (λ (it : List _). first ∷ it) (take-suc rest i item at)
+
+pub take-next : {A : Type 0} (list : List A) (i j : ℕ) (item : A) → get_elem? list i ≡ Some item → j ≡ i + 1
+    → take j list ≡ take i list ++ [ item ]
+take-next list i j item at next = ap (λ n. take n list) (let up : j ≡ suc i = omega only next in up) ∙ take-suc list i item at
+
+pub rising-more : (list : List (ℕ × Float)) (last : ℕ × Float) → specs.Ordered (λ one two. one.0 ≤ two.0) list
+    → ((i : ℕ) (item : ℕ × Float) → get_elem? list i ≡ Some item → item.0 ≤ last.0)
+    → specs.Ordered (λ one two. one.0 ≤ two.0) (list ++ [ last ])
+rising-more list last rising under i j x y less at-i at-j = elim (placed list last i x at-i) [
+    | inl a ↦ elim (placed list last j y at-j) [
+        | inl b ↦ rising i j x y less a.1 b.1
+        | inr b ↦ subst (λ (it : ℕ × Float). x.0 ≤ it.0) b.1 (under i x a.1)
+        ]
+    | inr a ↦ absurd (let one = a.0 in let two = reach-under j y at-j in omega only (one, two, less))
+    ]
+  where
+    reach-under : (j : ℕ) (y : ℕ × Float) → get_elem? (list ++ [ last ]) j ≡ Some y → j < length list + 1
+    reach-under j y at = elim (placed list last j y at) [
+        | inl b ↦ let two = b.0 in omega only two
+        | inr b ↦ let two = b.0 in omega only two
+        ]
+
+pub under-more : (list : List (ℕ × Float)) (last : ℕ × Float) (first next : ℕ) → first ≤ next → last.0 < next
+    → ((i : ℕ) (item : ℕ × Float) → get_elem? list i ≡ Some item → item.0 < first)
+    → (i : ℕ) (item : ℕ × Float) → get_elem? (list ++ [ last ]) i ≡ Some item → item.0 < next
+under-more list last first next up small under i item at = elim (placed list last i item at) [
+    | inl a ↦ let less = under i item a.1 in omega only (less, up)
+    | inr a ↦ subst (λ (it : ℕ × Float). it.0 < next) a.1 small
+    ]

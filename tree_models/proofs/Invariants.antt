@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.tree_models.crate.given {𝓁} as goal
 use Rattle.tree_models.specs as specs
+use Rattle.wire.specs as wire
 use Rattle.tree_models.types as types
 use Rattle.numeric.specs as numbers
 from Rattle.core.specs.Traits.Cmp use IsAtMost
@@ -14,7 +15,7 @@ from RattleIeee.Arithmetic use add, div
 from RattleIeee.Compare use eq
 from RattleIeee.Float use binary64
 from std.Bool use false, true
-from std.List use List, Perm, []
+from std.List use List, Perm, [], ◌++◌
 from std.Logic use ◌⊎◌, ◌≢◌
 from std.Path use ◌≡◌
 
@@ -40,6 +41,18 @@ classifier-impl-Answer-for-Vote-read = record {
   loop-probabilities = λ now. record {
     winner : now.winner < now.classes;
     named : specs.Labels now.classes now.probabilities;
+    few : length now.probabilities ≤ now.n;
+    under : (i : ℕ) (item : ℕ × Float) → get_elem? now.probabilities i ≡ Some item → item.0 < now.first;
+    rising : specs.Ordered (λ (one two : ℕ × Float). one.0 ≤ two.0) now.probabilities;
+    held : now.r-initial.old.left.now ≡ specs.shares now.probabilities ++ now.r.old.left.now;
+  };
+}
+
+abbrev pub classifier-impl-Answer-for-Vote-write : goal.classifier-impl-Answer-for-Vote-write-given {0}
+classifier-impl-Answer-for-Vote-write = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.entries;
+    done : now.out.old ++ specs.shares (drop now.i now.entries) ≡ now.out-initial.old ++ specs.shares now.entries;
   };
 }
 
@@ -361,6 +374,8 @@ grow-grow generics = record {
     size : generics.T-Target.size now.target.old ≡ generics.T-Target.size now.args.target.old;
     groups : generics.T-Target.groups now.target.old ≡ generics.T-Target.groups now.args.target.old;
     splits : specs.Splits now.x.now.width (length now.pending) now.nodes;
+    linked : specs.Linked now.nodes;
+    places : length now.pending ≡ specs.reach 1 now.nodes;
     leaves : specs.Leaves (generics.T-Leaf-Answer.fits (generics.T-Target.groups now.args.target.old)) now.nodes;
     wanted : now.columns.wanted ≡ now.args.sample.max_features;
     alike : generics.T-Target.alike now.target.old ≡ generics.T-Target.alike now.args.target.old;
@@ -521,7 +536,10 @@ saved-check_paths generics = record {
 }
 
 abbrev pub saved-read_classes : goal.saved-read_classes-given {0}
-saved-read_classes = record { loop-classes = λ now. length now.classes ≤ now.count; }
+saved-read_classes = record { 
+  loop-classes = λ now. (length now.classes ≤ now.count)
+    × (now.args.r.old.left.now ≡ wire.words now.classes ++ now.r.old.left.now);
+}
 
 abbrev pub saved-decode : (generics : _) → goal.saved-decode-given {0} generics
 saved-decode generics = record {
@@ -533,6 +551,36 @@ saved-decode generics = record {
     used : length now.used ≡ now.width;
     splits : specs.Splits now.width now.next now.nodes;
     leaves : specs.Leaves (generics.L-Answer.fits (length now.classes)) now.nodes;
+    linked : specs.Linked now.nodes;
+    places : now.next ≡ specs.reach 1 now.nodes;
+    held : (own : List ℕ) × specs.NodesSaved generics.L-Answer.saves 1 now.nodes own × (now.r-initial.left.now ≡ own ++ now.r.left.now);
   };
   loop-j = λ _. ⊤;
+}
+
+abbrev pub saved-encode : (generics : _) → goal.saved-encode-given {0} generics
+saved-encode generics = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.tree.now.nodes;
+    done : (own : List ℕ) × specs.NodesSaved generics.L-Answer.saves 1 (take now.i now.tree.now.nodes) own
+      × (now.out ≡ specs.tree_head now.classes.now now.tree.now.importances ++ own);
+  };
+}
+
+abbrev pub saved-encode_all : (generics : _) → goal.saved-encode_all-given {0} generics
+saved-encode_all generics = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.trees.now;
+    done : (own : List ℕ) × specs.TreesSaved generics.M-Snapshot.saves (take now.i now.trees.now) own
+      × (now.out ≡ now.out-initial ++ own);
+  };
+}
+
+abbrev pub saved-decode_all : (generics : _) → goal.saved-decode_all-given {0} generics
+saved-decode_all generics = record {
+  loop-trees = λ now. record {
+    few : length now.trees ≤ now.count;
+    held : (own : List ℕ) × specs.TreesSaved generics.M-Snapshot.saves now.trees own
+      × (now.r-initial.left.now ≡ own ++ now.r.left.now);
+  };
 }
