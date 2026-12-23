@@ -5,16 +5,24 @@ use pipelines::Steps;
 use tables::Error;
 use wire::{put_size, Reader, Snapshot};
 
+ghost { use Rattle.pipelines.specs as pipelines };
+ghost { use Rattle.wire.specs as wire_specs };
 ghost { from Prim.Native.Nat use ◌*◌, ◌≤◌ };
 ghost { from RattleGenerated.Prelude use Ok };
 ghost { from native.List use length };
+ghost { from std.List use [], ◌∷◌, ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
 
-fn put_text(bytes: &mut Vec<u8>, text: &str) {
+fn put_text(bytes: &mut Vec<u8>, text: &str)
+    ensures { bytes.new ≡ bytes.old ++ specs.text_bytes text.now }
+{
     put_size(bytes, text.len());
     bytes.extend_from_slice(text.as_bytes());
 }
 
-fn text(r: &mut Reader) -> Result<String, Error> {
+fn text(r: &mut Reader) -> Result<String, Error>
+    ensures { (it : _) → result ≡ Ok it → r.old.left.now ≡ specs.text_bytes it ++ r.new.left.now }
+{
     let len = r.size()?;
     match String::from_utf8(r.take(len)?.to_vec()) {
         Ok(text) => Ok(text),
@@ -22,8 +30,21 @@ fn text(r: &mut Reader) -> Result<String, Error> {
     }
 }
 
+fn put_texts(bytes: &mut Vec<u8>, texts: &[String])
+    ensures { bytes.new ≡ bytes.old ++ specs.texts_bytes texts.now }
+{
+    let mut i = 0usize;
+    while i < texts.len() {
+        put_text(bytes, &texts[i]);
+        i += 1;
+    }
+}
+
 /// Exactly `count` texts. The size is checked before anything is allocated.
-fn texts(r: &mut Reader, count: usize) -> Result<Vec<String>, Error> {
+fn texts(r: &mut Reader, count: usize) -> Result<Vec<String>, Error>
+    ensures long { (it : _) → result ≡ Ok it → length it ≡ count }
+    ensures held { (it : _) → result ≡ Ok it → r.old.left.now ≡ specs.texts_bytes it ++ r.new.left.now }
+{
     if count > r.left.len() / 8 { return Err(Error::InvalidModel); }
     let mut labels = Vec::with_capacity(count);
     while labels.len() < count { labels.push(text(r)?); }
@@ -33,6 +54,7 @@ fn texts(r: &mut Reader, count: usize) -> Result<Vec<String>, Error> {
 // A zero count marks a numeric column. Fitted vocabularies are nonempty.
 fn put_columns(bytes: &mut Vec<u8>, names: &[String], vocabularies: &[Option<Vec<String>>])
     requires paired { length names.now ≡ length vocabularies.now }
+    ensures { bytes.new ≡ bytes.old ++ specs.columns_bytes names.now vocabularies.now }
 {
     let mut c = 0usize;
     while c < names.len() {
@@ -40,7 +62,7 @@ fn put_columns(bytes: &mut Vec<u8>, names: &[String], vocabularies: &[Option<Vec
         match &vocabularies[c] {
             Some(labels) => {
                 put_size(bytes, labels.len());
-                for label in labels { put_text(bytes, label); }
+                put_texts(bytes, labels);
             }
             None => put_size(bytes, 0),
         }
@@ -49,6 +71,9 @@ fn put_columns(bytes: &mut Vec<u8>, names: &[String], vocabularies: &[Option<Vec
 }
 
 impl<M: Snapshot + Drop> Snapshot for FittedMixed<M> {
+    ghost saves = { specs.Saved M-Snapshot.saves M-Snapshot.takes };
+    ghost takes = { λ self width. width ≡ length self.schema.names };
+
     /// Number of source columns, before one-hot expansion.
     fn input_width(&self) -> usize { self.schema.names().len() }
 
@@ -64,10 +89,12 @@ impl<M: Snapshot + Drop> Snapshot for FittedMixed<M> {
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let mut r = Reader::new(bytes);
-        let name = r.take(5)?;
-        if name[0] != b'R' || name[1] != b'M' || name[2] != b'C' || name[3] != b'1' || name[4] > 1 {
-            return Err(Error::InvalidModel);
-        }
+        r.expect(&[b'R', b'M', b'C', b'1'])?;
+        let ignores = match r.byte()? {
+            0 => false,
+            1 => true,
+            _ => return Err(Error::InvalidModel),
+        };
         let cols = r.size()?;
         if cols == 0 || cols > r.left.len() / 16 { return Err(Error::InvalidModel); }
         let mut names = Vec::with_capacity(cols);
@@ -85,9 +112,10 @@ impl<M: Snapshot + Drop> Snapshot for FittedMixed<M> {
             }
             c += 1;
         }
-        let flags = r.take(2)?;
-        let steps = Steps::read(&mut r, numeric, flags[0], flags[1])?;
-        let schema = MixedSchema::from_parts(names, vocabularies, steps, name[4] == 1)?;
+        let fill = r.byte()?;
+        let scale = r.byte()?;
+        let steps = Steps::read(&mut r, numeric, fill, scale)?;
+        let schema = MixedSchema::from_parts(names, vocabularies, steps, ignores)?;
         let estimator = M::from_bytes(r.left)?;
         if schema.width() != estimator.input_width() { return Err(Error::InvalidModel); }
         Ok(FittedMixed { estimator, schema })

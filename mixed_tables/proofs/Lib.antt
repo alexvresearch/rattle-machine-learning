@@ -8,7 +8,7 @@ use Rattle.std.contracts {𝓁} as text-copies
 use Rattle.mixed_tables.specs as specs
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.core.specs.Traits.Clone use all_equal, IsEquality
 pub mod Layout
@@ -22,9 +22,10 @@ use Rattle.counting.specs as texts
 use Rattle.numeric.specs as numbers
 from Rattle.numeric.specs.Rows use early-same, place-last
 use Rattle.scaling.specs as scaling
+use Rattle.wire.specs as wire
 from RattleGenerated.Prelude use None, Ok, Option, Result, Some
 from RattleLanguage.Options use is_some
-from native.List use drop, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, set, take
+from native.List use drop, drop_of_length-le, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, set, take
 from std.Bool use false, true
 from std.List use append-nil, append_assoc, List, [], ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
@@ -1004,3 +1005,136 @@ fitting-learn-returns-clause-learned known it is =
       let test = known.loop-c-test.is in
       let count = known.len-2.ensures.value in
       known.loop-c.invariant.learned d column (omega only (less, test, count)) at
+
+-- ---- Saved models
+
+columns-snoc : (names : List texts.Text) (words : List (Option (List texts.Text))) (name : texts.Text) (word : Option (List texts.Text))
+    → length words ≡ length names
+    → specs.columns_bytes (names ++ [ name ]) (words ++ [ word ])
+      ≡ specs.columns_bytes names words ++ (specs.text_bytes name ++ specs.vocabulary_bytes word)
+columns-snoc [] [] name word same = append-nil (specs.text_bytes name ++ specs.vocabulary_bytes word)
+columns-snoc [] (_ ∷ _) name word same = absurd (omega only same)
+columns-snoc (_ ∷ _) [] name word same = absurd (omega only same)
+columns-snoc (first ∷ names) (other ∷ words) name word same =
+    ap (λ it. specs.text_bytes first ++ specs.vocabulary_bytes other ++ it) (columns-snoc names words name word (omega only same))
+      ∙ sym (append_assoc (specs.text_bytes first ++ specs.vocabulary_bytes other) (specs.columns_bytes names words)
+          (specs.text_bytes name ++ specs.vocabulary_bytes word))
+
+pub saved-put_text-returns : goal.saved-put_text-returns-goal
+saved-put_text-returns known = grind (default_tactic, append-nil, append_assoc)
+
+pub saved-impl-Snapshot-for-FittedMixed-M-to_bytes-returns :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.saved-impl-Snapshot-for-FittedMixed-M-to_bytes-returns-goal
+saved-impl-Snapshot-for-FittedMixed-M-to_bytes-returns generics known = record {
+  saved = (known.to_bytes.result, known.to_bytes.ensures.saved, grind (default_tactic, append-nil, append_assoc));
+}
+
+texts-snoc : (names : List texts.Text) (name : texts.Text) → specs.texts_bytes (names ++ [ name ]) ≡ specs.texts_bytes names ++ specs.text_bytes name
+texts-snoc [] name = append-nil (specs.text_bytes name)
+texts-snoc (first ∷ names) name =
+    ap (λ it. specs.text_bytes first ++ it) (texts-snoc names name)
+      ∙ sym (append_assoc (specs.text_bytes first) (specs.texts_bytes names) (specs.text_bytes name))
+
+pub saved-put_texts-loop-i-preserved : goal.saved-put_texts-loop-i-preserved-goal
+saved-put_texts-loop-i-preserved known = grind (default_tactic, drop_next, append_assoc)
+
+pub saved-put_texts-returns : goal.saved-put_texts-returns-goal
+saved-put_texts-returns known = grind (default_tactic, drop_of_length-le, append-nil)
+
+pub saved-put_columns-loop-c-preserved : goal.saved-put_columns-loop-c-preserved-goal
+saved-put_columns-loop-c-preserved known = grind (default_tactic, drop_next, append-nil, append_assoc)
+
+pub saved-put_columns-returns : goal.saved-put_columns-returns-goal
+saved-put_columns-returns known = grind (default_tactic, drop_of_length-le, append-nil)
+
+pub saved-texts-loop-labels-preserved : goal.saved-texts-loop-labels-preserved-goal
+saved-texts-loop-labels-preserved known =
+    let before = known.loop-labels.invariant in
+    let value = known.in_ok-text.field-0 in
+    let held = known.text.ensures.value value known.in_ok-text.is in
+    let pushed = known.push.ensures.value in
+    let longer = ap length pushed ∙ length-append known.loop-labels.labels [ value ] in
+    let test = known.loop-labels-test.is in
+    let long = known.len-2.ensures.value in
+    record {
+      few = omega only (longer, test, long);
+      held = let more = texts-snoc known.loop-labels.labels value in
+        let was = before.held in grind only (was, held, pushed, more, append_assoc);
+    }
+
+pub saved-impl-Snapshot-for-FittedMixed-M-from_bytes-loop-c-preserved :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.saved-impl-Snapshot-for-FittedMixed-M-from_bytes-loop-c-preserved-goal
+saved-impl-Snapshot-for-FittedMixed-M-from_bytes-loop-c-preserved generics known =
+    let before = known.loop-c.invariant in
+    let name = known.in_ok-text.field-0 in
+    let named = known.text.ensures.value name known.in_ok-text.is in
+    let pushed = known.push.ensures.value in
+    let longer = ap length pushed ∙ length-append known.loop-c.names [ name ] in
+    let count = known.size-count.ensures.held known.in_ok-count.field-0 known.in_ok-count.is in
+    let next = known.c.is in
+    let test = known.loop-c-test.is in
+    let long = before.named in
+    let words = before.paired in
+    let step : (word : Option (List texts.Text)) × (known.if-count-eq0.vocabularies ≡ known.loop-c.vocabularies ++ [ word ])
+        × (known.borrow-text.new.left.now ≡ specs.vocabulary_bytes word ++ known.if-count-eq0.r-left.now)
+        × (known.if-count-eq0.numeric ≤ known.loop-c.numeric + 1) =
+      elim known.if-count-eq0.branch [
+        | inl way ↦
+          ( None, way.vocabularies-is ∙ way.push-then-count-eq0.ensures.value
+          , count ∙ ap₂ (λ a b. wire.word a ++ b) way.if-count-eq0.is (ap (λ it. it.now) (sym way.r-left-is))
+          , (let same = way.numeric-is in let more = way.numeric.is in omega only (same, more)) )
+        | inr way ↦
+          let labels = way.in_ok-texts.field-0 in
+          let size = way.texts.ensures.long labels way.in_ok-texts.is in
+          let held = way.texts.ensures.held labels way.in_ok-texts.is in
+          let left = ap (λ it. it.now) way.r-left-is in
+          ( Some labels, way.vocabularies-is ∙ way.push-else-count-eq0.ensures.value
+          , (grind only (count, size, held, left, append_assoc))
+          , (let same = way.numeric-is in omega only same) )
+      ] in
+    let word = step.0 in
+    let grown = step.1 in
+    let read = step.2 in
+    let few = step.3 in
+    let wider = ap length grown ∙ length-append known.loop-c.vocabularies [ word ] in
+    let was = before.few in
+    let more = columns-snoc known.loop-c.names known.loop-c.vocabularies name word (words ∙ sym long) in
+    let held = before.held in
+    record {
+      few = omega only (few, was, next);
+      inside = omega only (test, next);
+      named = omega only (longer, long, next);
+      paired = omega only (wider, words, next);
+      held = grind only (held, named, read, pushed, grown, more, append_assoc);
+    }
+
+pub saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns-goal
+saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns generics known = record {
+  loaded = λ it is.
+    let whole = ok-is is in
+    let model = known.in_ok-estimator.field-0 in
+    let saves = known.from_bytes-estimator.ensures.loaded model known.in_ok-estimator.is in
+    let begin = known.new-r.ensures.value in
+    let name = known.expect.ensures.held known.in_ok-expect.is in
+    let byte = known.byte.ensures.held known.in_ok-byte.field-0 known.in_ok-byte.is in
+    let ignores : specs.flag known.match-byte.ignores ≡ known.in_ok-byte.field-0 = elim known.match-byte.branch [
+      | inl way ↦ ap specs.flag way.ignores-is ∙ sym way.in_0.is
+      | inr way ↦ ap specs.flag way.ignores-is ∙ sym way.in_1.is
+    ] in
+    let cols = known.size-cols.ensures.held known.in_ok-cols.field-0 known.in_ok-cols.is in
+    let before = known.loop-c.invariant in
+    let columns = before.held in
+    let inside = before.inside in
+    let test = known.loop-c-test.is in
+    let named = before.named in
+    let long : length known.loop-c.names ≡ known.in_ok-cols.field-0 = omega only (inside, test, named) in
+    let fill = known.byte-fill.ensures.held known.in_ok-fill.field-0 known.in_ok-fill.is in
+    let scale = known.byte-scale.ensures.held known.in_ok-scale.field-0 known.in_ok-scale.is in
+    let flags = known.read-steps.ensures.flags known.in_ok-steps.field-0 known.in_ok-steps.is in
+    let steps = known.read-steps.ensures.held known.in_ok-steps.field-0 known.in_ok-steps.is in
+    let kept = known.from_parts-schema.ensures.kept known.in_ok-schema.field-0 known.in_ok-schema.is in
+    subst (λ it. specs.Saved generics.M-Snapshot.saves generics.M-Snapshot.takes it known.args.bytes.now) whole
+      (known.borrow-read.new.left.now, saves,
+        (grind only (begin, name, byte, ignores, cols, columns, long, fill, scale, flags, steps, kept, append-nil, append_assoc)));
+}

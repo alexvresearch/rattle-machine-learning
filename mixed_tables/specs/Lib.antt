@@ -3,15 +3,16 @@ use Rattle.counting.specs as texts
 use Rattle.numeric.specs as numbers
 use Rattle.pipelines.specs as pipelines
 use Rattle.scaling.specs as scaling
+use Rattle.wire.specs as wire
 from Rattle.pipelines.types use steps-Steps
 from Rattle.tables.types use Matrix
-from Rattle.mixed_tables.types use fitting-MixedPipeline, schema-MixedSchema, table-Column, table-Table, Numeric, Categorical
+from Rattle.mixed_tables.types use fitting-FittedMixed as FittedMixed, fitting-MixedPipeline, schema-MixedSchema, table-Column, table-Table, Numeric, Categorical
 from RattleGenerated.Prelude use None, Option, Some, ⊤
 from RattleIeee.Float use Float
 from RattleOwnership.References use RefValue
 from native.List use get_elem?, get_or, length, take
-from std.Bool use Bool, false
-from std.List use List, [], ◌∷◌
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌↔◌
 from std.Path use ◌≡◌
 
@@ -187,3 +188,36 @@ Apart {M = M} fits predicts pipeline train labels test outputs =
     (schema : schema-MixedSchema) × (model : M) × (features : Matrix) × (cells : Matrix)
       × Fitted pipeline.fill pipeline.scale pipeline.ignore_unknown train schema features × fits pipeline.estimator features labels model
       × Laid-out schema test cells × predicts model cells outputs
+
+-- ---- Saved models
+
+-- A text as its length and its bytes.
+abbrev pub text_bytes : texts.Text → List ℕ
+text_bytes text = wire.word (length text) ++ text
+
+abbrev pub texts_bytes : List texts.Text → List ℕ
+texts_bytes [] = []
+texts_bytes (text ∷ rest) = text_bytes text ++ texts_bytes rest
+
+-- A numeric column writes a zero, and a categorical one its labels.
+abbrev pub vocabulary_bytes : Option (List texts.Text) → List ℕ
+vocabulary_bytes None = wire.word 0
+vocabulary_bytes (Some labels) = wire.word (length labels) ++ texts_bytes labels
+
+-- Each column's name, then what it holds.
+abbrev pub columns_bytes : List texts.Text → List (Option (List texts.Text)) → List ℕ
+columns_bytes (name ∷ names) (vocabulary ∷ rest) = text_bytes name ++ vocabulary_bytes vocabulary ++ columns_bytes names rest
+columns_bytes _ _ = []
+
+abbrev pub flag : Bool → ℕ
+flag false = 0
+flag true = 1
+
+-- `R M C 1`, whether unknown labels are ignored, the columns, the steps, and
+-- then the model's own bytes.
+abbrev pub Saved : {M : Type 0} → (M → List ℕ → Type 0) → (M → ℕ → Type 0) → FittedMixed M → List ℕ → Type 0
+Saved saves takes it bytes =
+    (own : List ℕ) × saves it.estimator own
+      × (bytes ≡ 82 ∷ 77 ∷ 67 ∷ 49 ∷ flag it.schema.ignore_unknown ∷ wire.word (length it.schema.names)
+          ++ columns_bytes it.schema.names it.schema.vocabularies ++ pipelines.flags it.schema.steps
+          ++ pipelines.learned it.schema.steps ++ own)
