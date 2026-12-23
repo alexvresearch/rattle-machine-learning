@@ -16,7 +16,7 @@ pub mod Cuts
 pub mod Votes
 from Rattle.tree_models.crate.proofs.Cuts use
     below-number, between-is, number-below, offer-beaten, offer-short, offer-tied, offer-wins, sided-over, sided-under,
-    stretch-swap
+    searched-snoc, stretch-swap, swap-apart, take-at
 from Rattle.tree_models.crate.proofs.Votes use
     ahead-found, ahead-most, apart-snoc, hit, lead-step, level, number-twice, offered-next, one-is, past-first, put-any, two-is,
     uniform-all, uniform-not, votes-found, votes-most, votes-next, zero-is
@@ -916,6 +916,31 @@ grow-impl-Columns-pick-invariant_of-self known = record {
             subst (λ it. specs.Below it known.if-wanted-len.self-order) (sym long) (subst (specs.Below (length old)) (sym is) done.0)
         | inr way ↦ subst (λ it. specs.Below (length it) it) (sym way.self-order-is) named
         ];
+    apart = elim known.if-wanted-len.branch [
+        | inl way ↦
+            let swap = way.swap.ensures.value in
+            subst (λ (it : List ℕ). (i j item : ℕ) → get_elem? it i ≡ Some item → get_elem? it j ≡ Some item → i ≡ j)
+              (sym (way.self-order-is ∙ sym way.deref_mut.ensures.after ∙ swap.4))
+              (swap-apart way.deref_mut.result.old known.args.j way.other.result swap.0 swap.1 swap.2 swap.3
+                (subst (λ (it : List ℕ). (i j item : ℕ) → get_elem? it i ≡ Some item → get_elem? it j ≡ Some item → i ≡ j)
+                  (sym way.deref_mut.ensures.before) known.ranges.self-invariant.apart))
+        | inr way ↦
+            subst (λ (it : List ℕ). (i j item : ℕ) → get_elem? it i ≡ Some item → get_elem? it j ≡ Some item → i ≡ j)
+              (sym way.self-order-is) known.ranges.self-invariant.apart
+        ];
+    plain = elim known.if-wanted-len.branch [
+        | inl way ↦ λ all.
+            let swap = way.swap.ensures.value in
+            let done = swapped {limit = length known.args.self.old.order} way.deref_mut.result.old way.deref_mut.result.new known.args.j way.other.result
+              swap.0 swap.1 swap.2 swap.3 swap.4
+              (subst (specs.Below (length known.args.self.old.order)) (sym way.deref_mut.ensures.before) known.ranges.self-invariant.named) in
+            let long = ap length (way.self-order-is ∙ sym way.deref_mut.ensures.after) ∙ done.1 ∙ ap length way.deref_mut.ensures.before in
+            let few = way.if-wanted-len.is in
+            let size = known.len.ensures.value in
+            absurd (omega only (all, long, few, size))
+        | inr way ↦ subst (λ (it : List ℕ). length it ≤ known.args.self.old.wanted → (i item : ℕ) → get_elem? it i ≡ Some item → item ≡ i)
+            (sym way.self-order-is) known.ranges.self-invariant.plain
+        ];
   }
 
 one-number : {x y : ℕ} → ◌≡◌ {A = Option ℕ} (Some x) (Some y) → x ≡ y
@@ -933,6 +958,79 @@ grow-part-loop-i-init known = record {
     low = λ k row from less _. absurd (omega only (from, less));
     high = λ k row from less _. absurd (omega only (from, less));
   }
+
+front-same : (one two : List ℕ) (j i : ℕ) → i < j → take j one ≡ take j two → get_elem? one i ≡ get_elem? two i
+front-same one two j i less same = sym (take-at j i one less) ∙ ap (λ it. get_elem? it i) same ∙ take-at j i two less
+
+pub grow-find-loop-j-preserved : goal.grow-find-loop-j-preserved-goal
+grow-find-loop-j-preserved generics known =
+    let before = known.loop-j.invariant in
+    let tried = before.tried in
+    let list = tried.0 in
+    let j = known.loop-j.j in
+    let feature = known.pick-feature.result in
+    let sorted = known.borrow-sort.new in
+    let picked = known.pick-feature.ensures in
+    let score = known.score.ensures in
+    let from = known.deref.ensures.value in
+    let test = known.if-j-cols.is in
+    let wide = known.cols-2.ensures.value in
+    let next = known.j.is in
+    let small : feature < known.args.x.now.width = subst (λ it. feature < it) before.wide picked.inside in
+    let place = ap (get_elem? known.borrow-pick.new.order) tried.1 ∙ picked.picked in
+    let early : (i : ℕ) (it : ℕ × List (Float × ℕ)) → get_elem? list i ≡ Some it → get_elem? known.borrow-pick.new.order i ≡ Some it.0 =
+      λ i it at.
+        let inside = at_bound list i at in
+        let long = tried.1 in
+        front-same known.borrow-pick.new.order known.loop-j.columns.order j i (omega only (inside, long)) picked.before ∙ tried.3 i it at in
+    let more = list ++ [ (feature, sorted) ] in
+    record {
+      wide = picked.same.0 ∙ before.wide;
+      search = score.width.0 ∙ before.search;
+      kept = known.sort.ensures.kept;
+      size = score.same.0 ∙ before.size;
+      groups = score.same.1 ∙ before.groups;
+      wanted = picked.same.1 ∙ before.wanted;
+      alike = score.rules.0 ∙ before.alike;
+      gain = score.rules.1 ∙ before.gain;
+      sums_up = λ rows leaf said. before.sums_up rows leaf (score.rules.2 rows leaf said);
+      least = score.width.1 ∙ before.least;
+      inside = omega only (next, test, wide);
+      tried =
+        ( more
+        , snoc-long list (feature, sorted) ∙ ap (λ it. it + 1) tried.1 ∙ sym next
+        , λ i it at. elim (snoc-at list (feature, sorted) i it at) [
+              | inl old ↦ tried.2 i it old
+              | inr last ↦
+                  subst (λ (it : ℕ × List (Float × ℕ)). (it.0 < known.args.x.now.width)
+                      × Perm it.1 (specs.valued known.args.x.now.width known.args.x.now.values it.0 known.args.rows.now) × specs.Ascending it.1)
+                    (sym last) (small, known.sort.ensures.permutes, known.sort.ensures.ascending)
+              ]
+        , λ i it at. elim (joined-at list [ (feature, sorted) ] i it at) [
+              | inl old ↦ early i it old
+              | inr last ↦ at-end i it last.0 last.1 last.2
+              ]
+        , apart-snoc list (feature, sorted) tried.4 (λ i it at same.
+            let there = known.ranges-returned-columns.columns-invariant.apart i (length list) feature
+              (early i it at ∙ ap (λ it. Some it) same) place in
+            let inside = at_bound list i at in absurd (omega only (there, inside)))
+        , score.offered
+            ∙ ap₂ (λ least best. specs.offered least feature known.deref.result.now
+                (generics.T-Target.gain known.loop-j.target known.deref.result.now) best (length known.deref.result.now - 1)) before.least tried.5
+            ∙ ap₂ (λ gain it. specs.offered known.args.min_leaf feature it (gain it)
+                (specs.searched known.args.min_leaf (generics.T-Target.gain known.args.target.old) list None) (length it - 1)) before.gain from
+            ∙ sym (searched-snoc known.args.min_leaf (generics.T-Target.gain known.args.target.old) list feature sorted None)
+        );
+    }
+  where
+    at-end : (i : ℕ) (it : ℕ × List (Float × ℕ)) (k : ℕ) → i ≡ length known.loop-j.invariant.tried.0 + k
+        → get_elem? [ (known.pick-feature.result, known.borrow-sort.new) ] k ≡ Some it → get_elem? known.borrow-pick.new.order i ≡ Some it.0
+    at-end i it (suc k) is at = absurd (grind only at)
+    at-end i it zero is at =
+      let same : (known.pick-feature.result, known.borrow-sort.new) ≡ it = grind only at in
+      let long = known.loop-j.invariant.tried.1 in
+      let here : i ≡ known.loop-j.j = omega only (is, long) in
+      ap (get_elem? known.borrow-pick.new.order) here ∙ known.pick-feature.ensures.picked ∙ ap (λ it. Some it.0) same
 
 pub grow-part-loop-i-preserved : goal.grow-part-loop-i-preserved-goal
 grow-part-loop-i-preserved known =

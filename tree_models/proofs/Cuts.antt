@@ -2,7 +2,7 @@
 mod Cuts where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.tree_models.crate.proofs.Buckets use put-other, put-same
-from Rattle.tree_models.specs use beaten, between, middle, offer, stretch, total, value_at
+from Rattle.tree_models.specs use beaten, between, middle, offer, offered, searched, stretch, total, value_at
 from Rattle.tree_models.types use grow-Split
 use Rattle.numeric.specs as numbers
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not, swap_permutes
@@ -10,7 +10,7 @@ from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Compare use eq, le, lt
 from RattleIeee.Float use Float, fin, inf, nan
 from native.Bool use ltb
-from native.List use drop, get_elem?, get_or, length, set, take
+from native.List use drop, get_elem?, get_or, length, length-set, set, take
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌, ◌++◌, Perm
 use std.List.Perm
@@ -41,7 +41,7 @@ pub stretch-put : (start stop i : ℕ) (list : List ℕ) (x : ℕ) → start ≤
     → stretch start stop (set list i x) ≡ set (stretch start stop list) (i - start) x
 stretch-put start stop i list x low high = ap (drop start) (take-put stop i list x high) ∙ drop-put start i (take stop list) x low
 
-take-at : {A : Type 0} (n i : ℕ) (list : List A) → i < n → get_elem? (take n list) i ≡ get_elem? list i
+pub take-at : {A : Type 0} (n i : ℕ) (list : List A) → i < n → get_elem? (take n list) i ≡ get_elem? list i
 take-at zero i list less = absurd (omega only less)
 take-at (suc n) i [] less = refl
 take-at (suc n) zero (first ∷ rest) less = refl
@@ -205,3 +205,55 @@ between-is mid value next threshold is (inl low) =
       ∙ sym (pick (ap (λ it. lt it next) (sym is) ∙ below-number mid next ∙ low.0))
 between-is mid value next threshold is (inr high) =
     high.1 ∙ sym (skip (ap (λ it. lt it next) (sym is) ∙ below-number mid next ∙ high.0))
+
+-- ---- Columns
+
+-- Where an item was before two places were swapped.
+pub swap-from : (old : List ℕ) (one other x y k item : ℕ) → get_elem? old one ≡ Some x → get_elem? old other ≡ Some y
+    → get_elem? (set (set old one y) other x) k ≡ Some item
+    → (m : ℕ) × (get_elem? old m ≡ Some item)
+      × (((k ≡ other) × (m ≡ one)) ⊎ (((k ≡ one) × (m ≡ other)) ⊎ ((k ≢ one) × (k ≢ other) × (m ≡ k))))
+swap-from old one other x y k item at at-2 found = elim (same_or_not other k) [
+  | inl same ↦
+      let here = put-same (set old one y) other x (subst (λ it. other < it) (sym (length-set old one y)) (at_bound old other at-2)) in
+      (one, at ∙ sym here ∙ ap (get_elem? (set (set old one y) other x)) same ∙ found, inl (sym same, refl))
+  | inr apart ↦
+      let past = sym (put-other (set old one y) other k x apart) ∙ found in
+      elim (same_or_not one k) [
+        | inl same ↦
+            let here = put-same old one y (at_bound old one at) in
+            (other, at-2 ∙ sym here ∙ ap (get_elem? (set old one y)) same ∙ past, inr (inl (sym same, refl)))
+        | inr away ↦ (k, sym (put-other old one k y away) ∙ past, inr (inr (λ it. away (sym it), λ it. apart (sym it), refl)))
+        ]
+  ]
+
+pub swap-apart : (old : List ℕ) (one other x y : ℕ) → get_elem? old one ≡ Some x → get_elem? old other ≡ Some y
+    → ((i j item : ℕ) → get_elem? old i ≡ Some item → get_elem? old j ≡ Some item → i ≡ j)
+    → (i j item : ℕ) → get_elem? (set (set old one y) other x) i ≡ Some item → get_elem? (set (set old one y) other x) j ≡ Some item → i ≡ j
+swap-apart old one other x y at at-2 apart i j item found found-2 =
+    let a = swap-from old one other x y i item at at-2 found in
+    let b = swap-from old one other x y j item at at-2 found-2 in
+    let same = apart a.0 b.0 item a.1 b.1 in
+    settle a.0 b.0 same a.2 b.2
+  where
+    settle : (m n : ℕ) → m ≡ n
+        → ((i ≡ other) × (m ≡ one)) ⊎ (((i ≡ one) × (m ≡ other)) ⊎ ((i ≢ one) × (i ≢ other) × (m ≡ i)))
+        → ((j ≡ other) × (n ≡ one)) ⊎ (((j ≡ one) × (n ≡ other)) ⊎ ((j ≢ one) × (j ≢ other) × (n ≡ j))) → i ≡ j
+    settle m n same (inl (a, b)) (inl (c, d)) = a ∙ sym c
+    settle m n same (inl (a, b)) (inr (inl (c, d))) = a ∙ sym d ∙ sym same ∙ b ∙ sym c
+    settle m n same (inl (a, b)) (inr (inr (c, d, e))) = absurd (c (sym e ∙ sym same ∙ b))
+    settle m n same (inr (inl (a, b))) (inl (c, d)) = a ∙ sym d ∙ sym same ∙ b ∙ sym c
+    settle m n same (inr (inl (a, b))) (inr (inl (c, d))) = a ∙ sym c
+    settle m n same (inr (inl (a, b))) (inr (inr (c, d, e))) = absurd (d (sym e ∙ sym same ∙ b))
+    settle m n same (inr (inr (a, b, c))) (inl (d, e)) = absurd (a (sym c ∙ same ∙ e))
+    settle m n same (inr (inr (a, b, c))) (inr (inl (d, e))) = absurd (b (sym c ∙ same ∙ e))
+    settle m n same (inr (inr (a, b, c))) (inr (inr (d, e, f))) = sym c ∙ same ∙ f
+
+-- The search goes on with one more column.
+pub searched-snoc : (least : ℕ) (gain : List (Float × ℕ) → ℕ → Float) (tried : List (ℕ × List (Float × ℕ))) (feature : ℕ)
+    (sorted : List (Float × ℕ)) (best : Option grow-Split)
+    → searched least gain (tried ++ [ (feature, sorted) ]) best
+      ≡ offered least feature sorted (gain sorted) (searched least gain tried best) (length sorted - 1)
+searched-snoc least gain [] feature sorted best = refl
+searched-snoc least gain (it ∷ rest) feature sorted best =
+    searched-snoc least gain rest feature sorted (offered least it.0 it.1 (gain it.1) best (length it.1 - 1))

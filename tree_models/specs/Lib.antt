@@ -13,7 +13,7 @@ from native.List use drop, get_elem?, get_or, length, take
 use Rattle.numeric.specs as numbers
 from Rattle.core.specs.Traits.Cmp use IsAtMost
 from std.Bool use Bool, cond, false, true
-from std.Logic use ◌≢◌
+from std.Logic use ◌⊎◌, ◌≢◌
 from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite, least
 from std.List use List, [], ◌∷◌, ◌++◌, Perm
 from std.Path use ◌≡◌
@@ -153,6 +153,25 @@ abbrev pub offered : ℕ → ℕ → List (Float × ℕ) → (ℕ → Float) →
 offered least feature sorted gains best zero = best
 offered least feature sorted gains best (suc i) =
     offer least feature sorted (offered least feature sorted gains best i) (suc i) (gains (suc i))
+
+-- The best cut of these columns, each with its rows in ascending order.
+abbrev pub searched : ℕ → (List (Float × ℕ) → ℕ → Float) → List (ℕ × List (Float × ℕ)) → Option grow-Split → Option grow-Split
+searched least gain [] best = best
+searched least gain (it ∷ rest) best =
+    searched least gain rest (offered least it.0 it.1 (gain it.1) best (length it.1 - 1))
+
+-- The best cut of these rows, by the columns that were tried. No column is
+-- tried twice. All are when no cut is found, and at least `wanted` otherwise.
+-- When all are wanted, they are tried from the first to the last.
+abbrev pub Found : ℕ → List Float → ℕ → ℕ → (List (Float × ℕ) → ℕ → Float) → List ℕ → Option grow-Split → Type 0
+Found width values least wanted gain rows result =
+    (tried : List (ℕ × List (Float × ℕ)))
+      × ((i : ℕ) (it : ℕ × List (Float × ℕ)) → get_elem? tried i ≡ Some it
+          → (it.0 < width) × Perm it.1 (valued width values it.0 rows) × Ascending it.1)
+      × Ordered (λ a b. a.0 ≢ b.0) tried
+      × ((length tried ≡ width) ⊎ ((wanted ≤ length tried) × (best : grow-Split) × (result ≡ Some best)))
+      × (width ≤ wanted → (i : ℕ) (it : ℕ × List (Float × ℕ)) → get_elem? tried i ≡ Some it → it.0 ≡ i)
+      × (result ≡ searched least gain tried None)
 
 -- ---- Totals
 

@@ -191,6 +191,8 @@ struct Columns {
     wanted: usize,
     draws: Draws,
     ghost named: { specs.Below (length order) order },
+    ghost apart: { (i j item : ℕ) → get_elem? order i ≡ Some item → get_elem? order j ≡ Some item → i ≡ j },
+    ghost plain: { length order ≤ wanted → (i item : ℕ) → get_elem? order i ≡ Some item → item ≡ i },
 }
 
 impl Columns {
@@ -228,6 +230,14 @@ fn find<T: Target>(
     ensures same {
         (T-Target.size target.new ≡ T-Target.size target.old)
           × (T-Target.groups target.new ≡ T-Target.groups target.old)
+    }
+    ensures wanted { columns.new.wanted ≡ columns.old.wanted }
+    ensures rules {
+        (T-Target.alike target.new ≡ T-Target.alike target.old) × (T-Target.gain target.new ≡ T-Target.gain target.old)
+          × ((rows : List ℕ) (leaf : T-Leaf) → T-Target.sums_up target.new rows leaf → T-Target.sums_up target.old rows leaf)
+    }
+    ensures found {
+        specs.Found x.now.width x.now.values min_leaf columns.old.wanted (T-Target.gain target.old) rows.now result
     }
     ensures legal { (it : _) → result ≡ Some it → it.feature < x.now.width }
 {
