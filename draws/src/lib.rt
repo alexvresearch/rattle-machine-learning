@@ -3,14 +3,21 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
+ghost { from std.Path use ◌≡◌ };
+
 /// SplitMix64. The same seed always gives the same draws.
 #[derive(Drop)]
 pub struct Draws(u64);
 
 impl Draws {
-    pub fn new(seed: u64) -> Self { Self(seed) }
+    pub fn new(seed: u64) -> Self
+        ensures { result.field-0 ≡ seed }
+    { Self(seed) }
 
-    pub fn next(&mut self) -> u64 {
+    pub fn next(&mut self) -> u64
+        ensures moves { self.new.field-0 ≡ specs.moved self.old.field-0 }
+        ensures draws { result ≡ specs.drawn self.new.field-0 }
+    {
         self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
         let mut n = self.0;
         n = (n ^ (n >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);

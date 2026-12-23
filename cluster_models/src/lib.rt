@@ -17,7 +17,7 @@ use tables::{Error, Matrix};
 
 ghost { use Rattle.numeric.specs as numbers };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
-ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from RattleGenerated.Prelude use None, Ok, Some };
 ghost { from native.List use get_elem?, get_or, length };
 ghost { from Rattle.core.specs.Numbers.F64 use rounded };
 ghost { from RattleIntegers.Integer use pos };
@@ -58,17 +58,23 @@ pub struct KMeansModel {
 
 impl KMeans {
     /// Use one greedy k-means++ start with seed zero.
-    pub fn new(k: usize) -> Self {
+    pub fn new(k: usize) -> Self
+        ensures { (result.k ≡ k) × (result.max_iter ≡ 300) × (result.plus_plus ≡ Some (0, 1)) }
+    {
         KMeans { k, max_iter: 300, tol: 1e-4, plus_plus: Some((0, 1)) }
     }
 
-    pub fn with_max_iter(mut self, n: usize) -> Self {
+    pub fn with_max_iter(mut self, n: usize) -> Self
+        ensures set { (result.k ≡ self.k) × (result.max_iter ≡ n) × (result.tol ≡ self.tol) × (result.plus_plus ≡ self.plus_plus) }
+    {
         self.max_iter = n;
         self
     }
 
     /// Stop when every center moves by at most this Euclidean distance.
-    pub fn with_tol(mut self, tol: f64) -> Self {
+    pub fn with_tol(mut self, tol: f64) -> Self
+        ensures set { (result.k ≡ self.k) × (result.max_iter ≡ self.max_iter) × (result.tol ≡ tol) × (result.plus_plus ≡ self.plus_plus) }
+    {
         self.tol = tol;
         self
     }
@@ -76,14 +82,18 @@ impl KMeans {
     /// Make fit try this many greedy k-means++ seedings, which must be at
     /// least one. The same seed, configuration and rows reproduce the same
     /// model. fit_from is unaffected.
-    pub fn with_kmeans_plus_plus(mut self, seed: u64, starts: usize) -> Self {
+    pub fn with_kmeans_plus_plus(mut self, seed: u64, starts: usize) -> Self
+        ensures set { (result.k ≡ self.k) × (result.max_iter ≡ self.max_iter) × (result.tol ≡ self.tol) × (result.plus_plus ≡ Some (seed, starts)) }
+    {
         self.plus_plus = Some((seed, starts));
         self
     }
 
     /// Start with row zero, then choose the point farthest from its nearest
     /// seed. Ties favor earlier rows. This replaces any k-means++ settings.
-    pub fn with_farthest_first(mut self) -> Self {
+    pub fn with_farthest_first(mut self) -> Self
+        ensures set { (result.k ≡ self.k) × (result.max_iter ≡ self.max_iter) × (result.tol ≡ self.tol) × (result.plus_plus ≡ None) }
+    {
         self.plus_plus = None;
         self
     }
@@ -375,9 +385,15 @@ impl KMeansModel {
         ensures named { specs.Below self.now.centers.height result.now }
     { &self.labels }
 
-    pub fn inertia(&self) -> f64 { self.inertia }
-    pub fn iterations(&self) -> usize { self.iterations }
-    pub fn converged(&self) -> bool { self.converged }
+    pub fn inertia(&self) -> f64
+        ensures { result ≡ self.now.inertia }
+    { self.inertia }
+    pub fn iterations(&self) -> usize
+        ensures { result ≡ self.now.iterations }
+    { self.iterations }
+    pub fn converged(&self) -> bool
+        ensures { result ≡ self.now.converged }
+    { self.converged }
 
     /// Return zero-based cluster indices. Ties favor the first center.
     pub fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error>

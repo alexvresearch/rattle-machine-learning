@@ -13,7 +13,7 @@ use scaling::{MeanImputer, StandardScaler};
 use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
 
 ghost { use Rattle.tables.types as tables_types };
-ghost { from RattleGenerated.Prelude use Ok };
+ghost { from RattleGenerated.Prelude use None, Ok, Some };
 ghost { from std.Bool use false, true };
 ghost { from std.Path use ◌≡◌ };
 
@@ -58,8 +58,12 @@ impl<M> FittedPipeline<M> {
         ensures { result.now ≡ self.now.estimator }
     { &self.estimator }
 
-    pub fn imputer(&self) -> Option<&MeanImputer> { self.steps.imputer() }
-    pub fn scaler(&self) -> Option<&StandardScaler> { self.steps.scaler() }
+    pub fn imputer(&self) -> Option<&MeanImputer>
+        ensures { self.now.steps.imputer ≡ elim result [ Some value ↦ Some value.now | None ↦ None ] }
+    { self.steps.imputer() }
+    pub fn scaler(&self) -> Option<&StandardScaler>
+        ensures { self.now.steps.scaler ≡ elim result [ Some value ↦ Some value.now | None ↦ None ] }
+    { self.steps.scaler() }
 
     /// Apply the stored steps without learning from new rows.
     pub fn transform(&self, x: &Matrix) -> Result<Matrix, Error>

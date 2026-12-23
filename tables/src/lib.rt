@@ -5,10 +5,12 @@
 
 ghost { use Rattle.counting.specs as counting_specs };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌ };
-ghost { from RattleGenerated.Prelude use Ok };
+ghost { from RattleGenerated.Prelude use Err, Ok, Some };
+ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
 ghost { from RattleIeee.Float use Float };
-ghost { from native.List use drop, length, take };
+ghost { from native.List use drop, get_elem?, length, take };
 ghost { from std.List use List };
+ghost { from std.Bool use false, true };
 ghost { from std.Path use ◌≡◌ };
 
 #[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
@@ -103,11 +105,17 @@ impl Matrix {
         Ok(Self { height: indices.len(), width: self.width, values })
     }
 
-    pub fn validate(&self) -> Result<(), Error> {
-        for value in &self.values {
-            if !value.is_finite() {
+    /// Refuse a table with a missing cell.
+    pub fn validate(&self) -> Result<(), Error>
+        ensures finite { result ≡ Ok tt → (i : ℕ) (cell : _) → get_elem? self.now.values i ≡ Some cell → is_finite cell ≡ true }
+        ensures refused { (error : _) → result ≡ Err error → (i : ℕ) × (cell : _) × (get_elem? self.now.values i ≡ Some cell) × (is_finite cell ≡ false) }
+    {
+        let mut i = 0usize;
+        while i < self.values.len() {
+            if !self.values[i].is_finite() {
                 return Err(Error::NonFinite);
             }
+            i += 1;
         }
         Ok(())
     }
