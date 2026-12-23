@@ -1,0 +1,205 @@
+-- Sorting and dropping repeats gives each text once, in ascending order.
+mod Texts where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.alloc.specs.Lists use dedup_onto, repeats
+from Rattle.core.specs.Lemmas.Lists use moves_to
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_trans, equals_itself, less_of_at_most, text_total
+from Rattle.core.specs.Lemmas.Traits.Hash use same_text
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_end, at_front, has_some
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsAtMost, IsSorted, Less, Ordering, is_eq, text_cmp, text_eq
+from Rattle.counting.crate.proofs.Codes use snoc-at
+from Rattle.counting.specs use Alphabetical, Listed, Text
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌, Permᴰ
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌⊎◌, ◌↔◌, ◌≢◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+abbrev AtMost : Text → Text → Type 0
+AtMost = IsAtMost text_cmp
+
+pub same-order : (x y : Text) → text_cmp x y ≡ Equal → x ≡ y
+same-order x y tie = same_text x y (ap is_eq tie)
+
+itself : (x : Text) → text_cmp x x ≡ Less → ⊥
+itself x less = let tie = equals_itself text_total x in absurd (grind only (tie, less))
+
+tie-or-not : (x y : Text) → (text_eq x y ≡ true) ⊎ (text_eq x y ≡ false)
+tie-or-not x y = choose (text_eq x y) refl
+  where
+    choose : (b : Bool) → text_eq x y ≡ b → (text_eq x y ≡ true) ⊎ (text_eq x y ≡ false)
+    choose true is = inl is
+    choose false is = inr is
+
+strictly : (x y : Text) → AtMost x y → x ≢ y → text_cmp x y ≡ Less
+strictly x y most other = choose (text_cmp x y) refl
+  where
+    choose : (order : Ordering) → text_cmp x y ≡ order → text_cmp x y ≡ Less
+    choose Less is = is
+    choose Equal is = absurd (other (same-order x y is))
+    choose Greater is = absurd (most is)
+
+among-snoc : (list : List Text) (last a : Text) → Listed a (list ++ [ last ]) ↔ (Listed a list ⊎ (a ≡ last))
+among-snoc list last a =
+    ( λ found. elim (snoc-at list last found.0 a found.1) [
+        | inl here ↦ inl (found.0, here.1)
+        | inr there ↦ inr there.1
+        ]
+    , λ either. elim either [
+        | inl here ↦ (here.0, at_front list [ last ] here.0 (at_bound list here.0 here.1) ∙ here.1)
+        | inr same ↦ (length list, at_end list last ∙ ap (λ it. Some it) (sym same))
+        ] )
+
+among-cons : (first : Text) (rest : List Text) (a : Text) → Listed a (first ∷ rest) ↔ ((a ≡ first) ⊎ Listed a rest)
+among-cons first rest a = (out, back)
+  where
+    out : Listed a (first ∷ rest) → (a ≡ first) ⊎ Listed a rest
+    out (zero, at) = inl (grind only at)
+    out (suc i, at) = inr (i, at)
+    back : (a ≡ first) ⊎ Listed a rest → Listed a (first ∷ rest)
+    back (inl same) = (zero, ap (λ it. Some it) (sym same))
+    back (inr (i, at)) = (suc i, at)
+
+-- Every item of the first list is at most every item of the second.
+abbrev Below : List Text → List Text → Type 0
+Below low high = (i j : ℕ) (x y : Text) → get_elem? low i ≡ Some x → get_elem? high j ≡ Some y → AtMost x y
+
+abbrev Rising : List Text → Type 0
+Rising list =
+    (i j : ℕ) (x y : Text) → i < j → get_elem? list i ≡ Some x → get_elem? list j ≡ Some y → AtMost x y
+
+abbrev step : List Text → Text → List Text
+step kept x = cond (repeats text_eq x (get_elem? kept (length kept - 1))) kept (kept ++ [ x ])
+
+step-is : (kept : List Text) (x : Text)
+    → ((step kept x ≡ kept) × Listed x kept)
+      ⊎ ((step kept x ≡ kept ++ [ x ]) × (get_elem? kept (length kept - 1) ≢ Some x))
+step-is kept x = choose (get_elem? kept (length kept - 1)) refl
+  where
+    choose : (latest : Option Text) → get_elem? kept (length kept - 1) ≡ latest
+        → ((cond (repeats text_eq x latest) kept (kept ++ [ x ]) ≡ kept) × Listed x kept)
+          ⊎ ((cond (repeats text_eq x latest) kept (kept ++ [ x ]) ≡ kept ++ [ x ])
+              × (latest ≢ Some x))
+    choose None at = inr (refl, λ same. grind only same)
+    choose (Some latest) at = elim (tie-or-not x latest) [
+      | inl same ↦ inl (ap (λ it. cond it kept (kept ++ [ x ])) same
+          , (length kept - 1, at ∙ ap (λ it. Some it) (sym (same_text x latest same))))
+      | inr other ↦ inr (ap (λ it. cond it kept (kept ++ [ x ])) other
+          , λ same. let equal : latest ≡ x = grind only same in
+              let tie : text_eq x latest ≡ true = ap (text_eq x) equal ∙ ap is_eq (equals_itself text_total x) in
+              absurd (grind only (tie, other)))
+      ]
+
+-- An item that differs from the latest is above everything kept.
+above : (kept : List Text) (x : Text) → Alphabetical kept
+    → ((i : ℕ) (a : Text) → get_elem? kept i ≡ Some a → AtMost a x)
+    → get_elem? kept (length kept - 1) ≢ Some x
+    → (i : ℕ) (a : Text) → get_elem? kept i ≡ Some a → text_cmp a x ≡ Less
+above kept x rising most other i a at =
+    let inside = at_bound kept i at in
+    let last = has_some kept (length kept - 1) (omega only inside) in
+    let bound = most (length kept - 1) last.0 last.1 in
+    let differs : last.0 ≢ x = λ same. other (last.1 ∙ ap (λ it. Some it) same) in
+    let cases : (i < length kept - 1) ⊎ (i ≡ length kept - 1) = omega only inside in
+    elim cases [
+      | inl before ↦
+          text_total.trans a last.0 x (rising i (length kept - 1) a last.0 before at last.1) (strictly last.0 x bound differs)
+      | inr same ↦
+          let equal : a ≡ last.0 = grind only (at, last.1, same) in
+          subst (λ it. text_cmp it x ≡ Less) (sym equal) (strictly last.0 x bound differs)
+      ]
+
+ascending-snoc : (kept : List Text) (x : Text) → Alphabetical kept
+    → ((i : ℕ) (a : Text) → get_elem? kept i ≡ Some a → text_cmp a x ≡ Less) → Alphabetical (kept ++ [ x ])
+ascending-snoc kept x rising under i j a b before first second =
+    elim (snoc-at kept x i a first) [
+      | inl here ↦ elim (snoc-at kept x j b second) [
+          | inl there ↦ rising i j a b before here.1 there.1
+          | inr last ↦ subst (λ it. text_cmp a it ≡ Less) (sym last.1) (under i a here.1)
+          ]
+      | inr late ↦ elim (snoc-at kept x j b second) [
+          | inl there ↦ let place = late.0 in let inside = there.0 in absurd (omega only (before, place, inside))
+          | inr last ↦ let place = late.0 in let other = last.0 in absurd (omega only (before, place, other))
+          ]
+      ]
+
+abbrev Deduped : List Text → List Text → Type 0
+Deduped kept rest =
+    Alphabetical (dedup_onto text_eq kept rest)
+      × ((a : Text) → Listed a (dedup_onto text_eq kept rest) ↔ (Listed a kept ⊎ Listed a rest))
+
+none-among : (a : Text) → Listed a [] → ⊥
+none-among a (i, at) = grind only at
+
+deduped : (kept rest : List Text) → Alphabetical kept → Below kept rest → Rising rest → Deduped kept rest
+deduped kept [] rising _ _ =
+    (rising, λ a. (λ found. inl found, λ either. elim either [
+      | inl here ↦ here
+      | inr there ↦ absurd (none-among a there)
+      ]))
+deduped kept (x ∷ rest) rising below sorted = elim (step-is kept x) [
+  | inl same ↦
+      let more = deduped kept rest rising
+        (λ i j a b first second. below i (suc j) a b first second)
+        (λ i j a b before first second. sorted (suc i) (suc j) a b (omega only before) first second) in
+      let whole = subst (λ it. Alphabetical (dedup_onto text_eq it rest)
+          × ((a : Text) → Listed a (dedup_onto text_eq it rest) ↔ (Listed a kept ⊎ Listed a rest)))
+        (sym same.0) more in
+      (whole.0, λ a.
+        ( λ found. elim ((whole.1 a).0 found) [
+            | inl here ↦ inl here
+            | inr there ↦ inr ((among-cons x rest a).1 (inr there))
+            ]
+        , λ either. (whole.1 a).1 (elim either [
+            | inl here ↦ inl here
+            | inr there ↦ elim ((among-cons x rest a).0 there) [
+                | inl first ↦ inl (subst (λ it. Listed it kept) (sym first) same.1)
+                | inr later ↦ inr later
+                ]
+            ]) ))
+  | inr new ↦
+      let under = above kept x rising (λ i a at. below i 0 a x at refl) new.1 in
+      let more = deduped (kept ++ [ x ]) rest (ascending-snoc kept x rising under)
+        (λ i j a b first second. elim (snoc-at kept x i a first) [
+          | inl here ↦ below i (suc j) a b here.1 second
+          | inr last ↦
+              let up = sorted 0 (suc j) x b omega refl second in
+              subst (λ it. AtMost it b) (sym last.1) up
+          ])
+        (λ i j a b before first second. sorted (suc i) (suc j) a b (omega only before) first second) in
+      let whole = subst (λ it. Alphabetical (dedup_onto text_eq it rest)
+          × ((a : Text) → Listed a (dedup_onto text_eq it rest) ↔ (Listed a (kept ++ [ x ]) ⊎ Listed a rest)))
+        (sym new.0) more in
+      (whole.0, λ a.
+        ( λ found. elim ((whole.1 a).0 found) [
+            | inl here ↦ elim ((among-snoc kept x a).0 here) [
+                | inl old ↦ inl old
+                | inr last ↦ inr ((among-cons x rest a).1 (inl last))
+                ]
+            | inr there ↦ inr ((among-cons x rest a).1 (inr there))
+            ]
+        , λ either. (whole.1 a).1 (elim either [
+            | inl here ↦ inl ((among-snoc kept x a).1 (inl here))
+            | inr there ↦ elim ((among-cons x rest a).0 there) [
+                | inl first ↦ inl ((among-snoc kept x a).1 (inr first))
+                | inr later ↦ inr later
+                ]
+            ]) ))
+  ]
+
+pub texts-distinct : (values sorted classes : List Text) → Permᴰ values sorted → IsSorted text_cmp sorted
+    → classes ≡ dedup_onto text_eq [] sorted
+    → Alphabetical classes × ((a : Text) → Listed a classes ↔ Listed a values)
+texts-distinct values sorted classes moves order kept =
+    let all = deduped [] sorted (λ i j x y _ first _. absurd (grind only first))
+      (λ i j x y first _. absurd (grind only first)) order in
+    let whole = subst (λ it. Alphabetical it × ((a : Text) → Listed a it ↔ (Listed a [] ⊎ Listed a sorted)))
+      (sym kept) all in
+    (whole.0, λ a.
+      ( λ found. elim ((whole.1 a).0 found) [
+          | inl none ↦ absurd (none-among a none)
+          | inr here ↦ moves_to (Permᴰ.symm moves) here.0 a here.1
+          ]
+      , λ found. (whole.1 a).1 (inr (moves_to moves found.0 a found.1)) ))

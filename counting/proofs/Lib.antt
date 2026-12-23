@@ -4,6 +4,7 @@ pub mod Codes
 pub mod Counts
 pub mod Orders
 pub mod Tables
+pub mod Texts
 use Rattle.counting.crate.needs {𝓁} as goal
 use Rattle.counting.specs as specs
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
@@ -13,14 +14,22 @@ from Rattle.core.specs.Lemmas.Lists use at_replicate
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, drop_next
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
 from Rattle.core.specs.Traits.Clone use Appends, AreClones, Equal
-from Rattle.core.specs.Traits.Cmp use is_eq, nat_cmp
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, flipped, text_total
+from Rattle.core.specs.Traits.Calls use Reaches, at_start, called
+from Rattle.core.specs.Traits.Cmp use Greater, IsSorted, Less, Ordering, is_eq, nat_cmp, text_cmp
+from Rattle.core.specs.Traits.Cmp use Equal as Tied
+use Rattle.core.specs.Sequences.Search as search
+from Rattle.core.crate.declarations use str-RefStr-Value
+from Rattle.counting.crate.closures use find_text-closure-1-FnMut-call_mut-post, find_text-closure-1-Value
+from RattleOwnership.References use RefValue
+from Rattle.counting.crate.proofs.Texts use same-order, texts-distinct
 from Rattle.counting.crate.proofs.Codes use among-back, among-front, distinct-is, snoc-at
 from Rattle.counting.crate.proofs.Codes use same-place
 from Rattle.counting.crate.proofs.Counts use among-snoc-is, count-few, count-next, count-snoc, nones, tallied
 from Rattle.counting.crate.proofs.Orders use length-counting, positions-perm, shuffled-perm, shuffled-step
 from Rattle.counting.crate.proofs.Tables use
     bumped-few, bumped-square, pairs-next, read, tabulated, zeros-cell, zeros-square
-from RattleGenerated.Prelude use Some, not
+from RattleGenerated.Prelude use Err, None, Ok, Some, not
 from native.Bool use eqb
 from native.List use drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, length, length-set, length-take_of_le, Perm-length-eq, replicate, set,
     take, take-append-drop, drop, drop-take
@@ -28,7 +37,7 @@ from std.Bool use cond
 from std.List use append-nil, append_assoc, List, [], ◌∷◌, ◌++◌, Perm, Permᴰ
 use std.List.Perm
 from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
-from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
 pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, append-nil, append_assoc)
 
@@ -489,3 +498,113 @@ tally-returns-clause-few known = λ at.
           let none = get_or-eq_default known.loop-i.counts 0 out in
           omega only none
       ]
+
+some-same : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
+some-same {A} {x} {y} e = ap (λ it. elim it as (λ _. A) [ | Some a ↦ a | None ↦ x ]) e
+
+abbrev Asks : Type 0
+Asks = find_text-closure-1-Value (RefValue str-RefStr-Value)
+
+-- The closure never changes the text that it holds.
+stays : (start it : Asks) → Reaches {𝓁} (find_text-closure-1-FnMut-call_mut-post {𝓁} record {}) start it → it ≡ start
+stays start _ at_start = refl
+stays start _ (called it arguments result after before post) = post.lower.end-value ∙ stays start it before
+
+compares : (text : str-RefStr-Value)
+    → search.Computes {𝓁} (find_text-closure-1-FnMut-call_mut-post {𝓁} record {}) (record { text = record { now = text } })
+        (λ item. text_cmp item text.now)
+compares text it arguments result after before post =
+    let same = stays (record { text = record { now = text } }) it before in
+    let body = post.lower in
+    let gives : body.cmp.result ≡ text_cmp body.as_str.result.now it.text.now.now = body.cmp.ensures in
+    body.self-returns ∙ gives ∙ ap₂ text_cmp body.as_str.ensures.value (ap (λ it. it.text.now.now) same)
+
+found-text : (known : goal.find_text-at-returns-clause-place)
+    → search.Finds (λ item. text_cmp item known.args.text.now) known.args.texts.now known.binary_search_by.result
+found-text known =
+    let text = known.args.text.now in
+    known.binary_search_by.ensures.finds (λ item. text_cmp item text) (compares known.args.text)
+      λ i j x y before first second.
+        let up = known.requires.alphabetical i j x y before first second in
+        ( λ more. flipped text_total {x = text} {y = y} (text_total.trans text x y (flipped text_total {x = x} {y = text} more) up)
+        , λ less. text_total.trans x y text up less )
+
+pub find_text-returns-clause-place : goal.find_text-returns-clause-place-goal
+find_text-returns-clause-place known i is = elim known.match-binary_search_by.branch [
+  | inl way ↦
+      let found = subst (λ it. search.Finds (λ item. text_cmp item known.args.text.now) known.args.texts.now it)
+        way.in-Ok.is (found-text known) in
+      let place : way.in-Ok.field-0 ≡ i = grind only (sym way.value-is ∙ is) in
+      ap (get_elem? known.args.texts.now) (sym place) ∙ found.0.1
+        ∙ ap (λ it. Some it) (same-order found.0.0 known.args.text.now found.0.2)
+  | inr way ↦ absurd (grind only (sym way.value-is ∙ is))
+  ]
+
+pub find_text-returns-clause-missing : goal.find_text-returns-clause-missing-goal
+find_text-returns-clause-missing known is listed = elim known.match-binary_search_by.branch [
+  | inl way ↦ absurd (grind only (sym way.value-is ∙ is))
+  | inr way ↦
+      let text = known.args.text.now in
+      let found = subst (λ it. search.Finds (λ item. text_cmp item text) known.args.texts.now it)
+        way.in-Err.is (found-text known) in
+      let tie = equals_itself text_total text in
+      let sides : (listed.0 < way.in-Err.field-0) ⊎ (way.in-Err.field-0 ≤ listed.0) = omega in
+      elim sides [
+        | inl before ↦ let less = found.0 listed.0 text before listed.1 in absurd (grind only (tie, less))
+        | inr after ↦ let more = found.1 listed.0 text after listed.1 in absurd (grind only (tie, more))
+        ]
+  ]
+
+pub distinct_texts-loop-i-preserved : goal.distinct_texts-loop-i-preserved-goal
+distinct_texts-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let pushed = known.push.ensures.value in
+    let long = before.long in
+    let value : known.from.result ≡ known.element-values.value.now = known.from.ensures.value in
+    record {
+      inside = grind default_tactic;
+      long = grind default_tactic;
+      same = λ j early text.
+        let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega only (early, known.i.is) in
+        elim cases [
+          | inl old ↦
+              let kept : get_elem? known.borrow-push.new j ≡ get_elem? known.loop-i.texts j =
+                ap (λ it. get_elem? it j) pushed ∙ at_front known.loop-i.texts [ known.from.result ] j (omega only (old, long)) in
+              subst (λ it. (it ≡ Some text) ↔ (get_elem? known.args.values.now j ≡ Some (record { now = text }))) (sym kept)
+                (before.same j old text)
+          | inr now ↦
+              let mine : get_elem? known.borrow-push.new j ≡ Some known.element-values.value.now =
+                ap (λ it. get_elem? it j) pushed ∙ ap (λ it. get_elem? (known.loop-i.texts ++ [ known.from.result ]) it) (now ∙ sym long)
+                  ∙ at_end known.loop-i.texts known.from.result ∙ ap (λ it. Some it) value in
+              let given : get_elem? known.args.values.now j ≡ Some known.element-values.value =
+                ap (get_elem? known.args.values.now) now ∙ known.element-values.is in
+              ( λ at. given ∙ ap (λ it. Some (record { now = it })) (some-same (sym mine ∙ at))
+              , λ at. mine ∙ ap (λ it. Some it.now) (some-same (sym given ∙ at)) )
+          ];
+    }
+
+texts-both : (known : goal.distinct_texts-at-returns-clause-alphabetical)
+    → specs.Alphabetical known.borrow-dedup.new
+      × ((text : specs.Text) → specs.Listed text known.borrow-dedup.new ↔ specs.Listed (record { now = text }) known.args.values.now)
+texts-both known =
+    let before = known.loop-i.invariant in
+    let all : known.loop-i.i ≡ length known.args.values.now = omega only (before.inside, known.loop-i-test.is, known.len-2.ensures.value) in
+    let made = texts-distinct known.loop-i.texts known.borrow-deref_mut.new known.borrow-dedup.new
+      (subst (λ it. Permᴰ it known.borrow-deref_mut.new) known.deref_mut.ensures.before
+        (subst (λ it. Permᴰ known.deref_mut.result.old it) known.deref_mut.ensures.after known.sort.ensures.moves))
+      (subst (λ it. IsSorted text_cmp it) known.deref_mut.ensures.after known.sort.ensures.sorts.0)
+      known.dedup.ensures.value in
+    ( made.0
+    , λ text.
+        ( λ found. let there = (made.1 text).0 found in
+            let inside : there.0 < known.loop-i.i = omega only (at_bound known.loop-i.texts there.0 there.1, before.long) in
+            (there.0, (before.same there.0 inside text).0 there.1)
+        , λ found.
+            let inside : found.0 < known.loop-i.i = omega only (at_bound known.args.values.now found.0 found.1, all) in
+            (made.1 text).1 (found.0, (before.same found.0 inside text).1 found.1) ) )
+
+pub distinct_texts-returns-clause-alphabetical : goal.distinct_texts-returns-clause-alphabetical-goal
+distinct_texts-returns-clause-alphabetical known = (texts-both known).0
+
+pub distinct_texts-returns-clause-same : goal.distinct_texts-returns-clause-same-goal
+distinct_texts-returns-clause-same known = (texts-both known).1

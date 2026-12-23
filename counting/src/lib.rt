@@ -4,7 +4,10 @@
 #![total]
 
 ghost { from native.List use get_elem?, get_or, length };
-ghost { from RattleGenerated.Prelude use Some };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from Prim.Native.Nat use ℕ };
+ghost { from std.Logic use ◌↔◌ };
+ghost { from std.Path use ◌≡◌ };
 ghost { from std.List use Perm, ◌++◌ };
 
 /// Rows where both labels agree.
@@ -55,6 +58,34 @@ pub fn distinct(values: &[usize]) -> Vec<usize>
     classes.sort();
     classes.dedup();
     classes
+}
+
+/// The different texts in ascending order.
+pub fn distinct_texts(values: &[&str]) -> Vec<String>
+    ensures alphabetical { specs.Alphabetical result }
+    ensures same { (text : specs.Text) → specs.Listed text result ↔ specs.Listed (record { now = text }) values.now }
+{
+    let mut texts: Vec<String> = Vec::with_capacity(values.len());
+    let mut i = 0usize;
+    while i < values.len() {
+        texts.push(String::from(values[i]));
+        i += 1;
+    }
+    texts.sort();
+    texts.dedup();
+    texts
+}
+
+/// The place of `text` in a list of different texts in ascending order.
+pub fn find_text(texts: &[String], text: &str) -> Option<usize>
+    requires alphabetical { specs.Alphabetical texts.now }
+    ensures place { (i : ℕ) → result ≡ Some i → get_elem? texts.now i ≡ Some text.now }
+    ensures missing { result ≡ None → specs.Listed text.now texts.now → ⊥ }
+{
+    match texts.binary_search_by(|item| item.as_str().cmp(&text)) {
+        Ok(i) => Some(i),
+        Err(_) => None,
+    }
 }
 
 /// The place of `label` in `classes`.
