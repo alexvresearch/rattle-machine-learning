@@ -1,0 +1,165 @@
+-- An order of all floats. Both zeros are equal, and a NaN comes last.
+from RattleIeee.Compare use eq, le, lt
+from RattleIeee.Float use Float, fin, inf, is_nan, nan
+from RattleSep.Proofs.Ieee.Chain use le_of_not-lt, lt_of_lt_of_le
+from RattleSep.Proofs.Ieee.Class use NotNan
+from RattleTriples.Tests use T
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering, reversed
+from std.Bool use Bool, cond, false, not, true
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, sym
+
+abbrev pub rising : Float → Float → Ordering
+rising x y =
+    cond (lt x y) Less
+      (cond (lt y x) Greater
+        (cond (is_nan x) (cond (is_nan y) Equal Greater) (cond (is_nan y) Less Equal)))
+
+pub below-not-above : (x y : Float) → lt x y ≡ true → lt y x ≡ false
+below-not-above (fin _ _ _) (fin _ _ _) below = grind only below
+below-not-above (fin _ _ _) (inf _) below = grind only below
+below-not-above (inf _) (fin _ _ _) below = grind only below
+below-not-above (inf _) (inf _) below = grind only below
+below-not-above (nan _ _ _) _ below = grind only below
+below-not-above _ (nan _ _ _) below = grind only below
+
+nan-below : (x y : Float) → is_nan x ≡ true → lt x y ≡ false
+nan-below (fin _ _ _) _ never = grind only never
+nan-below (inf _) _ never = grind only never
+nan-below (nan _ _ _) _ _ = refl
+
+nan-above : (x y : Float) → is_nan y ≡ true → lt x y ≡ false
+nan-above _ (fin _ _ _) never = grind only never
+nan-above _ (inf _) never = grind only never
+nan-above (fin _ _ _) (nan _ _ _) _ = refl
+nan-above (inf _) (nan _ _ _) _ = refl
+nan-above (nan _ _ _) (nan _ _ _) _ = refl
+
+to_T : {b : Bool} → b ≡ true → T b
+to_T {b = true} _ = grind_qf
+to_T {b = false} never = grind_qf
+
+from_T : {b : Bool} → T b → b ≡ true
+from_T {b = true} _ = refl
+from_T {b = false} never = absurd never
+
+number : (x : Float) → is_nan x ≡ false → NotNan x
+number _ is = grind_qf
+
+not-below : (x y : Float) → is_nan x ≡ false → is_nan y ≡ false → lt x y ≡ false → le y x ≡ true
+not-below x y one two not_ =
+    from_T (le_of_not-lt x y (number x one) (number y two) (to_T (ap not not_)))
+
+-- What is not below stays so along a chain.
+pub not-below-trans : (x y z : Float) → is_nan x ≡ false → is_nan y ≡ false → is_nan z ≡ false
+    → lt y x ≡ false → lt z y ≡ false → lt z x ≡ false
+not-below-trans x y z nx ny nz first second = decide (lt z x) refl
+  where
+    decide : (b : Bool) → lt z x ≡ b → lt z x ≡ false
+    decide false is = is
+    decide true is =
+        let chained = from_T (lt_of_lt_of_le z x y (to_T is) (to_T (not-below y x ny nx first))) in
+        absurd (grind only (chained, second))
+
+below-real : (x y : Float) → lt x y ≡ true → is_nan y ≡ false
+below-real x y below = decide (is_nan y) refl
+  where
+    decide : (b : Bool) → is_nan y ≡ b → is_nan y ≡ false
+    decide false is = is
+    decide true is = let never = nan-above x y is in absurd (grind only (never, below))
+
+pub below-trans : (x y z : Float) → lt x y ≡ true → lt z y ≡ false → is_nan z ≡ false → lt x z ≡ true
+below-trans x y z below not_ nz = from_T (lt_of_lt_of_le x y z (to_T below) (to_T (not-below z y nz (below-real x y below) not_)))
+
+-- `is_nan` and `lt` decide the order, so three values have few cases.
+order-of : (p q n m : Bool) → Ordering
+order-of p q n m = cond p Less (cond q Greater (cond n (cond m Equal Greater) (cond m Less Equal)))
+
+pub rising-total : IsTotalOrder rising
+rising-total = record { antisymm = flip; trans = chain; congr = same; }
+  where
+    flip : (x y : Float) → rising x y ≡ reversed (rising y x)
+    flip x y = grind (below-not-above)
+    chain : (x y z : Float) → rising x y ≡ Less → rising y z ≡ Less → rising x z ≡ Less
+    chain x y z one two = grind (below-not-above, nan-below, nan-above, below-trans, not-below-trans)
+    same : (x y z : Float) → rising x y ≡ Equal → rising x z ≡ rising y z
+    same x y z is = grind (below-not-above, nan-below, nan-above, below-trans, not-below-trans)
+
+pub eq-self : (x : Float) → is_nan x ≡ false → eq x x ≡ true
+eq-self (fin false _ _) _ = grind_qf
+eq-self (fin true _ _) _ = grind_qf
+eq-self (inf false) _ = refl
+eq-self (inf true) _ = refl
+eq-self (nan _ _ _) never = absurd (grind only never)
+
+pub eq-swap : (x y : Float) → eq x y ≡ eq y x
+eq-swap (fin false _ _) (fin false _ _) = grind_qf
+eq-swap (fin false _ _) (fin true _ _) = grind_qf
+eq-swap (fin true _ _) (fin false _ _) = grind_qf
+eq-swap (fin true _ _) (fin true _ _) = grind_qf
+eq-swap (fin _ _ _) (inf _) = refl
+eq-swap (inf _) (fin _ _ _) = refl
+eq-swap (inf false) (inf false) = refl
+eq-swap (inf false) (inf true) = refl
+eq-swap (inf true) (inf false) = refl
+eq-swap (inf true) (inf true) = refl
+eq-swap (nan _ _ _) (nan _ _ _) = refl
+eq-swap (nan _ _ _) (fin _ _ _) = refl
+eq-swap (nan _ _ _) (inf _) = refl
+eq-swap (fin _ _ _) (nan _ _ _) = refl
+eq-swap (inf _) (nan _ _ _) = refl
+
+pub eq-not-below : (x y : Float) → eq x y ≡ true → lt x y ≡ false
+eq-not-below (fin false _ _) (fin false _ _) same = grind only same
+eq-not-below (fin false _ _) (fin true _ _) same = grind only same
+eq-not-below (fin true _ _) (fin false _ _) same = grind only same
+eq-not-below (fin true _ _) (fin true _ _) same = grind only same
+eq-not-below (fin _ _ _) (inf _) same = absurd (grind only same)
+eq-not-below (inf _) (fin _ _ _) same = absurd (grind only same)
+eq-not-below (inf false) (inf _) _ = refl
+eq-not-below (inf true) (inf true) _ = refl
+eq-not-below (inf true) (inf false) same = absurd (grind only same)
+eq-not-below (nan _ _ _) _ _ = refl
+eq-not-below (fin _ _ _) (nan _ _ _) _ = refl
+eq-not-below (inf _) (nan _ _ _) _ = refl
+
+pub eq-real : (x y : Float) → eq x y ≡ true → is_nan x ≡ false
+eq-real (fin _ _ _) _ _ = refl
+eq-real (inf _) _ _ = refl
+eq-real (nan _ _ _) _ never = absurd (grind only never)
+
+pub below-not-eq : (x y : Float) → lt x y ≡ true → eq x y ≡ false
+below-not-eq x y below = decide (eq x y) refl
+  where
+    decide : (b : Bool) → eq x y ≡ b → eq x y ≡ false
+    decide false is = is
+    decide true is = let never = eq-not-below x y is in absurd (grind only (never, below))
+
+-- Two numbers that are not equal and not in one order are in the other.
+pub above : (x y : Float) → is_nan x ≡ false → is_nan y ≡ false → lt x y ≡ false → eq x y ≡ false → lt y x ≡ true
+above x y nx ny not_ differ =
+    let either = not-below x y nx ny not_ in
+    let other = eq-swap x y in
+    grind only (either, other, differ)
+
+pub eq-below : (x y z : Float) → is_nan x ≡ false → is_nan y ≡ false → is_nan z ≡ false
+    → eq x y ≡ true → lt y z ≡ true → lt x z ≡ true
+eq-below x y z nx ny nz same below = decide (lt x z) refl
+  where
+    decide : (b : Bool) → lt x z ≡ b → lt x z ≡ true
+    decide true is = is
+    decide false is =
+        let never = not-below-trans z x y nz nx ny is (eq-not-below y x (eq-swap y x ∙ same)) in
+        absurd (grind only (never, below))
+
+pub below-eq : (x y z : Float) → is_nan z ≡ false → lt x y ≡ true → eq y z ≡ true → lt x z ≡ true
+below-eq x y z nz below same = below-trans x y z below (eq-not-below z y (eq-swap z y ∙ same)) nz
+
+pub rising-keeps : (x y : Float) → rising x y ≢ Greater → lt y x ≡ false
+rising-keeps x y most = decide (lt y x) refl
+  where
+    decide : (b : Bool) → lt y x ≡ b → lt y x ≡ false
+    decide false is = is
+    decide true is =
+        let other = below-not-above y x is in
+        absurd (most (grind only (is, other)))

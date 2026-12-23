@@ -1,5 +1,6 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Ranks
 pub mod Rows
 use Rattle.scores.crate.needs {𝓁} as goal
 use Rattle.scores.specs as specs
@@ -9,18 +10,54 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌*◌, �
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
 from Rattle.scores.types use ClassScores
+from Rattle.scores.crate.proofs.Ranks use
+    all-marked, area-of, by-score, lower-start, marked-next, none-tied, num, ordered, ranked-next, ranked-start, tally-step
+use Rattle.numeric.specs.Order as order
+from Rattle.core.specs.Lemmas.Lists use moves_to
 from Rattle.scores.crate.proofs.Rows use
     averaged, away-length, gaps-length, labels-snoc, read, snoc-at, take-next, total-snoc
 from RattleGenerated.Prelude use Some
-from RattleIeee.Arithmetic use add, div
+from RattleIeee.Arithmetic use add, div, mul
 from RattleIeee.Float use Float, binary64
-from native.List use drop, drop_of_length-le, get_elem?, get_or, length, take, take_of_length-le
-from std.Bool use true
-from std.List use [], List, ◌∷◌, ◌++◌
+from native.Bool use eqb
+from native.List use length-append, drop, drop_of_length-le, get_elem?, get_or, length, take, take_of_length-le
+from RattleIeee.Compare use eq, lt
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+use std.List.Permᴰ
+from std.List use [], List, ◌∷◌, ◌++◌, Permᴰ, append_assoc
 from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
 from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
 pub ruleset default_tactic = (auto, drop_next, drop_of_length-le)
+
+plus-one : (i : ℕ) → i + 1 ≡ suc i
+plus-one i = omega
+
+last-or : (a j : ℕ) → a ≤ j → (a < j) ⊎ (a ≡ j)
+last-or a j less = omega only less
+
+below-next : (a j k : ℕ) → a < k → k ≡ j + 1 → a ≤ j
+below-next a j k less next = omega only (less, next)
+
+split-kind : (kind same low : Bool) → same ≡ true → low ≡ false
+    → (num (kind && same) ≡ num kind) × (num (not kind && same) ≡ num (not kind)) × (num (not kind && low) ≡ 0)
+split-kind true same low is-so is-not = (ap num is-so, refl, refl)
+split-kind false same low is-so is-not = (refl, ap num is-so, ap num is-not)
+
+counts-of : (hits misses next-hits next-misses : ℕ) (kind : Bool)
+    → ((kind ≡ true) × (next-hits ≡ hits + 1) × (next-misses ≡ misses))
+      ⊎ ((kind ≡ false) × (next-hits ≡ hits) × (next-misses ≡ misses + 1))
+    → (next-hits ≡ hits + num kind) × (next-misses ≡ misses + num (not kind)) × (next-hits + next-misses ≡ hits + misses + 1)
+counts-of hits misses next-hits next-misses kind (inl hit) =
+    let k0 : num kind ≡ 1 = ap num hit.0 in
+    let k1 : num (not kind) ≡ 0 = ap (λ it. num (not it)) hit.0 in
+    let a = hit.1 in let b = hit.2 in
+    (omega only (k0, a), omega only (k1, b), omega only (a, b))
+counts-of hits misses next-hits next-misses kind (inr miss) =
+    let k0 : num kind ≡ 0 = ap num miss.0 in
+    let k1 : num (not kind) ≡ 1 = ap (λ it. num (not it)) miss.0 in
+    let a = miss.1 in let b = miss.2 in
+    (omega only (k0, a), omega only (k1, b), omega only (a, b))
 
 pub classification_report-class_scores-row-requires-clause-small :
     goal.classification_report-class_scores-row-requires-clause-small-goal
@@ -170,3 +207,188 @@ spread-returns known = λ it same.
         ∙ ap (div binary64 known.loop-i-2.sum) known.count.ensures.value
         ∙ averaged true (specs.away origin offset list) known.loop-i.scale known.loop-i-2.sum known.len-3.result top
             known.if-scale-eq0.is sum (known.len-3.ensures.value ∙ sym (away-length origin offset list)) )
+
+pub roc_auc_score-loop-i-preserved : goal.roc_auc_score-loop-i-preserved-goal
+roc_auc_score-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let actual = known.args.actual.now in
+    let scores = known.args.scores.now in
+    let high = known.in_ok-positive.field-0 in
+    let before = known.loop-i.invariant in
+    let pushed = known.push.ensures.value in
+    let next = known.i.is in
+    let row : specs.Row = (known.element-scores.value, eqb known.element-actual.value high) in
+    let test = known.loop-i-test.is in
+    let size = known.len-2.ensures.value in
+    let long = before.long in
+    let longer = length-append known.loop-i.order [ row ] in
+    record {
+      inside = omega only (test, size, next);
+      long = ap length pushed ∙ longer ∙ ap (λ it. it + 1) long ∙ sym next;
+      rows =
+        ap₂ (λ it at. it ++ specs.marked high (drop at actual) (drop at scores)) pushed (next ∙ plus-one i)
+          ∙ append_assoc known.loop-i.order [ row ] (specs.marked high (drop (suc i) actual) (drop (suc i) scores))
+          ∙ ap (λ it. known.loop-i.order ++ it)
+              (sym (marked-next high actual scores i known.element-actual.value known.element-scores.value
+                known.element-actual.is known.element-scores.is))
+          ∙ before.rows;
+    }
+
+pub roc_auc_score-loop-i-3-init : goal.roc_auc_score-loop-i-3-init-goal
+roc_auc_score-loop-i-3-init known =
+    let rows = known.borrow-deref_mut.new in
+    let i = known.loop-i-2.i in
+    let before = known.loop-i-2.invariant in
+    let first = known.element-value.value in
+    let at : get_elem? rows i ≡ Some first =
+      ap (λ it. get_elem? it i) (sym known.deref-score.ensures.value) ∙ known.element-value.is in
+    let few = before.few in
+    record {
+      from = omega;
+      inside = before.inside;
+      few = omega only few;
+      tied = λ a x low high _. absurd (omega only (low, high));
+      hits = none-tied rows i known.loop-i-2.negatives known.loop-i-2.wins first (λ row. row.1) at before.ranked;
+      misses = none-tied rows i known.loop-i-2.negatives known.loop-i-2.wins first (λ row. not row.1) at before.ranked;
+      lower = lower-start rows i known.loop-i-2.negatives known.loop-i-2.wins first at before.ranked;
+    }
+
+pub roc_auc_score-loop-i-3-preserved : goal.roc_auc_score-loop-i-3-preserved-goal
+roc_auc_score-loop-i-3-preserved known =
+    let rows = known.borrow-deref_mut.new in
+    let j = known.loop-i-3.i in
+    let before = known.loop-i-3.invariant in
+    let score = known.element-value.value.0 in
+    let row = known.element-value-2.value in
+    let at : get_elem? rows j ≡ Some row =
+      ap (λ it. get_elem? it j) (sym known.deref.ensures.value) ∙ known.element-value-2.is in
+    let again : get_elem? rows j ≡ Some known.element-value-3.value =
+      ap (λ it. get_elem? it j) (sym known.deref-then-deref-score.ensures.value) ∙ known.element-value-3.is in
+    let same : known.element-value-3.value ≡ row = grind only (at, again) in
+    let tied : eq row.0 score ≡ true = known.if-deref-score.is in
+    let next = known.i.is in
+    let up = next ∙ plus-one j in
+    let from = before.from in
+    let test = known.if-i-len.is in
+    let size = known.len-4.ensures.value in
+    let few = before.few in
+    let kinds = split-kind row.1 (eq row.0 score) (lt row.0 score) tied (order.eq-not-below row.0 score tied) in
+    let hit-step = tally-step (specs.hit score) rows j row at in
+    let miss-step = tally-step (specs.miss score) rows j row at in
+    let lower-step = tally-step (specs.lower score) rows j row at in
+    let hits = before.hits in
+    let misses = before.misses in
+    let lower = before.lower in
+    let now-hits = ap (λ it. specs.tally (specs.hit score) (take it rows)) up in
+    let now-misses = ap (λ it. specs.tally (specs.miss score) (take it rows)) up in
+    let now-lower = ap (λ it. specs.tally (specs.lower score) (take it rows)) up in
+    let counted = counts-of known.loop-i-3.hits known.loop-i-3.misses known.if-deref.hits known.if-deref.misses
+      row.1
+      (elim known.if-deref.branch [
+        | inl way ↦ inl (ap (λ it. it.1) (sym same) ∙ way.if-deref.is, way.hits-is ∙ way.hits.is, way.misses-is)
+        | inr way ↦ inr (ap (λ it. it.1) (sym same) ∙ way.if-deref.is, way.hits-is, way.misses-is ∙ way.misses.is)
+        ]) in
+    let first = counted.0 in
+    let second = counted.1 in
+    let third = counted.2 in
+    let k0 = kinds.0 in
+    let k1 = kinds.1 in
+    let k2 = kinds.2 in
+    record {
+      from = omega only (from, next);
+      inside = omega only (test, size, next);
+      few = omega only (few, third, next);
+      tied = λ a x low high found. elim (last-or a j (below-next a j known.i.result high next)) [
+        | inl old ↦ before.tied a x low old found
+        | inr new ↦
+            let it : row ≡ x = grind only (at, found, new) in
+            subst (λ it. eq it.0 score ≡ true) it tied
+        ];
+      hits = omega only (first, hits, hit-step, now-hits, k0);
+      misses = omega only (second, misses, miss-step, now-misses, k1);
+      lower = omega only (lower, lower-step, now-lower, k2);
+    }
+
+pub roc_auc_score-loop-i-2-preserved : goal.roc_auc_score-loop-i-2-preserved-goal
+roc_auc_score-loop-i-2-preserved known =
+    let rows = known.borrow-deref_mut.new in
+    let i = known.loop-i-2.i in
+    let j = known.loop-i-3.i in
+    let outer = known.loop-i-2.invariant in
+    let inner = known.loop-i-3.invariant in
+    let first = known.element-value.value in
+    let facts = ordered known.in_ok-positive.field-0 known.args.actual.now known.args.scores.now
+      known.deref_mut.result.old known.deref_mut.result.new rows
+      (known.deref_mut.ensures.before ∙ all-marked known.in_ok-positive.field-0 known.args.actual.now known.args.scores.now
+        known.loop-i.i known.loop-i.order (subst (λ it. it ≤ known.loop-i.i) known.len-2.ensures.value known.loop-i-test.is) known.loop-i.invariant.rows)
+      known.deref_mut.ensures.after known.sort_unstable_by.ensures.moves
+      (known.sort_unstable_by.ensures.sorts (λ x y. order.rising x.0 y.0) (by-score, λ before two result after reached made. (λ less. sym made.lower ∙ less, λ less. made.lower ∙ less)))
+      (known.decisions-positive.ensures.finite known.in_ok-positive.field-0 known.in_ok-positive.is) in
+    let at : get_elem? rows i ≡ Some first =
+      ap (λ it. get_elem? it i) (sym known.deref-score.ensures.value) ∙ known.element-value.is in
+    let next : (x : specs.Row) → get_elem? rows j ≡ Some x → eq x.0 first.0 ≡ false =
+      λ x found. elim known.not-then-i-len.branch [
+        | inl way ↦
+            let test = way.if-i-len.is in
+            let size = known.len-4.ensures.value in
+            let bound = at_bound rows j found in
+            absurd (omega only (test, size, bound))
+        | inr way ↦
+            let here : get_elem? rows j ≡ Some way.element-value-2.value =
+              ap (λ it. get_elem? it j) (sym way.deref.ensures.value) ∙ way.element-value-2.is in
+            let same : way.element-value-2.value ≡ x = grind only (here, found) in
+            subst (λ it. eq it.0 first.0 ≡ false) same way.if-deref-score.is
+        ] in
+    let from = inner.from in
+    let more : i < j = elim (last-or i j (omega only from)) [
+      | inl less ↦ less
+      | inr same ↦
+          let never = next first (ap (get_elem? rows) (sym same) ∙ at) in
+          let self = order.eq-self first.0 (facts.1 i first at) in
+          absurd (grind only (never, self))
+      ] in
+    let sum = known.negatives.is in
+    let few = inner.few in
+    let ranked = ranked-next rows i j known.loop-i-2.negatives known.loop-i-3.hits known.loop-i-3.misses
+      known.loop-i-2.wins first facts.0 facts.1 at more inner.tied next inner.hits inner.misses inner.lower outer.ranked in
+    record {
+      inside = inner.inside;
+      few = omega only (few, sum);
+      ranked = subst (λ it. specs.Ranked rows j it known.negatives.result)
+        (sym (known.wins.is
+          ∙ ap₂ (λ a b. add binary64 known.loop-i-2.wins (mul binary64 a b)) known.count.ensures.value
+              (ap₂ (add binary64) known.count-2.ensures.value
+                (ap₂ (mul binary64) known.float.ensures.value known.count-3.ensures.value))))
+        (subst (specs.Ranked rows j _) (sym sum) ranked);
+    }
+
+pub roc_auc_score-loop-i-2-init : goal.roc_auc_score-loop-i-2-init-goal
+roc_auc_score-loop-i-2-init known = record {
+  inside = omega;
+  few = omega;
+  ranked = subst (λ it. specs.Ranked known.borrow-deref_mut.new 0 it 0) (sym known.float-wins.ensures.value)
+    (ranked-start known.borrow-deref_mut.new);
+}
+
+pub roc_auc_score-returns-clause-ranked : goal.roc_auc_score-returns-clause-ranked-goal
+roc_auc_score-returns-clause-ranked known it is =
+    let high = known.in_ok-positive.field-0 in
+    let actual = known.args.actual.now in
+    let scores = known.args.scores.now in
+    let rows = known.borrow-deref_mut.new in
+    let same : known.plain.result ≡ it = grind only is in
+    let facts = ordered high actual scores known.deref_mut.result.old known.deref_mut.result.new rows
+      (known.deref_mut.ensures.before ∙ all-marked high actual scores known.loop-i.i known.loop-i.order
+        (subst (λ it. it ≤ known.loop-i.i) known.len-2.ensures.value known.loop-i-test.is) known.loop-i.invariant.rows)
+      known.deref_mut.ensures.after known.sort_unstable_by.ensures.moves
+      (known.sort_unstable_by.ensures.sorts (λ x y. order.rising x.0 y.0) (by-score, λ before two result after reached made. (λ less. sym made.lower ∙ less, λ less. made.lower ∙ less)))
+      (known.decisions-positive.ensures.finite high known.in_ok-positive.is) in
+    let area = area-of (specs.marked high actual scores) rows known.loop-i-2.i known.loop-i-2.negatives known.len-5.result
+      known.loop-i-2.wins facts.2 (subst (λ it. it ≤ known.loop-i-2.i) known.len-3.ensures.value known.loop-i-2-test.is)
+      known.len-5.ensures.value known.loop-i-2.invariant.ranked in
+    ( high
+    , known.decisions-positive.ensures.binary high known.in_ok-positive.is
+    , subst (specs.Area (specs.marked high actual scores))
+        (sym (ap numbers.number (sym same) ∙ known.plain.ensures.value
+          ∙ ap₂ (λ a b. div binary64 known.loop-i-2.wins (mul binary64 a b)) known.count-4.ensures.value known.count-5.ensures.value))
+        area )

@@ -1,0 +1,433 @@
+-- Rows in the order of their scores, one group of equal scores at a time.
+mod Ranks where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.numeric.specs use item
+from Rattle.numeric.specs use zero as nought
+use Rattle.numeric.specs.Order as order
+from Rattle.scores.specs use
+    Levels, Area, Finite, Ranked, Row, at_score, float, gain, half, hit, lower, marked, miss, tally, wins
+from RattleGenerated.Prelude use Some
+from Rattle.core.specs.Traits.Cmp use IsSorted, IsTotalOrder
+from Rattle.core.specs.Lemmas.Lists use moves_to
+from RattleIeee.Arithmetic use add, div, mul
+from RattleIeee.Compare use eq, lt
+from RattleIeee.Float use Float, binary64, is_nan, fin, inf, nan
+from native.Bool use eqb
+from native.List use
+    drop, drop_of_length-le, get_elem?, get_or, get_or-append, get_or-append_right, length, length-append, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌, Permᴰ, append-nil
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+abbrev pub num : Bool → ℕ
+num b = cond b 1 0
+
+pub real : (x : Float) → is_finite x ≡ true → is_nan x ≡ false
+real (fin _ _ _) _ = refl
+real (inf _) _ = refl
+real (nan _ _ _) never = absurd (grind only never)
+
+pub take-at : {A : Type 0} (list : List A) (i a : ℕ) (x : A)
+    → get_elem? (take i list) a ≡ Some x → (a < i) × (get_elem? list a ≡ Some x)
+take-at [] zero a x at = absurd (grind only at)
+take-at [] (suc i) a x at = absurd (grind only at)
+take-at (first ∷ rest) zero a x at = absurd (grind only at)
+take-at (first ∷ rest) (suc i) zero x at = (omega, at)
+take-at (first ∷ rest) (suc i) (suc a) x at =
+    let deep = take-at rest i a x at in
+    let less = deep.0 in
+    (omega only less, deep.1)
+
+pub at-take : {A : Type 0} (list : List A) (i a : ℕ) (x : A)
+    → a < i → get_elem? list a ≡ Some x → get_elem? (take i list) a ≡ Some x
+at-take [] i a x less at = absurd (grind only at)
+at-take (first ∷ rest) zero a x less at = absurd (omega only less)
+at-take (first ∷ rest) (suc i) zero x less at = at
+at-take (first ∷ rest) (suc i) (suc a) x less at = at-take rest i a x (omega only less) at
+
+pub take-more : {A : Type 0} (list : List A) (i : ℕ) (x : A)
+    → get_elem? list i ≡ Some x → take (suc i) list ≡ take i list ++ [ x ]
+take-more [] i x at = absurd (grind only at)
+take-more (first ∷ rest) zero x at = ap (λ it. it ∷ []) (grind only at)
+take-more (first ∷ rest) (suc i) x at = ap (λ it. first ∷ it) (take-more rest i x at)
+
+abbrev Members : (Row → Type 0) → List Row → Type 0
+Members holds rows = (i : ℕ) (x : Row) → get_elem? rows i ≡ Some x → holds x
+
+pub tally-snoc : (is : Row → Bool) (rows : List Row) (x : Row)
+    → tally is (rows ++ [ x ]) ≡ tally is rows + cond (is x) 1 0
+tally-snoc is [] x = omega
+tally-snoc is (first ∷ rest) x = let deep = tally-snoc is rest x in omega only deep
+
+pub tally-step : (is : Row → Bool) (rows : List Row) (i : ℕ) (x : Row) → get_elem? rows i ≡ Some x
+    → tally is (take (suc i) rows) ≡ tally is (take i rows) + cond (is x) 1 0
+tally-step is rows i x at = ap (tally is) (take-more rows i x at) ∙ tally-snoc is (take i rows) x
+
+pub tally-moved : (is : Row → Bool) {one two : List Row} → Permᴰ one two → tally is one ≡ tally is two
+tally-moved is Permᴰ.nil = refl
+tally-moved is (Permᴰ.cons same rest) =
+    ap₂ (λ a b. a + b) (ap (λ it. cond (is it) 1 0) same) (tally-moved is rest)
+tally-moved is (Permᴰ.swap {a} {b} {a'} {b'} {l} first second) =
+    let one : num (is a) ≡ num (is b') = ap (λ it. num (is it)) first in
+    let two : num (is b) ≡ num (is a') = ap (λ it. num (is it)) second in
+    omega only (one, two)
+tally-moved is (Permᴰ.trans one two) = tally-moved is one ∙ tally-moved is two
+
+pub tally-split : (is one two : Row → Bool) (rows : List Row)
+    → Members (λ x. cond (is x) 1 0 ≡ cond (one x) 1 0 + cond (two x) 1 0) rows
+    → tally is rows ≡ tally one rows + tally two rows
+tally-split is one two [] each = refl
+tally-split is one two (x ∷ rest) each =
+    let here = each 0 x refl in
+    let deep = tally-split is one two rest (λ i y at. each (suc i) y at) in
+    omega only (here, deep)
+
+pub tally-same : (is other : Row → Bool) (rows : List Row) → Members (λ x. is x ≡ other x) rows
+    → tally is rows ≡ tally other rows
+tally-same is other [] each = refl
+tally-same is other (x ∷ rest) each =
+    ap₂ (λ a b. a + b) (ap (λ it. cond it 1 0) (each 0 x refl))
+      (tally-same is other rest (λ i y at. each (suc i) y at))
+
+pub tally-none : (is : Row → Bool) (rows : List Row) → Members (λ x. is x ≡ false) rows → tally is rows ≡ 0
+tally-none is [] each = refl
+tally-none is (x ∷ rest) each =
+    let here : num (is x) ≡ 0 = ap num (each 0 x refl) in
+    let deep = tally-none is rest (λ i y at. each (suc i) y at) in
+    omega only (here, deep)
+
+pub tally-front : (is : Row → Bool) (rows : List Row) (i : ℕ)
+    → ((a : ℕ) (x : Row) → i ≤ a → get_elem? rows a ≡ Some x → is x ≡ false)
+    → tally is rows ≡ tally is (take i rows)
+tally-front is [] zero after = refl
+tally-front is [] (suc i) after = refl
+tally-front is (x ∷ rest) zero after = tally-none is (x ∷ rest) (λ a y at. after a y (omega) at)
+tally-front is (x ∷ rest) (suc i) after =
+    ap (λ it. cond (is x) 1 0 + it)
+      (tally-front is rest i (λ a y less at. after (suc a) y (omega only less) at))
+
+pub tally-has : (is : Row → Bool) (rows : List Row) → 0 < tally is rows
+    → (i : ℕ) × (x : Row) × (get_elem? rows i ≡ Some x) × (is x ≡ true)
+tally-has is [] some = absurd (omega only some)
+tally-has is (x ∷ rest) some = decide (is x) refl (λ more. tally-has is rest more)
+  where
+    decide : (b : Bool) → is x ≡ b
+      → (0 < tally is rest → (i : ℕ) × (y : Row) × (get_elem? rest i ≡ Some y) × (is y ≡ true))
+      → (i : ℕ) × (y : Row) × (get_elem? (x ∷ rest) i ≡ Some y) × (is y ≡ true)
+    decide true is-so _ = (0, x, refl, is-so)
+    decide false is-not later =
+        let none : num (is x) ≡ 0 = ap num is-not in
+        let deep = later (omega only (none, some)) in
+        (suc deep.0, deep.1, deep.2, deep.3)
+
+pub tally-one : (is : Row → Bool) (rows : List Row) (i : ℕ) (x : Row)
+    → get_elem? rows i ≡ Some x → is x ≡ true → 0 < tally is rows
+tally-one is [] i x at is-so = absurd (grind only at)
+tally-one is (first ∷ rest) zero x at is-so =
+    let same : first ≡ x = grind only at in
+    let one : num (is first) ≡ 1 = ap num (ap is same ∙ is-so) in
+    omega only one
+tally-one is (first ∷ rest) (suc i) x at is-so = let deep = tally-one is rest i x at is-so in omega only deep
+
+pub tally-both : (rows : List Row) → tally (λ row. not row.1) rows + tally (λ row. row.1) rows ≡ length rows
+tally-both [] = refl
+tally-both ((_, true) ∷ rest) = let deep = tally-both rest in omega only deep
+tally-both ((_, false) ∷ rest) = let deep = tally-both rest in omega only deep
+
+pub wins-snoc : (rows : List Row) (total : Float) (levels : List Float) (score : Float)
+    → wins rows total (levels ++ [ score ]) ≡ add binary64 (wins rows total levels) (gain rows score)
+wins-snoc rows total [] score = refl
+wins-snoc rows total (first ∷ rest) score = wins-snoc rows (add binary64 total (gain rows first)) rest score
+
+pub wins-same : (one two : List Row) → ((score : Float) → gain one score ≡ gain two score)
+    → (total : Float) (levels : List Float) → wins one total levels ≡ wins two total levels
+wins-same one two same total [] = refl
+wins-same one two same total (first ∷ rest) =
+    ap (λ it. wins one (add binary64 total it) rest) (same first)
+      ∙ wins-same one two same (add binary64 total (gain two first)) rest
+
+pub gain-moved : {one two : List Row} → Permᴰ one two → (score : Float) → gain one score ≡ gain two score
+gain-moved moves score =
+    ap₂ (λ a b. mul binary64 (float a) b) (tally-moved (hit score) moves)
+      (ap₂ (λ a b. add binary64 (float a) (mul binary64 half (float b)))
+        (tally-moved (lower score) moves) (tally-moved (miss score) moves))
+
+pub marked-at : (high : ℕ) (labels : List ℕ) (scores : List Float) (i : ℕ) (x : Row)
+    → get_elem? (marked high labels scores) i ≡ Some x → get_elem? scores i ≡ Some x.0
+marked-at high [] scores i x at = absurd (grind only at)
+marked-at high (_ ∷ _) [] i x at = absurd (grind only at)
+marked-at high (label ∷ rest) (score ∷ more) zero x at =
+    let same : (score, eqb label high) ≡ x = grind only at in
+    ap (λ it. Some it.0) same
+marked-at high (label ∷ rest) (score ∷ more) (suc i) x at = marked-at high rest more i x at
+
+abbrev pub Sorted : List Row → Type 0
+Sorted rows = (a b : ℕ) (x y : Row) → a < b → get_elem? rows a ≡ Some x → get_elem? rows b ≡ Some y → lt y.0 x.0 ≡ false
+
+abbrev pub Real : List Row → Type 0
+Real rows = (a : ℕ) (x : Row) → get_elem? rows a ≡ Some x → is_nan x.0 ≡ false
+
+and-yes : (a b : Bool) → b ≡ true → a && b ≡ a
+and-yes true b is-so = is-so
+and-yes false b is-so = refl
+
+and-no : (a b : Bool) → b ≡ false → a && b ≡ false
+and-no true b is-not = is-not
+and-no false b is-not = refl
+
+split : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+split a b = omega
+
+same-or-more : (a b : ℕ) → a ≤ b → (a ≡ b) ⊎ (a < b)
+same-or-more a b less = omega only less
+
+between : (rows : List Row) (j b : ℕ) (y : Row) → j ≤ b → get_elem? rows b ≡ Some y
+    → (z : Row) × (get_elem? rows j ≡ Some z)
+between [] j b y less found = absurd (grind only found)
+between (x ∷ rest) zero b y less found = (x, refl)
+between (x ∷ rest) (suc j) zero y less found = absurd (omega only less)
+between (x ∷ rest) (suc j) (suc b) y less found = between rest j b y (omega only less) found
+
+share : (kind low same : Bool) → low ≡ true → same ≡ false
+    → cond kind 1 0 ≡ cond (kind && low) 1 0 + cond (kind && same) 1 0
+share true low same is-so is-not = sym (ap₂ (λ a b. cond a 1 0 + cond b 1 0) is-so is-not)
+share false low same is-so is-not = refl
+
+share' : (kind low same : Bool) → low ≡ false → same ≡ true
+    → cond kind 1 0 ≡ cond (kind && low) 1 0 + cond (kind && same) 1 0
+share' true low same is-not is-so = sym (ap₂ (λ a b. cond a 1 0 + cond b 1 0) is-not is-so)
+share' false low same is-not is-so = refl
+
+-- The negatives before a group all have lower scores.
+pub lower-start : (rows : List Row) (i negatives : ℕ) (total : Float) (first : Row)
+    → get_elem? rows i ≡ Some first → Ranked rows i total negatives
+    → negatives ≡ tally (lower first.0) (take i rows)
+lower-start rows i negatives total first at before =
+    before.2 ∙ sym (tally-same (lower first.0) (λ row. not row.1) (take i rows) (λ a x found.
+      let inside = take-at rows i a x found in
+      and-yes (not x.1) (lt x.0 first.0) (before.3 a i x first inside.0 (omega) inside.1 at)))
+
+pub none-tied : (rows : List Row) (i negatives : ℕ) (total : Float) (first : Row) (kind : Row → Bool)
+    → get_elem? rows i ≡ Some first → Ranked rows i total negatives
+    → 0 ≡ tally (λ row. kind row && eq row.0 first.0) (take i rows)
+none-tied rows i negatives total first kind at before =
+    sym (tally-none (λ row. kind row && eq row.0 first.0) (take i rows) (λ a x found.
+      let inside = take-at rows i a x found in
+      and-no (kind x) (eq x.0 first.0)
+        (order.below-not-eq x.0 first.0 (before.3 a i x first inside.0 (omega) inside.1 at))))
+
+item-old : (levels : List Float) (score : Float) (j : ℕ) → j < length levels
+    → item (levels ++ [ score ]) j ≡ item levels j
+item-old levels score j less = get_or-append levels [ score ] nought j less
+
+item-new : (levels : List Float) (score : Float) → item (levels ++ [ score ]) (length levels) ≡ score
+item-new [] score = refl
+item-new (_ ∷ rest) score = item-new rest score
+
+-- One whole group of equal scores.
+pub ranked-next : (rows : List Row) (i j negatives hits misses : ℕ) (total : Float) (first : Row)
+    → Sorted rows → Real rows → get_elem? rows i ≡ Some first → i < j
+    → ((a : ℕ) (x : Row) → i ≤ a → a < j → get_elem? rows a ≡ Some x → eq x.0 first.0 ≡ true)
+    → ((x : Row) → get_elem? rows j ≡ Some x → eq x.0 first.0 ≡ false)
+    → hits ≡ tally (hit first.0) (take j rows)
+    → misses ≡ tally (miss first.0) (take j rows)
+    → negatives ≡ tally (lower first.0) (take j rows)
+    → Ranked rows i total negatives
+    → Ranked rows j
+        (add binary64 total (mul binary64 (float hits) (add binary64 (float negatives) (mul binary64 half (float misses)))))
+        (negatives + misses)
+ranked-next rows i j negatives hits misses total first sorted sound at more tied next hit-is miss-is lower-is before =
+    (before.0 ++ [ first.0 ], won, counted, apart, (ascending, present, member))
+  where
+    score-real : is_nan first.0 ≡ false
+    score-real = sound i first at
+    -- What comes later has a larger first.0.
+    later : (b : ℕ) (y : Row) → j ≤ b → get_elem? rows b ≡ Some y → lt first.0 y.0 ≡ true
+    later b y less found = order.above y.0 first.0 (sound b y found) score-real
+        (sorted i b first y (omega only (more, less)) at found) (differs b y less found)
+      where
+        differs : (b : ℕ) (y : Row) → j ≤ b → get_elem? rows b ≡ Some y → eq y.0 first.0 ≡ false
+        differs b y less found = decide (eq y.0 first.0) refl
+          where
+            here : (z : Row) → get_elem? rows j ≡ Some z → lt y.0 z.0 ≡ false
+            here z at-j = elim (same-or-more j b less) [
+              | inl same ↦
+                  let equal : z ≡ y = grind only (at-j, found, same) in
+                  order.eq-not-below y.0 z.0 (subst (λ it. eq y.0 it.0 ≡ true) (sym equal) (order.eq-self y.0 (sound b y found)))
+              | inr after ↦ sorted j b z y after at-j found
+              ]
+            decide : (b' : Bool) → eq y.0 first.0 ≡ b' → eq y.0 first.0 ≡ false
+            decide false is = is
+            decide true is =
+                let has = between rows j b y less found in
+                let z = has.0 in
+                let z-real = sound j z has.1 in
+                let up = order.above z.0 first.0 z-real score-real (sorted i j first z more at has.1) (next z has.1) in
+                let back = order.eq-below y.0 first.0 z.0 (sound b y found) score-real z-real is up in
+                let never = here z has.1 in
+                absurd (grind only (back, never))
+    front : (kind : Row → Bool) → tally (λ row. kind row && eq row.0 first.0) rows ≡ tally (λ row. kind row && eq row.0 first.0) (take j rows)
+    front kind = tally-front (λ row. kind row && eq row.0 first.0) rows j (λ b y less found.
+      and-no (kind y) (eq y.0 first.0)
+        (order.eq-swap y.0 first.0 ∙ order.below-not-eq first.0 y.0 (later b y less found)))
+    front-lower : tally (lower first.0) rows ≡ tally (lower first.0) (take j rows)
+    front-lower = tally-front (lower first.0) rows j (λ b y less found.
+      and-no (not y.1) (lt y.0 first.0) (sorted i b first y (omega only (more, less)) at found))
+    won : add binary64 total (mul binary64 (float hits) (add binary64 (float negatives) (mul binary64 half (float misses))))
+      ≡ wins rows nought (before.0 ++ [ first.0 ])
+    won =
+        ap₂ (add binary64) before.1
+          (ap₂ (λ a b. mul binary64 (float a) b) (hit-is ∙ sym (front (λ row. row.1)))
+            (ap₂ (λ a b. add binary64 (float a) (mul binary64 half (float b)))
+              (lower-is ∙ sym front-lower) (miss-is ∙ sym (front (λ row. not row.1)))))
+          ∙ sym (wins-snoc rows nought before.0 first.0)
+    -- Each row before the end is lower or tied.
+    place : (a : ℕ) (x : Row) → a < j → get_elem? rows a ≡ Some x → (lt x.0 first.0 ≡ true) ⊎ (eq x.0 first.0 ≡ true)
+    place a x less found = elim (split a i) [
+      | inl low ↦ inl (before.3 a i x first low (omega) found at)
+      | inr high ↦ inr (tied a x high less found)
+      ]
+    counted : negatives + misses ≡ tally (λ row. not row.1) (take j rows)
+    counted = ap₂ (λ a b. a + b) lower-is miss-is
+        ∙ sym (tally-split (λ row. not row.1) (lower first.0) (miss first.0) (take j rows) (λ a x found.
+            let inside = take-at rows j a x found in
+            elim (place a x inside.0 inside.1) [
+              | inl low ↦ share (not x.1) (lt x.0 first.0) (eq x.0 first.0) low (order.below-not-eq x.0 first.0 low)
+              | inr same ↦ share' (not x.1) (lt x.0 first.0) (eq x.0 first.0) (order.eq-not-below x.0 first.0 same) same
+              ]))
+    apart : (a b : ℕ) (x y : Row) → a < j → j ≤ b → get_elem? rows a ≡ Some x → get_elem? rows b ≡ Some y → lt x.0 y.0 ≡ true
+    apart a b x y less from one two =
+        let up = later b y from two in
+        elim (place a x less one) [
+          | inl low ↦ order.below-trans x.0 first.0 y.0 low (order.below-not-above first.0 y.0 up) (sound b y two)
+          | inr same ↦ order.eq-below x.0 first.0 y.0 (sound a x one) score-real (sound b y two) same up
+          ]
+    level-low : (k : ℕ) → k < length before.0 → lt (item before.0 k) first.0 ≡ true
+    level-low k less =
+        let has = tally-has (at_score (item before.0 k)) (take i rows) (before.4.1 k less) in
+        let inside = take-at rows i has.0 has.1 has.2 in
+        let low = before.3 has.0 i has.1 first inside.0 (omega) inside.1 at in
+        let x-real = sound has.0 has.1 inside.1 in
+        let same = order.eq-swap (item before.0 k) has.1.0 ∙ has.3 in
+        let level-real = order.eq-real (item before.0 k) has.1.0 same in
+        order.eq-below (item before.0 k) has.1.0 first.0 level-real x-real score-real same low
+    size : length (before.0 ++ [ first.0 ]) ≡ length before.0 + 1
+    size = length-append before.0 [ first.0 ]
+    ascending : (k l : ℕ) → k < l → l < length (before.0 ++ [ first.0 ])
+      → lt (item (before.0 ++ [ first.0 ]) k) (item (before.0 ++ [ first.0 ]) l) ≡ true
+    ascending k l less short = elim (split l (length before.0)) [
+      | inl old ↦
+          let k-old : k < length before.0 = omega only (less, old) in
+          ap₂ lt (item-old before.0 first.0 k k-old) (item-old before.0 first.0 l old) ∙ before.4.0 k l less old
+      | inr new ↦
+          let last : l ≡ length before.0 = omega only (new, short, size) in
+          let k-old : k < length before.0 = omega only (less, last) in
+          ap₂ lt (item-old before.0 first.0 k k-old) (ap (item (before.0 ++ [ first.0 ])) last ∙ item-new before.0 first.0)
+            ∙ level-low k k-old
+      ]
+    present : (k : ℕ) → k < length (before.0 ++ [ first.0 ]) → 0 < tally (at_score (item (before.0 ++ [ first.0 ]) k)) (take j rows)
+    present k short = elim (split k (length before.0)) [
+      | inl old ↦
+          let has = tally-has (at_score (item before.0 k)) (take i rows) (before.4.1 k old) in
+          let inside = take-at rows i has.0 has.1 has.2 in
+          let less = inside.0 in
+          subst (λ it. 0 < tally (at_score it) (take j rows)) (sym (item-old before.0 first.0 k old))
+            (tally-one (at_score (item before.0 k)) (take j rows) has.0 has.1
+              (at-take rows j has.0 has.1 (omega only (less, more)) inside.1) has.3)
+      | inr new ↦
+          let last : k ≡ length before.0 = omega only (new, short, size) in
+          subst (λ it. 0 < tally (at_score it) (take j rows))
+            (sym (ap (item (before.0 ++ [ first.0 ])) last ∙ item-new before.0 first.0))
+            (tally-one (at_score first.0) (take j rows) i first (at-take rows j i first more at)
+              (order.eq-self first.0 score-real))
+      ]
+    member : (a : ℕ) (x : Row) → get_elem? (take j rows) a ≡ Some x
+      → (k : ℕ) × (k < length (before.0 ++ [ first.0 ])) × (eq x.0 (item (before.0 ++ [ first.0 ]) k) ≡ true)
+    member a x found =
+        let inside = take-at rows j a x found in
+        elim (split a i) [
+          | inl low ↦
+              let old = before.4.2 a x (at-take rows i a x low inside.1) in
+              let less = old.1 in
+              (old.0, omega only (less, size), ap (eq x.0) (item-old before.0 first.0 old.0 less) ∙ old.2)
+          | inr high ↦
+              (length before.0, omega only size, ap (eq x.0) (item-new before.0 first.0) ∙ tied a x high inside.0 inside.1)
+          ]
+
+pub sorted-by : (rows : List Row) → IsSorted (λ x y. order.rising x.0 y.0) rows → Sorted rows
+sorted-by rows sorted a b x y less one two = order.rising-keeps x.0 y.0 (sorted a b x y less one two)
+
+pub all-taken : {A : Type 0} (list : List A) (i : ℕ) → length list ≤ i → take i list ≡ list
+all-taken [] zero _ = refl
+all-taken [] (suc i) _ = refl
+all-taken (x ∷ rest) zero less = absurd (omega only less)
+all-taken (x ∷ rest) (suc i) less = ap (λ it. x ∷ it) (all-taken rest i (omega only less))
+
+pub ranked-start : (rows : List Row) → Ranked rows 0 nought 0
+ranked-start rows =
+    ( [], refl, refl
+    , λ a b x y less _ _ _. absurd (omega only less)
+    , ( λ a b _ less. absurd (omega only less), λ a less. absurd (omega only less)
+      , λ a x at. absurd (grind only at) ) )
+
+pub marked-next : (high : ℕ) (labels : List ℕ) (scores : List Float) (i label : ℕ) (score : Float)
+    → get_elem? labels i ≡ Some label → get_elem? scores i ≡ Some score
+    → marked high (drop i labels) (drop i scores)
+      ≡ (score, eqb label high) ∷ marked high (drop (suc i) labels) (drop (suc i) scores)
+marked-next high [] scores i label score at _ = absurd (grind only at)
+marked-next high (_ ∷ _) [] i label score _ at = absurd (grind only at)
+marked-next high (a ∷ rest) (b ∷ more) zero label score one two =
+    let first : a ≡ label = grind only one in
+    let second : b ≡ score = grind only two in
+    ap₂ (λ x y. (y, eqb x high) ∷ marked high rest more) first second
+marked-next high (a ∷ rest) (b ∷ more) (suc i) label score one two = marked-next high rest more i label score one two
+
+pub by-score : IsTotalOrder {A = Row} (λ x y. order.rising x.0 y.0)
+by-score = record {
+  antisymm = λ x y. order.rising-total.antisymm x.0 y.0;
+  trans = λ x y z. order.rising-total.trans x.0 y.0 z.0;
+  congr = λ x y z. order.rising-total.congr x.0 y.0 z.0;
+}
+
+no-scores : (high : ℕ) (labels : List ℕ) → marked high labels [] ≡ []
+no-scores high [] = refl
+no-scores high (_ ∷ _) = refl
+
+pub all-marked : (high : ℕ) (labels : List ℕ) (scores : List Float) (i : ℕ) (rows : List Row) → length scores ≤ i
+    → rows ++ marked high (drop i labels) (drop i scores) ≡ marked high labels scores → rows ≡ marked high labels scores
+all-marked high labels scores i rows less so-far =
+    sym (append-nil rows)
+      ∙ ap (λ it. rows ++ it) (sym (ap (marked high (drop i labels)) (drop_of_length-le scores less) ∙ no-scores high (drop i labels)))
+      ∙ so-far
+
+pub ordered : (high : ℕ) (labels : List ℕ) (scores : List Float) (old new rows : List Row)
+    → old ≡ marked high labels scores → new ≡ rows → Permᴰ old new → IsSorted (λ x y. order.rising x.0 y.0) new
+    → Finite scores → Sorted rows × Real rows × Permᴰ (marked high labels scores) rows
+ordered high labels scores old new rows first last moves sorted finite =
+    let whole = subst (λ it. Permᴰ it rows) first (subst (Permᴰ old) last moves) in
+    ( sorted-by rows (subst (IsSorted (λ x y. order.rising x.0 y.0)) last sorted)
+    , λ a x at.
+        let back = moves_to (Permᴰ.symm whole) a x at in
+        real x.0 (finite back.0 x.0 (marked-at high labels scores back.0 x back.1))
+    , whole )
+
+pub area-of : (rows sorted : List Row) (i negatives size : ℕ) (total : Float) → Permᴰ rows sorted
+    → length sorted ≤ i → size ≡ length sorted → Ranked sorted i total negatives
+    → Area rows (div binary64 total (mul binary64 (float negatives) (float (size - negatives))))
+area-of rows sorted i negatives size total moves less size-is before =
+    let back = Permᴰ.symm moves in
+    let whole = all-taken sorted i less in
+    let levels = subst (λ it. Levels it before.0) whole before.4 in
+    let misses : negatives ≡ tally (λ row. not row.1) sorted = before.2 ∙ ap (tally (λ row. not row.1)) whole in
+    let both = tally-both sorted in
+    let hits : size - negatives ≡ tally (λ row. row.1) sorted = omega only (misses, both, size-is) in
+    ( before.0
+    , ( levels.0
+      , λ j less. subst (λ it. 0 < it) (tally-moved (at_score (item before.0 j)) back) (levels.1 j less)
+      , λ a x at. let there = moves_to moves a x at in levels.2 there.0 x there.1 )
+    , ap₂ (div binary64) (before.1 ∙ wins-same sorted rows (gain-moved back) nought before.0)
+        (ap₂ (λ a b. mul binary64 (float a) (float b))
+          (misses ∙ tally-moved (λ row. not row.1) back) (hits ∙ tally-moved (λ row. row.1) back)) )

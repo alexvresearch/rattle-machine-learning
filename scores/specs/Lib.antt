@@ -1,19 +1,20 @@
-from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.F64 use abs
-from Rattle.core.specs.Numbers.F64.Plain use greatest
+from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite, least
+use Rattle.core.specs as core
 from Rattle.counting.specs use Among, both, count, pairs
-from Rattle.numeric.specs use number
+from Rattle.numeric.specs use item, number
 from Rattle.numeric.specs use zero as nought
 from Rattle.scores.types use ClassificationReport, ClassScores
 from RattleGenerated.Prelude use Some
 from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
-from RattleIeee.Compare use eq
+from RattleIeee.Compare use eq, lt
 from RattleIeee.Convert use of_int
-from RattleIeee.Float use Float, binary64
-from RattleIntegers.Integer use pos
+from RattleIeee.Float use Float, binary64, fin, neg
+from RattleIntegers.Integer use negsuc, pos
 from native.Bool use eqb
-from native.List use get_elem?, length
-from std.Bool use Bool, cond, false, true
+from native.List use get_elem?, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -133,3 +134,88 @@ determination actual predicted =
       (cond (eq (peak nought apart) nought) nought
         (sub binary64 (float 1)
           (mul binary64 (mul binary64 ratio (div binary64 (mean true wrong) (mean true apart))) ratio)))
+
+-- ROC AUC. Each row is a score and whether its label is the larger one.
+abbrev pub Row : Type 0
+Row = Float × Bool
+
+abbrev pub marked : ℕ → List ℕ → List Float → List Row
+marked _ [] _ = []
+marked _ (_ ∷ _) [] = []
+marked high (label ∷ rest) (score ∷ more) = (score, eqb label high) ∷ marked high rest more
+
+abbrev pub tally : (Row → Bool) → List Row → ℕ
+tally is [] = 0
+tally is (row ∷ rest) = cond (is row) 1 0 + tally is rest
+
+abbrev pub at_score : Float → Row → Bool
+at_score score row = eq row.0 score
+
+abbrev pub hit : Float → Row → Bool
+hit score row = row.1 && eq row.0 score
+
+abbrev pub miss : Float → Row → Bool
+miss score row = not row.1 && eq row.0 score
+
+abbrev pub lower : Float → Row → Bool
+lower score row = not row.1 && lt row.0 score
+
+abbrev pub half : Float
+half = fin false 1 (negsuc 0)
+
+-- What the positives with one score win. Each beats the negatives with a
+-- lower score and draws with those that have the same.
+abbrev pub gain : List Row → Float → Float
+gain rows score =
+    mul binary64 (float (tally (hit score) rows))
+      (add binary64 (float (tally (lower score) rows)) (mul binary64 half (float (tally (miss score) rows))))
+
+abbrev pub wins : List Row → Float → List Float → Float
+wins _ total [] = total
+wins rows total (score ∷ rest) = wins rows (add binary64 total (gain rows score)) rest
+
+-- The distinct scores, from the lowest to the highest.
+abbrev pub Levels : List Row → List Float → Type 0
+Levels rows levels =
+    ((i j : ℕ) → i < j → j < length levels → lt (item levels i) (item levels j) ≡ true)
+      × ((j : ℕ) → j < length levels → 0 < tally (at_score (item levels j)) rows)
+      × ((i : ℕ) (row : Row) → get_elem? rows i ≡ Some row
+          → (j : ℕ) × (j < length levels) × (eq row.0 (item levels j) ≡ true))
+
+-- The share of the pairs of a positive and a negative that the positives win.
+abbrev pub Area : List Row → Float → Type 0
+Area rows area =
+    (levels : List Float) × Levels rows levels
+      × (area ≡ div binary64 (wins rows nought levels)
+          (mul binary64 (float (tally (λ row. not row.1) rows)) (float (tally (λ row. row.1) rows))))
+
+-- The first `i` rows are whole groups of equal scores, each below what follows.
+abbrev pub Ranked : List Row → ℕ → Float → ℕ → Type 0
+Ranked rows i total negatives =
+    (levels : List Float)
+      × (total ≡ wins rows nought levels)
+      × (negatives ≡ tally (λ row. not row.1) (take i rows))
+      × ((a b : ℕ) (x y : Row) → a < i → i ≤ b → get_elem? rows a ≡ Some x → get_elem? rows b ≡ Some y
+          → lt x.0 y.0 ≡ true)
+      × Levels (take i rows) levels
+
+abbrev pub Finite : List Float → Type 0
+Finite values = (i : ℕ) (value : Float) → get_elem? values i ≡ Some value → is_finite value ≡ true
+
+-- Log loss. A probability of zero or one moves in by the machine precision.
+abbrev pub tiny : Float
+tiny = fin false 1 (negsuc 51)
+
+abbrev pub clipped : Float → Float
+clipped value = least (greatest value tiny) (sub binary64 (float 1) tiny)
+
+abbrev pub surprise : ℕ → ℕ → Float → Float
+surprise high label value =
+    cond (eqb label high) (number (core.log_model.ln64 (clipped value)))
+      (number (core.log_model.ln_1p (neg (clipped value))))
+
+abbrev pub surprises : ℕ → Float → List ℕ → List Float → Float
+surprises _ total [] _ = total
+surprises _ total (_ ∷ _) [] = total
+surprises high total (label ∷ rest) (value ∷ more) =
+    surprises high (sub binary64 total (surprise high label value)) rest more

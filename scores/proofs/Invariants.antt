@@ -7,7 +7,11 @@ use Rattle.numeric.specs as numbers
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use Some
 from native.List use drop, get_elem?, length, take
-from std.Bool use true
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from RattleIeee.Compare use eq, lt
+from RattleIeee.Float use Float
+from std.Bool use not, true
+from std.List use List, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
@@ -38,22 +42,43 @@ positive_label = record {
 
 abbrev pub decisions : goal.decisions-given {0}
 decisions = record {
-  loop-i = λ now. record { inside : now.i ≤ length now.scores.now; };
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.scores.now;
+    checked : (j : ℕ) (x : _) → j < now.i → get_elem? now.scores.now j ≡ Some x → is_finite x ≡ true;
+  };
 }
 
 abbrev pub roc_auc_score : goal.roc_auc_score-given {0}
 roc_auc_score = record {
-  loop-i = λ now. record { inside : now.i ≤ length now.scores.now; long : length now.order ≡ now.i; };
-  loop-i-2 = λ now. record { inside : now.i ≤ length now.order; few : now.negatives ≤ now.i; };
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.scores.now;
+    long : length now.order ≡ now.i;
+    rows : now.order ++ specs.marked now.positive (drop now.i now.actual.now) (drop now.i now.scores.now)
+      ≡ specs.marked now.positive now.actual.now now.scores.now;
+  };
+  loop-i-2 = λ now. record {
+    inside : now.i ≤ length now.order;
+    few : now.negatives ≤ now.i;
+    ranked : specs.Ranked now.order now.i now.wins now.negatives;
+  };
   loop-i-3 = λ now. record {
+    from : now.i-initial ≤ now.i;
     inside : now.i ≤ length now.order;
     few : now.negatives + now.hits + now.misses ≤ now.i;
+    tied : (a : ℕ) (x : _) → now.i-initial ≤ a → a < now.i → get_elem? now.order a ≡ Some x → eq x.0 now.score ≡ true;
+    hits : now.hits ≡ specs.tally (specs.hit now.score) (take now.i now.order);
+    misses : now.misses ≡ specs.tally (specs.miss now.score) (take now.i now.order);
+    lower : now.negatives ≡ specs.tally (specs.lower now.score) (take now.i now.order);
   };
 }
 
 abbrev pub log_loss : goal.log_loss-given {0}
 log_loss = record {
-  loop-i = λ now. record { inside : now.i ≤ length now.probabilities.now; };
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.probabilities.now;
+    same : specs.surprises now.positive now.loss (drop now.i now.actual.now) (drop now.i now.probabilities.now)
+      ≡ specs.surprises now.positive numbers.zero now.actual.now now.probabilities.now;
+  };
 }
 
 abbrev pub errors : goal.errors-given {0}

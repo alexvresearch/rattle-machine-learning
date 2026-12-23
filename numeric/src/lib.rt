@@ -4,6 +4,7 @@
 #![targets("x86_64-linux")]
 #![total]
 
+use std::cmp::Ordering;
 use std::num::MaybeNan;
 
 ghost { from native.List use get_elem?, length };
@@ -39,6 +40,18 @@ pub fn plain(value: MaybeNan<f64>) -> f64
     ensures { specs.number result ≡ value }
 {
     f64::from_bits(value.to_bits())
+}
+
+/// The order of two values. Both zeros are equal, and a NaN comes last.
+#[inline(always)]
+pub fn rising(a: f64, b: f64) -> Ordering
+    ensures { result ≡ specs.rising a b }
+{
+    if a < b { return Ordering::Less; }
+    if a > b { return Ordering::Greater; }
+    // Only a NaN is neither below, above nor equal.
+    if a == b { return Ordering::Equal; }
+    a.is_nan().cmp(&b.is_nan())
 }
 
 /// The first of the largest values. A NaN is never larger.

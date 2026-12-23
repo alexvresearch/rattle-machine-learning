@@ -4,7 +4,6 @@
 #![never_panics]
 
 use numeric::plain;
-use std::cmp::Ordering;
 use std::num::MaybeNan;
 use std::num::casts::FloatCast;
 use tables::Error;
@@ -13,6 +12,8 @@ ghost { use Rattle.counting.specs as counts };
 ghost { use Rattle.numeric.specs as numbers };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
 ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from RattleIeee.Arithmetic use div };
+ghost { from RattleIeee.Float use binary64 };
 ghost { from native.Bool use eqb };
 ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.List use ◌++◌ };
@@ -208,6 +209,7 @@ fn positive_label(actual: &[usize]) -> Option<usize>
 fn decisions(actual: &[usize], scores: &[f64]) -> Result<usize, Error>
     ensures same { (it : _) → result ≡ Ok it → length actual.now ≡ length scores.now }
     ensures binary { (it : _) → result ≡ Ok it → specs.Binary actual.now it }
+    ensures finite { (it : _) → result ≡ Ok it → specs.Finite scores.now }
 {
     paired(actual.len(), scores.len())?;
     let mut i = 0usize;
@@ -221,16 +223,14 @@ fn decisions(actual: &[usize], scores: &[f64]) -> Result<usize, Error>
     }
 }
 
-fn rising(a: &(f64, bool), b: &(f64, bool)) -> Ordering {
-    match a.0.partial_cmp(&b.0) {
-        Some(order) => order,
-        None => Ordering::Equal,
-    }
-}
-
 /// Binary ROC AUC. Larger labels are positive. A tied pair scores one half.
 /// Scores may be probabilities or unbounded finite decision values.
-pub fn roc_auc_score(actual: &[usize], scores: &[f64]) -> Result<f64, Error> {
+pub fn roc_auc_score(actual: &[usize], scores: &[f64]) -> Result<f64, Error>
+    ensures ranked {
+        (it : _) → result ≡ Ok it
+        → (high : ℕ) × specs.Binary actual.now high × specs.Area (specs.marked high actual.now scores.now) (numbers.number it)
+    }
+{
     let positive = decisions(actual, scores)?;
     let mut order = Vec::with_capacity(scores.len());
     let mut i = 0usize;
@@ -238,7 +238,9 @@ pub fn roc_auc_score(actual: &[usize], scores: &[f64]) -> Result<f64, Error> {
         order.push((scores[i], actual[i] == positive));
         i += 1;
     }
-    order.sort_unstable_by(|a, b| rising(a, b));
+    order.sort_unstable_by(
+        |a, b| ensures { result ≡ numbers.rising a.now.0 b.now.0 } { numeric::rising(a.0, b.0) },
+    );
 
     // Each positive beats all lower-scoring negatives. Count equal scores
     // together so the order of tied labels cannot change the result.
@@ -261,7 +263,14 @@ pub fn roc_auc_score(actual: &[usize], scores: &[f64]) -> Result<f64, Error> {
 
 /// Binary mean negative log likelihood for probabilities of the larger
 /// class. Require two labels and clip endpoints to f64 machine precision.
-pub fn log_loss(actual: &[usize], probabilities: &[f64]) -> Result<f64, Error> {
+pub fn log_loss(actual: &[usize], probabilities: &[f64]) -> Result<f64, Error>
+    ensures exact {
+        (it : _) → result ≡ Ok it
+        → (high : ℕ) × specs.Binary actual.now high
+          × (numbers.number it
+              ≡ div binary64 (specs.surprises high numbers.zero actual.now probabilities.now) (specs.float (length actual.now)))
+    }
+{
     let positive = decisions(actual, probabilities)?;
     let mut loss = float(0.0);
     let mut i = 0usize;
