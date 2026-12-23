@@ -24,7 +24,10 @@ pub mod Lists
 from Rattle.model_selection.crate.proofs.Groups use
     blocks-filled, blocks-trained, counting-at, Dealt, dealt-fills, empty, Fair, fair-next, fair-start, groups-trained, kind-at,
     named, named-split, no-heavy, one-fold-each, other-heavy, Runs, size, snoc-in, snoc-out, sorted-runs, still-dealt
+pub mod Races
 pub mod Scored
+from Rattle.model_selection.crate.proofs.Races use lead-keeps, lead-takes, ranked-next, real-of
+from RattleIeee.Compare use lt
 pub mod Strata
 from Rattle.model_selection.crate.proofs.Strata use arranged-climbs, balanced, below, turning, turning-long, turning-snoc
 from Rattle.model_selection.crate.proofs.Blocks use block-at, is, one-fold, one-place, positions-at, put-other, put-same, weighs, weighs-perm
@@ -39,7 +42,7 @@ from native.Bool use eqb
 from Rattle.std.specs.Collections.BinaryHeap use Takes
 from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length, length-set, Perm-length-eq, set, take
 from native.Nat use suc-mul, mul-le-mul_right
-from std.Bool use false, not, true
+from std.Bool use Bool, false, not, true
 from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc, Perm
 use std.List.Perm
 from std.Logic use inl, inr, ◌⊎◌, ◌↔◌, ◌≢◌
@@ -1420,6 +1423,140 @@ scoring-backtest-returns-clause-tested generics known it is =
       ( done.outputs, done.long ∙ all, done.even ∙ all, done.values
       , done.rows ∙ ap meaning.tested (take-all windows known.loop-i.i (omega only all))
       , λ i window out score at-w at-o at-s. done.each i out score at-o at-s window at-w )
+
+-- ---- Search
+
+pub search-impl-Race-enter-returns-clause-leads : goal.search-impl-Race-enter-returns-clause-leads-goal
+search-impl-Race-enter-returns-clause-leads known _ before =
+    let old = known.args.self.old in
+    let score = known.args.score in
+    let m = old.maximize in
+    let real = real-of score (sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is) in
+    let long = known.len.ensures.value in
+    let side : (value : Bool) → (value ≡ lt old.top score) × (m ≡ true) ⊎ (value ≡ lt score old.top) × (m ≡ false) → (meaning.loses m old.top score ≡ value) =
+      λ value cases. elim cases [
+        | inl up ↦ ap (λ it. meaning.loses it old.top score) up.1 ∙ sym up.0
+        | inr down ↦ ap (λ it. meaning.loses it old.top score) down.1 ∙ sym down.0
+        ] in
+    subst (λ (it : _). meaning.Leads it.maximize it.scores it.best it.top) (sym known.end-self)
+      (subst (λ scores. meaning.Leads m scores known.after-if-len-eq0.self-best known.after-if-len-eq0.self-top) (sym known.push.ensures.value)
+        (elim known.after-if-len-eq0.branch [
+          | inl way ↦
+              subst (λ best. meaning.Leads m (old.scores ++ [ score ]) best known.after-if-len-eq0.self-top)
+                (sym (way.self-best-is ∙ way.len-best.ensures.value))
+                (subst (meaning.Leads m (old.scores ++ [ score ]) (length old.scores)) (sym way.self-top-is)
+                  (lead-takes m old.scores old.best old.top score before real (elim way.after-if-len-eq0-2.branch [
+                    | inl first ↦ inl (sym long ∙ first.if-len-eq0.is)
+                    | inr more ↦ inr (side more.if-maximize.value (elim more.if-maximize.branch [
+                        | inl up ↦ inl (up.value-is, up.if-maximize.is)
+                        | inr down ↦ inr (down.value-is, down.if-maximize.is)
+                        ]) ∙ more.if-score-top.is)
+                    ])))
+          | inr way ↦
+              subst (λ best. meaning.Leads m (old.scores ++ [ score ]) best known.after-if-len-eq0.self-top) (sym way.self-best-is)
+                (subst (meaning.Leads m (old.scores ++ [ score ]) old.best) (sym way.self-top-is)
+                  (lead-keeps m old.scores old.best old.top score before real (λ none-yet. way.if-len-eq0.is (long ∙ none-yet))
+                    (side way.if-maximize.value (elim way.if-maximize.branch [
+                      | inl up ↦ inl (up.value-is, up.if-maximize.is)
+                      | inr down ↦ inr (down.value-is, down.if-maximize.is)
+                      ]) ∙ way.if-score-top.is)))
+          ]))
+
+pub search-search_classifier-loop-race-preserved : goal.search-search_classifier-loop-race-preserved-goal
+search-search_classifier-loop-race-preserved generics known =
+    let before = known.loop-race.invariant in
+    let old = known.loop-race.race in
+    let score = known.mean_score.result in
+    let found = known.in_ok-cross_validate_classifier.field-0 in
+    let pushed = known.enter.ensures.added known.in_ok-enter.is in
+    let longer = ap length pushed ∙ snoc-long old.scores score in
+    let test = known.loop-race-test.is in
+    let one = known.len-2.ensures.value in
+    let two = known.len-3.ensures.value in
+    record {
+      few = omega only (longer, test, one, two);
+      side = known.enter.ensures.side ∙ before.side;
+      leads = known.enter.ensures.leads known.in_ok-enter.is before.leads;
+      ranked = subst (meaning.Ranked (λ candidate it. meaning.Evaluated meaning.Copied (meaning.Through generics.E-Classifier.fits generics.E-Model-ClassifierModel.predicts) meaning.Right
+          candidate known.args.x.now known.args.y.now known.args.plan.now it)
+        (λ it. it.scores) known.args.candidates.now) (sym pushed)
+        (ranked-next (λ candidate it. meaning.Evaluated meaning.Copied (meaning.Through generics.E-Classifier.fits generics.E-Model-ClassifierModel.predicts) meaning.Right
+          candidate known.args.x.now known.args.y.now known.args.plan.now it) (λ it. it.scores) known.args.candidates.now old.scores known.element-candidates.value found score before.ranked
+          (ap (get_elem? known.args.candidates.now) (sym known.len-4.ensures.value) ∙ known.element-candidates.is)
+          (known.cross_validate_classifier.ensures.evaluated found known.in_ok-cross_validate_classifier.is) known.mean_score.ensures.value);
+    }
+
+pub search-search_regressor-loop-race-preserved : goal.search-search_regressor-loop-race-preserved-goal
+search-search_regressor-loop-race-preserved generics known =
+    let before = known.loop-race.invariant in
+    let old = known.loop-race.race in
+    let score = known.mean_score.result in
+    let found = known.in_ok-cross_validate_regressor.field-0 in
+    let pushed = known.enter.ensures.added known.in_ok-enter.is in
+    let longer = ap length pushed ∙ snoc-long old.scores score in
+    let test = known.loop-race-test.is in
+    let one = known.len-2.ensures.value in
+    let two = known.len-3.ensures.value in
+    record {
+      few = omega only (longer, test, one, two);
+      side = known.enter.ensures.side ∙ before.side;
+      leads = known.enter.ensures.leads known.in_ok-enter.is before.leads;
+      ranked = subst (meaning.Ranked (λ candidate it. meaning.Evaluated meaning.Copied (meaning.Through generics.E-Regressor.fits generics.E-Model-RegressorModel.predicts) meaning.Off
+          candidate known.args.x.now known.args.y.now known.args.plan.now it)
+        (λ it. it.scores) known.args.candidates.now) (sym pushed)
+        (ranked-next (λ candidate it. meaning.Evaluated meaning.Copied (meaning.Through generics.E-Regressor.fits generics.E-Model-RegressorModel.predicts) meaning.Off
+          candidate known.args.x.now known.args.y.now known.args.plan.now it) (λ it. it.scores) known.args.candidates.now old.scores known.element-candidates.value found score before.ranked
+          (ap (get_elem? known.args.candidates.now) (sym known.len-4.ensures.value) ∙ known.element-candidates.is)
+          (known.cross_validate_regressor.ensures.evaluated found known.in_ok-cross_validate_regressor.is) known.mean_score.ensures.value);
+    }
+
+pub search-search_time_classifier-loop-race-preserved : goal.search-search_time_classifier-loop-race-preserved-goal
+search-search_time_classifier-loop-race-preserved generics known =
+    let before = known.loop-race.invariant in
+    let old = known.loop-race.race in
+    let score = known.mean_score.result in
+    let found = known.in_ok-backtest_classifier.field-0 in
+    let pushed = known.enter.ensures.added known.in_ok-enter.is in
+    let longer = ap length pushed ∙ snoc-long old.scores score in
+    let test = known.loop-race-test.is in
+    let one = known.len-2.ensures.value in
+    let two = known.len-3.ensures.value in
+    record {
+      few = omega only (longer, test, one, two);
+      side = known.enter.ensures.side ∙ before.side;
+      leads = known.enter.ensures.leads known.in_ok-enter.is before.leads;
+      ranked = subst (meaning.Ranked (λ candidate it. meaning.Backtested meaning.Copied (meaning.Through generics.E-Classifier.fits generics.E-Model-ClassifierModel.predicts) meaning.Right
+          candidate known.args.x.now known.args.y.now known.args.plan.now it)
+        (λ it. it.scores) known.args.candidates.now) (sym pushed)
+        (ranked-next (λ candidate it. meaning.Backtested meaning.Copied (meaning.Through generics.E-Classifier.fits generics.E-Model-ClassifierModel.predicts) meaning.Right
+          candidate known.args.x.now known.args.y.now known.args.plan.now it) (λ it. it.scores) known.args.candidates.now old.scores known.element-candidates.value found score before.ranked
+          (ap (get_elem? known.args.candidates.now) (sym known.len-4.ensures.value) ∙ known.element-candidates.is)
+          (known.backtest_classifier.ensures.tested found known.in_ok-backtest_classifier.is) known.mean_score.ensures.value);
+    }
+
+pub search-search_time_regressor-loop-race-preserved : goal.search-search_time_regressor-loop-race-preserved-goal
+search-search_time_regressor-loop-race-preserved generics known =
+    let before = known.loop-race.invariant in
+    let old = known.loop-race.race in
+    let score = known.mean_score.result in
+    let found = known.in_ok-backtest_regressor.field-0 in
+    let pushed = known.enter.ensures.added known.in_ok-enter.is in
+    let longer = ap length pushed ∙ snoc-long old.scores score in
+    let test = known.loop-race-test.is in
+    let one = known.len-2.ensures.value in
+    let two = known.len-3.ensures.value in
+    record {
+      few = omega only (longer, test, one, two);
+      side = known.enter.ensures.side ∙ before.side;
+      leads = known.enter.ensures.leads known.in_ok-enter.is before.leads;
+      ranked = subst (meaning.Ranked (λ candidate it. meaning.Backtested meaning.Copied (meaning.Through generics.E-Regressor.fits generics.E-Model-RegressorModel.predicts) meaning.Off
+          candidate known.args.x.now known.args.y.now known.args.plan.now it)
+        (λ it. it.scores) known.args.candidates.now) (sym pushed)
+        (ranked-next (λ candidate it. meaning.Backtested meaning.Copied (meaning.Through generics.E-Regressor.fits generics.E-Model-RegressorModel.predicts) meaning.Off
+          candidate known.args.x.now known.args.y.now known.args.plan.now it) (λ it. it.scores) known.args.candidates.now old.scores known.element-candidates.value found score before.ranked
+          (ap (get_elem? known.args.candidates.now) (sym known.len-4.ensures.value) ∙ known.element-candidates.is)
+          (known.backtest_regressor.ensures.tested found known.in_ok-backtest_regressor.is) known.mean_score.ensures.value);
+    }
 
 law : {A : Type 0} {R : A → A → Type 0} (exact : Option (IsEquality R)) → is_some exact ≡ true → IsEquality R
 law none never = absurd (grind only never)

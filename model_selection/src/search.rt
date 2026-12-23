@@ -5,8 +5,11 @@ use crate::{FoldPlan, TimePlan};
 use tables::{Classifier, Error, Matrix, Regressor};
 
 ghost { from Prim.Native.Nat use ◌<◌ };
-ghost { from RattleGenerated.Prelude use Ok, ⊤ };
-ghost { from native.List use length };
+ghost { from RattleGenerated.Prelude use Ok, Some, ⊤ };
+ghost { from native.List use get_elem?, length };
+ghost { from std.Bool use false, true };
+ghost { from std.List use [], ◌∷◌, ◌++◌ };
+ghost { use Rattle.model_selection.specs.Scoring as meaning };
 
 #[derive(Debug, Clone, Drop)]
 pub struct SearchResult<M> {
@@ -26,14 +29,15 @@ struct Race {
 
 impl Race {
     fn new(maximize: bool) -> Self
-        ensures { length result.scores ≡ 0 }
+        ensures { (result.scores ≡ []) × (result.maximize ≡ maximize) }
     { Race { scores: Vec::new(), best: 0, top: 0.0, maximize } }
 
     fn enter(&mut self, score: f64) -> Result<(), Error>
-        ensures long { result ≡ Ok tt → length self.new.scores ≡ length self.old.scores + 1 }
-        ensures best {
-            result ≡ Ok tt → (length self.old.scores ≡ 0) ⊎ (self.old.best < length self.old.scores)
-              → self.new.best < length self.new.scores
+        ensures added { result ≡ Ok tt → self.new.scores ≡ self.old.scores ++ [ score ] }
+        ensures side { self.new.maximize ≡ self.old.maximize }
+        ensures leads {
+            result ≡ Ok tt → meaning.Leads self.old.maximize self.old.scores self.old.best self.old.top
+              → meaning.Leads self.new.maximize self.new.scores self.new.best self.new.top
         }
     {
         if !score.is_finite() { return Err(Error::NonFinite); }
@@ -51,6 +55,21 @@ pub fn search_classifier<E: Classifier>(candidates: &[E], x: &Matrix, y: &[usize
     -> Result<SearchResult<E::Model>, Error>
     panics_only_if { ⊤ }
     ensures best { (it : _) → result ≡ Ok it → it.best_index < length candidates.now }
+    ensures winner {
+        (it : _) → result ≡ Ok it
+          → (length it.mean_scores ≡ length candidates.now) × meaning.Winner true it.mean_scores it.best_index
+    }
+    ensures ranked {
+        (it : _) → result ≡ Ok it
+          → meaning.Ranked
+              (λ candidate found.
+                meaning.Evaluated meaning.Copied (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts) meaning.Right candidate x.now y.now plan.now found)
+              (λ found. found.scores) candidates.now it.mean_scores
+    }
+    ensures fitted {
+        (it : _) (candidate : _) → result ≡ Ok it → get_elem? candidates.now it.best_index ≡ Some candidate
+          → E-Classifier.fits candidate x.now y.now it.model
+    }
 {
     if candidates.len() == 0 { return Err(Error::Empty); }
     let mut race = Race::new(true);
@@ -66,6 +85,21 @@ pub fn search_regressor<E: Regressor>(candidates: &[E], x: &Matrix, y: &[f64], p
     -> Result<SearchResult<E::Model>, Error>
     panics_only_if { ⊤ }
     ensures best { (it : _) → result ≡ Ok it → it.best_index < length candidates.now }
+    ensures winner {
+        (it : _) → result ≡ Ok it
+          → (length it.mean_scores ≡ length candidates.now) × meaning.Winner false it.mean_scores it.best_index
+    }
+    ensures ranked {
+        (it : _) → result ≡ Ok it
+          → meaning.Ranked
+              (λ candidate found.
+                meaning.Evaluated meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off candidate x.now y.now plan.now found)
+              (λ found. found.scores) candidates.now it.mean_scores
+    }
+    ensures fitted {
+        (it : _) (candidate : _) → result ≡ Ok it → get_elem? candidates.now it.best_index ≡ Some candidate
+          → E-Regressor.fits candidate x.now y.now it.model
+    }
 {
     if candidates.len() == 0 { return Err(Error::Empty); }
     let mut race = Race::new(false);
@@ -81,6 +115,21 @@ pub fn search_time_classifier<E: Classifier>(candidates: &[E], x: &Matrix, y: &[
     -> Result<SearchResult<E::Model>, Error>
     panics_only_if { ⊤ }
     ensures best { (it : _) → result ≡ Ok it → it.best_index < length candidates.now }
+    ensures winner {
+        (it : _) → result ≡ Ok it
+          → (length it.mean_scores ≡ length candidates.now) × meaning.Winner true it.mean_scores it.best_index
+    }
+    ensures ranked {
+        (it : _) → result ≡ Ok it
+          → meaning.Ranked
+              (λ candidate found.
+                meaning.Backtested meaning.Copied (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts) meaning.Right candidate x.now y.now plan.now found)
+              (λ found. found.scores) candidates.now it.mean_scores
+    }
+    ensures fitted {
+        (it : _) (candidate : _) → result ≡ Ok it → get_elem? candidates.now it.best_index ≡ Some candidate
+          → E-Classifier.fits candidate x.now y.now it.model
+    }
 {
     if candidates.len() == 0 { return Err(Error::Empty); }
     let mut race = Race::new(true);
@@ -96,6 +145,21 @@ pub fn search_time_regressor<E: Regressor>(candidates: &[E], x: &Matrix, y: &[f6
     -> Result<SearchResult<E::Model>, Error>
     panics_only_if { ⊤ }
     ensures best { (it : _) → result ≡ Ok it → it.best_index < length candidates.now }
+    ensures winner {
+        (it : _) → result ≡ Ok it
+          → (length it.mean_scores ≡ length candidates.now) × meaning.Winner false it.mean_scores it.best_index
+    }
+    ensures ranked {
+        (it : _) → result ≡ Ok it
+          → meaning.Ranked
+              (λ candidate found.
+                meaning.Backtested meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off candidate x.now y.now plan.now found)
+              (λ found. found.scores) candidates.now it.mean_scores
+    }
+    ensures fitted {
+        (it : _) (candidate : _) → result ≡ Ok it → get_elem? candidates.now it.best_index ≡ Some candidate
+          → E-Regressor.fits candidate x.now y.now it.model
+    }
 {
     if candidates.len() == 0 { return Err(Error::Empty); }
     let mut race = Race::new(false);

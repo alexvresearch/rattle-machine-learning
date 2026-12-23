@@ -1,0 +1,136 @@
+-- The first of the best scores, one score at a time.
+mod Races where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.model_selection.crate.proofs.Lists use read, snoc-at, snoc-long
+from Rattle.model_selection.specs.Scoring use Leads, loses, mean, Ranked, Winner
+use Rattle.numeric.specs as numbers
+from Rattle.numeric.specs.Order use below-not-above, below-trans
+from Rattle.numeric.specs.Rows use early-same, place-last
+from RattleGenerated.Prelude use Some
+from RattleIeee.Compare use lt
+from RattleIeee.Float use fin, Float, inf, is_nan, nan
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+pub real-of : (x : Float) → is_finite x ≡ true → is_nan x ≡ false
+real-of (fin _ _ _) is = refl
+real-of (inf _) is = refl
+real-of (nan _ _ _) is = absurd (grind only is)
+
+or-not : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+or-not true = inl refl
+or-not false = inr refl
+
+clash : {b : Bool} → b ≡ true → b ≡ false → ⊥
+clash one two = grind only (one, two)
+
+itself : (m : Bool) (x : Float) → loses m x x ≡ false
+itself true x = elim (or-not (lt x x)) [ | inl is ↦ below-not-above x x is | inr is ↦ is ]
+itself false x = elim (or-not (lt x x)) [ | inl is ↦ below-not-above x x is | inr is ↦ is ]
+
+-- `best` loses to `new`, and doesn't lose to `old`. So `new` beats `old` too.
+beats : (m : Bool) (best new old : Float) → is_nan best ≡ false → is_nan old ≡ false → loses m best new ≡ true → loses m best old ≡ false
+    → (loses m new old ≡ false) × (loses m old new ≡ true)
+beats true best new old real-best real-old better not-better =
+    let up = elim-up in
+    (below-not-above old new up, up)
+  where
+    elim-up : lt old new ≡ true
+    elim-up = elim (or-not (lt old new)) [
+      | inl is ↦ is
+      | inr is ↦ absurd (clash (below-trans best new old better is real-old) not-better)
+      ]
+beats false best new old real-best real-old better not-better =
+    let up = below-trans new best old better not-better real-old in
+    (below-not-above new old up, up)
+
+item-early : (scores : List Float) (score : Float) (i : ℕ) → i < length scores → numbers.item (scores ++ [ score ]) i ≡ numbers.item scores i
+item-early scores score i inside =
+    let one = has_some scores i inside in
+    read (scores ++ [ score ]) i one.0 numbers.zero (early-same scores [ score ] i inside ∙ one.1) ∙ sym (read scores i one.0 numbers.zero one.1)
+
+item-last : (scores : List Float) (score : Float) (i : ℕ) → i ≡ length scores → numbers.item (scores ++ [ score ]) i ≡ score
+item-last scores score i last = read (scores ++ [ score ]) i score numbers.zero (place-last scores score i last)
+
+reals : (scores : List Float) (score : Float) → is_nan score ≡ false
+    → ((i : ℕ) (it : Float) → get_elem? scores i ≡ Some it → is_nan it ≡ false)
+    → (i : ℕ) (it : Float) → get_elem? (scores ++ [ score ]) i ≡ Some it → is_nan it ≡ false
+reals scores score real all i it at = elim (snoc-at scores score i it at) [
+    | inl old ↦ all i it old
+    | inr last ↦ ap is_nan last.1 ∙ real
+    ]
+
+item-real : (scores : List Float) → ((i : ℕ) (it : Float) → get_elem? scores i ≡ Some it → is_nan it ≡ false)
+    → (i : ℕ) → i < length scores → is_nan (numbers.item scores i) ≡ false
+item-real scores all i inside =
+    let one = has_some scores i inside in ap is_nan (read scores i one.0 numbers.zero one.1) ∙ all i one.0 one.1
+
+last-or : (i n : ℕ) → i < n + 1 → (i < n) ⊎ (i ≡ n)
+last-or i n less = omega only less
+
+pub lead-takes : (m : Bool) (scores : List Float) (best : ℕ) (top score : Float) → Leads m scores best top → is_nan score ≡ false
+    → (length scores ≡ 0) ⊎ (loses m top score ≡ true) → Leads m (scores ++ [ score ]) (length scores) score
+lead-takes m scores best top score before real better =
+    let new = scores ++ [ score ] in
+    let long = snoc-long scores score in
+    let here = item-last scores score (length scores) refl in
+    let wins : (i : ℕ) → i < length scores → (loses m score (numbers.item scores i) ≡ false) × (loses m (numbers.item scores i) score ≡ true) =
+      λ i inside. elim better [
+        | inl start ↦ absurd (omega only (start, inside))
+        | inr more ↦ elim before.1 [
+            | inl missing ↦ let bare = ap length missing in absurd (omega only (bare, inside))
+            | inr led ↦
+                beats m top score (numbers.item scores i)
+                  (ap is_nan led.1 ∙ item-real scores before.0 best led.0.0) (item-real scores before.0 i inside) more
+                  (ap (λ it. loses m it (numbers.item scores i)) led.1 ∙ led.0.1.0 i inside)
+            ]
+        ] in
+    ( reals scores score real before.0
+    , inr
+        ( ( omega only long
+          , ( λ i inside. elim (last-or i (length scores) (omega only (inside, long))) [
+                | inl old ↦ ap₂ (loses m) here (item-early scores score i old) ∙ (wins i old).0
+                | inr last ↦ ap₂ (loses m) here (item-last scores score i last) ∙ itself m score
+                ]
+            , λ i inside _. ap₂ (loses m) (item-early scores score i inside) here ∙ (wins i inside).1 ) )
+        , sym here ) )
+
+pub lead-keeps : (m : Bool) (scores : List Float) (best : ℕ) (top score : Float) → Leads m scores best top → is_nan score ≡ false
+    → (length scores ≡ 0 → ⊥) → loses m top score ≡ false → Leads m (scores ++ [ score ]) best top
+lead-keeps m scores best top score before real some worse =
+    let long = snoc-long scores score in
+    ( reals scores score real before.0
+    , elim before.1 [
+        | inl missing ↦ absurd (some (ap length missing))
+        | inr led ↦
+            let same = item-early scores score best led.0.0 in
+            inr
+              ( ( (let inside = led.0.0 in omega only (inside, long))
+                , ( λ i inside. elim (last-or i (length scores) (omega only (inside, long))) [
+                      | inl old ↦ ap₂ (loses m) same (item-early scores score i old) ∙ led.0.1.0 i old
+                      | inr last ↦ ap₂ (loses m) (same ∙ sym led.1) (item-last scores score i last) ∙ worse
+                      ]
+                  , λ i inside number.
+                      let early = item-early scores score i (let less = led.0.0 in omega only (inside, less)) in
+                      ap₂ (loses m) early same ∙ led.0.1.1 i inside (ap is_nan (sym early) ∙ number) ) )
+              , led.1 ∙ sym same )
+        ] )
+
+pub ranked-next : {E V : Type 0} (Valid : E → V → Type 0) (scores : V → List Float) (candidates : List E) (means : List Float)
+    (candidate : E) (found : V) (score : Float) → Ranked Valid scores candidates means → get_elem? candidates (length means) ≡ Some candidate
+    → Valid candidate found → numbers.number score ≡ mean (scores found) → Ranked Valid scores candidates (means ++ [ score ])
+ranked-next {E = E} Valid scores candidates means candidate found score before here valid is i other value at-c at-m =
+    elim (snoc-at means score i value at-m) [
+      | inl old ↦ before i other value at-c old
+      | inr last ↦
+          let same : candidate ≡ other = some-same (sym here ∙ ap (get_elem? candidates) (sym last.0) ∙ at-c) in
+          (found, subst (λ it. Valid it found) same valid, ap numbers.number last.1 ∙ is)
+      ]
+  where
+    some-same : {x y : E} → Some x ≡ Some y → x ≡ y
+    some-same same = grind only same
