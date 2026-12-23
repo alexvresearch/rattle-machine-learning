@@ -2,9 +2,15 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.cluster_models.crate.given {𝓁} as goal
 use Rattle.cluster_models.specs as specs
+use Rattle.numeric.specs as numbers
+from Rattle.core.specs.Numbers.F64 use rounded
+from RattleIntegers.Integer use pos
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use Ok, Some, ⊤
-from native.List use get_or, length
+from native.List use get_elem?, get_or, length
+from RattleIeee.Float use Float
+from std.Bool use true
+from std.List use List
 from std.Path use ◌≡◌
 
 abbrev pub impl-KMeans-fit : goal.impl-KMeans-fit-given {0}
@@ -12,13 +18,24 @@ impl-KMeans-fit = record {
   loop-done = λ now. record {
     rows : (it : _) → now.best ≡ Ok it → length it.labels ≡ now.x.now.height;
     centers : (it : _) → now.best ≡ Ok it → (it.centers.height ≡ now.self.now.k) × (it.centers.width ≡ now.x.now.width);
+    trained : (it : _) → now.best ≡ Ok it
+      → specs.Trained now.x.now.width now.x.now.values now.self.now.k now.x.now.height it.centers.values it.labels it.inertia;
   };
 }
 
 abbrev pub impl-KMeans-run : goal.impl-KMeans-run-given {0}
 impl-KMeans-run = record {
-  loop-iterations = λ now. record { tall : now.centers.height ≡ now.self.now.k; wide : now.centers.width ≡ now.x.now.width; };
-  loop-i = λ _. ⊤;
+  loop-iterations = λ now. record {
+    tall : now.centers.height ≡ now.self.now.k;
+    wide : now.centers.width ≡ now.x.now.width;
+    ran : now.converged ≡ true → 0 < now.iterations;
+    step : 0 < now.iterations
+      → (before : List Float) × specs.Step now.x.now.width now.x.now.values now.self.now.k now.x.now.height before now.centers.values;
+  };
+  loop-i = λ now. record {
+    inside : now.i ≤ now.x.now.height;
+    total : now.inertia ≡ specs.cost now.x.now.width now.x.now.values now.centers.values now.labels now.i;
+  };
 }
 
 abbrev pub assign : goal.assign-given {0}
@@ -28,6 +45,9 @@ assign = record {
     labels : length now.labels ≡ now.i;
     errors : length now.errors ≡ now.i;
     named : specs.Below now.centers.now.height now.labels;
+    nearest : specs.Assigned now.x.now.width now.x.now.values now.centers.now.values now.centers.now.height now.labels;
+    costs : (i : ℕ) → i < now.i → numbers.number (get_or now.errors i numbers.zero)
+      ≡ numbers.distance (numbers.row_of now.x.now.width now.x.now.values i) now.centers.now.values (get_or now.labels i 0);
   };
 }
 
@@ -36,6 +56,7 @@ sizes = record {
   loop-i = λ now. record {
     inside : now.i ≤ length now.labels.now;
     long : length now.counts ≡ now.k;
+    counted : (c : ℕ) → c < now.k → get_or now.counts c 0 ≡ specs.size now.labels.now c now.i;
     few : (c : ℕ) → get_or now.counts c 0 ≤ now.i;
   };
 }
@@ -47,6 +68,8 @@ fill_empty = record {
     long : length now.labels.old ≡ length now.args.labels.old;
     counts : length now.counts ≡ now.k;
     named : specs.Below now.k now.labels.old;
+    counted : (c : ℕ) → c < now.k → get_or now.counts c 0 ≡ 0 → (j : ℕ) → get_elem? now.args.labels.old j ≡ Some c → ⊥;
+    filled : specs.Filled now.args.labels.old now.labels.old;
   };
 }
 
@@ -62,13 +85,21 @@ means = record {
     inside : now.i ≤ length now.labels.now;
     long : length now.counts ≡ now.k;
     cells : length now.means ≡ now.k * now.width;
+    counted : (c : ℕ) → c < now.k → get_or now.counts c 0 ≡ specs.size now.labels.now c now.i;
+    means : specs.Means now.x.now.width now.x.now.values now.labels.now now.k now.i now.means;
     few : (c : ℕ) → get_or now.counts c 0 ≤ now.i;
   };
 }
 
 abbrev pub blend : goal.blend-given {0}
 blend = record {
-  loop-j = λ now. length now.mean.old ≡ length now.args.mean.old;
+  loop-j = λ now. record {
+    long : length now.mean.old ≡ length now.args.mean.old;
+    done : (j : ℕ) → j < now.j → (count : ℕ) → now.size ≡ rounded (pos count)
+      → numbers.number (get_or now.mean.old j numbers.zero)
+        ≡ specs.toward (numbers.number (get_or now.args.mean.old j numbers.zero)) (get_or now.row.now j numbers.zero) count;
+    still : (j : ℕ) → now.j ≤ j → get_or now.mean.old j numbers.zero ≡ get_or now.args.mean.old j numbers.zero;
+  };
 }
 
 abbrev pub seeding-farthest_first : goal.seeding-farthest_first-given {0}

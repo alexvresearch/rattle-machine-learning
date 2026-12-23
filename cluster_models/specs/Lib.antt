@@ -1,9 +1,79 @@
-from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌
+from Rattle.core.specs.Numbers.F64 use rounded
+from Rattle.numeric.specs use First, distance, farther, number, row_of
+use Rattle.numeric.specs as numbers
 from RattleGenerated.Prelude use Some
-from native.List use get_elem?
+from RattleIeee.Arithmetic use add, div, sub
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from native.Bool use eqb
+from native.List use get_elem?, get_or, length
+from std.Bool use cond
 from std.List use List
+from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
 -- Every item is below `limit`.
 abbrev pub Below : ℕ → List ℕ → Type 0
 Below limit list = (i item : ℕ) → get_elem? list i ≡ Some item → item < limit
+
+-- ---- What a fitted model promises. Tables are row-major.
+
+-- Each row has the first of its nearest centers.
+abbrev pub Assigned : (width : ℕ) (table centers : List Float) (count : ℕ) → List ℕ → Type 0
+Assigned width table centers count labels =
+    (i label : ℕ) → get_elem? labels i ≡ Some label
+      → First farther (distance (row_of width table i) centers) count label
+
+-- The squared distances of the first n rows to their centers, added in order.
+abbrev pub cost : (width : ℕ) (table centers : List Float) (labels : List ℕ) → ℕ → Float
+cost width table centers labels zero = numbers.zero
+cost width table centers labels (suc n) =
+    add binary64 (cost width table centers labels n)
+      (distance (row_of width table n) centers (get_or labels n 0))
+
+-- How many of the first n rows are in cluster c.
+abbrev pub size : List ℕ → ℕ → ℕ → ℕ
+size labels c zero = 0
+size labels c (suc n) = cond (eqb (get_or labels n 0) c) (size labels c n + 1) (size labels c n)
+
+-- A mean after one more value, where `count` includes that value.
+abbrev pub toward : Float → Float → ℕ → Float
+toward mean value count = add binary64 mean (div binary64 (sub binary64 (number value) mean) (rounded (pos count)))
+
+-- The running mean of column j over those of the first n rows in cluster c.
+abbrev pub mean : (width : ℕ) (table : List Float) (labels : List ℕ) (c j : ℕ) → ℕ → Float
+mean width table labels c j zero = numbers.zero
+mean width table labels c j (suc n) =
+    cond (eqb (get_or labels n 0) c)
+      (toward (mean width table labels c j n) (get_or table (n * width + j) numbers.zero) (size labels c (suc n)))
+      (mean width table labels c j n)
+
+abbrev pub Means : (width : ℕ) (table : List Float) (labels : List ℕ) (count rows : ℕ) → List Float → Type 0
+Means width table labels count rows centers =
+    (c j : ℕ) → c < count → j < width
+      → number (get_or centers (c * width + j) numbers.zero) ≡ mean width table labels c j rows
+
+-- A row only changes its cluster to one that had no rows.
+abbrev pub Filled : (old new : List ℕ) → Type 0
+Filled old new =
+    (i a b : ℕ) → get_elem? old i ≡ Some a → get_elem? new i ≡ Some b
+      → (b ≡ a) ⊎ ((j : ℕ) → get_elem? old j ≡ Some b → ⊥)
+
+-- One step of Lloyd's algorithm: assign the rows to the centers before, give
+-- the empty clusters a row, and take the means.
+abbrev pub Step : (width : ℕ) (table : List Float) (count rows : ℕ) (before after : List Float) → Type 0
+Step width table count rows before after =
+    (first : List ℕ) × (second : List ℕ)
+      × (length first ≡ rows) × (length second ≡ rows)
+      × Assigned width table before count first
+      × Filled first second
+      × Means width table second count rows after
+
+-- What a fit returns: the centers come from a last step, every row has the
+-- first of its nearest centers, and the inertia is the sum of the squared
+-- distances between them.
+pub record Trained (width : ℕ) (table : List Float) (count rows : ℕ) (centers : List Float) (labels : List ℕ) (inertia : Float) : Type 0 where
+  pub step : (before : List Float) × Step width table count rows before centers
+  pub assigned : Assigned width table centers count labels
+  pub total : number inertia ≡ cost width table centers labels rows

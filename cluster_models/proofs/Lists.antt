@@ -4,9 +4,11 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.cluster_models.specs use Below
 from Rattle.counting.specs use Decodes
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+use Rattle.numeric.specs as numbers
+from RattleIeee.Float use Float
 from RattleGenerated.Prelude use Some
 from native.List use
-    get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length, length-set, replicate, set
+    get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-set-ne, get_or-set_same, length, length-set, replicate, set
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
@@ -71,3 +73,70 @@ codes-below classes ids values codes i id at =
 pub snoc-long : (list : List ℕ) (last : ℕ) → length (list ++ [ last ]) ≡ length list + 1
 snoc-long [] last = refl
 snoc-long (first ∷ rest) last = let before = snoc-long rest last in omega only before
+
+pub snoc : {A : Type 0} (list : List A) (last : A) (i : ℕ) (x : A) → get_elem? (list ++ [ last ]) i ≡ Some x
+    → (get_elem? list i ≡ Some x) ⊎ ((i ≡ length list) × (last ≡ x))
+snoc [] last zero x at = inr (refl, grind only at)
+snoc [] last (suc i) x at = absurd (grind only at)
+snoc (first ∷ rest) last zero x at = inl at
+snoc (first ∷ rest) last (suc i) x at = elim (snoc rest last i x at) [
+    | inl old ↦ inl old
+    | inr new ↦ inr (ap suc new.0, new.1)
+    ]
+
+pub zeros : (size j : ℕ) → get_or (replicate size numbers.zero) j numbers.zero ≡ numbers.zero
+unfolding replicate
+zeros zero j = refl
+zeros (suc size) zero = refl
+zeros (suc size) (suc j) = zeros size j
+
+last-of : {A : Type 0} (list : List A) (last default : A) (i : ℕ) → i ≡ length list → get_or (list ++ [ last ]) i default ≡ last
+last-of [] last default zero _ = refl
+last-of [] last default (suc i) never = absurd (omega only never)
+last-of (first ∷ rest) last default zero never = absurd (omega only never)
+last-of (first ∷ rest) last default (suc i) is = last-of rest last default i (omega only is)
+
+pub costs-next : (width : ℕ) (table centers : List Float) (labels labels' : List ℕ) (errors errors' : List Float) (id : ℕ) (error : Float) (n n' : ℕ)
+    → n' ≡ n + 1 → length labels ≡ n → length errors ≡ n
+    → labels' ≡ labels ++ [ id ] → errors' ≡ errors ++ [ error ]
+    → numbers.number error ≡ numbers.distance (numbers.row_of width table n) centers id
+    → ((i : ℕ) → i < n → numbers.number (get_or errors i numbers.zero)
+        ≡ numbers.distance (numbers.row_of width table i) centers (get_or labels i 0))
+    → (i : ℕ) → i < n' → numbers.number (get_or errors' i numbers.zero)
+        ≡ numbers.distance (numbers.row_of width table i) centers (get_or labels' i 0)
+costs-next width table centers labels labels' errors errors' id error n n' next one two is_labels is_errors new before i inside =
+    let cases : (i < n) ⊎ (i ≡ n) = omega only (inside, next) in
+    ap (λ it. numbers.number (get_or it i numbers.zero)) is_errors
+      ∙ elim cases [
+        | inl old ↦
+            ap numbers.number (get_or-append errors [ error ] numbers.zero i (omega only (old, two))) ∙ before i old
+              ∙ ap (numbers.distance (numbers.row_of width table i) centers) (sym (get_or-append labels [ id ] 0 i (omega only (old, one))))
+        | inr last ↦
+            ap numbers.number (last-of errors error numbers.zero i (last ∙ sym two)) ∙ new
+              ∙ ap (λ it. numbers.distance (numbers.row_of width table it) centers id) (sym last)
+              ∙ ap (numbers.distance (numbers.row_of width table i) centers) (sym (last-of labels id 0 i (last ∙ sym one)))
+        ]
+      ∙ ap (λ it. numbers.distance (numbers.row_of width table i) centers (get_or it i 0)) (sym is_labels)
+
+-- Two sizes change to something above zero, so the zeros left were there before.
+pub zero-before : (counts middle new : List ℕ) (from less empty : ℕ) → 0 < less
+    → middle ≡ set counts from less → new ≡ set middle empty 1 → from < length counts → empty < length middle
+    → (c : ℕ) → get_or new c 0 ≡ 0 → get_or counts c 0 ≡ 0
+zero-before counts middle new from less empty more first second one two c none =
+    let shown = ap (λ it. get_or it c 0) second in
+    let then_ = ap (λ it. get_or it c 0) first in
+    elim (same_or_not c empty) [
+      | inl same ↦
+          let here = ap (λ it. get_or (set middle empty 1) it 0) same ∙ get_or-set_same middle empty 1 0 two in
+          absurd (omega only (shown, here, none))
+      | inr apart ↦
+          let still = get_or-set-ne middle empty c 1 0 (λ same. apart (sym same)) in
+          elim (same_or_not c from) [
+            | inl same ↦
+                let here = ap (λ it. get_or (set counts from less) it 0) same ∙ get_or-set_same counts from less 0 one in
+                absurd (omega only (shown, still, then_, here, none, more))
+            | inr other ↦
+                let before = get_or-set-ne counts from c less 0 (λ same. other (sym same)) in
+                omega only (shown, still, then_, before, none)
+            ]
+      ]

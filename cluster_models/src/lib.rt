@@ -19,15 +19,22 @@ ghost { use Rattle.numeric.specs as numbers };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
 ghost { from RattleGenerated.Prelude use Ok, Some };
 ghost { from native.List use get_elem?, get_or, length };
+ghost { from Rattle.core.specs.Numbers.F64 use rounded };
+ghost { from RattleIntegers.Integer use pos };
+ghost { from std.Bool use false, true };
 ghost { from std.Path use ◌≡◌ };
 
 type Float = MaybeNan<f64>;
 
 #[inline(always)]
-fn float(value: f64) -> Float { MaybeNan::new(value) }
+fn float(value: f64) -> Float
+    ensures { result ≡ numbers.number value }
+{ MaybeNan::new(value) }
 
 #[inline(always)]
-fn count(value: usize) -> Float { FloatCast::cast(value) }
+fn count(value: usize) -> Float
+    ensures { result ≡ rounded (pos value) }
+{ FloatCast::cast(value) }
 
 #[derive(Clone, Debug, Drop)]
 pub struct KMeans {
@@ -82,7 +89,7 @@ impl KMeans {
     }
 
     fn check(&self, x: &Matrix) -> Result<(), Error>
-        ensures fits { (it : _) → result ≡ Ok it → (0 < self.now.k) × (self.now.k ≤ x.now.height) }
+        ensures fits { (it : _) → result ≡ Ok it → (0 < self.now.k) × (self.now.k ≤ x.now.height) × (0 < self.now.max_iter) }
     {
         if x.rows() == 0 { return Err(Error::Empty); }
         if self.k == 0 || self.k > x.rows() || self.max_iter == 0 || !self.tol.is_finite() || self.tol < 0.0 {
@@ -97,6 +104,10 @@ impl KMeans {
     pub fn fit(&self, x: &Matrix) -> Result<KMeansModel, Error>
         ensures rows { (it : _) → result ≡ Ok it → length it.labels ≡ x.now.height }
         ensures centers { (it : _) → result ≡ Ok it → (it.centers.height ≡ self.now.k) × (it.centers.width ≡ x.now.width) }
+        ensures trained {
+            (it : _) → result ≡ Ok it
+              → specs.Trained x.now.width x.now.values self.now.k x.now.height it.centers.values it.labels it.inertia
+        }
     {
         self.check(x)?;
         let Some((seed, starts)) = self.plus_plus else {
@@ -124,6 +135,10 @@ impl KMeans {
     pub fn fit_from(&self, x: &Matrix, initial: &Matrix) -> Result<KMeansModel, Error>
         ensures rows { (it : _) → result ≡ Ok it → length it.labels ≡ x.now.height }
         ensures centers { (it : _) → result ≡ Ok it → (it.centers.height ≡ self.now.k) × (it.centers.width ≡ x.now.width) }
+        ensures trained {
+            (it : _) → result ≡ Ok it
+              → specs.Trained x.now.width x.now.values self.now.k x.now.height it.centers.values it.labels it.inertia
+        }
     {
         self.check(x)?;
         if initial.rows() != self.k { return Err(Error::Shape); }
@@ -134,9 +149,14 @@ impl KMeans {
     fn start(&self, x: &Matrix, seeds: &[usize]) -> Result<KMeansModel, Error>
         requires some { 0 < self.now.k }
         requires few { self.now.k ≤ x.now.height }
+        requires tries { 0 < self.now.max_iter }
         requires each { length seeds.now ≡ self.now.k }
         ensures rows { (it : _) → result ≡ Ok it → length it.labels ≡ x.now.height }
         ensures centers { (it : _) → result ≡ Ok it → (it.centers.height ≡ self.now.k) × (it.centers.width ≡ x.now.width) }
+        ensures trained {
+            (it : _) → result ≡ Ok it
+              → specs.Trained x.now.width x.now.values self.now.k x.now.height it.centers.values it.labels it.inertia
+        }
     {
         self.run(x, x.select(seeds)?)
     }
@@ -144,10 +164,15 @@ impl KMeans {
     fn run(&self, x: &Matrix, initial: Matrix) -> Result<KMeansModel, Error>
         requires some { 0 < self.now.k }
         requires few { self.now.k ≤ x.now.height }
+        requires tries { 0 < self.now.max_iter }
         requires each { initial.height ≡ self.now.k }
         requires wide { initial.width ≡ x.now.width }
         ensures rows { (it : _) → result ≡ Ok it → length it.labels ≡ x.now.height }
         ensures centers { (it : _) → result ≡ Ok it → (it.centers.height ≡ self.now.k) × (it.centers.width ≡ x.now.width) }
+        ensures trained {
+            (it : _) → result ≡ Ok it
+              → specs.Trained x.now.width x.now.values self.now.k x.now.height it.centers.values it.labels it.inertia
+        }
     {
         let Some(cells) = self.k.checked_mul(x.cols()) else {
             return Err(Error::Shape);
@@ -184,6 +209,14 @@ fn assign(x: &Matrix, centers: &Matrix) -> Result<(Vec<usize>, Vec<f64>), Error>
     requires wide { centers.now.width ≡ x.now.width }
     ensures long { (it : _) → result ≡ Ok it → (length it.0 ≡ x.now.height) × (length it.1 ≡ x.now.height) }
     ensures named { (it : _) → result ≡ Ok it → specs.Below centers.now.height it.0 }
+    ensures nearest {
+        (it : _) → result ≡ Ok it → specs.Assigned x.now.width x.now.values centers.now.values centers.now.height it.0
+    }
+    ensures errors {
+        (it : _) → result ≡ Ok it → (i : ℕ) → i < x.now.height
+          → numbers.number (get_or it.1 i numbers.zero)
+              ≡ numbers.distance (numbers.row_of x.now.width x.now.values i) centers.now.values (get_or it.0 i 0)
+    }
 {
     let mut labels = Vec::with_capacity(x.rows());
     let mut errors = Vec::with_capacity(x.rows());
@@ -206,6 +239,7 @@ fn nearest(row: &[f64], centers: &Matrix) -> Result<(usize, f64), Error>
         (it : _) → result ≡ Ok it
         → numbers.First numbers.farther (numbers.distance row.now centers.now.values) centers.now.height it.0
     }
+    ensures distance { (it : _) → result ≡ Ok it → numbers.number it.1 ≡ numbers.distance row.now centers.now.values it.0 }
 {
     let (best, distance) = numeric::nearest(row, centers.data());
     if !distance.is_finite() { return Err(Error::NonFinite); }
@@ -216,6 +250,7 @@ fn nearest(row: &[f64], centers: &Matrix) -> Result<(usize, f64), Error>
 fn sizes(labels: &[usize], k: usize) -> Vec<usize>
     requires named { specs.Below k labels.now }
     ensures long { length result ≡ k }
+    ensures counted { (c : ℕ) → c < k → get_or result c 0 ≡ specs.size labels.now c (length labels.now) }
 {
     let mut counts = vec![0usize; k];
     let mut i = 0usize;
@@ -233,6 +268,7 @@ fn fill_empty(labels: &mut Vec<usize>, errors: &[f64], k: usize)
     requires named { specs.Below k labels.old }
     ensures long { length labels.new ≡ length labels.old }
     ensures named { specs.Below k labels.new }
+    ensures filled { specs.Filled labels.old labels.new }
 {
     let mut counts = sizes(labels, k);
     let mut empty = 0usize;
@@ -276,6 +312,8 @@ fn means(x: &Matrix, labels: &[usize], k: usize, cells: usize) -> Vec<f64>
     requires paired { length labels.now ≡ x.now.height }
     requires cells { cells ≡ k * x.now.width }
     requires named { specs.Below k labels.now }
+    ensures long { length result ≡ cells }
+    ensures means { specs.Means x.now.width x.now.values labels.now k x.now.height result }
 {
     let width = x.cols();
     let mut means = vec![0.0; cells];
@@ -294,6 +332,12 @@ fn means(x: &Matrix, labels: &[usize], k: usize, cells: usize) -> Vec<f64>
 /// Fold one more row into a mean over `size` rows, this one included.
 fn blend(mean: &mut [f64], row: &[f64], size: Float)
     requires paired { length mean.old ≡ length row.now }
+    ensures long { length mean.new ≡ length mean.old }
+    ensures cells {
+        (j count : ℕ) → j < length row.now → size ≡ rounded (pos count)
+          → numbers.number (get_or mean.new j numbers.zero)
+              ≡ specs.toward (numbers.number (get_or mean.old j numbers.zero)) (get_or row.now j numbers.zero) count
+    }
 {
     let mut j = 0usize;
     while j < row.len() {
@@ -339,6 +383,10 @@ impl KMeansModel {
     pub fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error>
         ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
         ensures named { (it : _) → result ≡ Ok it → specs.Below self.now.centers.height it }
+        ensures nearest {
+            (it : _) → result ≡ Ok it
+              → specs.Assigned x.now.width x.now.values self.now.centers.values self.now.centers.height it
+        }
     {
         x.check_width(self.centers.cols())?;
         let (labels, _) = assign(x, &self.centers)?;
