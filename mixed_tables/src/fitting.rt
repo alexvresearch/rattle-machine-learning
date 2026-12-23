@@ -6,6 +6,7 @@ use pipelines::Steps;
 use scaling::OneHotEncoder;
 use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
 
+ghost { use Rattle.model_selection.specs.Scoring as meaning };
 ghost { from RattleGenerated.Prelude use Ok, ⊤ };
 ghost { from std.Bool use false, true };
 ghost { from std.Path use ◌≡◌ };
@@ -129,6 +130,10 @@ impl<M> FittedMixed<M> {
 }
 
 impl<E: Classifier> Judge<MixedPipeline<E>, Table, usize> for Accuracy {
+    // The columns are learned from the training rows alone.
+    ghost judged = { specs.Apart E-Classifier.fits E-Model-ClassifierModel.predicts };
+    ghost scored = { meaning.Right };
+
     fn outputs(estimator: &MixedPipeline<E>, train: &Table, labels: &[usize], test: &Table) -> Result<Vec<usize>, Error>
         panics_only_if { ⊤ }
     {
@@ -141,6 +146,10 @@ impl<E: Classifier> Judge<MixedPipeline<E>, Table, usize> for Accuracy {
 }
 
 impl<E: Regressor> Judge<MixedPipeline<E>, Table, f64> for SquaredError {
+    // The columns are learned from the training rows alone.
+    ghost judged = { specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts };
+    ghost scored = { meaning.Off };
+
     fn outputs(estimator: &MixedPipeline<E>, train: &Table, labels: &[f64], test: &Table) -> Result<Vec<f64>, Error>
         panics_only_if { ⊤ }
     {
@@ -170,6 +179,11 @@ impl<E: Classifier> MixedPipeline<E> {
         -> Result<Validation<usize>, Error>
         panics_only_if { ⊤ }
         ensures long { (it : _) → result ≡ Ok it → length it.predictions ≡ length y.now }
+        ensures evaluated {
+            (it : _) → result ≡ Ok it
+              → meaning.Evaluated specs.Picked (specs.Apart E-Classifier.fits E-Model-ClassifierModel.predicts) meaning.Right
+                  self.now x.now y.now plan.now it
+        }
     {
         evaluate::<Accuracy, _, _, _>(self, x, y, plan)
     }
@@ -178,6 +192,11 @@ impl<E: Classifier> MixedPipeline<E> {
     pub fn backtest_classifier(&self, x: &Table, y: &[usize], plan: &TimePlan)
         -> Result<TimeValidation<usize>, Error>
         panics_only_if { ⊤ }
+        ensures tested {
+            (it : _) → result ≡ Ok it
+              → meaning.Backtested specs.Picked (specs.Apart E-Classifier.fits E-Model-ClassifierModel.predicts) meaning.Right
+                  self.now x.now y.now plan.now it
+        }
     {
         backtest::<Accuracy, _, _, _>(self, x, y, plan)
     }
@@ -214,6 +233,11 @@ impl<E: Regressor> MixedPipeline<E> {
         -> Result<Validation<f64>, Error>
         panics_only_if { ⊤ }
         ensures long { (it : _) → result ≡ Ok it → length it.predictions ≡ length y.now }
+        ensures evaluated {
+            (it : _) → result ≡ Ok it
+              → meaning.Evaluated specs.Picked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off
+                  self.now x.now y.now plan.now it
+        }
     {
         evaluate::<SquaredError, _, _, _>(self, x, y, plan)
     }
@@ -222,6 +246,11 @@ impl<E: Regressor> MixedPipeline<E> {
     pub fn backtest_regressor(&self, x: &Table, y: &[f64], plan: &TimePlan)
         -> Result<TimeValidation<f64>, Error>
         panics_only_if { ⊤ }
+        ensures tested {
+            (it : _) → result ≡ Ok it
+              → meaning.Backtested specs.Picked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off
+                  self.now x.now y.now plan.now it
+        }
     {
         backtest::<SquaredError, _, _, _>(self, x, y, plan)
     }

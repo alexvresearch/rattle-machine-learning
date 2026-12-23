@@ -5,7 +5,7 @@ use Rattle.pipelines.specs as pipelines
 use Rattle.scaling.specs as scaling
 from Rattle.pipelines.types use steps-Steps
 from Rattle.tables.types use Matrix
-from Rattle.mixed_tables.types use schema-MixedSchema, table-Column, table-Table, Numeric, Categorical
+from Rattle.mixed_tables.types use fitting-MixedPipeline, schema-MixedSchema, table-Column, table-Table, Numeric, Categorical
 from RattleGenerated.Prelude use None, Option, Some, ⊤
 from RattleIeee.Float use Float
 from RattleOwnership.References use RefValue
@@ -173,3 +173,17 @@ Fitted fill scale ignore table schema features =
     (schema.names ≡ table.names) × (schema.ignore_unknown ≡ ignore) × Vocabularies table.columns schema.vocabularies
       × (source : Option Matrix) × Learned fill scale table.columns schema.steps source
       × Encoded table.columns schema.vocabularies source features
+
+-- The rows of a table, in the order of these numbers.
+abbrev pub Picked : table-Table → List ℕ → table-Table → Type 0
+Picked from rows to =
+    (to.names ≡ from.names) × (height to.columns ≡ length rows) × Selected rows from.columns to.columns
+
+-- The outputs of a pipeline that learned its columns and its model from
+-- `train` alone, for the rows of `test`.
+abbrev pub Apart : {E M T : Type 0} → (E → Matrix → List T → M → Type 0) → (M → Matrix → List T → Type 0)
+    → fitting-MixedPipeline E → table-Table → List T → table-Table → List T → Type 0
+Apart {M = M} fits predicts pipeline train labels test outputs =
+    (schema : schema-MixedSchema) × (model : M) × (features : Matrix) × (cells : Matrix)
+      × Fitted pipeline.fill pipeline.scale pipeline.ignore_unknown train schema features × fits pipeline.estimator features labels model
+      × Laid-out schema test cells × predicts model cells outputs
