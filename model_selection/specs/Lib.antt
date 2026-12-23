@@ -1,9 +1,11 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 use Rattle.counting.specs as counts
 from Rattle.model_selection.types use folds-FoldRows, Grouped, Ordered, time-Window
 from RattleGenerated.Prelude use Some, ⊤
-from native.List use get_elem?, length
-from std.List use List, [], ◌∷◌, Perm
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, take
+from std.Bool use not
+from std.List use List, [], ◌∷◌, ◌++◌, Perm
 from std.Path use ◌≡◌
 
 -- Every item is below `limit`.
@@ -37,3 +39,26 @@ Past rows it =
 abbrev pub seconds : List (ℕ × ℕ) → List ℕ
 seconds [] = []
 seconds (pair ∷ rest) = pair.1 ∷ seconds rest
+
+-- Each place holds the value at that place's row.
+abbrev pub Taken : {A : Type 0} → List ℕ → List A → List A → Type 0
+Taken rows from to = (i row : ℕ) → get_elem? rows i ≡ Some row → get_elem? to i ≡ get_elem? from row
+
+-- Where a fold's block starts. Blocks are equally long, but the first ones
+-- take one more row each until none is left over.
+abbrev pub start : (rows count fold : ℕ) → ℕ
+start rows count fold = fold * (rows / count) + min fold (rows % count)
+
+-- The rows that a fold tests.
+abbrev pub tests : folds-FoldRows → (count fold : ℕ) → List ℕ
+tests (Ordered order) count fold = drop (start (length order) count fold) (take (start (length order) count (fold + 1)) order)
+tests (Grouped ids) count fold = counts.positions (λ it. eqb it fold) 0 ids
+
+-- The rows that a fold trains on, which are all others.
+abbrev pub trains : folds-FoldRows → (count fold : ℕ) → List ℕ
+trains (Ordered order) count fold = take (start (length order) count fold) order ++ drop (start (length order) count (fold + 1)) order
+trains (Grouped ids) count fold = counts.positions (λ it. not (eqb it fold)) 0 ids
+
+-- Each tested row holds the number of its fold.
+abbrev pub Assigned : folds-FoldRows → ℕ → List ℕ → Type 0
+Assigned rows count ids = (fold row : ℕ) → fold < count → counts.Among row (tests rows count fold) → get_elem? ids row ≡ Some fold

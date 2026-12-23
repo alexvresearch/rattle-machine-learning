@@ -5,9 +5,11 @@ use std::collections::BinaryHeap;
 use tables::Error;
 
 ghost { use Rattle.counting.specs as counts };
-ghost { from Prim.Native.Nat use ◌≤◌ };
-ghost { from RattleGenerated.Prelude use Ok };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use None, Ok, Some };
+ghost { from Rattle.model_selection.types use Ordered };
 ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
 ghost { from std.List use Perm, ◌++◌ };
 
 /// Indices into the original input. Both slices are nonempty and disjoint.
@@ -50,11 +52,14 @@ pub struct FoldPlan {
     rows: FoldRows,
     count: usize,
     ghost once: { specs.Once rows },
+    ghost enough: { (2 ≤ count) × (count ≤ specs.size rows) },
 }
 
 fn row_order(rows: usize, k: usize, seed: Option<u64>) -> Result<Vec<usize>, Error>
     ensures once { (it : _) → result ≡ Ok it → Perm it (counts.counting 0 rows) }
-    ensures some { (it : _) → result ≡ Ok it → 2 ≤ k }
+    ensures some { (it : _) → result ≡ Ok it → (2 ≤ k) × (k ≤ rows) }
+    ensures plain { seed ≡ None → (it : _) → result ≡ Ok it → it ≡ counts.counting 0 rows }
+    ensures mixed { (key : _) → seed ≡ Some key → (it : _) → result ≡ Ok it → it ≡ counts.shuffled rows key (counts.counting 0 rows) }
 {
     if k < 2 || k > rows { return Err(Error::InvalidSplit); }
     let mut order = counting::in_order(rows);
@@ -87,6 +92,7 @@ fn arranged(order: &[usize], keys: &[usize]) -> Vec<usize>
 pub(crate) fn picked<T: Copy>(values: &[T], rows: &[usize]) -> Vec<T>
     requires inside { specs.Below (length values.now) rows.now }
     ensures long { length result ≡ length rows.now }
+    ensures taken { specs.Taken rows.now values.now result }
 {
     let mut out = Vec::with_capacity(rows.len());
     let mut i = 0usize;
@@ -118,6 +124,7 @@ fn runs(groups: &[usize], order: &[usize]) -> Vec<(usize, usize)>
 impl FoldPlan {
     pub fn k_fold(rows: usize, k: usize) -> Result<Self, Error>
         ensures rows { (it : _) → result ≡ Ok it → specs.size it.rows ≡ rows }
+        ensures plan { (it : _) → result ≡ Ok it → (it.rows ≡ Ordered (counts.counting 0 rows)) × (it.count ≡ k) }
     {
         let order = row_order(rows, k, None)?;
         Ok(FoldPlan { rows: FoldRows::Ordered(order), count: k })
@@ -125,6 +132,10 @@ impl FoldPlan {
 
     pub fn shuffled(rows: usize, k: usize, seed: u64) -> Result<Self, Error>
         ensures rows { (it : _) → result ≡ Ok it → specs.size it.rows ≡ rows }
+        ensures plan {
+            (it : _) → result ≡ Ok it
+            → (it.rows ≡ Ordered (counts.shuffled rows seed (counts.counting 0 rows))) × (it.count ≡ k)
+        }
     {
         let order = row_order(rows, k, Some(seed))?;
         Ok(FoldPlan { rows: FoldRows::Ordered(order), count: k })
@@ -196,7 +207,8 @@ impl FoldPlan {
 
     /// Return the validation fold for every row in the original input order.
     pub fn assignments(&self) -> Vec<usize>
-        ensures { length result ≡ specs.size self.now.rows }
+        ensures long { length result ≡ specs.size self.now.rows }
+        ensures assigned { specs.Assigned self.now.rows self.now.count result }
     {
         match &self.rows {
             FoldRows::Ordered(order) => {
@@ -218,6 +230,9 @@ impl FoldPlan {
             (it : _) → result ≡ Ok it
               → Perm (it.test ++ it.train) (counts.counting 0 (specs.size self.now.rows))
         }
+        ensures test { (it : _) → result ≡ Ok it → it.test ≡ specs.tests self.now.rows self.now.count i }
+        ensures train { (it : _) → result ≡ Ok it → it.train ≡ specs.trains self.now.rows self.now.count i }
+        ensures there { (it : _) → result ≡ Ok it → i < self.now.count }
     {
         if i >= self.count { return Err(Error::InvalidSplit); }
         match &self.rows {

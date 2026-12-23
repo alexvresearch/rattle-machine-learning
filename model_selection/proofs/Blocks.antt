@@ -1,0 +1,193 @@
+-- Blocks of a list, one per fold, and lists that name each row once.
+mod Blocks where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+use Rattle.counting.specs as counts
+from Rattle.model_selection.specs use start
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, set, take
+from native.Nat use div-add-mod, mod-lt, ℕ_set
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌, ◌++◌, Perm, Permᴰ
+use std.List.Permᴰ
+from std.Logic use inl, inr, ∥∥₁_elim, ◌⊎◌, ◌≢◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+-- ---- Sums over a list
+
+abbrev pub weighs : {A : Type 0} → (A → ℕ) → List A → ℕ
+weighs weight [] = 0
+weighs weight (first ∷ rest) = weight first + weighs weight rest
+
+weighsᴰ : {A : Type 0} (weight : A → ℕ) {old new : List A} → Permᴰ old new → weighs weight old ≡ weighs weight new
+weighsᴰ weight Permᴰ.nil = refl
+weighsᴰ weight (Permᴰ.cons same rest) =
+    let one = ap weight same in let other = weighsᴰ weight rest in omega only (one, other)
+weighsᴰ weight (Permᴰ.swap one other) =
+    let a = ap weight one in let b = ap weight other in omega only (a, b)
+weighsᴰ weight (Permᴰ.trans one other) = weighsᴰ weight one ∙ weighsᴰ weight other
+
+-- A new order keeps the sum.
+pub weighs-perm : {A : Type 0} (weight : A → ℕ) {old new : List A} → Perm old new → weighs weight old ≡ weighs weight new
+weighs-perm weight same = ∥∥₁_elim same (ℕ_set _ _) (weighsᴰ weight)
+
+pub weighs-one : {A : Type 0} (weight : A → ℕ) (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → weight x ≤ weighs weight list
+weighs-one weight [] i x at = absurd (grind only at)
+weighs-one weight (first ∷ rest) zero x at =
+    let same : first ≡ x = grind only at in let is = ap weight same in omega only is
+weighs-one weight (first ∷ rest) (suc i) x at = let later = weighs-one weight rest i x at in omega only later
+
+pub weighs-two : {A : Type 0} (weight : A → ℕ) (list : List A) (i j : ℕ) (x y : A) → i < j → get_elem? list i ≡ Some x
+    → get_elem? list j ≡ Some y → weight x + weight y ≤ weighs weight list
+weighs-two weight [] i j x y less at-i at-j = absurd (grind only at-i)
+weighs-two weight (first ∷ rest) i zero x y less at-i at-j = absurd (omega only less)
+weighs-two weight (first ∷ rest) zero (suc j) x y less at-i at-j =
+    let same : first ≡ x = grind only at-i in
+    let is = ap weight same in
+    let later = weighs-one weight rest j y at-j in omega only (is, later)
+weighs-two weight (first ∷ rest) (suc i) (suc j) x y less at-i at-j =
+    let later = weighs-two weight rest i j x y (omega only less) at-i at-j in omega only later
+
+abbrev pub is : ℕ → ℕ → ℕ
+is row it = cond (eqb it row) 1 0
+
+pub is-same : (row : ℕ) → is row row ≡ 1
+is-same row = grind
+
+is-other : (row it : ℕ) → (it ≡ row → ⊥) → is row it ≡ 0
+is-other row it other = grind only other
+
+counting-none : (row base rows : ℕ) → row < base → weighs (is row) (counts.counting base rows) ≡ 0
+counting-none row base zero less = refl
+counting-none row base (suc rows) less =
+    let first = is-other row base (λ same. omega only (same, less)) in
+    let rest = counting-none row (base + 1) rows (omega only less) in omega only (first, rest)
+
+counting-one : (row base rows : ℕ) → weighs (is row) (counts.counting base rows) ≤ 1
+counting-one row base zero = omega
+counting-one row base (suc rows) = elim (same_or_not base row) [
+    | inl same ↦
+        let first = ap (is row) same ∙ is-same row in
+        let rest = counting-none row (base + 1) rows (omega only same) in omega only (first, rest)
+    | inr other ↦
+        let first = is-other row base other in
+        let rest = counting-one row (base + 1) rows in omega only (first, rest)
+    ]
+
+-- A list that has each row once has it at one place.
+pub one-place : (rows : ℕ) (list : List ℕ) → Perm list (counts.counting 0 rows) → (i j row : ℕ) → get_elem? list i ≡ Some row
+    → get_elem? list j ≡ Some row → i ≡ j
+one-place rows list once i j row at-i at-j =
+    let most = counting-one row 0 rows in
+    let total = weighs-perm (is row) once in
+    let one = is-same row in
+    let cases : (i ≡ j) ⊎ ((i < j) ⊎ (j < i)) = omega in
+    elim cases [
+      | inl same ↦ same
+      | inr apart ↦ elim apart [
+          | inl less ↦ let two = weighs-two (is row) list i j row row less at-i at-j in absurd (omega only (two, total, most, one))
+          | inr more ↦ let two = weighs-two (is row) list j i row row more at-j at-i in absurd (omega only (two, total, most, one))
+          ]
+      ]
+
+-- ---- Where blocks start
+
+mul-next : (n q : ℕ) → (n + 1) * q ≡ n * q + q
+mul-next n q = grind
+
+pub start-zero : (rows count : ℕ) → start rows count 0 ≡ 0
+start-zero rows count = let none : 0 * (rows / count) ≡ 0 = grind in omega only none
+
+pub start-next : (rows count fold : ℕ) → start rows count fold ≤ start rows count (fold + 1)
+start-next rows count fold = let next = mul-next fold (rows / count) in omega only next
+
+pub start-grows : (rows count fold more : ℕ) → start rows count fold ≤ start rows count (fold + more)
+start-grows rows count fold zero = let same = ap (start rows count) (let it : fold + 0 ≡ fold = omega in it) in omega only same
+start-grows rows count fold (suc more) =
+    let before = start-grows rows count fold more in
+    let step = start-next rows count (fold + more) in
+    let same = ap (start rows count) (let it : fold + suc more ≡ fold + more + 1 = omega in it) in
+    omega only (before, step, same)
+
+pub start-end : (rows count : ℕ) → 0 < count → start rows count count ≡ rows
+start-end rows count some =
+    let whole = div-add-mod rows count in
+    let small = mod-lt rows some in omega only (whole, small)
+
+pub one-fold : (rows count place f g : ℕ) → start rows count f ≤ place → place < start rows count (f + 1)
+    → start rows count g ≤ place → place < start rows count (g + 1) → f ≡ g
+one-fold rows count place f g low-f high-f low-g high-g =
+    let cases : (f ≡ g) ⊎ ((f < g) ⊎ (g < f)) = omega in
+    elim cases [
+      | inl same ↦ same
+      | inr apart ↦ elim apart [
+          | inl less ↦
+              let far = start-grows rows count (f + 1) (g - (f + 1)) in
+              let same = ap (start rows count) (let it : f + 1 + (g - (f + 1)) ≡ g = omega only less in it) in
+              absurd (omega only (far, same, high-f, low-g))
+          | inr more ↦
+              let far = start-grows rows count (g + 1) (f - (g + 1)) in
+              let same = ap (start rows count) (let it : g + 1 + (f - (g + 1)) ≡ f = omega only more in it) in
+              absurd (omega only (far, same, high-g, low-f))
+          ]
+      ]
+
+-- ---- Items of a block
+
+take-at : {A : Type 0} (stop : ℕ) (list : List A) (i : ℕ) (x : A) → get_elem? (take stop list) i ≡ Some x
+    → (get_elem? list i ≡ Some x) × (i < stop)
+take-at zero list i x at = absurd (grind only at)
+take-at (suc stop) [] i x at = absurd (grind only at)
+take-at (suc stop) (first ∷ rest) zero x at = (at, omega)
+take-at (suc stop) (first ∷ rest) (suc i) x at = let later = take-at stop rest i x at in (later.0, let less = later.1 in omega only less)
+
+drop-at : {A : Type 0} (begin : ℕ) (list : List A) (i : ℕ) (x : A) → get_elem? (drop begin list) i ≡ Some x
+    → get_elem? list (begin + i) ≡ Some x
+drop-at zero list i x at = ap (get_elem? list) (let same : 0 + i ≡ i = omega in same) ∙ at
+drop-at (suc begin) [] i x at = absurd (grind only at)
+drop-at (suc begin) (first ∷ rest) i x at =
+    ap (get_elem? (first ∷ rest)) (let same : suc begin + i ≡ suc (begin + i) = omega in same) ∙ drop-at begin rest i x at
+
+pub block-at : {A : Type 0} (begin stop : ℕ) (list : List A) (i : ℕ) (x : A) → get_elem? (drop begin (take stop list)) i ≡ Some x
+    → (get_elem? list (begin + i) ≡ Some x) × (begin + i < stop)
+block-at begin stop list i x at = take-at stop list (begin + i) x (drop-at begin (take stop list) i x at)
+
+-- ---- Items that pass a test
+
+-- A place on the list is a place of an item that passes.
+pub positions-at : (test : ℕ → Bool) (base : ℕ) (ids : List ℕ) (row : ℕ) → counts.Among row (counts.positions test base ids)
+    → (i x : ℕ) × (row ≡ base + i) × (get_elem? ids i ≡ Some x) × (test x ≡ true)
+positions-at test base [] row (i, at) = absurd (grind only at)
+positions-at test base (first ∷ rest) row (i, at) =
+    choose (test first) refl (subst (λ it. get_elem? it i ≡ Some row) refl at) (positions-at test (base + 1) rest row)
+  where
+    later : ((j x : ℕ) × (row ≡ base + 1 + j) × (get_elem? rest j ≡ Some x) × (test x ≡ true))
+        → (j x : ℕ) × (row ≡ base + j) × (get_elem? (first ∷ rest) j ≡ Some x) × (test x ≡ true)
+    later found = (suc found.0, found.1, (let place = found.2 in omega only place), found.3, found.4)
+    choose : (b : Bool) → test first ≡ b → get_elem? (cond (test first) [ base ] [] ++ counts.positions test (base + 1) rest) i ≡ Some row
+        → (counts.Among row (counts.positions test (base + 1) rest)
+            → (j x : ℕ) × (row ≡ base + 1 + j) × (get_elem? rest j ≡ Some x) × (test x ≡ true))
+        → (j x : ℕ) × (row ≡ base + j) × (get_elem? (first ∷ rest) j ≡ Some x) × (test x ≡ true)
+    choose false passed at again = later (again (i, subst (λ b. get_elem? (cond b [ base ] [] ++ counts.positions test (base + 1) rest) i ≡ Some row) passed at))
+    choose true passed at again =
+        front i (subst (λ b. get_elem? (cond b [ base ] [] ++ counts.positions test (base + 1) rest) i ≡ Some row) passed at)
+      where
+        front : (j : ℕ) → get_elem? (base ∷ counts.positions test (base + 1) rest) j ≡ Some row
+            → (j x : ℕ) × (row ≡ base + j) × (get_elem? (first ∷ rest) j ≡ Some x) × (test x ≡ true)
+        front zero here = let same : base ≡ row = grind only here in (zero, first, (omega only same), refl, passed)
+        front (suc j) there = later (again (j, there))
+
+-- ---- Writes
+
+pub put-same : {A : Type 0} (list : List A) (i : ℕ) (x : A) → i < length list → get_elem? (set list i x) i ≡ Some x
+put-same [] i x inside = absurd (omega only inside)
+put-same (first ∷ rest) zero x inside = refl
+put-same (first ∷ rest) (suc i) x inside = put-same rest i x (omega only inside)
+
+pub put-other : {A : Type 0} (list : List A) (i j : ℕ) (x : A) → i ≢ j → get_elem? (set list i x) j ≡ get_elem? list j
+put-other [] i j x apart = refl
+put-other (first ∷ rest) zero zero x apart = absurd (apart refl)
+put-other (first ∷ rest) zero (suc j) x apart = refl
+put-other (first ∷ rest) (suc i) zero x apart = refl
+put-other (first ∷ rest) (suc i) (suc j) x apart = put-other rest i j x (λ same. apart (ap suc same))
