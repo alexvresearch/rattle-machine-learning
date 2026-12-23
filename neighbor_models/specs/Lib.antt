@@ -1,19 +1,22 @@
-from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
+use Prim.Native.Nat as nat
 from Rattle.core.specs.Numbers.F64 use abs, from_bits, sqrt, to_bits
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
-from Rattle.neighbor_models.types use Neighbor
+from Rattle.neighbor_models.types use Distance, Neighbor, Uniform, Weights
+use Rattle.counting.specs as counting
 pub from Rattle.numeric.specs use row_of
 from Rattle.numeric.specs use number, zero
 use Rattle.numeric.specs as numeric
 from RattleGenerated.Prelude use Some
 from RattleIeee.Arithmetic use add, div, mul, sub
-from RattleIeee.Compare use le, lt
+from RattleIeee.Compare use eq, le, lt
 from RattleIeee.Float use Float, binary64, fin
 from RattleIntegers.Integer use negsuc, pos
-from native.List use get_elem?, length
+from native.Bool use eqb
+from native.List use get_elem?, get_or, length
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, Mem, Nodup, [], ◌∷◌
-from std.Logic use ◌⊎◌
+from std.Logic use ◌↔◌, ◌⊎◌
 from std.Path use ◌≡◌
 
 -- ---- Euclidean distance
@@ -97,3 +100,62 @@ pub record Kept (k count : ℕ) (far : ℕ → Float) (keys : List (ℕ × ℕ))
   pub rest : (row : ℕ) → row < count → is_finite (far row) ≡ true
       → Mem (key_of far row) keys
         ⊎ ((length keys ≡ k) × ((key : ℕ × ℕ) → Mem key keys → Before key (key_of far row)))
+
+-- ---- Predictions from the nearest rows
+
+abbrev pub hit_at : List Neighbor → ℕ → Neighbor
+hit_at hits i = get_or hits i (record { index = 0; distance = zero })
+
+-- An exact match has weight 1. Another row has the nearest distance divided
+-- by its own, so an exact match leaves it a weight of zero.
+abbrev pub weight : Weights → Float → Float → Float
+weight Uniform nearest distance = one
+weight Distance nearest distance = cond (eq distance zero) one (div binary64 (number nearest) (number distance))
+
+abbrev pub weight_at : Weights → List Neighbor → ℕ → Float
+weight_at weights hits i = weight weights (hit_at hits 0).distance (hit_at hits i).distance
+
+-- The summed weights of the first `n` hits with class `c`.
+abbrev pub voted : Weights → List ℕ → List Neighbor → ℕ → ℕ → Float
+voted weights targets hits c nat.zero = zero
+voted weights targets hits c (suc n) =
+    cond (eqb (get_or targets (hit_at hits n).index 0) c)
+      (add binary64 (voted weights targets hits c n) (weight_at weights hits n))
+      (voted weights targets hits c n)
+
+abbrev pub votes : Weights → List ℕ → List Neighbor → ℕ → Float
+votes weights targets hits c = voted weights targets hits c (length hits)
+
+abbrev pub summed : (ℕ → Float) → ℕ → Float
+summed value nat.zero = zero
+summed value (suc n) = add binary64 (summed value n) (value n)
+
+abbrev pub agree : Bool → Bool → Bool
+agree a b = cond a b (cond b false true)
+
+-- A mean and the weights in it take one more value. A weight of zero changes
+-- nothing. When the signs differ, a difference could overflow.
+abbrev pub blend : Float × Float → Float → Float → Float × Float
+blend (mean, total) weight value =
+    cond (eq weight zero) (mean, total)
+      ( cond (agree (lt mean zero) (lt value zero))
+          (add binary64 mean (mul binary64 (sub binary64 value mean) (div binary64 weight (add binary64 total weight))))
+          (add binary64 (mul binary64 mean (sub binary64 one (div binary64 weight (add binary64 total weight))))
+            (mul binary64 value (div binary64 weight (add binary64 total weight))))
+      , add binary64 total weight )
+
+abbrev pub blended : Weights → List Float → List Neighbor → ℕ → Float × Float
+blended weights targets hits nat.zero = (zero, zero)
+blended weights targets hits (suc n) =
+    blend (blended weights targets hits n) (weight_at weights hits n) (number (get_or targets (hit_at hits n).index zero))
+
+-- The classes are the different labels in ascending order. Each code is the
+-- place of its label.
+abbrev pub Coded : List ℕ → List ℕ → List ℕ → Type 0
+Coded classes codes labels =
+    counting.Ascending classes
+      × ((label : ℕ) → counting.Among label classes ↔ counting.Among label labels)
+      × counting.Decodes classes codes labels
+
+abbrev pub uniform : Weights
+uniform = Uniform

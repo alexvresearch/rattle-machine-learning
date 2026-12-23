@@ -4,12 +4,15 @@ use Rattle.neighbor_models.crate.given {𝓁} as goal
 use Rattle.neighbor_models.specs as specs
 use Rattle.numeric.specs as numeric_specs
 from RattleGenerated.Prelude use Some
-from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
-from native.List use drop, get_elem?, length
+from Rattle.neighbor_models.types use Neighbor
+from RattleIeee.Arithmetic use div
+from RattleIeee.Float use Float, binary64
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌≤◌
+from native.List use drop, get_elem?, get_or, length
 from Rattle.core.specs.Numbers.F64 use from_bits, to_bits
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from std.Bool use true
-from std.List use map, ◌++◌
+from std.List use List, map, ◌++◌
 from std.Path use ◌≡◌
 
 abbrev pub impl-NearestNeighbors-kneighbors : goal.impl-NearestNeighbors-kneighbors-given {0}
@@ -47,19 +50,64 @@ euclidean = record {
 
 abbrev pub impl-KNeighborsClassifierModel-votes : goal.impl-KNeighborsClassifierModel-votes-given {0}
 impl-KNeighborsClassifierModel-votes = record {
-  loop-i = λ now. length now.votes ≡ length now.self.now.classes;
+  loop-i = λ now. (length now.votes ≡ length now.self.now.classes) × (now.i ≤ length now.hits.now)
+    × ((c : ℕ) → c < length now.self.now.classes → numeric_specs.number (numeric_specs.item now.votes c)
+        ≡ specs.voted now.self.now.weights now.self.now.targets now.hits.now c now.i);
+}
+
+abbrev pub impl-KNeighborsClassifierModel-predict_proba : goal.impl-KNeighborsClassifierModel-predict_proba-given {0}
+impl-KNeighborsClassifierModel-predict_proba = record {
+  loop-row = λ now. (length now.data ≡ now.row * length now.self.now.classes)
+    × ((i : ℕ) → i < now.row
+        → (hits : List Neighbor)
+          × specs.Nearest now.self.now.search.k now.self.now.search.train.height
+            (specs.away (specs.row_of now.x.now.width now.x.now.values i) now.self.now.search.train.width now.self.now.search.train.values) hits
+          × ((c : ℕ) → c < length now.self.now.classes
+              → numeric_specs.number (numeric_specs.item (specs.row_of (length now.self.now.classes) now.data i) c)
+                ≡ div binary64 (specs.votes now.self.now.weights now.self.now.targets hits c)
+                    (specs.summed (specs.votes now.self.now.weights now.self.now.targets hits) (length now.self.now.classes))));
+  loop-c = λ now. (now.c ≤ length now.votes)
+    × (now.total ≡ specs.summed (λ c. numeric_specs.number (numeric_specs.item now.votes c)) now.c);
+  loop-c-2 = λ now. (now.c ≤ length now.votes)
+    × (made : List Float) × (now.data ≡ now.data-initial ++ made) × (length made ≡ now.c)
+    × ((c : ℕ) → c < now.c → numeric_specs.number (numeric_specs.item made c)
+        ≡ div binary64 (numeric_specs.number (numeric_specs.item now.votes c)) now.total);
+}
+
+abbrev pub impl-KNeighborsRegressorModel-blend : goal.impl-KNeighborsRegressorModel-blend-given {0}
+impl-KNeighborsRegressorModel-blend = record {
+  loop-i = λ now. (now.i ≤ length now.hits.now)
+    × ((now.mean, now.total) ≡ specs.blended now.self.now.weights now.self.now.targets now.hits.now now.i);
 }
 
 abbrev pub impl-ClassifierModel-for-KNeighborsClassifierModel-predict :
     goal.impl-ClassifierModel-for-KNeighborsClassifierModel-predict-given {0}
 impl-ClassifierModel-for-KNeighborsClassifierModel-predict = record {
-  loop-i = λ now. record { inside : now.i ≤ now.x.now.height; long : length now.out ≡ now.i; };
+  loop-i = λ now. record {
+    inside : now.i ≤ now.x.now.height;
+    long : length now.out ≡ now.i;
+    chosen : (i : ℕ) → i < now.i → (hits : List Neighbor) × (best : ℕ)
+      × specs.Nearest now.self.now.search.k now.self.now.search.train.height
+            (specs.away (specs.row_of now.x.now.width now.x.now.values i) now.self.now.search.train.width now.self.now.search.train.values) hits
+      × (best < length now.self.now.classes)
+      × numeric_specs.First numeric_specs.smaller (specs.votes now.self.now.weights now.self.now.targets hits)
+          (length now.self.now.classes) best
+      × (get_elem? now.self.now.classes best ≡ Some (get_or now.out i 0));
+  };
 }
 
 abbrev pub impl-RegressorModel-for-KNeighborsRegressorModel-predict :
     goal.impl-RegressorModel-for-KNeighborsRegressorModel-predict-given {0}
 impl-RegressorModel-for-KNeighborsRegressorModel-predict = record {
-  loop-i = λ now. record { inside : now.i ≤ now.x.now.height; long : length now.out ≡ now.i; };
+  loop-i = λ now. record {
+    inside : now.i ≤ now.x.now.height;
+    long : length now.out ≡ now.i;
+    mean : (i : ℕ) → i < now.i → (hits : List Neighbor)
+      × specs.Nearest now.self.now.search.k now.self.now.search.train.height
+            (specs.away (specs.row_of now.x.now.width now.x.now.values i) now.self.now.search.train.width now.self.now.search.train.values) hits
+      × (numeric_specs.number (numeric_specs.item now.out i)
+          ≡ numeric_specs.number (specs.blended now.self.now.weights now.self.now.targets hits (length hits)).0);
+  };
 }
 
 abbrev pub saved-impl-Snapshot-for-KNeighborsClassifierModel-from_bytes :

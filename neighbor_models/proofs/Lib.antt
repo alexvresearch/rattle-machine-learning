@@ -7,7 +7,19 @@ pub mod Ranks
 pub mod Signs
 use Rattle.neighbor_models.crate.needs {𝓁} as goal
 use Rattle.neighbor_models.specs as specs
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+use Rattle.numeric.specs as numeric_specs
+from Rattle.numeric.specs.Rows use first-number, get-early, get-last, number-twice, row-early, row-last, table-long, take-all
+from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
+from Rattle.neighbor_models.types use Weights
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Compare use eq, lt
+from RattleIeee.Float use Float
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.List use get_or-set-ne, get_or-set_same, length-append, length-set, replicate, set
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from std.Bool use Bool, beq, cond
+from std.Path use ap₂
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
 from Rattle.neighbor_models.crate.proofs.Keys use Upto, at-mem, kept-full, kept-more, kept-none, kept-skip, kept-swap, snoc-at
@@ -208,3 +220,358 @@ impl-KNeighborsClassifierModel-votes-in_bounds-value-2 known =
     let same = known.loop-i.invariant in
     let shown = ap length known.deref.ensures.value in
     omega only (coded, same, shown)
+
+-- ---- Votes
+
+suc-is : (i : ℕ) → i + 1 ≡ suc i
+suc-is i = omega
+
+below-next : (k i : ℕ) → k < i + 1 → (k < i) ⊎ (k ≡ i)
+below-next k i less = omega only less
+
+long-snoc : {A : Type 0} (list : List A) (last : A) → length (list ++ [ last ]) ≡ length list + 1
+long-snoc list last = length-append list [ last ]
+
+when : {A : Type 0} (test : Bool) (value : Bool) (a b : A) → test ≡ value → cond test a b ≡ cond value a b
+when test value a b is = ap (λ it. cond it a b) is
+
+read-at : {A : Type 0} (list : List A) (i : ℕ) (x default : A) → get_elem? list i ≡ Some x → get_or list i default ≡ x
+read-at list i x default at = let same = get_elem?-eq-get_or list default (at_bound list i at) in grind only (same, at)
+
+flat : {A : Type 0} (size : ℕ) (x : A) (c : ℕ) → get_or (replicate size x) c x ≡ x
+unfolding replicate
+flat zero x c = refl
+flat (suc size) x zero = refl
+flat (suc size) x (suc c) = flat size x c
+
+pub impl-KNeighborsClassifierModel-votes-loop-i-init : goal.impl-KNeighborsClassifierModel-votes-loop-i-init-goal
+impl-KNeighborsClassifierModel-votes-loop-i-init known =
+    ( known.vec!from_zero-votes.ensures.len ∙ known.vec!len.ensures.value
+    , omega
+    , λ c small. ap (λ it. numeric_specs.number (numeric_specs.item it c)) known.vec!from_zero-votes.ensures.elements
+        ∙ ap numeric_specs.number (flat known.vec!len.result numeric_specs.zero c) )
+
+pub impl-KNeighborsClassifierModel-votes-loop-i-preserved : goal.impl-KNeighborsClassifierModel-votes-loop-i-preserved-goal
+impl-KNeighborsClassifierModel-votes-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let weights = known.args.self.now.weights in
+    let targets = known.args.self.now.targets in
+    let hits = known.args.hits.now in
+    let i = known.loop-i.i in
+    let old = known.loop-i.votes in
+    let class = known.element-value.value in
+    let new = known.plain-deref_mut.result in
+    let is : known.borrow-deref_mut.new ≡ set old class new =
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it class new) known.deref_mut.ensures.before in
+    let at = ap (λ it. get_elem? it class) (sym known.deref.ensures.value) ∙ known.element-value-2.is in
+    let hit = read-at hits i known.element-hits-2.value (record { index = 0; distance = numeric_specs.zero }) known.element-hits-2.is in
+    let first = read-at hits 0 known.element-hits.value (record { index = 0; distance = numeric_specs.zero }) known.element-hits.is in
+    let class-is : get_or targets (specs.hit_at hits i).index 0 ≡ class =
+      ap (λ (it : Neighbor). get_or targets it.index 0) hit
+        ∙ read-at targets known.element-hits-2.value.index class 0
+            (ap (λ it. get_elem? it known.element-hits-2.value.index) (sym known.deref-class.ensures.value) ∙ known.element-value.is) in
+    let weight : known.weight.result ≡ specs.weight_at weights hits i =
+      known.weight.ensures.value ∙ ap₂ (λ (a b : Neighbor). specs.weight weights a.distance b.distance) (sym first) (sym hit) in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let step : (c : ℕ) → specs.voted weights targets hits c known.i.result
+        ≡ cond (eqb class c) (add binary64 (specs.voted weights targets hits c i) (specs.weight_at weights hits i))
+            (specs.voted weights targets hits c i) =
+      λ c. ap (specs.voted weights targets hits c) (next ∙ suc-is i)
+        ∙ ap (λ it. cond (eqb it c) (add binary64 (specs.voted weights targets hits c i) (specs.weight_at weights hits i))
+            (specs.voted weights targets hits c i)) class-is in
+    ( ap length is ∙ length-set old class new ∙ before.0
+    , omega only (next, test, long)
+    , λ c small. ap (λ it. numeric_specs.number (numeric_specs.item it c)) is ∙ elim (same_or_not class c) [
+        | inl same ↦
+            ap (λ it. numeric_specs.number (get_or (set old class new) it numeric_specs.zero)) (sym same)
+              ∙ ap numeric_specs.number (get_or-set_same old class new numeric_specs.zero (at_bound old class at))
+              ∙ known.plain-deref_mut.ensures.value
+              ∙ ap₂ (add binary64)
+                  (known.float.ensures.value
+                    ∙ ap numeric_specs.number (sym (read-at old class known.element-value-2.value numeric_specs.zero at))
+                    ∙ ap (λ it. numeric_specs.number (get_or old it numeric_specs.zero)) same ∙ before.2 c small)
+                  weight
+              ∙ sym (step c ∙ when (eqb class c) true _ _ ((eqb-eq-true_iff class c).1 same))
+        | inr apart ↦
+            ap numeric_specs.number (get_or-set-ne old class c new numeric_specs.zero apart) ∙ before.2 c small
+              ∙ sym (step c ∙ when (eqb class c) false _ _ ((eqb-eq-false_iff class c).1 apart))
+        ] )
+
+pub impl-KNeighborsClassifierModel-votes-returns-clause-votes : goal.impl-KNeighborsClassifierModel-votes-returns-clause-votes-goal
+impl-KNeighborsClassifierModel-votes-returns-clause-votes known c small =
+    let end = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let most = end.1 in
+    let all : known.loop-i.i ≡ length known.args.hits.now = omega only (test, long, most) in
+    end.2 c (subst (λ it. c < it) end.0 small)
+      ∙ ap (specs.voted known.args.self.now.weights known.args.self.now.targets known.args.hits.now c) all
+
+-- ---- Class shares
+
+summed-same : (f g : ℕ → Float) (n : ℕ) → ((c : ℕ) → c < n → f c ≡ g c) → specs.summed f n ≡ specs.summed g n
+summed-same f g zero same = refl
+summed-same f g (suc n) same = ap₂ (add binary64) (summed-same f g n (λ c less. same c (omega only less))) (same n omega)
+
+pub impl-KNeighborsClassifierModel-predict_proba-loop-row-init : goal.impl-KNeighborsClassifierModel-predict_proba-loop-row-init-goal
+impl-KNeighborsClassifierModel-predict_proba-loop-row-init known =
+    (ap length known.with_capacity-data.ensures.value ∙ nothing (length known.args.self.now.classes), λ i less. absurd (omega only less))
+  where
+    nothing : (n : ℕ) → 0 ≡ 0 * n
+    nothing n = omega
+
+pub impl-KNeighborsClassifierModel-predict_proba-loop-c-preserved : goal.impl-KNeighborsClassifierModel-predict_proba-loop-c-preserved-goal
+impl-KNeighborsClassifierModel-predict_proba-loop-c-preserved known =
+    let before = known.loop-c.invariant in
+    let votes = known.votes-votes.result in
+    let c = known.loop-c.c in
+    let next = known.c.is in
+    let test = known.loop-c-test.is in
+    let long = known.len.ensures.value in
+    let at = ap (λ it. get_elem? it c) (sym known.deref-2.ensures.value) ∙ known.element-value.is in
+    ( omega only (next, test, long)
+    , known.total.is
+        ∙ ap₂ (add binary64) before.1
+            (known.float.ensures.value ∙ ap numeric_specs.number (sym (read-at votes c known.element-value.value numeric_specs.zero at)))
+        ∙ ap (specs.summed (λ c. numeric_specs.number (numeric_specs.item votes c))) (sym (next ∙ suc-is c)) )
+
+pub impl-KNeighborsClassifierModel-predict_proba-loop-c-2-init : goal.impl-KNeighborsClassifierModel-predict_proba-loop-c-2-init-goal
+impl-KNeighborsClassifierModel-predict_proba-loop-c-2-init known =
+    (omega, [], sym (append-nil known.loop-row.data), refl, λ c less. absurd (omega only less))
+
+pub impl-KNeighborsClassifierModel-predict_proba-loop-c-2-preserved : goal.impl-KNeighborsClassifierModel-predict_proba-loop-c-2-preserved-goal
+impl-KNeighborsClassifierModel-predict_proba-loop-c-2-preserved known =
+    let before = known.loop-c-2.invariant in
+    let votes = known.votes-votes.result in
+    let place = known.loop-c-2.c in
+    let next = known.c.is in
+    let test = known.loop-c-2-test.is in
+    let long = known.len-2.ensures.value in
+    let made = before.1 in
+    let size = before.3 in
+    let last = known.plain.result in
+    let at = ap (λ it. get_elem? it place) (sym known.deref-3.ensures.value) ∙ known.element-value.is in
+    ( omega only (next, test, long)
+    , made ++ [ last ]
+    , known.push.ensures.value ∙ ap (λ it. it ++ [ last ]) before.2 ∙ append_assoc known.loop-row.data made [ last ]
+    , long-snoc made last ∙ ap (λ it. it + 1) size ∙ sym next
+    , λ c less. elim (below-next c place (subst (λ it. c < it) next less)) [
+        | inl old ↦ ap numeric_specs.number (get-early made [ last ] c numeric_specs.zero (omega only (old, size))) ∙ before.4 c old
+        | inr here ↦
+            ap numeric_specs.number (get-last made last c numeric_specs.zero (here ∙ sym size)) ∙ known.plain.ensures.value
+              ∙ ap (λ it. div binary64 it known.loop-c.total)
+                  (known.float-2.ensures.value ∙ ap numeric_specs.number (sym (read-at votes place known.element-value.value numeric_specs.zero at))
+                    ∙ ap (λ it. numeric_specs.number (numeric_specs.item votes it)) (sym here))
+        ] )
+
+pub impl-KNeighborsClassifierModel-predict_proba-loop-row-preserved :
+    goal.impl-KNeighborsClassifierModel-predict_proba-loop-row-preserved-goal
+impl-KNeighborsClassifierModel-predict_proba-loop-row-preserved known =
+    let before = known.loop-row.invariant in
+    let self = known.args.self.now in
+    let width = length self.classes in
+    let cells = known.loop-row.data in
+    let row = known.loop-row.row in
+    let next = known.row-2.is in
+    let votes = known.votes-votes.result in
+    let hits = known.in_ok-nearest.field-0 in
+    let rows = specs.row_of known.args.x.now.width known.args.x.now.values in
+    let inner = known.loop-c-2.invariant in
+    let made = inner.1 in
+    let long : length votes ≡ width = known.votes-votes.ensures.long in
+    let end = known.loop-c-2-test.is in
+    let count = known.len-2.ensures.value in
+    let most = inner.0 in
+    let size : length made ≡ width = inner.3 ∙ (let is : known.loop-c-2.c ≡ length votes = omega only (end, count, most) in is) ∙ long in
+    let end-sum = known.loop-c-test.is in
+    let count-sum = known.len.ensures.value in
+    let most-sum = known.loop-c.invariant.0 in
+    let whole : known.loop-c.c ≡ width = (let is : known.loop-c.c ≡ length votes = omega only (end-sum, count-sum, most-sum) in is) ∙ long in
+    let vote : (c : ℕ) → c < width → numeric_specs.number (numeric_specs.item votes c) ≡ specs.votes self.weights self.targets hits c =
+      λ c small. known.votes-votes.ensures.votes c (subst (λ it. c < it) (sym long) small)
+        ∙ ap (λ it. specs.votes self.weights self.targets it c) known.deref.ensures.value in
+    let total : known.loop-c.total ≡ specs.summed (specs.votes self.weights self.targets hits) width =
+      known.loop-c.invariant.1 ∙ ap (specs.summed (λ c. numeric_specs.number (numeric_specs.item votes c))) whole
+        ∙ summed-same _ _ width vote in
+    let near = known.nearest.ensures.nearest hits known.in_ok-nearest.is in
+    ( ap length inner.2 ∙ length-append cells made ∙ table-long width row known.row-2.result cells made before.0 size next
+    , λ i less. elim (below-next i row (subst (λ it. i < it) next less)) [
+        | inl old ↦
+            let it = before.1 i old in
+            ( it.0, it.1
+            , λ c small. ap (λ it. numeric_specs.number (numeric_specs.item it c))
+                (ap (λ it. specs.row_of width it i) inner.2 ∙ row-early width row i cells made before.0 old) ∙ it.2 c small )
+        | inr here ↦
+            ( hits
+            , subst (λ it. specs.Nearest self.search.k self.search.train.height (specs.away it self.search.train.width self.search.train.values) hits)
+                (known.row.ensures.value ∙ ap rows (sym here)) near
+            , λ c small. ap (λ it. numeric_specs.number (numeric_specs.item it c))
+                (ap (λ it. specs.row_of width it i) inner.2 ∙ row-last width row i cells made before.0 here size)
+                ∙ inner.4 c (let same = inner.3 in omega only (small, size, same))
+                ∙ ap₂ (div binary64) (vote c small) total )
+        ] )
+
+pub impl-KNeighborsClassifierModel-predict_proba-returns-clause-shares :
+    goal.impl-KNeighborsClassifierModel-predict_proba-returns-clause-shares-goal
+impl-KNeighborsClassifierModel-predict_proba-returns-clause-shares known it is i less =
+    let made = known.new.ensures.kept it is in
+    let self = known.args.self.now in
+    let end = known.loop-row-test.is in
+    let height = known.rows-2.ensures.value in
+    let row = known.loop-row.invariant.1 i (omega only (less, end, height)) in
+    let wide = made.1 ∙ known.len-width.ensures.value in
+    ( row.0, row.1
+    , λ c small. ap₂ (λ width values. numeric_specs.number (numeric_specs.item (specs.row_of width values i) c)) wide made.2
+        ∙ row.2 c (subst (λ it. c < it) wide small)
+        ∙ ap (λ it. div binary64 (specs.votes self.weights self.targets row.0 c) (specs.summed (specs.votes self.weights self.targets row.0) it)) (sym wide) )
+
+-- ---- Predictions
+
+pub impl-ClassifierModel-for-KNeighborsClassifierModel-predict-loop-i-preserved :
+    goal.impl-ClassifierModel-for-KNeighborsClassifierModel-predict-loop-i-preserved-goal
+impl-ClassifierModel-for-KNeighborsClassifierModel-predict-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let self = known.args.self.now in
+    let pushed = known.push.ensures.value in
+    let out = known.loop-i.out in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let height = known.rows-2.ensures.value in
+    let votes = known.votes-votes.result in
+    let hits = known.in_ok-nearest.field-0 in
+    let rows = specs.row_of known.args.x.now.width known.args.x.now.values in
+    let long : length votes ≡ length self.classes = known.votes-votes.ensures.long in
+    let best = known.largest.result in
+    let inside : best < length self.classes = subst (λ it. best < it) (ap length known.deref-3.ensures.value ∙ long) known.largest.ensures.inside in
+    let first : numeric_specs.First numeric_specs.smaller (numeric_specs.item votes) (length self.classes) best =
+      subst (λ it. numeric_specs.First numeric_specs.smaller (numeric_specs.item votes) it best) long
+        (subst (λ it. numeric_specs.First numeric_specs.smaller (numeric_specs.item it) (length it) best) known.deref-3.ensures.value known.largest.ensures.first) in
+    record {
+      inside = omega only (next, test, height);
+      long = ap length pushed ∙ long-snoc out _ ∙ ap (λ it. it + 1) before.long ∙ sym next;
+      chosen = λ i less. elim (below-next i known.loop-i.i (subst (λ it. i < it) next less)) [
+        | inl old ↦
+            let it = before.chosen i old in
+            let size = before.long in
+            ( it.0, it.1, it.2, it.3, it.4
+            , it.5 ∙ ap (λ it. Some it) (sym (ap (λ it. get_or it i 0) pushed ∙ get-early out _ i 0 (omega only (old, size)))) )
+        | inr here ↦
+            ( hits, best
+            , subst (λ it. specs.Nearest self.search.k self.search.train.height (specs.away it self.search.train.width self.search.train.values) hits)
+                (known.row.ensures.value ∙ ap rows (sym here)) (known.nearest.ensures.nearest hits known.in_ok-nearest.is)
+            , inside
+            , first-number (numeric_specs.item votes) (specs.votes self.weights self.targets hits) (length self.classes) best
+                (λ c small. known.votes-votes.ensures.votes c (subst (λ it. c < it) (sym long) small)
+                  ∙ ap (λ it. specs.votes self.weights self.targets it c) known.deref.ensures.value) inside first
+            , ap (λ it. get_elem? it best) (sym known.deref-2.ensures.value) ∙ known.element-value.is
+                ∙ ap (λ it. Some it) (sym (ap (λ it. get_or it i 0) pushed ∙ get-last out _ i 0 (here ∙ sym before.long))) )
+        ];
+    }
+
+agrees : (a b : Bool) → specs.agree a b ≡ beq a b
+agrees true true = refl
+agrees true false = refl
+agrees false true = refl
+agrees false false = refl
+
+pub impl-KNeighborsRegressorModel-blend-loop-i-preserved : goal.impl-KNeighborsRegressorModel-blend-loop-i-preserved-goal
+impl-KNeighborsRegressorModel-blend-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let weights = known.args.self.now.weights in
+    let targets = known.args.self.now.targets in
+    let hits = known.args.hits.now in
+    let i = known.loop-i.i in
+    let mean = known.loop-i.mean in
+    let total = known.loop-i.total in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let hit = read-at hits i known.element-hits-2.value (record { index = 0; distance = numeric_specs.zero }) known.element-hits-2.is in
+    let first = read-at hits 0 known.element-hits.value (record { index = 0; distance = numeric_specs.zero }) known.element-hits.is in
+    let weight = known.weight-weight.result in
+    let weight-is : weight ≡ specs.weight_at weights hits i =
+      known.weight-weight.ensures.value ∙ ap₂ (λ (a b : Neighbor). specs.weight weights a.distance b.distance) (sym first) (sym hit) in
+    let value = numeric_specs.number (get_or targets (specs.hit_at hits i).index numeric_specs.zero) in
+    let step : specs.blended weights targets hits known.i.result ≡ specs.blend (mean, total) weight value =
+      ap (specs.blended weights targets hits) (next ∙ suc-is i)
+        ∙ ap₂ (λ state it. specs.blend state it value) (sym before.1) (sym weight-is) in
+    let made : (known.if-weight-zero.mean, known.if-weight-zero.total) ≡ specs.blend (mean, total) weight value =
+      elim known.if-weight-zero.branch [
+        | inl way ↦
+            let value-is : way.float-value.result ≡ value =
+              way.float-value.ensures.value ∙ ap numeric_specs.number
+                (sym (ap (λ (it : Neighbor). get_or targets it.index numeric_specs.zero) hit
+                  ∙ read-at targets known.element-hits-2.value.index way.element-value.value numeric_specs.zero
+                      (ap (λ it. get_elem? it known.element-hits-2.value.index) (sym way.deref.ensures.value) ∙ way.element-value.is))) in
+            let share : way.fraction.result ≡ div binary64 weight (add binary64 total weight) =
+              way.fraction.is ∙ ap (div binary64 weight) way.total.is in
+            let mean-is : way.if-mean-value.value
+                ≡ cond (specs.agree (lt mean numeric_specs.zero) (lt value numeric_specs.zero))
+                    (add binary64 mean (mul binary64 (sub binary64 value mean) (div binary64 weight (add binary64 total weight))))
+                    (add binary64 (mul binary64 mean (sub binary64 specs.one (div binary64 weight (add binary64 total weight))))
+                      (mul binary64 value (div binary64 weight (add binary64 total weight)))) =
+              elim way.if-mean-value.branch [
+                | inl other ↦
+                    other.value-is
+                      ∙ ap₂ (λ v f. add binary64 (mul binary64 mean (sub binary64 other.float.result f)) (mul binary64 v f)) value-is share
+                      ∙ ap (λ it. add binary64 (mul binary64 mean (sub binary64 it (div binary64 weight (add binary64 total weight))))
+                              (mul binary64 value (div binary64 weight (add binary64 total weight)))) other.float.ensures.value
+                      ∙ sym (when _ false _ _ (agrees _ _ ∙ ap₂ (λ z v. beq (lt mean z) (lt v z)) (sym known.float-zero.ensures.value) (sym value-is)
+                          ∙ other.if-mean-value.is))
+                | inr other ↦
+                    other.value-is
+                      ∙ ap₂ (λ v f. add binary64 mean (mul binary64 (sub binary64 v mean) f)) value-is share
+                      ∙ sym (when _ true _ _ (agrees _ _ ∙ ap₂ (λ z v. beq (lt mean z) (lt v z)) (sym known.float-zero.ensures.value) (sym value-is)
+                          ∙ other.if-mean-value.is))
+                ] in
+            ap₂ (λ a b. (a, b)) (way.mean-is ∙ mean-is) (way.total-is ∙ way.total.is)
+              ∙ sym (when _ false _ _ (ap (eq weight) (sym known.float-zero.ensures.value) ∙ way.if-weight-zero.is))
+        | inr way ↦
+            ap₂ (λ a b. (a, b)) way.mean-is way.total-is
+              ∙ sym (when _ true _ _ (ap (eq weight) (sym known.float-zero.ensures.value) ∙ way.if-weight-zero.is))
+        ] in
+    (omega only (next, test, long), made ∙ sym step)
+
+pub impl-KNeighborsRegressorModel-blend-returns : goal.impl-KNeighborsRegressorModel-blend-returns-goal
+impl-KNeighborsRegressorModel-blend-returns known =
+    let end = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let most = end.0 in
+    let all : known.loop-i.i ≡ length known.args.hits.now = omega only (test, long, most) in
+    sym (number-twice known.plain.result) ∙ ap numeric_specs.number (known.plain.ensures.value ∙ ap (λ it. it.0) end.1)
+      ∙ ap (λ it. numeric_specs.number (specs.blended known.args.self.now.weights known.args.self.now.targets known.args.hits.now it).0) all
+
+pub impl-RegressorModel-for-KNeighborsRegressorModel-predict-loop-i-preserved :
+    goal.impl-RegressorModel-for-KNeighborsRegressorModel-predict-loop-i-preserved-goal
+impl-RegressorModel-for-KNeighborsRegressorModel-predict-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let self = known.args.self.now in
+    let pushed = known.push.ensures.value in
+    let out = known.loop-i.out in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let height = known.rows-2.ensures.value in
+    let hits = known.in_ok-nearest.field-0 in
+    let rows = specs.row_of known.args.x.now.width known.args.x.now.values in
+    record {
+      inside = omega only (next, test, height);
+      long = ap length pushed ∙ long-snoc out _ ∙ ap (λ it. it + 1) before.long ∙ sym next;
+      mean = λ i less. elim (below-next i known.loop-i.i (subst (λ it. i < it) next less)) [
+        | inl old ↦
+            let it = before.mean i old in
+            let size = before.long in
+            ( it.0, it.1
+            , ap (λ it. numeric_specs.number (get_or it i numeric_specs.zero)) pushed
+                ∙ ap numeric_specs.number (get-early out _ i numeric_specs.zero (omega only (old, size))) ∙ it.2 )
+        | inr here ↦
+            ( hits
+            , subst (λ it. specs.Nearest self.search.k self.search.train.height (specs.away it self.search.train.width self.search.train.values) hits)
+                (known.row.ensures.value ∙ ap rows (sym here)) (known.nearest.ensures.nearest hits known.in_ok-nearest.is)
+            , ap (λ it. numeric_specs.number (get_or it i numeric_specs.zero)) pushed
+                ∙ ap numeric_specs.number (get-last out _ i numeric_specs.zero (here ∙ sym before.long)) ∙ known.blend.ensures.value
+                ∙ ap (λ it. numeric_specs.number (specs.blended self.weights self.targets it (length it)).0) known.deref.ensures.value )
+        ];
+    }

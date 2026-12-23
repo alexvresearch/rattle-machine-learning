@@ -14,10 +14,13 @@ ghost { use Rattle.tables.types as tables_types };
 ghost { use Rattle.numeric.specs as numeric_specs };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
 ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
-ghost { from RattleIeee.Float use Float };
+ghost { from RattleIeee.Arithmetic use div };
+ghost { from RattleIeee.Float use Float, binary64 };
 ghost { from RattleGenerated.Prelude use Ok, Some };
-ghost { from native.List use get_elem?, length };
+ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.Bool use true };
+ghost { from std.List use List };
+ghost { from Rattle.neighbor_models.types use Neighbor };
 ghost { from std.Path use ◌≡◌ };
 
 #[inline(always)]
@@ -59,12 +62,15 @@ fn offer(heap: &mut BinaryHeap<(u64, usize)>, k: usize, key: (u64, usize))
 }
 
 impl NearestNeighbors {
-    pub fn fit(x: &Matrix, k: usize) -> Result<Self, Error> {
+    pub fn fit(x: &Matrix, k: usize) -> Result<Self, Error>
+        ensures kept { (it : _) → result ≡ Ok it → (it.train ≡ x.now) × (it.k ≡ k) }
+    {
         Self::build(x, k, x.rows())
     }
 
     fn build(x: &Matrix, k: usize, targets: usize) -> Result<Self, Error>
         ensures same { (it : _) → result ≡ Ok it → it.train.height ≡ targets }
+        ensures kept { (it : _) → result ≡ Ok it → (it.train ≡ x.now) × (it.k ≡ k) }
     {
         x.check_fit(targets)?;
         if k == 0 || k > x.rows() {
@@ -166,7 +172,9 @@ pub enum Weights {
 
 impl Weights {
     #[inline]
-    fn weight(self, nearest: f64, distance: f64) -> MaybeNan<f64> {
+    fn weight(self, nearest: f64, distance: f64) -> MaybeNan<f64>
+        ensures { result ≡ specs.weight self nearest distance }
+    {
         match self {
             Weights::Uniform => float(1.0),
             // Scaling each inverse distance by the same factor prevents overflow.
@@ -182,11 +190,15 @@ pub struct KNeighborsClassifier {
 }
 
 impl KNeighborsClassifier {
-    pub fn new(k: usize) -> Self {
+    pub fn new(k: usize) -> Self
+        ensures { (result.k ≡ k) × (result.weights ≡ specs.uniform) }
+    {
         KNeighborsClassifier { k, weights: Weights::Uniform }
     }
 
-    pub fn with_weights(mut self, weights: Weights) -> Self {
+    pub fn with_weights(mut self, weights: Weights) -> Self
+        ensures { (result.k ≡ self.k) × (result.weights ≡ weights) }
+    {
         self.weights = weights;
         self
     }
@@ -205,6 +217,12 @@ pub struct KNeighborsClassifierModel {
 
 impl Classifier for KNeighborsClassifier {
     type Model = KNeighborsClassifierModel;
+    // The table, the settings, and one class per row.
+    ghost fits = {
+        λ self x y model.
+            (model.search.train ≡ x) × (model.search.k ≡ self.k) × (model.weights ≡ self.weights)
+              × specs.Coded model.classes model.targets y
+    };
 
     fn fit(&self, x: &Matrix, y: &[usize]) -> Result<KNeighborsClassifierModel, Error> {
         let search = NearestNeighbors::build(x, self.k, y.len())?;
@@ -215,6 +233,8 @@ impl Classifier for KNeighborsClassifier {
 impl KNeighborsClassifierModel {
     fn from_search(search: NearestNeighbors, weights: Weights, y: &[usize]) -> Self
         requires paired { length y.now ≡ search.train.height }
+        ensures kept { (result.search ≡ search) × (result.weights ≡ weights) }
+        ensures coded { specs.Coded result.classes result.targets y.now }
     {
         let (classes, targets) = counting::encode(y);
         KNeighborsClassifierModel { search, weights, classes, targets }
@@ -226,12 +246,20 @@ impl KNeighborsClassifierModel {
 
     pub fn kneighbors(&self, x: &Matrix) -> Result<Vec<Vec<Neighbor>>, Error>
         ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures nearest {
+            (it : _) → result ≡ Ok it → (i : ℕ) (hits : _) → get_elem? it i ≡ Some hits
+              → specs.Nearest self.now.search.k self.now.search.train.height
+                  (specs.away (specs.row_of x.now.width x.now.values i) self.now.search.train.width self.now.search.train.values) hits
+        }
     { self.search.kneighbors(x) }
 
     fn votes(&self, hits: &[Neighbor]) -> Vec<f64>
         requires some { 0 < length hits.now }
         requires inside { specs.Rows self.now.search.train.height hits.now }
-        ensures { length result ≡ length self.now.classes }
+        ensures long { length result ≡ length self.now.classes }
+        ensures votes {
+            (c : ℕ) → c < length result → numeric_specs.number (numeric_specs.item result c) ≡ specs.votes self.now.weights self.now.targets hits.now c
+        }
     {
         let mut votes = vec![0.0; self.classes.len()];
         let nearest = hits[0].distance;
@@ -248,6 +276,15 @@ impl KNeighborsClassifierModel {
     /// One probability per class, in ascending label order.
     pub fn predict_proba(&self, x: &Matrix) -> Result<Matrix, Error>
         ensures size { (it : _) → result ≡ Ok it → (it.height ≡ x.now.height) × (it.width ≡ length self.now.classes) }
+        ensures shares {
+            (it : _) → result ≡ Ok it → (i : ℕ) → i < x.now.height → (hits : List Neighbor)
+              × specs.Nearest self.now.search.k self.now.search.train.height
+                  (specs.away (specs.row_of x.now.width x.now.values i) self.now.search.train.width self.now.search.train.values) hits
+              × ((c : ℕ) → c < it.width
+                  → numeric_specs.number (numeric_specs.item (specs.row_of it.width it.values i) c)
+                    ≡ div binary64 (specs.votes self.now.weights self.now.targets hits c)
+                        (specs.summed (specs.votes self.now.weights self.now.targets hits) it.width))
+        }
     {
         x.check_width(self.search.train.cols())?;
         let width = self.classes.len();
@@ -276,6 +313,17 @@ impl KNeighborsClassifierModel {
 }
 
 impl ClassifierModel for KNeighborsClassifierModel {
+    // The first class with the largest summed weight of the nearest rows.
+    ghost predicts = {
+        λ self x labels.
+            (i : ℕ) → i < x.height → (hits : List Neighbor) × (best : ℕ)
+              × specs.Nearest self.search.k self.search.train.height
+                  (specs.away (specs.row_of x.width x.values i) self.search.train.width self.search.train.values) hits
+              × (best < length self.classes)
+              × numeric_specs.First numeric_specs.smaller (specs.votes self.weights self.targets hits) (length self.classes) best
+              × (get_elem? self.classes best ≡ Some (get_or labels i 0))
+    };
+
     /// Equal votes select the smallest class label.
     fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
         x.check_width(self.search.train.cols())?;
@@ -297,11 +345,15 @@ pub struct KNeighborsRegressor {
 }
 
 impl KNeighborsRegressor {
-    pub fn new(k: usize) -> Self {
+    pub fn new(k: usize) -> Self
+        ensures { (result.k ≡ k) × (result.weights ≡ specs.uniform) }
+    {
         KNeighborsRegressor { k, weights: Weights::Uniform }
     }
 
-    pub fn with_weights(mut self, weights: Weights) -> Self {
+    pub fn with_weights(mut self, weights: Weights) -> Self
+        ensures { (result.k ≡ self.k) × (result.weights ≡ weights) }
+    {
         self.weights = weights;
         self
     }
@@ -317,6 +369,11 @@ pub struct KNeighborsRegressorModel {
 
 impl Regressor for KNeighborsRegressor {
     type Model = KNeighborsRegressorModel;
+    // The table, the settings, and one target per row.
+    ghost fits = {
+        λ self x y model.
+            (model.search.train ≡ x) × (model.search.k ≡ self.k) × (model.weights ≡ self.weights) × (model.targets ≡ y)
+    };
 
     fn fit(&self, x: &Matrix, y: &[f64]) -> Result<KNeighborsRegressorModel, Error> {
         let search = NearestNeighbors::build(x, self.k, y.len())?;
@@ -332,12 +389,21 @@ impl Regressor for KNeighborsRegressor {
 impl KNeighborsRegressorModel {
     pub fn kneighbors(&self, x: &Matrix) -> Result<Vec<Vec<Neighbor>>, Error>
         ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures nearest {
+            (it : _) → result ≡ Ok it → (i : ℕ) (hits : _) → get_elem? it i ≡ Some hits
+              → specs.Nearest self.now.search.k self.now.search.train.height
+                  (specs.away (specs.row_of x.now.width x.now.values i) self.now.search.train.width self.now.search.train.values) hits
+        }
     { self.search.kneighbors(x) }
 
     /// The weighted mean of the targets of these rows.
     fn blend(&self, hits: &[Neighbor]) -> f64
         requires some { 0 < length hits.now }
         requires inside { specs.Rows self.now.search.train.height hits.now }
+        ensures {
+            numeric_specs.number result
+              ≡ numeric_specs.number (specs.blended self.now.weights self.now.targets hits.now (length hits.now)).0
+        }
     {
         let zero = float(0.0);
         let mut mean = zero;
@@ -365,6 +431,16 @@ impl KNeighborsRegressorModel {
 }
 
 impl RegressorModel for KNeighborsRegressorModel {
+    // The weighted mean of the nearest rows' targets.
+    ghost predicts = {
+        λ self x values.
+            (i : ℕ) → i < x.height → (hits : List Neighbor)
+              × specs.Nearest self.search.k self.search.train.height
+                  (specs.away (specs.row_of x.width x.values i) self.search.train.width self.search.train.values) hits
+              × (numeric_specs.number (numeric_specs.item values i)
+                  ≡ numeric_specs.number (specs.blended self.weights self.targets hits (length hits)).0)
+    };
+
     fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
         x.check_width(self.search.train.cols())?;
         let mut out = Vec::with_capacity(x.rows());
