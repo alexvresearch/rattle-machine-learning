@@ -165,7 +165,9 @@ pub struct Ridge {
 impl Ridge {
     /// Minimize the sum of squared residuals plus alpha times the squared slopes.
     /// Set alpha to zero for ordinary least squares on a full-rank design.
-    pub fn new(alpha: f64) -> Self {
+    pub fn new(alpha: f64) -> Self
+        ensures { result.alpha ≡ alpha }
+    {
         Self { alpha }
     }
 }
@@ -282,12 +284,16 @@ pub struct LogisticRegression {
 
 impl LogisticRegression {
     /// Minimize summed binary log loss plus alpha/2 times the squared slopes.
-    pub fn new(alpha: f64) -> Self {
+    pub fn new(alpha: f64) -> Self
+        ensures set { (result.alpha ≡ alpha) × (result.max_iter ≡ 100) }
+    {
         Self { alpha, max_iter: 100, tolerance: 1e-8 }
     }
 
     /// Stop when every component of the gradient is within tolerance.
-    pub fn with_solver(mut self, max_iter: usize, tolerance: f64) -> Self {
+    pub fn with_solver(mut self, max_iter: usize, tolerance: f64) -> Self
+        ensures set { (result.alpha ≡ self.alpha) × (result.max_iter ≡ max_iter) × (result.tolerance ≡ tolerance) }
+    {
         self.max_iter = max_iter;
         self.tolerance = tolerance;
         self
@@ -315,21 +321,32 @@ impl LogisticModel {
     { self.classes }
 
     /// Imported predictors have no training history.
-    pub fn iterations(&self) -> Option<usize> {
+    pub fn iterations(&self) -> Option<usize>
+        ensures none { self.now.training ≡ None → result ≡ None }
+        ensures some { (it : _) → self.now.training ≡ Some it → result ≡ Some it.0 }
+    {
         match self.training {
             Some((rounds, _)) => Some(rounds),
             None => None,
         }
     }
 
-    pub fn converged(&self) -> Option<bool> {
+    pub fn converged(&self) -> Option<bool>
+        ensures none { self.now.training ≡ None → result ≡ None }
+        ensures some { (it : _) → self.now.training ≡ Some it → result ≡ Some it.1 }
+    {
         match self.training {
             Some((_, converged)) => Some(converged),
             None => None,
         }
     }
 
-    pub fn from_parts(coefficients: Vec<f64>, intercept: f64, classes: [usize; 2]) -> Result<Self, Error> {
+    pub fn from_parts(coefficients: Vec<f64>, intercept: f64, classes: [usize; 2]) -> Result<Self, Error>
+        ensures kept {
+            (it : _) → result ≡ Ok it
+            → (it.linear.coefficients ≡ coefficients) × (it.linear.intercept ≡ intercept) × (it.classes ≡ classes) × (it.training ≡ None)
+        }
+    {
         if classes[0] >= classes[1] {
             return Err(Error::InvalidModel);
         }
