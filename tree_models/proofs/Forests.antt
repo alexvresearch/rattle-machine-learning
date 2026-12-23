@@ -1,0 +1,176 @@
+-- What forests hold and answer.
+mod Forests where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from Rattle.numeric.types use Leaf, Node, Split
+from Rattle.tree_models.crate.proofs.Lists use read, snoc-long
+from Rattle.tree_models.crate.proofs.Models use below-both, nan-number
+from Rattle.tree_models.crate.proofs.Votes use number-twice
+from Rattle.tree_models.specs use Answers, Reached, added, leaves, look, mean_of, piled, polled, toward
+from Rattle.tree_models.specs use float as float_from
+from Rattle.tree_models.types use classifier-Vote
+use Rattle.numeric.specs as numbers
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from RattleGenerated.Prelude use Some
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64, is_nan
+from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-set, set
+from native.Nat use div-lt_iff_lt-mul
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+-- ---- Square roots
+
+pub root-under : (n m : ℕ) → 0 < m → m ≤ n / m → m * m ≤ n
+root-under n m some most = elim (either n (m * m)) [
+  | inl less ↦ let back = (div-lt_iff_lt-mul {k = m} {x = n} {y = m} some).1 less in absurd (omega only (back, most))
+  | inr fine ↦ fine
+  ]
+  where
+    either : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+    either a b = omega
+
+pub root-over : (n m : ℕ) → 0 < m → n / m < m → n < m * m
+root-over n m some less = (div-lt_iff_lt-mul {k = m} {x = n} {y = m} some).0 less
+
+-- ---- Leaves of a list of nodes
+
+pub leaves-leaf : {L : Type 0} (nodes : List (Node L)) (leaf : L) → leaves (nodes ++ [ Leaf leaf ]) ≡ leaves nodes + 1
+leaves-leaf [] leaf = omega
+leaves-leaf (Leaf _ ∷ rest) leaf = let later = leaves-leaf rest leaf in omega only later
+leaves-leaf (Split _ _ _ ∷ rest) leaf = leaves-leaf rest leaf
+
+pub leaves-split : {L : Type 0} (nodes : List (Node L)) (f : ℕ) (t : Float) (left : ℕ) → leaves (nodes ++ [ Split f t left ]) ≡ leaves nodes
+leaves-split [] f t left = refl
+leaves-split (Leaf _ ∷ rest) f t left = ap suc (leaves-split rest f t left)
+leaves-split (Split _ _ _ ∷ rest) f t left = leaves-split rest f t left
+
+pub leaves-most : {L : Type 0} (nodes : List (Node L)) → leaves nodes ≤ length nodes
+leaves-most [] = omega
+leaves-most (Leaf _ ∷ rest) = let later = leaves-most rest in omega only later
+leaves-most (Split _ _ _ ∷ rest) = let later = leaves-most rest in omega only later
+
+-- ---- Items through a function
+
+pub look-at : {T A : Type 0} (of : T → A) (default : A) (list : List T) (i : ℕ) (it : T)
+    → get_elem? list i ≡ Some it → look of default list i ≡ of it
+look-at of default [] i it at = absurd (grind only at)
+look-at of default (first ∷ rest) zero it at = ap of (grind only at)
+look-at of default (first ∷ rest) (suc i) it at = look-at of default rest i it at
+
+pub look-all : {T A : Type 0} (of : T → A) (default : A) (list : List T) (x : A)
+    → ((i : ℕ) (it : T) → get_elem? list i ≡ Some it → of it ≡ x) → 0 < length list → look of default list 0 ≡ x
+look-all of default [] x all some = absurd (omega only some)
+look-all of default (first ∷ rest) x all some = all 0 first refl
+
+-- ---- Sums and means of the first values
+
+less-one : (k : ℕ) → suc k - 1 ≡ k
+less-one k = omega
+
+pub piled-next : (value : ℕ → Float) (i : ℕ) → 1 ≤ i
+    → add binary64 (piled value (i - 1)) (numbers.number (value i)) ≡ piled value i
+piled-next value zero some = absurd (omega only some)
+piled-next value (suc k) some = ap (λ it. add binary64 (piled value it) (numbers.number (value (suc k)))) (less-one k)
+
+-- `toward`, by the mean as a number.
+moving : Float → Float → ℕ → Float
+moving mean value size =
+    cond (is_finite (sub binary64 (numbers.number value) mean))
+      (add binary64 mean (mul binary64 (div binary64 (float_from 1) (float_from size)) (sub binary64 (numbers.number value) mean)))
+      (add binary64 (mul binary64 mean (sub binary64 (float_from 1) (div binary64 (float_from 1) (float_from size))))
+        (mul binary64 (numbers.number value) (div binary64 (float_from 1) (float_from size))))
+
+pub mean-step : (value : ℕ → Float) (i : ℕ) (mean x next : Float) → 1 ≤ i → numbers.number mean ≡ mean_of value (i - 1) → x ≡ value i
+    → numbers.number next ≡ numbers.number (toward mean x (i + 1)) → numbers.number next ≡ mean_of value i
+unfolding moving
+mean-step value zero mean x next some before is moved = absurd (omega only some)
+mean-step value (suc k) mean x next some before is moved =
+    moved
+      ∙ ap (λ it. numbers.number (moving it x (suc k + 1)))
+          (sym (number-twice mean) ∙ ap numbers.number (before ∙ ap (mean_of value) (less-one k)))
+      ∙ ap₂ (λ (it : Float) (size : ℕ). numbers.number (toward (mean_of value k) it size)) is (two k)
+  where
+    two : (k : ℕ) → suc k + 1 ≡ k + 2
+    two k = omega
+
+pub mean-same : (f g : ℕ → Float) (n : ℕ) → ((k : ℕ) → k ≤ n → f k ≡ g k) → mean_of f n ≡ mean_of g n
+mean-same f g zero same = ap numbers.number (same 0 omega)
+mean-same f g (suc n) same =
+    ap₂ (λ mean it. numbers.number (toward mean it (n + 2))) (mean-same f g n (λ k most. same k (omega only most))) (same (suc n) omega)
+
+-- ---- Rewriting a list from its start
+
+pub rewritten-next : (f : ℕ → Float) (start now : List Float) (i j : ℕ) (value : Float)
+    → ((k : ℕ) → k < i → k < length start → numbers.number (numbers.item now k) ≡ f k)
+    → ((k : ℕ) → i ≤ k → numbers.item now k ≡ numbers.item start k)
+    → i < length now → j ≡ i + 1 → numbers.number value ≡ f i
+    → ((k : ℕ) → k < j → k < length start → numbers.number (numbers.item (set now i value) k) ≡ f k)
+      × ((k : ℕ) → j ≤ k → numbers.item (set now i value) k ≡ numbers.item start k)
+rewritten-next f start now i j value done later inside next is =
+    ( λ k less row. elim (same_or_not k i) [
+        | inl same ↦
+            ap (λ it. numbers.number (numbers.item (set now i value) it)) same
+              ∙ ap numbers.number (get_or-set_same now i value numbers.zero inside) ∙ is ∙ ap f (sym same)
+        | inr apart ↦
+            ap numbers.number (get_or-set-ne now i k value numbers.zero (λ same. apart (sym same)))
+              ∙ done k (omega only (less, next, apart)) row
+        ]
+    , λ k from. get_or-set-ne now i k value numbers.zero (λ same. absurd (omega only (same, from, next))) ∙ later k (omega only (from, next)) )
+
+-- ---- One leaf per tree
+
+pub place-or : {A : Type 0} (list : List A) (last : A) (i : ℕ) (it : A) → get_elem? (list ++ [ last ]) i ≡ Some it
+    → (get_elem? list i ≡ Some it) ⊎ ((i ≡ length list) × (it ≡ last))
+place-or [] last zero it at = inr (refl, grind only at)
+place-or [] last (suc i) it at = absurd (grind only at)
+place-or (first ∷ rest) last zero it at = inl at
+place-or (first ∷ rest) last (suc i) it at = elim (place-or rest last i it at) [
+  | inl old ↦ inl old
+  | inr new ↦ inr (ap suc new.0, new.1)
+  ]
+
+pub answers-none : {T L : Type 0} (nodes : T → List (Node L)) (row : List Float) → Answers nodes [] row []
+answers-none nodes row = (refl, λ t tree leaf at. absurd (grind only at))
+
+pub answers-snoc : {T L : Type 0} (nodes : T → List (Node L)) (trees : List T) (row : List Float) (found : List L) (tree : T) (leaf : L)
+    → Answers nodes trees row found → Reached (nodes tree) row leaf → Answers nodes (trees ++ [ tree ]) row (found ++ [ leaf ])
+answers-snoc nodes trees row found tree leaf before reached =
+    ( snoc-long found leaf ∙ ap (λ it. it + 1) before.0 ∙ sym (snoc-long trees tree)
+    , λ t a b at-tree at-leaf. elim (place-or trees tree t a at-tree) [
+        | inl old ↦ elim (place-or found leaf t b at-leaf) [
+            | inl kept ↦ before.1 t a b old kept
+            | inr new ↦
+                let inside = at_bound trees t old in
+                let end = new.0 in
+                let long = before.0 in
+                absurd (omega only (inside, end, long))
+            ]
+        | inr here ↦ elim (place-or found leaf t b at-leaf) [
+            | inl kept ↦
+                let inside = at_bound found t kept in
+                let end = here.0 in
+                let long = before.0 in
+                absurd (omega only (inside, end, long))
+            | inr new ↦ subst (λ it. Reached (nodes it) row b) (sym here.1) (subst (Reached (nodes tree) row) (sym new.1) reached)
+            ]
+        ] )
+
+pub polled-snoc : (found : List classifier-Vote) (leaf : classifier-Vote) (c : ℕ) (sum : Float)
+    → polled (found ++ [ leaf ]) c sum ≡ added leaf.probabilities c (polled found c sum)
+polled-snoc [] leaf c sum = refl
+polled-snoc (first ∷ rest) leaf c sum = polled-snoc rest leaf c (added first.probabilities c sum)
+
+-- ---- The largest value, however a NaN is written
+
+pub first-number : (v w : ℕ → Float) (count best : ℕ) → ((c : ℕ) → c < count → numbers.number (v c) ≡ w c) → best < count
+    → numbers.First numbers.smaller v count best → numbers.First numbers.smaller w count best
+first-number v w count best same inside first =
+    ( λ i less. ap₂ lt (sym (same best inside)) (sym (same i less)) ∙ below-both (v best) (v i) ∙ first.0 i less
+    , λ i less real.
+        let row : i < count = omega only (less, inside) in
+        ap₂ lt (sym (same i row)) (sym (same best inside)) ∙ below-both (v i) (v best)
+          ∙ first.1 i less (sym (nan-number (v i)) ∙ ap is_nan (same i row) ∙ real) )

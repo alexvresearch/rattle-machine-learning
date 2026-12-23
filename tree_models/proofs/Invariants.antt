@@ -8,13 +8,13 @@ from Rattle.core.specs.Traits.Cmp use IsAtMost
 from RattleIeee.Float use Float
 from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.numeric.types use Leaf, Split
-from RattleGenerated.Prelude use Option, None, Some, ⊤
+from RattleGenerated.Prelude use Ok, Option, None, Some, ⊤
 from native.List use drop, get_elem?, get_or, length, take
-from RattleIeee.Arithmetic use div
+from RattleIeee.Arithmetic use add, div
 from RattleIeee.Compare use eq
 from RattleIeee.Float use binary64
 from std.Bool use false, true
-from std.List use List, Perm
+from std.List use List, Perm, []
 from std.Logic use ◌⊎◌, ◌≢◌
 from std.Path use ◌≡◌
 
@@ -160,58 +160,137 @@ classifier-impl-ClassificationTree-predict_proba = record {
 -- The forests
 
 abbrev pub forest-root : goal.forest-root-given {0}
-forest-root = record { loop-low = λ now. (now.low < 4294967296) × (now.high ≤ 4294967296); }
+forest-root = record {
+  loop-low = λ now. (now.low < 4294967296) × (now.high ≤ 4294967296) × (now.low < now.high)
+    × (now.low * now.low ≤ now.n) × (now.n < now.high * now.high);
+}
+
+abbrev pub forest-add : goal.forest-add-given {0}
+forest-add = record {
+  loop-i = λ now. (length now.sum.old ≡ length now.args.sum.old)
+    × ((k : ℕ) → k < now.i → k < length now.args.sum.old → numbers.number (numbers.item now.sum.old k)
+        ≡ add binary64 (numbers.number (numbers.item now.args.sum.old k)) (numbers.number (numbers.item now.gains.now k)))
+    × ((k : ℕ) → now.i ≤ k → numbers.item now.sum.old k ≡ numbers.item now.args.sum.old k);
+}
+
+-- Each job that was read or is still to come is one of the given jobs.
+abbrev pub forest-impl-Options-ordered : (generics : _) → goal.forest-impl-Options-ordered-given {0} generics
+forest-impl-Options-ordered generics = record {
+  loop-job = λ now. record {
+    done : (i : ℕ) (job : _) → get_elem? now.done i ≡ Some job → (k : ℕ) × (get_elem? now.args.jobs k ≡ Some (Ok job));
+    rest : (i : ℕ) (job : _) → get_elem? now.job-iterator i ≡ Some job → (k : ℕ) × (get_elem? now.args.jobs k ≡ Some job);
+    long : length now.done + length now.job-iterator ≡ length now.args.jobs;
+  };
+  loop-job-2 = λ now. record {
+    trees : (t : ℕ) (tree : generics.T.Value) → get_elem? now.trees t ≡ Some tree
+      → (k : ℕ) × (job : _) × (get_elem? now.args.jobs k ≡ Some (Ok job))
+        × (job.options ≡ now.args.self.now) × (job.index ≡ t) × (job.tree ≡ tree);
+    rest : (i : ℕ) (job : _) → get_elem? now.job-iterator i ≡ Some job → (k : ℕ) × (get_elem? now.args.jobs k ≡ Some (Ok job));
+    long : length now.trees + length now.job-iterator ≡ length now.args.jobs;
+  };
+}
 
 abbrev pub forest-impl-ClassificationForest-from_trees : goal.forest-impl-ClassificationForest-from_trees-given {0}
 forest-impl-ClassificationForest-from_trees = record {
-  loop-i = λ now. (i : ℕ) (tree : types.classifier-ClassificationTree) → i < now.i → get_elem? now.trees i ≡ Some tree
-    → (tree.classes ≡ now.classes) × (length tree.tree.importances ≡ length now.sum);
+  loop-i = λ now. record {
+    same : (i : ℕ) (tree : types.classifier-ClassificationTree) → i < now.i → get_elem? now.trees i ≡ Some tree
+      → (tree.classes ≡ now.classes) × (length tree.tree.importances ≡ length now.sum);
+    place : (1 ≤ now.i) × (now.i ≤ length now.trees);
+    sums : (j : ℕ) → j < length now.sum → numbers.number (numbers.item now.sum j)
+      ≡ specs.piled (λ t. numbers.item (specs.look (λ tree. tree.tree.importances) [] now.trees t) j) (now.i - 1);
+  };
 }
 
 abbrev pub forest-impl-ClassificationForest-probabilities :
     goal.forest-impl-ClassificationForest-probabilities-given {0}
 forest-impl-ClassificationForest-probabilities = record {
-  loop-i = λ now. length now.votes.old ≡ length now.args.votes.old;
-  loop-i-2 = λ now. length now.votes.old ≡ length now.args.votes.old;
+  loop-i = λ now. (length now.votes.old ≡ length now.args.votes.old) × (now.i ≤ length now.self.now.trees)
+    × (found : List types.classifier-Vote)
+    × specs.Answers (λ tree. tree.tree.nodes) (take now.i now.self.now.trees) now.row.now found
+    × ((c : ℕ) → c < length now.args.votes.old → numbers.number (numbers.item now.votes.old c) ≡ specs.polled found c numbers.zero);
+  loop-i-2 = λ now. (length now.votes.old ≡ length now.args.votes.old)
+    × ((k : ℕ) → k < now.i → k < length now.votes-initial.old → numbers.number (numbers.item now.votes.old k)
+        ≡ div binary64 (numbers.number (numbers.item now.votes-initial.old k)) now.size)
+    × ((k : ℕ) → now.i ≤ k → numbers.item now.votes.old k ≡ numbers.item now.votes-initial.old k);
 }
 
 abbrev pub forest-impl-ClassificationForest-predict_proba :
     goal.forest-impl-ClassificationForest-predict_proba-given {0}
 forest-impl-ClassificationForest-predict_proba = record {
-  loop-i = λ now. length now.votes ≡ length now.self.now.classes;
+  loop-i = λ now. (length now.votes ≡ length now.self.now.classes) × (length now.data ≡ now.i * length now.self.now.classes)
+    × ((i : ℕ) → i < now.i
+        → (found : List types.classifier-Vote)
+          × specs.Answers (λ tree. tree.tree.nodes) now.self.now.trees (numbers.row_of now.x.now.width now.x.now.values i) found
+          × ((c : ℕ) → c < length now.self.now.classes
+              → numbers.number (numbers.item (numbers.row_of (length now.self.now.classes) now.data i) c) ≡ specs.mean_share found c));
 }
 
 abbrev pub forest-impl-ClassifierModel-for-ClassificationForest-predict :
     goal.forest-impl-ClassifierModel-for-ClassificationForest-predict-given {0}
 forest-impl-ClassifierModel-for-ClassificationForest-predict = record {
-  loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.labels ≡ now.i) × (length now.votes ≡ length now.self.now.classes);
+  loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.labels ≡ now.i) × (length now.votes ≡ length now.self.now.classes)
+    × ((i : ℕ) → i < now.i
+        → (found : List types.classifier-Vote) × (best : ℕ)
+          × specs.Answers (λ tree. tree.tree.nodes) now.self.now.trees (numbers.row_of now.x.now.width now.x.now.values i) found
+          × (best < length now.self.now.classes)
+          × numbers.First numbers.smaller (specs.mean_share found) (length now.self.now.classes) best
+          × (get_elem? now.self.now.classes best ≡ Some (get_or now.labels i 0)));
 }
 
 abbrev pub forest-impl-RegressionForest-from_trees : goal.forest-impl-RegressionForest-from_trees-given {0}
 forest-impl-RegressionForest-from_trees = record {
-  loop-i = λ now. (i : ℕ) (tree : types.regressor-RegressionTree) → i < now.i → get_elem? now.trees i ≡ Some tree
-    → length tree.tree.importances ≡ length now.sum;
+  loop-i = λ now. record {
+    same : (i : ℕ) (tree : types.regressor-RegressionTree) → i < now.i → get_elem? now.trees i ≡ Some tree
+      → length tree.tree.importances ≡ length now.sum;
+    place : (1 ≤ now.i) × (now.i ≤ length now.trees);
+    sums : (j : ℕ) → j < length now.sum → numbers.number (numbers.item now.sum j)
+      ≡ specs.piled (λ t. numbers.item (specs.look (λ tree. tree.tree.importances) [] now.trees t) j) (now.i - 1);
+  };
+}
+
+abbrev pub forest-impl-RegressionForest-value : goal.forest-impl-RegressionForest-value-given {0}
+forest-impl-RegressionForest-value = record {
+  loop-j = λ now. (1 ≤ now.j) × (now.j ≤ length now.self.now.trees) × (found : List Float)
+    × specs.Answers (λ tree. tree.tree.nodes) (take now.j now.self.now.trees) now.row.now found
+    × (numbers.number now.mean ≡ specs.mean_of (numbers.item found) (now.j - 1));
 }
 
 abbrev pub forest-impl-RegressorModel-for-RegressionForest-predict :
     goal.forest-impl-RegressorModel-for-RegressionForest-predict-given {0}
 forest-impl-RegressorModel-for-RegressionForest-predict = record {
-  loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.values ≡ now.i);
+  loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.values ≡ now.i)
+    × ((i : ℕ) → i < now.i
+        → (found : List Float)
+          × specs.Answers (λ tree. tree.tree.nodes) now.self.now.trees (numbers.row_of now.x.now.width now.x.now.values i) found
+          × (numbers.number (numbers.item now.values i) ≡ specs.mean_of (numbers.item found) (length found - 1)));
 }
 
 abbrev pub forest-impl-Classifier-for-RandomForestClassifier-fit :
     goal.forest-impl-Classifier-for-RandomForestClassifier-fit-given {0}
 forest-impl-Classifier-for-RandomForestClassifier-fit = record {
-  loop-trees = λ now. specs.Kept now.x.now.width now.x.now.values now.x.now.height now.orders;
+  loop-trees = λ now. specs.Kept now.x.now.width now.x.now.values now.x.now.height now.orders
+    × (length now.trees ≤ now.self.now.options.n)
+    × ((t : ℕ) (tree : types.classifier-ClassificationTree) → get_elem? now.trees t ≡ Some tree
+        → (tree.classes ≡ now.labels.classes)
+          × specs.VotingMember now.self.now.options now.x.now.width now.x.now.values now.x.now.height
+              now.labels.classes now.labels.encoded tree.tree);
 }
 
 abbrev pub forest-impl-Regressor-for-RandomForestRegressor-fit :
     goal.forest-impl-Regressor-for-RandomForestRegressor-fit-given {0}
 forest-impl-Regressor-for-RandomForestRegressor-fit = record {
-  loop-trees = λ now. specs.Kept now.x.now.width now.x.now.values now.x.now.height now.orders;
+  loop-trees = λ now. specs.Kept now.x.now.width now.x.now.values now.x.now.height now.orders
+    × (length now.trees ≤ now.self.now.options.n)
+    × ((t : ℕ) (tree : types.regressor-RegressionTree) → get_elem? now.trees t ≡ Some tree
+        → specs.MeanMember now.self.now.options now.x.now.width now.x.now.values now.x.now.height now.y.now tree.tree);
 }
 
 -- Growing
+
+abbrev pub grow-impl-Tree-L-leaf_count : (generics : _) → goal.grow-impl-Tree-L-leaf_count-given {0} generics
+grow-impl-Tree-L-leaf_count generics = record {
+  loop-i = λ now. (now.i ≤ length now.self.now.nodes) × (now.leaves ≡ specs.leaves (take now.i now.self.now.nodes));
+}
 
 abbrev pub grow-every_row : goal.grow-every_row-given {0}
 grow-every_row = record {

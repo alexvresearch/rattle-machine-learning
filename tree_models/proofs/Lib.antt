@@ -16,6 +16,10 @@ pub mod Cuts
 pub mod Votes
 pub mod Trees
 pub mod Models
+pub mod Forests
+from Rattle.tree_models.crate.proofs.Forests use
+    answers-none, answers-snoc, first-number, leaves-leaf, leaves-most, leaves-split, look-all, look-at, mean-same, mean-step, piled-next, place-or,
+    polled-snoc, rewritten-next, root-over, root-under
 from Rattle.tree_models.crate.proofs.Models use
     added-snoc, get-early, get-last, greatest-number, rescaled-snoc, row-early, row-last, table-long, when-false, when-true
 from Rattle.tree_models.crate.proofs.Cuts use
@@ -46,7 +50,7 @@ from Rattle.tree_models.crate.proofs.Growing use
     between-below, leaf-leaves, leaf-splits, no-leaves, no-splits, reached, split-leaves, split-splits
 from Rattle.tree_models.crate.proofs.Tallies use
     sum-bump, tally-most, tally-some, tally-step, zeros-below, zeros-long, zeros-read, zeros-sum
-from RattleGenerated.Prelude use None, Option, Some
+from RattleGenerated.Prelude use None, Ok, Option, Some
 from native.Bits use bit_and-two-pow-sub-one, two-pow-lt-two-pow, two-pow-pos
 from RattleLanguage.Target use address_space
 from Prim.Native.Nat use bit_and
@@ -54,6 +58,7 @@ from native.List use get_elem?-eq-get_or, drop, drop_of_length-le, get_elem?, ge
 from std.Bool use Bool, cond, false, true
 from std.List use append-nil, append_assoc, List, [], ◌∷◌, ◌++◌, Perm, Permᴰ
 use std.List.Perm
+use std.List.Permᴰ
 from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
 from RattleLanguage.Options use is_some
 from RattleIeee.Float use Float, binary64
@@ -2361,36 +2366,132 @@ forest-RegressionForest-impl-Clone-clone-invariant_of-result known =
     let before = known.ranges.self-invariant in
     record { some = rw trees before.some; same = rw (trees, shares) before.same; }
 
+zero-only : (i : ℕ) → i < 1 → i ≡ 0
+zero-only i under = omega only under
+
+take-most : {A : Type 0} (n : ℕ) (list : List A) → length (take n list) ≤ n
+take-most zero list = omega
+take-most (suc n) [] = omega
+take-most (suc n) (first ∷ rest) = let later = take-most n rest in omega only later
+
+no-more : (n : ℕ) → 0 + n ≡ n
+no-more n = omega
+
+take-size : {A : Type 0} (n : ℕ) (list : List A) → n ≤ length list → length (take n list) ≡ n
+take-size zero list inside = refl
+take-size (suc n) [] inside = absurd (omega only inside)
+take-size (suc n) (first ∷ rest) inside = ap suc (take-size n rest (omega only inside))
+
+pub forest-impl-ClassificationForest-from_trees-loop-i-init : goal.forest-impl-ClassificationForest-from_trees-loop-i-init-goal
+forest-impl-ClassificationForest-from_trees-loop-i-init known =
+    let trees = known.args.trees in
+    let count = known.len.ensures.value in
+    let any = known.if-len-eq0.is in
+    let one = ap (λ it. get_elem? it 0) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let two = ap (λ it. get_elem? it 0) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
+    let classes : known.clone-classes.result ≡ known.element-value.value.classes = all_equal same-number _ _ known.clone-classes.ensures.value in
+    let sum : known.clone-sum.result ≡ known.element-value-2.value.tree.importances = all_equal same-number _ _ known.clone-sum.ensures.value in
+    record {
+      same = λ i tree under at.
+        let there = ap (get_elem? trees) (sym (zero-only i under)) ∙ at in
+        let is-one : known.element-value.value ≡ tree = grind only (one, there) in
+        let is-two : known.element-value-2.value ≡ tree = grind only (two, there) in
+        ( ap (λ it. it.classes) (sym is-one) ∙ sym classes
+        , ap (λ it. length it.tree.importances) (sym is-two) ∙ sym (ap length sum) );
+      place = (omega, omega only (count, any));
+      sums = λ j less. ap (λ it. numbers.number (numbers.item it j))
+        (sum ∙ sym (look-at (λ tree. tree.tree.importances) [] trees 0 known.element-value-2.value two));
+    }
+
+-- One more tree's importances in the sums.
+pooled-next : {T : Type 0} (gains : T → List Float) (trees : List T) (tree : T) (old new : List Float) (i next : ℕ)
+    → get_elem? trees i ≡ Some tree → 1 ≤ i → next ≡ i + 1
+    → ((j : ℕ) → j < length old → numbers.number (numbers.item old j)
+        ≡ specs.piled (λ t. numbers.item (specs.look gains [] trees t) j) (i - 1))
+    → ((j : ℕ) → j < length old → numbers.number (numbers.item new j)
+        ≡ add binary64 (numbers.number (numbers.item old j)) (numbers.number (numbers.item (gains tree) j)))
+    → (j : ℕ) → j < length old → numbers.number (numbers.item new j)
+        ≡ specs.piled (λ t. numbers.item (specs.look gains [] trees t) j) (next - 1)
+pooled-next gains trees tree old new i next at any step before moved j less =
+    moved j less
+      ∙ ap₂ (add binary64) (before j less) (ap (λ it. numbers.number (numbers.item it j)) (sym (look-at gains [] trees i tree at)))
+      ∙ piled-next (λ t. numbers.item (specs.look gains [] trees t) j) i any
+      ∙ ap (specs.piled (λ t. numbers.item (specs.look gains [] trees t) j)) (back i next step)
+  where
+    back : (i next : ℕ) → next ≡ i + 1 → i ≡ next - 1
+    back i next is = omega only is
+
 pub forest-impl-ClassificationForest-from_trees-loop-i-preserved :
     goal.forest-impl-ClassificationForest-from_trees-loop-i-preserved-goal
-forest-impl-ClassificationForest-from_trees-loop-i-preserved known i tree under at =
+forest-impl-ClassificationForest-from_trees-loop-i-preserved known =
     let next = known.i.is in
+    let before = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let all = known.len-2.ensures.value in
+    let some = before.place.0 in
     let sum : length known.borrow-deref_mut.new ≡ length known.loop-i.sum =
-      sym (ap length known.deref_mut.ensures.after) ∙ known.add.ensures.value ∙ ap length known.deref_mut.ensures.before in
-    elim (same_or_not i known.loop-i.i) [
-      | inl same ↦
-          let there = ap (get_elem? known.args.trees) (sym same) ∙ at in
-          let three = ap (λ it. get_elem? it known.loop-i.i) (sym known.deref-gains.ensures.value) ∙ known.element-value-3.is in
-          let four = ap (λ it. get_elem? it known.loop-i.i) (sym known.deref-else-len-len.ensures.value) ∙ known.element-value-4.is in
-          let is-three : known.element-value-3.value ≡ tree = grind only (three, there) in
-          let is-four : known.element-value-4.value ≡ tree = grind only (four, there) in
-          let classes = lists-same (λ a b same. grind only same) known.element-value-4.value.classes known.clone-classes.result
-            (sym known.eq.ensures.value ∙ known.if-not-eq.is) in
-          let one = known.len-3.ensures.value in
-          let other = known.len-4.ensures.value in
-          let long : length known.element-value-3.value.tree.importances ≡ length known.loop-i.sum =
-            sym one ∙ known.if-len-len.is ∙ other in
-          ( ap (λ it. it.classes) (sym is-four) ∙ classes
-          , ap (λ it. length it.tree.importances) (sym is-three) ∙ long ∙ sym sum )
-      | inr apart ↦
-          let old = known.loop-i.invariant i tree (omega only (under, next, apart)) at in
-          (old.0, old.1 ∙ sym sum)
-      ]
+      sym (ap length known.deref_mut.ensures.after) ∙ known.add.ensures.long ∙ ap length known.deref_mut.ensures.before in
+    let three = ap (λ it. get_elem? it known.loop-i.i) (sym known.deref-gains.ensures.value) ∙ known.element-value-3.is in
+    let moved : (j : ℕ) → j < length known.loop-i.sum → numbers.number (numbers.item known.borrow-deref_mut.new j)
+        ≡ add binary64 (numbers.number (numbers.item known.loop-i.sum j)) (numbers.number (numbers.item known.element-value-3.value.tree.importances j)) =
+      λ j less. ap (λ it. numbers.number (numbers.item it j)) (sym known.deref_mut.ensures.after)
+        ∙ known.add.ensures.added j (subst (λ it. j < length it) (sym known.deref_mut.ensures.before) less)
+        ∙ ap₂ (λ a b. add binary64 (numbers.number (numbers.item a j)) (numbers.number (numbers.item b j)))
+            known.deref_mut.ensures.before known.deref-3.ensures.value in
+    record {
+      same = λ i tree under at. elim (same_or_not i known.loop-i.i) [
+        | inl same ↦
+            let there = ap (get_elem? known.args.trees) (sym same) ∙ at in
+            let four = ap (λ it. get_elem? it known.loop-i.i) (sym known.deref-else-len-len.ensures.value) ∙ known.element-value-4.is in
+            let is-three : known.element-value-3.value ≡ tree = grind only (three, there) in
+            let is-four : known.element-value-4.value ≡ tree = grind only (four, there) in
+            let classes = lists-same (λ a b same. grind only same) known.element-value-4.value.classes known.clone-classes.result
+              (sym known.eq.ensures.value ∙ known.if-not-eq.is) in
+            let one = known.len-3.ensures.value in
+            let other = known.len-4.ensures.value in
+            let long : length known.element-value-3.value.tree.importances ≡ length known.loop-i.sum =
+              sym one ∙ known.if-len-len.is ∙ other in
+            ( ap (λ it. it.classes) (sym is-four) ∙ classes
+            , ap (λ it. length it.tree.importances) (sym is-three) ∙ long ∙ sym sum )
+        | inr apart ↦
+            let old = before.same i tree (omega only (under, next, apart)) at in
+            (old.0, old.1 ∙ sym sum)
+        ];
+      place = (omega only (next, some), omega only (next, test, all));
+      sums = λ j less. pooled-next (λ tree. tree.tree.importances) known.args.trees known.element-value-3.value
+        known.loop-i.sum known.borrow-deref_mut.new known.loop-i.i known.i.result three some next before.sums moved j (subst (λ it. j < it) sum less);
+    }
+
+pub forest-impl-ClassificationForest-from_trees-returns-clause-classes :
+    goal.forest-impl-ClassificationForest-from_trees-returns-clause-classes-goal
+forest-impl-ClassificationForest-from_trees-returns-clause-classes known it is =
+    let one = ap (λ it. get_elem? it 0) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let made : it.classes ≡ known.clone-classes.result = grind only is in
+    made ∙ all_equal same-number _ _ known.clone-classes.ensures.value
+      ∙ sym (look-at (λ tree. tree.classes) [] known.args.trees 0 known.element-value.value one)
+
+pub forest-impl-ClassificationForest-from_trees-returns-clause-pooled :
+    goal.forest-impl-ClassificationForest-from_trees-returns-clause-pooled-goal
+forest-impl-ClassificationForest-from_trees-returns-clause-pooled known it is =
+    let before = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let all = known.len-2.ensures.value in
+    let some = before.place.0 in
+    let most = before.place.1 in
+    let two = ap (λ it. get_elem? it 0) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
+    let end : known.loop-i.i ≡ length known.args.trees = omega only (test, all, most) in
+    let made : it.importances ≡ known.in_ok-importances.field-0 = grind only is in
+    ( known.loop-i.sum
+    , sym (before.same 0 known.element-value-2.value (omega only some) two).1
+        ∙ sym (ap length (look-at (λ tree. tree.tree.importances) [] known.args.trees 0 known.element-value-2.value two))
+    , λ j less. before.sums j less
+        ∙ ap (λ it. specs.piled (λ t. numbers.item (specs.look (λ tree. tree.tree.importances) [] known.args.trees t) j) (it - 1)) end
+    , subst (specs.Shares known.loop-i.sum) (sym made) (known.shared-importances.ensures.shares known.in_ok-importances.field-0 known.in_ok-importances.is) )
 
 pub forest-impl-ClassificationForest-from_trees-invariant_of-result :
     goal.forest-impl-ClassificationForest-from_trees-invariant_of-result-goal
 forest-impl-ClassificationForest-from_trees-invariant_of-result known =
-    let long = known.shared-importances.ensures.value known.in_ok-importances.field-0 known.in_ok-importances.is in
+    let long = known.shared-importances.ensures.long known.in_ok-importances.field-0 known.in_ok-importances.is in
     let all = known.len-2.ensures.value in
     let test = known.loop-i-test.is in
     let classes : known.clone-classes.result ≡ known.element-value.value.classes =
@@ -2399,14 +2500,81 @@ forest-impl-ClassificationForest-from_trees-invariant_of-result known =
       some = rw classes known.invariant_of-value.some;
       same = λ i tree at.
         let there = at_bound known.args.trees i at in
-        let old = known.loop-i.invariant i tree (omega only (there, all, test)) at in
+        let old = known.loop-i.invariant.same i tree (omega only (there, all, test)) at in
         (old.0, old.1 ∙ sym long);
     }
+
+pub forest-impl-RegressionForest-from_trees-loop-i-init : goal.forest-impl-RegressionForest-from_trees-loop-i-init-goal
+forest-impl-RegressionForest-from_trees-loop-i-init known =
+    let trees = known.args.trees in
+    let count = known.len.ensures.value in
+    let any = known.if-len-eq0.is in
+    let two = ap (λ it. get_elem? it 0) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let sum : known.clone-sum.result ≡ known.element-value.value.tree.importances = all_equal same-number _ _ known.clone-sum.ensures.value in
+    record {
+      same = λ i tree under at.
+        let there = ap (get_elem? trees) (sym (zero-only i under)) ∙ at in
+        let is-two : known.element-value.value ≡ tree = grind only (two, there) in
+        ap (λ it. length it.tree.importances) (sym is-two) ∙ sym (ap length sum);
+      place = (omega, omega only (count, any));
+      sums = λ j less. ap (λ it. numbers.number (numbers.item it j))
+        (sum ∙ sym (look-at (λ tree. tree.tree.importances) [] trees 0 known.element-value.value two));
+    }
+
+pub forest-impl-RegressionForest-from_trees-loop-i-preserved :
+    goal.forest-impl-RegressionForest-from_trees-loop-i-preserved-goal
+forest-impl-RegressionForest-from_trees-loop-i-preserved known =
+    let next = known.i.is in
+    let before = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let all = known.len-2.ensures.value in
+    let some = before.place.0 in
+    let sum : length known.borrow-deref_mut.new ≡ length known.loop-i.sum =
+      sym (ap length known.deref_mut.ensures.after) ∙ known.add.ensures.long ∙ ap length known.deref_mut.ensures.before in
+    let three = ap (λ it. get_elem? it known.loop-i.i) (sym known.deref-gains.ensures.value) ∙ known.element-value-2.is in
+    let moved : (j : ℕ) → j < length known.loop-i.sum → numbers.number (numbers.item known.borrow-deref_mut.new j)
+        ≡ add binary64 (numbers.number (numbers.item known.loop-i.sum j)) (numbers.number (numbers.item known.element-value-2.value.tree.importances j)) =
+      λ j less. ap (λ it. numbers.number (numbers.item it j)) (sym known.deref_mut.ensures.after)
+        ∙ known.add.ensures.added j (subst (λ it. j < length it) (sym known.deref_mut.ensures.before) less)
+        ∙ ap₂ (λ a b. add binary64 (numbers.number (numbers.item a j)) (numbers.number (numbers.item b j)))
+            known.deref_mut.ensures.before known.deref-2.ensures.value in
+    record {
+      same = λ i tree under at. elim (same_or_not i known.loop-i.i) [
+        | inl same ↦
+            let there = ap (get_elem? known.args.trees) (sym same) ∙ at in
+            let is-three : known.element-value-2.value ≡ tree = grind only (three, there) in
+            let one = known.len-3.ensures.value in
+            let other = known.len-4.ensures.value in
+            ap (λ it. length it.tree.importances) (sym is-three) ∙ sym one ∙ known.if-len-len.is ∙ other ∙ sym sum
+        | inr apart ↦ before.same i tree (omega only (under, next, apart)) at ∙ sym sum
+        ];
+      place = (omega only (next, some), omega only (next, test, all));
+      sums = λ j less. pooled-next (λ tree. tree.tree.importances) known.args.trees known.element-value-2.value
+        known.loop-i.sum known.borrow-deref_mut.new known.loop-i.i known.i.result three some next before.sums moved j (subst (λ it. j < it) sum less);
+    }
+
+pub forest-impl-RegressionForest-from_trees-returns-clause-pooled :
+    goal.forest-impl-RegressionForest-from_trees-returns-clause-pooled-goal
+forest-impl-RegressionForest-from_trees-returns-clause-pooled known it is =
+    let before = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let all = known.len-2.ensures.value in
+    let some = before.place.0 in
+    let most = before.place.1 in
+    let two = ap (λ it. get_elem? it 0) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let end : known.loop-i.i ≡ length known.args.trees = omega only (test, all, most) in
+    let made : it.importances ≡ known.in_ok-importances.field-0 = grind only is in
+    ( known.loop-i.sum
+    , sym (before.same 0 known.element-value.value (omega only some) two)
+        ∙ sym (ap length (look-at (λ tree. tree.tree.importances) [] known.args.trees 0 known.element-value.value two))
+    , λ j less. before.sums j less
+        ∙ ap (λ it. specs.piled (λ t. numbers.item (specs.look (λ tree. tree.tree.importances) [] known.args.trees t) j) (it - 1)) end
+    , subst (specs.Shares known.loop-i.sum) (sym made) (known.shared-importances.ensures.shares known.in_ok-importances.field-0 known.in_ok-importances.is) )
 
 pub forest-impl-RegressionForest-from_trees-invariant_of-result :
     goal.forest-impl-RegressionForest-from_trees-invariant_of-result-goal
 forest-impl-RegressionForest-from_trees-invariant_of-result known =
-    let long = known.shared-importances.ensures.value known.in_ok-importances.field-0 known.in_ok-importances.is in
+    let long = known.shared-importances.ensures.long known.in_ok-importances.field-0 known.in_ok-importances.is in
     let all = known.len-2.ensures.value in
     let test = known.loop-i-test.is in
     let count = known.len.ensures.value in
@@ -2415,8 +2583,513 @@ forest-impl-RegressionForest-from_trees-invariant_of-result known =
       some = omega only (count, any);
       same = λ i tree at.
         let there = at_bound known.args.trees i at in
-        known.loop-i.invariant i tree (omega only (there, all, test)) at ∙ sym long;
+        known.loop-i.invariant.same i tree (omega only (there, all, test)) at ∙ sym long;
     }
+
+-- ---- Forests
+
+pub grow-impl-Tree-L-leaf_count-overflow_add-leaves : goal.grow-impl-Tree-L-leaf_count-overflow_add-leaves-goal
+grow-impl-Tree-L-leaf_count-overflow_add-leaves generics known =
+    let nodes = known.args.self.now.nodes in
+    let count = known.loop-i.invariant.1 in
+    let most = leaves-most (take known.loop-i.i nodes) in
+    let short : length (take known.loop-i.i nodes) ≤ known.loop-i.i = take-most known.loop-i.i nodes in
+    let test = known.loop-i-test.is in
+    let range = known.len.range in
+    omega only (count, most, short, test, range)
+
+pub grow-impl-Tree-L-leaf_count-loop-i-preserved : goal.grow-impl-Tree-L-leaf_count-loop-i-preserved-goal
+grow-impl-Tree-L-leaf_count-loop-i-preserved generics known =
+    let nodes = known.args.self.now.nodes in
+    let i = known.loop-i.i in
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let at = ap (λ it. get_elem? it i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let more = ap (λ it. take it nodes) (next ∙ suc-next i) ∙ take_at nodes i at in
+    ( omega only (next, test, long)
+    , elim known.after-match-deref.branch [
+        | inl way ↦ way.leaves-is ∙ way.leaves.is ∙ ap (λ it. it + 1) before.1
+            ∙ sym (ap specs.leaves (more ∙ ap (λ it. take i nodes ++ [ it ]) way.in-Leaf.is) ∙ leaves-leaf (take i nodes) way.in-Leaf.field-0)
+        | inr way ↦ way.leaves-is ∙ before.1
+            ∙ sym (ap specs.leaves (more ∙ ap (λ it. take i nodes ++ [ it ]) way.in-Split.is)
+                ∙ leaves-split (take i nodes) way.in-Split.feature way.in-Split.threshold way.in-Split.left)
+        ] )
+
+pub grow-impl-Tree-L-leaf_count-returns : goal.grow-impl-Tree-L-leaf_count-returns-goal
+grow-impl-Tree-L-leaf_count-returns generics known =
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    known.loop-i.invariant.1 ∙ ap specs.leaves (take-all known.loop-i.i known.args.self.now.nodes (omega only (test, long)))
+
+pub forest-root-loop-low-preserved : goal.forest-root-loop-low-preserved-goal
+forest-root-loop-low-preserved known =
+    let before = known.loop-low.invariant in
+    let low = known.loop-low.low in
+    let high = known.loop-low.high in
+    let middle = known.middle.result in
+    let is = known.middle.is in
+    let test = known.loop-low-test.is in
+    let one = before.0 in
+    let two = before.1 in
+    let over : low < middle = omega only (is, test) in
+    let under : middle < high = omega only (is, test) in
+    let some : 0 < middle = omega only over in
+    elim known.if-middle-n.branch [
+      | inl way ↦
+          let new-low = way.low-is in
+          let new-high = way.high-is in
+          ( omega only (new-low, under, two), omega only (new-high, two), omega only (new-low, new-high, under)
+          , subst (λ it. it * it ≤ known.args.n) (sym new-low) (root-under known.args.n middle some way.if-middle-n.is)
+          , subst (λ it. known.args.n < it * it) (sym new-high) before.4 )
+      | inr way ↦
+          let new-low = way.low-is in
+          let new-high = way.high-is in
+          ( omega only (new-low, one), omega only (new-high, under, two), omega only (new-low, new-high, over)
+          , subst (λ it. it * it ≤ known.args.n) (sym new-low) before.3
+          , subst (λ it. known.args.n < it * it) (sym new-high) (root-over known.args.n middle some way.if-middle-n.is) )
+      ]
+
+pub forest-root-returns : goal.forest-root-returns-goal
+forest-root-returns known =
+    let before = known.loop-low.invariant in
+    let test = known.loop-low-test.is in
+    let apart = before.2 in
+    let high : known.loop-low.high ≡ known.loop-low.low + 1 = omega only (test, apart) in
+    (before.3, subst (λ it. known.args.n < it * it) high before.4)
+
+pub forest-add-loop-i-preserved : goal.forest-add-loop-i-preserved-goal
+forest-add-loop-i-preserved known =
+    let start = known.args.sum.old in
+    let gains = known.args.gains.now in
+    let sum = known.loop-i.sum in
+    let i = known.loop-i.i in
+    let before = known.loop-i.invariant in
+    let made = rewritten-next (λ k. add binary64 (numbers.number (numbers.item start k)) (numbers.number (numbers.item gains k)))
+        start sum i known.i.result known.plain-sum.result before.1 before.2 (at_bound sum i known.element-sum.is) known.i.is
+        (known.plain-sum.ensures.value
+          ∙ ap₂ (add binary64)
+              (known.float.ensures.value ∙ ap numbers.number (sym (read sum i _ numbers.zero known.element-sum.is) ∙ before.2 i omega))
+              (known.float-2.ensures.value ∙ ap numbers.number (sym (read gains i _ numbers.zero known.element-gains.is)))) in
+    (length-set sum i known.plain-sum.result ∙ before.0, made.0, made.1)
+
+pub forest-add-returns-clause-added : goal.forest-add-returns-clause-added-goal
+forest-add-returns-clause-added known j less =
+    let same = known.requires in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    ap (λ it. numbers.number (numbers.item it j)) known.end-sum ∙ known.loop-i.invariant.1 j (omega only (less, same, test, long)) less
+
+pub forest-impl-Options-ordered-loop-job-init : goal.forest-impl-Options-ordered-loop-job-init-goal
+forest-impl-Options-ordered-loop-job-init generics known =
+    let start : known.into_iter.result ≡ known.args.jobs = grind_qf in
+    record {
+      done = λ i job at. absurd (grind only (ap (λ it. get_elem? it i) (sym known.with_capacity-done.ensures.value) ∙ at));
+      rest = λ i job at. (i, ap (λ it. get_elem? it i) (sym start) ∙ at);
+      long = ap₂ (λ a b. a + b) (ap length known.with_capacity-done.ensures.value) (ap length start) ∙ no-more (length known.args.jobs);
+    }
+
+pub forest-impl-Options-ordered-loop-job-preserved : goal.forest-impl-Options-ordered-loop-job-preserved-goal
+forest-impl-Options-ordered-loop-job-preserved generics known =
+    let before = known.loop-job.invariant in
+    let steps : known.loop-job.job-iterator ≡ known.in-Some.field-0 ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let pushed = known.push.ensures.value in
+    let first = before.rest 0 known.in-Some.field-0 (ap (λ it. get_elem? it 0) steps) in
+    let count = ap length steps in
+    let long = before.long in
+    let grown = ap length pushed ∙ snoc-long known.loop-job.done _ in
+    record {
+      done = λ i job at. elim (place-or known.loop-job.done _ i job (ap (λ it. get_elem? it i) (sym pushed) ∙ at)) [
+        | inl old ↦ before.done i job old
+        | inr new ↦ (first.0, first.1 ∙ ap Some (known.in_ok-job.is ∙ ap (λ it. Ok it) (sym new.1)))
+        ];
+      rest = λ i job at. before.rest (suc i) job (ap (λ it. get_elem? it (suc i)) steps ∙ at);
+      long = omega only (count, long, grown);
+    }
+
+pub forest-impl-Options-ordered-loop-job-2-init : goal.forest-impl-Options-ordered-loop-job-2-init-goal
+forest-impl-Options-ordered-loop-job-2-init generics known =
+    let before = known.loop-job.invariant in
+    let none-left : known.loop-job.job-iterator ≡ [] = grind_qf in
+    let start : known.into_iter-2.result ≡ known.borrow-deref_mut.new = grind_qf in
+    let moves : Perm known.loop-job.done known.borrow-deref_mut.new =
+      subst (λ it. Perm it known.borrow-deref_mut.new) known.deref_mut.ensures.before
+        (subst (Perm known.deref_mut.result.old) known.deref_mut.ensures.after known.sort_by_key.ensures.permutes) in
+    let how : Permᴰ known.borrow-deref_mut.new known.loop-job.done =
+      subst (λ it. Permᴰ it known.loop-job.done) known.deref_mut.ensures.after
+        (subst (Permᴰ known.deref_mut.result.new) known.deref_mut.ensures.before (Permᴰ.symm known.sort_by_key.ensures.moves)) in
+    let same = Perm-length-eq moves in
+    let long = before.long in
+    let over = ap length none-left in
+    let begin = ap length start in
+    let empty = ap length known.with_capacity-trees.ensures.value in
+    record {
+      trees = λ t tree at. absurd (grind only (ap (λ it. get_elem? it t) (sym known.with_capacity-trees.ensures.value) ∙ at));
+      rest = λ i job at.
+        let place = moves_to how i job (ap (λ it. get_elem? it i) (sym start) ∙ at) in
+        before.done place.0 job place.1;
+      long = omega only (same, long, over, begin, empty);
+    }
+
+pub forest-impl-Options-ordered-loop-job-2-preserved : goal.forest-impl-Options-ordered-loop-job-2-preserved-goal
+forest-impl-Options-ordered-loop-job-2-preserved generics known =
+    let before = known.loop-job-2.invariant in
+    let steps : known.loop-job-2.job-iterator ≡ known.in-Some-next.field-0 ∷ known.borrow-next-2.new =
+      rw known.in-Some-next.is at known.next-2.ensures.value.lower in
+    let pushed = known.push-2.ensures.value in
+    let first = before.rest 0 known.in-Some-next.field-0 (ap (λ it. get_elem? it 0) steps) in
+    let count = ap length steps in
+    let long = before.long in
+    let grown = ap length pushed ∙ snoc-long known.loop-job-2.trees _ in
+    let options : known.in-Some-next.field-0.options ≡ known.args.self.now = grind_qf in
+    record {
+      trees = λ t tree at. elim (place-or known.loop-job-2.trees _ t tree (ap (λ it. get_elem? it t) (sym pushed) ∙ at)) [
+        | inl old ↦ before.trees t tree old
+        | inr new ↦
+            ( first.0, known.in-Some-next.field-0, first.1, options
+            , known.if-index-len.is ∙ known.len-2.ensures.value ∙ sym new.0, sym new.1 )
+        ];
+      rest = λ i job at. before.rest (suc i) job (ap (λ it. get_elem? it (suc i)) steps ∙ at);
+      long = omega only (count, long, grown);
+    }
+
+pub forest-impl-Options-ordered-returns-clause-all : goal.forest-impl-Options-ordered-returns-clause-all-goal
+forest-impl-Options-ordered-returns-clause-all generics known it is =
+    let made : it ≡ known.loop-job-2.trees = grind only is in
+    let none-left : known.loop-job-2.job-iterator ≡ [] = grind_qf in
+    let over = ap length none-left in
+    let long = known.loop-job-2.invariant.long in
+    let count = known.len.ensures.value in
+    let right = known.if-len-n.is in
+    let some = known.if-n-eq0.is in
+    (ap length made ∙ (omega only (over, long, count, right)), omega only some)
+
+pub forest-impl-Options-ordered-returns-clause-own : goal.forest-impl-Options-ordered-returns-clause-own-goal
+forest-impl-Options-ordered-returns-clause-own generics known it is t tree at =
+    let made : it ≡ known.loop-job-2.trees = grind only is in
+    known.loop-job-2.invariant.trees t tree (ap (λ it. get_elem? it t) (sym made) ∙ at)
+
+pub forest-impl-Classifier-for-RandomForestClassifier-fit-loop-trees-preserved :
+    goal.forest-impl-Classifier-for-RandomForestClassifier-fit-loop-trees-preserved-goal
+forest-impl-Classifier-for-RandomForestClassifier-fit-loop-trees-preserved known =
+    let before = known.loop-trees.invariant in
+    let pushed = known.push.ensures.value in
+    let made = known.in_ok-member.is in
+    let tree = known.in_ok-member.field-0 in
+    let grown = ap length pushed ∙ snoc-long known.loop-trees.trees _ in
+    let test = known.loop-trees-test.is in
+    let count = known.len-2.ensures.value in
+    ( known.member.ensures.kept
+    , omega only (grown, test, count)
+    , λ t it at. elim (snoc-at known.loop-trees.trees tree t it (ap (λ all. get_elem? all t) (sym pushed) ∙ at)) [
+        | inl old ↦ before.2 t it old
+        | inr new ↦ subst (λ (it : types.classifier-ClassificationTree). (it.classes ≡ known.new-labels.result.classes)
+              × specs.VotingMember known.args.self.now.options known.args.x.now.width known.args.x.now.values known.args.x.now.height
+                  known.new-labels.result.classes known.new-labels.result.encoded it.tree) (sym new)
+            (known.member.ensures.classes tree made, known.member.ensures.grown tree made)
+        ] )
+
+pub forest-impl-Classifier-for-RandomForestClassifier-fit-returns :
+    goal.forest-impl-Classifier-for-RandomForestClassifier-fit-returns-goal
+forest-impl-Classifier-for-RandomForestClassifier-fit-returns known = record {
+  fitted = λ model is.
+    let end = known.loop-trees.invariant in
+    let labels = known.new-labels.result in
+    let trees = known.from_trees.ensures.same model is in
+    let some = known.if-n-eq0.is in
+    let test = known.loop-trees-test.is in
+    let count = known.len-2.ensures.value in
+    let most = end.1 in
+    let all : length known.loop-trees.trees ≡ known.args.self.now.options.n = omega only (test, count, most) in
+    let classes : model.classes ≡ labels.classes =
+      known.from_trees.ensures.classes model is
+        ∙ look-all (λ tree. tree.classes) [] known.loop-trees.trees labels.classes (λ t tree at. (end.2 t tree at).0) (omega only (all, some)) in
+    ( labels.encoded, omega only some
+    , subst (λ it. specs.Coded it labels.encoded known.args.y.now) (sym classes) known.new-labels.ensures.coded
+    , ap length trees ∙ all
+    , λ t tree at.
+        subst (λ it. specs.VotingMember known.args.self.now.options known.args.x.now.width known.args.x.now.values known.args.x.now.height
+            it labels.encoded tree.tree) (sym classes)
+          (end.2 t tree (ap (λ it. get_elem? it t) (sym trees) ∙ at)).1
+    , subst (λ it. specs.Pooled (λ tree. tree.tree.importances) it model.importances) (sym trees) (known.from_trees.ensures.pooled model is) );
+}
+
+pub forest-impl-Regressor-for-RandomForestRegressor-fit-loop-trees-preserved :
+    goal.forest-impl-Regressor-for-RandomForestRegressor-fit-loop-trees-preserved-goal
+forest-impl-Regressor-for-RandomForestRegressor-fit-loop-trees-preserved known =
+    let before = known.loop-trees.invariant in
+    let pushed = known.push.ensures.value in
+    let made = known.in_ok-member.is in
+    let tree = known.in_ok-member.field-0 in
+    let grown = ap length pushed ∙ snoc-long known.loop-trees.trees _ in
+    let test = known.loop-trees-test.is in
+    let count = known.len-2.ensures.value in
+    ( known.member.ensures.kept
+    , omega only (grown, test, count)
+    , λ t it at. elim (snoc-at known.loop-trees.trees tree t it (ap (λ all. get_elem? all t) (sym pushed) ∙ at)) [
+        | inl old ↦ before.2 t it old
+        | inr new ↦ subst (λ (it : types.regressor-RegressionTree).
+              specs.MeanMember known.args.self.now.options known.args.x.now.width known.args.x.now.values known.args.x.now.height
+                  known.args.y.now it.tree) (sym new)
+            (known.member.ensures.grown tree made)
+        ] )
+
+pub forest-impl-Regressor-for-RandomForestRegressor-fit-returns :
+    goal.forest-impl-Regressor-for-RandomForestRegressor-fit-returns-goal
+forest-impl-Regressor-for-RandomForestRegressor-fit-returns known = record {
+  fitted = λ model is.
+    let end = known.loop-trees.invariant in
+    let trees = known.from_trees.ensures.same model is in
+    let some = known.if-n-eq0.is in
+    let test = known.loop-trees-test.is in
+    let count = known.len-2.ensures.value in
+    let most = end.1 in
+    let all : length known.loop-trees.trees ≡ known.args.self.now.options.n = omega only (test, count, most) in
+    ( omega only some
+    , ap length trees ∙ all
+    , λ t tree at. end.2 t tree (ap (λ it. get_elem? it t) (sym trees) ∙ at)
+    , subst (λ it. specs.Pooled (λ tree. tree.tree.importances) it model.importances) (sym trees) (known.from_trees.ensures.pooled model is) );
+}
+
+pub forest-impl-ClassificationForest-probabilities-loop-i-init :
+    goal.forest-impl-ClassificationForest-probabilities-loop-i-init-goal
+forest-impl-ClassificationForest-probabilities-loop-i-init known =
+    let clean : known.borrow-deref_mut.new ≡ replicate (length known.deref_mut.result.old) numbers.zero =
+      sym known.deref_mut.ensures.after ∙ all_equal itself-same _ _ known.fill.ensures.value in
+    ( sym (ap length known.deref_mut.ensures.after) ∙ known.deref_mut.range-last_length ∙ ap length known.deref_mut.ensures.before
+    , omega
+    , [], answers-none (λ tree. tree.tree.nodes) known.args.row.now
+    , λ c small. ap (λ it. numbers.number (numbers.item it c)) clean
+        ∙ ap numbers.number (level (length known.deref_mut.result.old) numbers.zero c) )
+
+pub forest-impl-ClassificationForest-probabilities-loop-i-preserved :
+    goal.forest-impl-ClassificationForest-probabilities-loop-i-preserved-goal
+forest-impl-ClassificationForest-probabilities-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let trees = known.args.self.now.trees in
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let at = ap (λ it. get_elem? it i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let more = ap (λ it. take it trees) (next ∙ suc-next i) ∙ take_at trees i at in
+    let new = known.add_probabilities.ensures.added in
+    let size = ap length known.deref_mut-2.ensures.before in
+    ( sym (ap length known.deref_mut-2.ensures.after) ∙ known.add_probabilities.ensures.long ∙ size ∙ before.0
+    , omega only (next, test, long)
+    , before.2 ++ [ new.0 ]
+    , subst (λ it. specs.Answers (λ tree. tree.tree.nodes) it known.args.row.now (before.2 ++ [ new.0 ])) (sym more)
+        (answers-snoc (λ tree. tree.tree.nodes) (take i trees) known.args.row.now before.2 known.element-value.value new.0 before.3 new.1)
+    , λ c small.
+        ap (λ it. numbers.number (numbers.item it c)) (sym known.deref_mut-2.ensures.after)
+          ∙ new.2 c (subst (λ it. c < it) (sym (size ∙ before.0)) small)
+          ∙ ap (specs.added new.0.probabilities c) (ap (λ it. numbers.number (numbers.item it c)) known.deref_mut-2.ensures.before ∙ before.4 c small)
+          ∙ sym (polled-snoc before.2 new.0 c numbers.zero) )
+
+pub forest-impl-ClassificationForest-probabilities-loop-i-2-preserved :
+    goal.forest-impl-ClassificationForest-probabilities-loop-i-2-preserved-goal
+forest-impl-ClassificationForest-probabilities-loop-i-2-preserved known =
+    let start = known.loop-i.votes in
+    let votes = known.loop-i-2.votes in
+    let i = known.loop-i-2.i in
+    let before = known.loop-i-2.invariant in
+    let value = known.plain-deref_mut.result in
+    let is : known.borrow-deref_mut-3.new ≡ set votes i value =
+      sym known.deref_mut-3.ensures.after ∙ known.end-value ∙ ap (λ it. set it i value) known.deref_mut-3.ensures.before in
+    let at = ap (λ it. get_elem? it i) (sym known.deref-2.ensures.value) ∙ known.element-value.is in
+    let made = rewritten-next (λ k. div binary64 (numbers.number (numbers.item start k)) known.count-size.result)
+        start votes i known.i.result value before.1 before.2 (at_bound votes i at) known.i.is
+        (known.plain-deref_mut.ensures.value
+          ∙ ap (λ it. div binary64 it known.count-size.result)
+              (known.float.ensures.value ∙ ap numbers.number (sym (read votes i _ numbers.zero at) ∙ before.2 i omega))) in
+    ( ap length is ∙ length-set votes i value ∙ before.0
+    , λ k less row. ap (λ it. numbers.number (numbers.item it k)) is ∙ made.0 k less row
+    , λ k from. ap (λ it. numbers.item it k) is ∙ made.1 k from )
+
+pub forest-impl-ClassificationForest-probabilities-returns-clause-shares :
+    goal.forest-impl-ClassificationForest-probabilities-returns-clause-shares-goal
+forest-impl-ClassificationForest-probabilities-returns-clause-shares known =
+    let first = known.loop-i.invariant in
+    let last = known.loop-i-2.invariant in
+    let trees = known.args.self.now.trees in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let whole = take-all known.loop-i.i trees (omega only (test, long)) in
+    let answers = subst (λ it. specs.Answers (λ tree. tree.tree.nodes) it known.args.row.now first.2) whole first.3 in
+    let end = known.loop-i-2-test.is in
+    let count = known.len-3.ensures.value in
+    let same = last.0 in
+    let start = first.0 in
+    ( first.2, answers
+    , λ c small. ap (λ it. numbers.number (numbers.item it c)) known.end-votes
+        ∙ last.1 c (omega only (small, end, count, same)) (omega only (small, start))
+        ∙ ap₂ (div binary64) (first.4 c small)
+            (known.count-size.ensures.value ∙ ap specs.float (known.len-2.ensures.value ∙ sym answers.0)) )
+
+pub forest-impl-ClassificationForest-predict_proba-loop-i-preserved :
+    goal.forest-impl-ClassificationForest-predict_proba-loop-i-preserved-goal
+forest-impl-ClassificationForest-predict_proba-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let width = length known.args.self.now.classes in
+    let cells = known.loop-i.data in
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    let votes = known.borrow-probabilities.new in
+    let trees = known.args.self.now.trees in
+    let rows = numbers.row_of known.args.x.now.width known.args.x.now.values in
+    let long : length votes ≡ width = known.probabilities.ensures.long ∙ before.0 in
+    let copied = known.extend_from_slice.ensures.value in
+    let table : known.borrow-extend_from_slice.new ≡ cells ++ votes =
+      copied.2 ∙ ap (λ it. cells ++ it) (all_equal same-number _ _ copied.1 ∙ known.deref.ensures.value) in
+    let new = known.probabilities.ensures.shares in
+    ( long
+    , ap length table ∙ length-append cells votes ∙ table-long width i known.i.result cells votes before.1 long next
+    , λ k less. elim (last-or k i (subst (λ it. k < it) next less)) [
+        | inl old ↦
+            let it = before.2 k old in
+            ( it.0, it.1
+            , λ c small. ap (λ it. numbers.number (numbers.item it c))
+                (ap (λ it. numbers.row_of width it k) table ∙ row-early width i k cells votes before.1 old) ∙ it.2 c small )
+        | inr here ↦
+            ( new.0
+            , subst (λ row. specs.Answers (λ tree. tree.tree.nodes) trees row new.0) (known.row.ensures.value ∙ ap rows (sym here)) new.1
+            , λ c small. ap (λ it. numbers.number (numbers.item it c))
+                (ap (λ it. numbers.row_of width it k) table ∙ row-last width i k cells votes before.1 here long)
+                ∙ new.2 c (subst (λ it. c < it) (sym before.0) small) )
+        ] )
+
+pub forest-impl-ClassificationForest-predict_proba-returns-clause-shares :
+    goal.forest-impl-ClassificationForest-predict_proba-returns-clause-shares-goal
+forest-impl-ClassificationForest-predict_proba-returns-clause-shares known it is i less =
+    let made = known.new.ensures.kept it is in
+    let end = known.loop-i-test.is in
+    let height = known.rows-2.ensures.value in
+    let row = known.loop-i.invariant.2 i (omega only (less, end, height)) in
+    let wide = made.1 ∙ known.len-width.ensures.value in
+    ( row.0, row.1
+    , λ c small. ap₂ (λ width values. numbers.number (numbers.item (numbers.row_of width values i) c)) wide made.2
+        ∙ row.2 c (subst (λ it. c < it) wide small) )
+
+pub forest-impl-ClassifierModel-for-ClassificationForest-predict-loop-i-preserved :
+    goal.forest-impl-ClassifierModel-for-ClassificationForest-predict-loop-i-preserved-goal
+forest-impl-ClassifierModel-for-ClassificationForest-predict-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let pushed = known.push.ensures.value in
+    let labels = known.loop-i.labels in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let height = known.rows-2.ensures.value in
+    let classes = known.args.self.now.classes in
+    let votes = known.borrow-probabilities.new in
+    let trees = known.args.self.now.trees in
+    let rows = numbers.row_of known.args.x.now.width known.args.x.now.values in
+    let long : length votes ≡ length classes = known.probabilities.ensures.long ∙ before.2 in
+    let new = known.probabilities.ensures.shares in
+    let best = known.largest.result in
+    let inside : best < length classes = subst (λ it. best < it) (ap length known.deref-2.ensures.value ∙ long) known.largest.ensures.inside in
+    let first : numbers.First numbers.smaller (numbers.item votes) (length classes) best =
+      subst (λ it. numbers.First numbers.smaller (numbers.item votes) it best) long
+        (subst (λ it. numbers.First numbers.smaller (numbers.item it) (length it) best) known.deref-2.ensures.value known.largest.ensures.first) in
+    ( omega only (next, test, height)
+    , ap length pushed ∙ snoc-long labels _ ∙ ap (λ it. it + 1) before.1 ∙ sym next
+    , long
+    , λ i less. elim (last-or i known.loop-i.i (subst (λ it. i < it) next less)) [
+        | inl old ↦
+            let it = before.3 i old in
+            let size = before.1 in
+            ( it.0, it.1, it.2, it.3, it.4
+            , it.5 ∙ ap (λ it. Some it) (sym (ap (λ it. get_or it i 0) pushed ∙ get-early labels _ i 0 (omega only (old, size)))) )
+        | inr here ↦
+            ( new.0, best
+            , subst (λ row. specs.Answers (λ tree. tree.tree.nodes) trees row new.0) (known.row.ensures.value ∙ ap rows (sym here)) new.1
+            , inside
+            , first-number (numbers.item votes) (specs.mean_share new.0) (length classes) best
+                (λ c small. new.2 c (subst (λ it. c < it) (sym before.2) small)) inside first
+            , ap (λ it. get_elem? it best) (sym known.deref.ensures.value) ∙ known.element-value.is
+                ∙ ap (λ it. Some it) (sym (ap (λ it. get_or it i 0) pushed ∙ get-last labels _ i 0 (here ∙ sym before.1))) )
+        ] )
+
+pub forest-impl-RegressionForest-value-loop-j-init : goal.forest-impl-RegressionForest-value-loop-j-init-goal
+forest-impl-RegressionForest-value-loop-j-init known =
+    let trees = known.args.self.now.trees in
+    let some = known.ranges.self-invariant.some in
+    let at = ap (λ it. get_elem? it 0) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    ( omega, omega only some, [ known.value-mean.result ]
+    , subst (λ it. specs.Answers (λ tree. tree.tree.nodes) it known.args.row.now [ known.value-mean.result ]) (sym (take_at trees 0 at))
+        (answers-snoc (λ tree. tree.tree.nodes) [] known.args.row.now [] known.element-value.value known.value-mean.result
+          (answers-none (λ tree. tree.tree.nodes) known.args.row.now) known.value-mean.ensures.value)
+    , refl )
+
+pub forest-impl-RegressionForest-value-loop-j-preserved : goal.forest-impl-RegressionForest-value-loop-j-preserved-goal
+forest-impl-RegressionForest-value-loop-j-preserved known =
+    let before = known.loop-j.invariant in
+    let trees = known.args.self.now.trees in
+    let j = known.loop-j.j in
+    let next = known.j.is in
+    let test = known.loop-j-test.is in
+    let long = known.len.ensures.value in
+    let some = before.0 in
+    let at = ap (λ it. get_elem? it j) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
+    let more = ap (λ it. take it trees) (next ∙ suc-next j) ∙ take_at trees j at in
+    let found = before.2 in
+    let leaf = known.value.result in
+    let size : length found ≡ j = before.3.0 ∙ (let inside = before.1 in take-size j trees inside) in
+    let value = numbers.item (found ++ [ leaf ]) in
+    let old : numbers.number known.loop-j.mean ≡ specs.mean_of value (j - 1) =
+      before.4 ∙ mean-same (numbers.item found) value (j - 1)
+        (λ k most. sym (get-early found [ leaf ] k numbers.zero (omega only (most, some, size)))) in
+    ( omega only (some, next), omega only (next, test, long)
+    , found ++ [ leaf ]
+    , subst (λ it. specs.Answers (λ tree. tree.tree.nodes) it known.args.row.now (found ++ [ leaf ])) (sym more)
+        (answers-snoc (λ tree. tree.tree.nodes) (take j trees) known.args.row.now found known.element-value-2.value leaf before.3 known.value.ensures.value)
+    , mean-step value j known.loop-j.mean leaf known.toward-mean.result some old
+        (sym (get-last found leaf j numbers.zero (sym size))) known.toward-mean.ensures.value
+        ∙ ap (specs.mean_of value) (back j known.j.result next) )
+  where
+    back : (i next : ℕ) → next ≡ i + 1 → i ≡ next - 1
+    back i next is = omega only is
+
+pub forest-impl-RegressionForest-value-returns : goal.forest-impl-RegressionForest-value-returns-goal
+forest-impl-RegressionForest-value-returns known =
+    let end = known.loop-j.invariant in
+    let trees = known.args.self.now.trees in
+    let test = known.loop-j-test.is in
+    let long = known.len.ensures.value in
+    let most = end.1 in
+    let whole = take-all known.loop-j.j trees (omega only (test, long)) in
+    let answers = subst (λ it. specs.Answers (λ tree. tree.tree.nodes) it known.args.row.now end.2) whole end.3 in
+    let all : known.loop-j.j ≡ length end.2 = (let count = answers.0 in omega only (count, test, long, most)) in
+    (end.2, answers, end.4 ∙ ap (λ it. specs.mean_of (numbers.item end.2) (it - 1)) all)
+
+pub forest-impl-RegressorModel-for-RegressionForest-predict-loop-i-preserved :
+    goal.forest-impl-RegressorModel-for-RegressionForest-predict-loop-i-preserved-goal
+forest-impl-RegressorModel-for-RegressionForest-predict-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let pushed = known.push.ensures.value in
+    let values = known.loop-i.values in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let height = known.rows-2.ensures.value in
+    let trees = known.args.self.now.trees in
+    let rows = numbers.row_of known.args.x.now.width known.args.x.now.values in
+    let new = known.value.ensures.value in
+    ( omega only (next, test, height)
+    , ap length pushed ∙ snoc-long values _ ∙ ap (λ it. it + 1) before.1 ∙ sym next
+    , λ i less. elim (last-or i known.loop-i.i (subst (λ it. i < it) next less)) [
+        | inl old ↦
+            let it = before.2 i old in
+            let size = before.1 in
+            ( it.0, it.1
+            , ap (λ it. numbers.number (get_or it i numbers.zero)) pushed
+                ∙ ap numbers.number (get-early values _ i numbers.zero (omega only (old, size))) ∙ it.2 )
+        | inr here ↦
+            ( new.0
+            , subst (λ row. specs.Answers (λ tree. tree.tree.nodes) trees row new.0) (known.row.ensures.value ∙ ap rows (sym here)) new.1
+            , ap (λ it. numbers.number (get_or it i numbers.zero)) pushed
+                ∙ ap numbers.number (get-last values _ i numbers.zero (here ∙ sym before.1)) ∙ new.2 )
+        ] )
 
 pub saved-check_paths-loop-work-preserved : goal.saved-check_paths-loop-work-preserved-goal
 saved-check_paths-loop-work-preserved generics known =

@@ -1,6 +1,6 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌, ◌*◌, ◌-◌
 from Rattle.numeric.types use Leaf, Node, Split
-from Rattle.tree_models.types use Set, Visit, classifier-Vote, grow-Split, grow-Tree, order-Orders, order-Ranks, saved-Step
+from Rattle.tree_models.types use Set, Visit, classifier-ClassificationTree, classifier-Vote, forest-IndexedTree, forest-Options, grow-Split, grow-Tree, order-Orders, order-Ranks, saved-Step
 from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Arithmetic use add, div, mul, sub
 from RattleIeee.Compare use eq, le, lt
@@ -481,3 +481,71 @@ Reached nodes row leaf = (path : List ℕ) × numbers.Follows nodes row path 0 l
 abbrev pub added : List (ℕ × Float) → ℕ → Float → Float
 added [] c sum = sum
 added (it ∷ rest) c sum = added rest c (cond (eqb it.0 c) (add binary64 sum (numbers.number it.1)) sum)
+
+-- ---- Settings and counts
+
+abbrev pub leaves : {L : Type 0} → List (Node L) → ℕ
+leaves [] = 0
+leaves (Leaf _ ∷ nodes) = suc (leaves nodes)
+leaves (Split _ _ _ ∷ nodes) = leaves nodes
+
+-- The square root, rounded down.
+abbrev pub IsRoot : ℕ → ℕ → Type 0
+IsRoot n root = (root * root ≤ n) × (n < (root + 1) * (root + 1))
+
+-- ---- Forests
+
+-- What a function gives for item `i`, or the default past the end.
+abbrev pub look : {T A : Type 0} → (T → A) → A → List T → ℕ → A
+look of default [] i = default
+look of default (it ∷ list) zero = of it
+look of default (it ∷ list) (suc i) = look of default list i
+
+-- The sum of the first `i + 1` values, in their order.
+abbrev pub piled : (ℕ → Float) → ℕ → Float
+piled value zero = numbers.number (value 0)
+piled value (suc i) = add binary64 (piled value i) (numbers.number (value (suc i)))
+
+-- The trees' importances are added column by column, then scaled to sum to 1.
+abbrev pub Pooled : {T : Type 0} → (T → List Float) → List T → List Float → Type 0
+Pooled gains trees importances =
+    (sums : List Float) × (length sums ≡ length (look gains [] trees 0))
+      × ((j : ℕ) → j < length sums
+          → numbers.number (numbers.item sums j) ≡ piled (λ t. numbers.item (look gains [] trees t) j) (length trees - 1))
+      × Shares sums importances
+
+-- One leaf per tree: the one where the row ends.
+abbrev pub Answers : {T L : Type 0} → (T → List (Node L)) → List T → List Float → List L → Type 0
+Answers {T} {L} nodes trees row found =
+    (length found ≡ length trees)
+      × ((t : ℕ) (tree : T) (leaf : L) → get_elem? trees t ≡ Some tree → get_elem? found t ≡ Some leaf → Reached (nodes tree) row leaf)
+
+-- Add what each leaf has for class `c`.
+abbrev pub polled : List classifier-Vote → ℕ → Float → Float
+polled [] c sum = sum
+polled (leaf ∷ rest) c sum = polled rest c (added leaf.probabilities c sum)
+
+-- The mean of the leaves' shares of class `c`.
+abbrev pub mean_share : List classifier-Vote → ℕ → Float
+mean_share found c = div binary64 (polled found c numbers.zero) (float (length found))
+
+-- A bootstrap sample may repeat rows. Without one, a tree gets each row once.
+abbrev pub Drawn : Bool → ℕ → List ℕ → Type 0
+Drawn bootstrap height rows = (length rows ≡ height) × Below height rows × (bootstrap ≡ false → rows ≡ upto height)
+
+-- How many columns a node tries: the setting, or the default.
+abbrev pub Tries : (ℕ → Type 0) → Option ℕ → ℕ → Type 0
+Tries usual (Some wanted) tried = tried ≡ wanted
+Tries usual None tried = usual tried
+
+abbrev pub VotingMember : forest-Options → ℕ → List Float → ℕ → List ℕ → List ℕ → grow-Tree classifier-Vote → Type 0
+VotingMember options width values height classes codes tree =
+    (rows : List ℕ) × (tried : ℕ) × (0 < options.leaf) × Drawn options.bootstrap height rows
+      × Tries (IsRoot width) options.features tried
+      × VotingTree width values options.depth options.leaf tried classes codes rows tree
+
+abbrev pub MeanMember : forest-Options → ℕ → List Float → ℕ → List Float → grow-Tree Float → Type 0
+MeanMember options width values height targets tree =
+    (rows : List ℕ) × (tried : ℕ) × (0 < options.leaf) × Drawn options.bootstrap height rows
+      × Tries (λ tried. tried ≡ width) options.features tried
+      × MeanTree width values options.depth options.leaf tried targets rows tree

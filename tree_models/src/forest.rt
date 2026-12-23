@@ -8,9 +8,14 @@ use crate::{count, float, normalize, total};
 use numeric::plain;
 use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
 
-ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
-ghost { from RattleGenerated.Prelude use Ok, Some };
-ghost { from native.List use get_elem?, length };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌ };
+ghost { from RattleGenerated.Prelude use None, Ok, Some };
+ghost { from RattleIeee.Arithmetic use add as plus, div };
+ghost { from RattleIeee.Float use Float, binary64 };
+ghost { from native.List use get_elem?, get_or, length };
+ghost { from std.Bool use true };
+ghost { from std.List use List, [] };
 ghost { from std.Path use ◌≡◌ };
 
 #[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
@@ -24,12 +29,19 @@ struct Options {
 }
 
 impl Options {
-    fn new(n: usize) -> Self {
+    fn new(n: usize) -> Self
+        ensures { (result.n ≡ n) × (result.leaf ≡ 1) × (result.features ≡ None) × (result.bootstrap ≡ true) }
+    {
         Options { n, seed: 0, depth: usize::MAX, leaf: 1, features: None, bootstrap: true }
     }
 
     fn sample(&self, x: &Matrix, index: usize, default_features: usize) -> Result<Sample, Error>
-        ensures { (it : _) → result ≡ Ok it → length it.rows ≡ x.now.height }
+        ensures long { (it : _) → result ≡ Ok it → length it.rows ≡ x.now.height }
+        ensures set { (it : _) → result ≡ Ok it → (0 < self.now.leaf) × (index < self.now.n) }
+        ensures drawn { (it : _) → result ≡ Ok it → specs.Drawn self.now.bootstrap x.now.height it.rows }
+        ensures tried {
+            (it : _) → result ≡ Ok it → specs.Tries (λ n. n ≡ default_features) self.now.features it.max_features
+        }
     {
         let features = match self.features { Some(n) => n, None => default_features };
         if index >= self.n || self.leaf == 0 || features == 0 || features > x.cols() {
@@ -39,7 +51,14 @@ impl Options {
     }
 
     /// The trees by index, if each index has one from this configuration.
-    fn ordered<T: Drop>(&self, jobs: Vec<Result<IndexedTree<T>, Error>>) -> Result<Vec<T>, Error> {
+    fn ordered<T: Drop>(&self, jobs: Vec<Result<IndexedTree<T>, Error>>) -> Result<Vec<T>, Error>
+        ensures all { (it : _) → result ≡ Ok it → (length it ≡ self.now.n) × (0 < self.now.n) }
+        ensures own {
+            (it : _) → result ≡ Ok it → (t : ℕ) (tree : T) → get_elem? it t ≡ Some tree
+              → (k : ℕ) × (job : _) × (get_elem? jobs k ≡ Some (Ok job))
+                × (job.options ≡ self.now) × (job.index ≡ t) × (job.tree ≡ tree)
+        }
+    {
         if self.n == 0 { return Err(Error::InvalidParameter); }
         if jobs.len() != self.n { return Err(Error::LengthMismatch); }
         let mut done = Vec::with_capacity(self.n);
@@ -67,7 +86,11 @@ pub struct IndexedTree<T> {
 /// Add one tree's importances to the sum.
 fn add(sum: &mut [f64], gains: &[f64])
     requires { length sum.old ≡ length gains.now }
-    ensures { length sum.new ≡ length sum.old }
+    ensures long { length sum.new ≡ length sum.old }
+    ensures added {
+        (j : ℕ) → j < length sum.old → numbers.number (numbers.item sum.new j)
+          ≡ plus binary64 (numbers.number (numbers.item sum.old j)) (numbers.number (numbers.item gains.now j))
+    }
 {
     let mut i = 0usize;
     while i < gains.len() {
@@ -78,7 +101,8 @@ fn add(sum: &mut [f64], gains: &[f64])
 
 /// Scale the summed importances to one.
 fn shared(sum: Vec<f64>) -> Result<Vec<f64>, Error>
-    ensures { (it : _) → result ≡ Ok it → length it ≡ length sum }
+    ensures long { (it : _) → result ≡ Ok it → length it ≡ length sum }
+    ensures shares { (it : _) → result ≡ Ok it → specs.Shares sum it }
 {
     let mut sum = sum;
     if !total(&sum).is_finite() { return Err(Error::InvalidModel); }
@@ -87,7 +111,9 @@ fn shared(sum: Vec<f64>) -> Result<Vec<f64>, Error>
 }
 
 #[derive(Clone, Copy, Debug, Drop)]
-pub struct RandomForestClassifier(Options);
+pub struct RandomForestClassifier {
+    options: Options,
+}
 
 impl RandomForestClassifier {
     fn member(&self, x: &Matrix, y: &Labels, index: usize, orders: &mut Orders)
@@ -96,60 +122,124 @@ impl RandomForestClassifier {
         requires paired { length y.now.encoded ≡ x.now.height }
         requires kept { specs.Kept x.now.width x.now.values x.now.height orders.old }
         ensures kept { specs.Kept x.now.width x.now.values x.now.height orders.new }
+        ensures classes { (it : _) → result ≡ Ok it → it.classes ≡ y.now.classes }
+        ensures grown {
+            (it : _) → result ≡ Ok it
+              → specs.VotingMember self.now.options x.now.width x.now.values x.now.height y.now.classes y.now.encoded it.tree
+        }
+        ensures inside { (it : _) → result ≡ Ok it → index < self.now.options.n }
     {
-        let sample = self.0.sample(x, index, root(x.cols()))?;
-        Ok(DecisionTreeClassifier::new(self.0.depth)
-            .with_min_samples_leaf(self.0.leaf).fit_sample(x, y, sample, orders))
+        let sample = self.options.sample(x, index, root(x.cols()))?;
+        Ok(DecisionTreeClassifier::new(self.options.depth)
+            .with_min_samples_leaf(self.options.leaf).fit_sample(x, y, sample, orders))
     }
 
-    pub fn new(n_trees: usize) -> Self { RandomForestClassifier(Options::new(n_trees)) }
-    pub fn n_trees(&self) -> usize { self.0.n }
-    pub fn with_seed(mut self, seed: u64) -> Self { self.0.seed = seed; self }
-    pub fn with_max_depth(mut self, depth: usize) -> Self { self.0.depth = depth; self }
-    pub fn with_min_samples_leaf(mut self, n: usize) -> Self { self.0.leaf = n; self }
-    pub fn with_max_features(mut self, n: usize) -> Self { self.0.features = Some(n); self }
-    pub fn with_bootstrap(mut self, enabled: bool) -> Self { self.0.bootstrap = enabled; self }
+    pub fn new(n_trees: usize) -> Self
+        ensures {
+            (result.options.n ≡ n_trees) × (result.options.leaf ≡ 1) × (result.options.features ≡ None) × (result.options.bootstrap ≡ true)
+        }
+    { RandomForestClassifier { options: Options::new(n_trees) } }
+
+    pub fn n_trees(&self) -> usize
+        ensures { result ≡ self.now.options.n }
+    { self.options.n }
+
+    pub fn with_seed(mut self, seed: u64) -> Self
+        ensures {
+            (result.options.n ≡ self.options.n) × (result.options.seed ≡ seed) × (result.options.depth ≡ self.options.depth)
+              × (result.options.leaf ≡ self.options.leaf) × (result.options.features ≡ self.options.features) × (result.options.bootstrap ≡ self.options.bootstrap)
+        }
+    { self.options.seed = seed; self }
+
+    pub fn with_max_depth(mut self, depth: usize) -> Self
+        ensures {
+            (result.options.n ≡ self.options.n) × (result.options.seed ≡ self.options.seed) × (result.options.depth ≡ depth)
+              × (result.options.leaf ≡ self.options.leaf) × (result.options.features ≡ self.options.features) × (result.options.bootstrap ≡ self.options.bootstrap)
+        }
+    { self.options.depth = depth; self }
+
+    pub fn with_min_samples_leaf(mut self, n: usize) -> Self
+        ensures {
+            (result.options.n ≡ self.options.n) × (result.options.seed ≡ self.options.seed) × (result.options.depth ≡ self.options.depth)
+              × (result.options.leaf ≡ n) × (result.options.features ≡ self.options.features) × (result.options.bootstrap ≡ self.options.bootstrap)
+        }
+    { self.options.leaf = n; self }
+
+    pub fn with_max_features(mut self, n: usize) -> Self
+        ensures {
+            (result.options.n ≡ self.options.n) × (result.options.seed ≡ self.options.seed) × (result.options.depth ≡ self.options.depth)
+              × (result.options.leaf ≡ self.options.leaf) × (result.options.features ≡ Some n) × (result.options.bootstrap ≡ self.options.bootstrap)
+        }
+    { self.options.features = Some(n); self }
+
+    pub fn with_bootstrap(mut self, enabled: bool) -> Self
+        ensures {
+            (result.options.n ≡ self.options.n) × (result.options.seed ≡ self.options.seed) × (result.options.depth ≡ self.options.depth)
+              × (result.options.leaf ≡ self.options.leaf) × (result.options.features ≡ self.options.features) × (result.options.bootstrap ≡ enabled)
+        }
+    { self.options.bootstrap = enabled; self }
 
     /// Fit one independent member, with a zero-based index in 0..n_trees().
     pub fn fit_tree(&self, x: &Matrix, y: &[usize], index: usize)
         -> Result<IndexedTree<ClassificationTree>, Error>
+        ensures placed { (it : _) → result ≡ Ok it → (it.options ≡ self.now.options) × (it.index ≡ index) × (index < self.now.options.n) }
+        ensures grown {
+            (it : _) → result ≡ Ok it
+              → (codes : List ℕ) × specs.Coded it.tree.classes codes y.now
+                × specs.VotingMember self.now.options x.now.width x.now.values x.now.height it.tree.classes codes it.tree.tree
+        }
     {
         x.check_fit(y.len())?;
         let tree = self.member(x, &Labels::new(y), index, &mut Orders::single())?;
-        Ok(IndexedTree { options: self.0, index, tree })
+        Ok(IndexedTree { options: self.options, index, tree })
     }
 
     /// Assemble one matching job per tree index, in any completion order.
     pub fn assemble(&self, jobs: Vec<Result<IndexedTree<ClassificationTree>, Error>>)
         -> Result<ClassificationForest, Error>
+        ensures all { (it : _) → result ≡ Ok it → length it.trees ≡ self.now.options.n }
+        ensures own {
+            (it : _) → result ≡ Ok it → (t : ℕ) (tree : _) → get_elem? it.trees t ≡ Some tree
+              → (k : ℕ) × (job : _) × (get_elem? jobs k ≡ Some (Ok job))
+                × (job.options ≡ self.now.options) × (job.index ≡ t) × (job.tree ≡ tree)
+        }
+        ensures pooled { (it : _) → result ≡ Ok it → specs.Pooled (λ tree. tree.tree.importances) it.trees it.importances }
     {
-        ClassificationForest::from_trees(self.0.ordered(jobs)?)
+        ClassificationForest::from_trees(self.options.ordered(jobs)?)
     }
 }
 
 /// The square root, rounded down.
 fn root(n: usize) -> usize
+    ensures { specs.IsRoot n result }
 {
-    let limit = count(n).sqrt();
     let mut low = 0usize;
     let mut high = 4294967296usize;
     while low + 1 < high {
         let middle = (low + high) / 2;
-        if count(middle) <= limit { low = middle; } else { high = middle; }
+        if middle <= n / middle { low = middle; } else { high = middle; }
     }
     low
 }
 
 impl Classifier for RandomForestClassifier {
     type Model = ClassificationForest;
+    // One tree per index, each from its own rows and with the same classes.
+    ghost fits = {
+        λ self x y model.
+            (codes : List ℕ) × (0 < self.options.n) × specs.Coded model.classes codes y × (length model.trees ≡ self.options.n)
+              × ((t : ℕ) (tree : _) → get_elem? model.trees t ≡ Some tree
+                  → specs.VotingMember self.options x.width x.values x.height model.classes codes tree.tree)
+              × specs.Pooled (λ tree. tree.tree.importances) model.trees model.importances
+    };
 
     fn fit(&self, x: &Matrix, y: &[usize]) -> Result<ClassificationForest, Error> {
-        if self.0.n == 0 { return Err(Error::InvalidParameter); }
+        if self.options.n == 0 { return Err(Error::InvalidParameter); }
         x.check_fit(y.len())?;
         let labels = Labels::new(y);
-        let mut orders = Orders::forest(x, self.0.n);
+        let mut orders = Orders::forest(x, self.options.n);
         let mut trees = Vec::new();
-        while trees.len() < self.0.n {
+        while trees.len() < self.options.n {
             trees.push(self.member(x, &labels, trees.len(), &mut orders)?);
         }
         ClassificationForest::from_trees(trees)
@@ -170,7 +260,11 @@ pub struct ClassificationForest {
 }
 
 impl ClassificationForest {
-    pub(crate) fn from_trees(trees: Vec<ClassificationTree>) -> Result<Self, Error> {
+    pub(crate) fn from_trees(trees: Vec<ClassificationTree>) -> Result<Self, Error>
+        ensures same { (it : _) → result ≡ Ok it → it.trees ≡ «trees» }
+        ensures classes { (it : _) → result ≡ Ok it → it.classes ≡ specs.look (λ tree. tree.classes) [] «trees» 0 }
+        ensures pooled { (it : _) → result ≡ Ok it → specs.Pooled (λ tree. tree.tree.importances) «trees» it.importances }
+    {
         if trees.len() == 0 { return Err(Error::InvalidModel); }
         let classes = trees[0].classes.clone();
         let mut sum = trees[0].tree.importances.clone();
@@ -185,7 +279,9 @@ impl ClassificationForest {
         Ok(ClassificationForest { trees, classes, importances })
     }
 
-    pub fn trees(&self) -> &[ClassificationTree] { &self.trees }
+    pub fn trees(&self) -> &[ClassificationTree]
+        ensures { result.now ≡ self.now.trees }
+    { &self.trees }
 
     pub fn classes(&self) -> &[usize]
         ensures { result.now ≡ self.now.classes }
@@ -199,7 +295,11 @@ impl ClassificationForest {
     fn probabilities(&self, row: &[f64], votes: &mut Vec<f64>)
         requires wide { length row.now ≡ length self.now.importances }
         requires each { length votes.old ≡ length self.now.classes }
-        ensures { length votes.new ≡ length votes.old }
+        ensures long { length votes.new ≡ length votes.old }
+        ensures shares {
+            (found : _) × specs.Answers (λ tree. tree.tree.nodes) self.now.trees row.now found
+              × ((c : ℕ) → c < length votes.old → numbers.number (numbers.item votes.new c) ≡ specs.mean_share found c)
+        }
     {
         votes.fill(0.0);
         let mut i = 0usize;
@@ -221,6 +321,12 @@ impl ClassificationForest {
         ensures shape {
             (it : _) → result ≡ Ok it → (it.height ≡ x.now.height) × (it.width ≡ length self.now.classes)
         }
+        ensures shares {
+            (it : _) → result ≡ Ok it → (i : ℕ) → i < x.now.height
+              → (found : _) × specs.Answers (λ tree. tree.tree.nodes) self.now.trees (numbers.row_of x.now.width x.now.values i) found
+                × ((c : ℕ) → c < it.width
+                    → numbers.number (numbers.item (numbers.row_of it.width it.values i) c) ≡ specs.mean_share found c)
+        }
     {
         x.check_width(self.importances.len())?;
         let width = self.classes.len();
@@ -238,6 +344,17 @@ impl ClassificationForest {
 }
 
 impl ClassifierModel for ClassificationForest {
+    // The first class with the largest mean share.
+    ghost predicts = {
+        λ self x labels.
+            (i : ℕ) → i < x.height
+            → (found : _) × (best : ℕ)
+              × specs.Answers (λ tree. tree.tree.nodes) self.trees (numbers.row_of x.width x.values i) found
+              × (best < length self.classes)
+              × numbers.First numbers.smaller (specs.mean_share found) (length self.classes) best
+              × (get_elem? self.classes best ≡ Some (get_or labels i 0))
+    };
+
     /// Equal votes select the smallest class label.
     fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
         x.check_width(self.importances.len())?;
@@ -254,7 +371,9 @@ impl ClassifierModel for ClassificationForest {
 }
 
 #[derive(Clone, Copy, Debug, Drop)]
-pub struct RandomForestRegressor(Options);
+pub struct RandomForestRegressor {
+    options: Options,
+}
 
 impl RandomForestRegressor {
     fn member(&self, x: &Matrix, y: &[f64], index: usize, orders: &mut Orders)
@@ -263,48 +382,110 @@ impl RandomForestRegressor {
         requires paired { length y.now ≡ x.now.height }
         requires kept { specs.Kept x.now.width x.now.values x.now.height orders.old }
         ensures kept { specs.Kept x.now.width x.now.values x.now.height orders.new }
+        ensures grown {
+            (it : _) → result ≡ Ok it
+              → specs.MeanMember self.now.options x.now.width x.now.values x.now.height y.now it.tree
+        }
+        ensures inside { (it : _) → result ≡ Ok it → index < self.now.options.n }
     {
-        let sample = self.0.sample(x, index, x.cols())?;
-        Ok(DecisionTreeRegressor::new(self.0.depth)
-            .with_min_samples_leaf(self.0.leaf).fit_sample(x, y, sample, orders))
+        let sample = self.options.sample(x, index, x.cols())?;
+        Ok(DecisionTreeRegressor::new(self.options.depth)
+            .with_min_samples_leaf(self.options.leaf).fit_sample(x, y, sample, orders))
     }
 
-    pub fn new(n_trees: usize) -> Self { RandomForestRegressor(Options::new(n_trees)) }
-    pub fn n_trees(&self) -> usize { self.0.n }
-    pub fn with_seed(mut self, seed: u64) -> Self { self.0.seed = seed; self }
-    pub fn with_max_depth(mut self, depth: usize) -> Self { self.0.depth = depth; self }
-    pub fn with_min_samples_leaf(mut self, n: usize) -> Self { self.0.leaf = n; self }
-    pub fn with_max_features(mut self, n: usize) -> Self { self.0.features = Some(n); self }
-    pub fn with_bootstrap(mut self, enabled: bool) -> Self { self.0.bootstrap = enabled; self }
+    pub fn new(n_trees: usize) -> Self
+        ensures {
+            (result.options.n ≡ n_trees) × (result.options.leaf ≡ 1) × (result.options.features ≡ None) × (result.options.bootstrap ≡ true)
+        }
+    { RandomForestRegressor { options: Options::new(n_trees) } }
+
+    pub fn n_trees(&self) -> usize
+        ensures { result ≡ self.now.options.n }
+    { self.options.n }
+
+    pub fn with_seed(mut self, seed: u64) -> Self
+        ensures {
+            (result.options.n ≡ self.options.n) × (result.options.seed ≡ seed) × (result.options.depth ≡ self.options.depth)
+              × (result.options.leaf ≡ self.options.leaf) × (result.options.features ≡ self.options.features) × (result.options.bootstrap ≡ self.options.bootstrap)
+        }
+    { self.options.seed = seed; self }
+
+    pub fn with_max_depth(mut self, depth: usize) -> Self
+        ensures {
+            (result.options.n ≡ self.options.n) × (result.options.seed ≡ self.options.seed) × (result.options.depth ≡ depth)
+              × (result.options.leaf ≡ self.options.leaf) × (result.options.features ≡ self.options.features) × (result.options.bootstrap ≡ self.options.bootstrap)
+        }
+    { self.options.depth = depth; self }
+
+    pub fn with_min_samples_leaf(mut self, n: usize) -> Self
+        ensures {
+            (result.options.n ≡ self.options.n) × (result.options.seed ≡ self.options.seed) × (result.options.depth ≡ self.options.depth)
+              × (result.options.leaf ≡ n) × (result.options.features ≡ self.options.features) × (result.options.bootstrap ≡ self.options.bootstrap)
+        }
+    { self.options.leaf = n; self }
+
+    pub fn with_max_features(mut self, n: usize) -> Self
+        ensures {
+            (result.options.n ≡ self.options.n) × (result.options.seed ≡ self.options.seed) × (result.options.depth ≡ self.options.depth)
+              × (result.options.leaf ≡ self.options.leaf) × (result.options.features ≡ Some n) × (result.options.bootstrap ≡ self.options.bootstrap)
+        }
+    { self.options.features = Some(n); self }
+
+    pub fn with_bootstrap(mut self, enabled: bool) -> Self
+        ensures {
+            (result.options.n ≡ self.options.n) × (result.options.seed ≡ self.options.seed) × (result.options.depth ≡ self.options.depth)
+              × (result.options.leaf ≡ self.options.leaf) × (result.options.features ≡ self.options.features) × (result.options.bootstrap ≡ enabled)
+        }
+    { self.options.bootstrap = enabled; self }
 
     /// Fit one independent member, with a zero-based index in 0..n_trees().
     pub fn fit_tree(&self, x: &Matrix, y: &[f64], index: usize)
         -> Result<IndexedTree<RegressionTree>, Error>
+        ensures placed { (it : _) → result ≡ Ok it → (it.options ≡ self.now.options) × (it.index ≡ index) × (index < self.now.options.n) }
+        ensures grown {
+            (it : _) → result ≡ Ok it
+              → specs.MeanMember self.now.options x.now.width x.now.values x.now.height y.now it.tree.tree
+        }
     {
         x.check_fit(y.len())?;
         if !finite(y) { return Err(Error::NonFinite); }
         let tree = self.member(x, y, index, &mut Orders::single())?;
-        Ok(IndexedTree { options: self.0, index, tree })
+        Ok(IndexedTree { options: self.options, index, tree })
     }
 
     /// Assemble one matching job per tree index, in any completion order.
     pub fn assemble(&self, jobs: Vec<Result<IndexedTree<RegressionTree>, Error>>)
         -> Result<RegressionForest, Error>
+        ensures all { (it : _) → result ≡ Ok it → length it.trees ≡ self.now.options.n }
+        ensures own {
+            (it : _) → result ≡ Ok it → (t : ℕ) (tree : _) → get_elem? it.trees t ≡ Some tree
+              → (k : ℕ) × (job : _) × (get_elem? jobs k ≡ Some (Ok job))
+                × (job.options ≡ self.now.options) × (job.index ≡ t) × (job.tree ≡ tree)
+        }
+        ensures pooled { (it : _) → result ≡ Ok it → specs.Pooled (λ tree. tree.tree.importances) it.trees it.importances }
     {
-        RegressionForest::from_trees(self.0.ordered(jobs)?)
+        RegressionForest::from_trees(self.options.ordered(jobs)?)
     }
 }
 
 impl Regressor for RandomForestRegressor {
     type Model = RegressionForest;
+    // One tree per index, each from its own rows.
+    ghost fits = {
+        λ self x y model.
+            (0 < self.options.n) × (length model.trees ≡ self.options.n)
+              × ((t : ℕ) (tree : _) → get_elem? model.trees t ≡ Some tree
+                  → specs.MeanMember self.options x.width x.values x.height y tree.tree)
+              × specs.Pooled (λ tree. tree.tree.importances) model.trees model.importances
+    };
 
     fn fit(&self, x: &Matrix, y: &[f64]) -> Result<RegressionForest, Error> {
-        if self.0.n == 0 { return Err(Error::InvalidParameter); }
+        if self.options.n == 0 { return Err(Error::InvalidParameter); }
         x.check_fit(y.len())?;
         if !finite(y) { return Err(Error::NonFinite); }
-        let mut orders = Orders::forest(x, self.0.n);
+        let mut orders = Orders::forest(x, self.options.n);
         let mut trees = Vec::new();
-        while trees.len() < self.0.n {
+        while trees.len() < self.options.n {
             trees.push(self.member(x, y, trees.len(), &mut orders)?);
         }
         RegressionForest::from_trees(trees)
@@ -323,7 +504,10 @@ pub struct RegressionForest {
 }
 
 impl RegressionForest {
-    pub(crate) fn from_trees(trees: Vec<RegressionTree>) -> Result<Self, Error> {
+    pub(crate) fn from_trees(trees: Vec<RegressionTree>) -> Result<Self, Error>
+        ensures same { (it : _) → result ≡ Ok it → it.trees ≡ «trees» }
+        ensures pooled { (it : _) → result ≡ Ok it → specs.Pooled (λ tree. tree.tree.importances) «trees» it.importances }
+    {
         if trees.len() == 0 { return Err(Error::InvalidModel); }
         let mut sum = trees[0].tree.importances.clone();
         let mut i = 1usize;
@@ -337,7 +521,9 @@ impl RegressionForest {
         Ok(RegressionForest { trees, importances })
     }
 
-    pub fn trees(&self) -> &[RegressionTree] { &self.trees }
+    pub fn trees(&self) -> &[RegressionTree]
+        ensures { result.now ≡ self.now.trees }
+    { &self.trees }
 
     pub fn feature_importances(&self) -> &[f64]
         ensures { result.now ≡ self.now.importances }
@@ -346,6 +532,10 @@ impl RegressionForest {
     /// The running mean of the trees' values.
     fn value(&self, row: &[f64]) -> f64
         requires { length row.now ≡ length self.now.importances }
+        ensures {
+            (found : List Float) × specs.Answers (λ tree. tree.tree.nodes) self.now.trees row.now found
+              × (numbers.number result ≡ specs.mean_of (numbers.item found) (length found - 1))
+        }
     {
         let mut mean = self.trees[0].value(row);
         let mut j = 1usize;
@@ -358,6 +548,15 @@ impl RegressionForest {
 }
 
 impl RegressorModel for RegressionForest {
+    // The mean of the trees' values.
+    ghost predicts = {
+        λ self x values.
+            (i : ℕ) → i < x.height
+            → (found : List Float)
+              × specs.Answers (λ tree. tree.tree.nodes) self.trees (numbers.row_of x.width x.values i) found
+              × (numbers.number (numbers.item values i) ≡ specs.mean_of (numbers.item found) (length found - 1))
+    };
+
     fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
         x.check_width(self.importances.len())?;
         let mut values = Vec::with_capacity(x.rows());
