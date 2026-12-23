@@ -1,8 +1,106 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Bytes
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
-from std.List use append-nil, append_assoc
-from native.List use drop-drop, drop_of_length-le, length-append
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+use Rattle.wire.crate.needs {𝓁} as goal
+use Rattle.wire.specs as specs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.core.specs.Numbers.F64 use to_bits
+from Rattle.wire.crate.proofs.Bytes use again, all-small, cut, packed-snoc, small-value, taken-all, taken-next, words-snoc
+from RattleGenerated.Prelude use Ok, Result
+from RattleIeee.Bits use top
+from RattleIeee.Float use binary64
+from RattleSep.Proofs.Ieee.Bits use to_bits-of_bits
+from std.List use [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Path use Path, ◌≡◌, ◌∙◌, ap, ap₂, refl, sym
+from native.List use drop, drop-drop, drop_of_length-le, length, length-append, take
 
 pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, drop-drop, append-nil, append_assoc, length-append)
+
+ok-is : {A E : Type 0} {one other : A} → Path (Result A E) (Ok one) (Ok other) → one ≡ other
+ok-is same = grind only same
+
+pub impl-Reader-a-take-returns-clause-held : goal.impl-Reader-a-take-returns-clause-held-goal
+impl-Reader-a-take-returns-clause-held known it is =
+    let left = known.args.self.old.left.now in
+    let head = ap (λ part. part.now) (sym (ok-is is)) ∙ known.split_at-head.ensures.front in
+    let rest = ap (λ self. self.left.now) known.end-self ∙ known.split_at-head.ensures.rest in
+    sym (ap₂ (λ a b. a ++ b) head rest ∙ cut known.args.len left)
+
+pub impl-Reader-a-number-returns-clause-held : goal.impl-Reader-a-number-returns-clause-held-goal
+impl-Reader-a-number-returns-clause-held known it is =
+    let left = known.args.self.old.left.now in
+    let bytes = known.in_ok-bytes.field-0 in
+    let front = known.word-bytes.ensures.front bytes known.in_ok-bytes.is in
+    let rest = known.word-bytes.ensures.rest bytes known.in_ok-bytes.is in
+    let long = known.ranges-value-field-0.value-length in
+    let small = all-small bytes (λ i byte at. known.ranges-value-field-0.value-items i byte at) in
+    let under : of_little_endian bytes < 2 ^ 64 =
+      let bound = small-value bytes small in
+      let size : 256 ^ length bytes ≡ 2 ^ 64 = ap (λ n. 256 ^ n) long in omega only (bound, size) in
+    let value : to_bits it ≡ of_little_endian bytes =
+      ap to_bits (sym (ok-is is) ∙ known.from_le_bytes-value.ensures.value)
+        ∙ to_bits-of_bits binary64 (of_little_endian bytes) (let double : 2 * top binary64 ≡ 2 ^ 64 = refl in omega only (under, double)) in
+    let word-is : specs.word (to_bits it) ≡ bytes =
+      ap (little_endian 8) value ∙ ap (λ n. little_endian n (of_little_endian bytes)) (sym long) ∙ again bytes small in
+    sym (ap₂ (λ a b. a ++ b) (word-is ∙ front) rest ∙ cut 8 left)
+
+pub impl-Reader-a-vector-loop-values-preserved : goal.impl-Reader-a-vector-loop-values-preserved-goal
+impl-Reader-a-vector-loop-values-preserved known =
+    let before = known.loop-values.invariant in
+    let value = known.in_ok-value.field-0 in
+    let held = known.number-value.ensures.held value known.in_ok-value.is in
+    let pushed = known.push.ensures.value in
+    let longer = ap length pushed ∙ length-append known.loop-values.values [ value ] in
+    let test = known.loop-values-test.is in
+    let long = known.len-2.ensures.value in
+    record {
+      few = omega only (longer, test, long);
+      held = before.held ∙ ap (λ it. specs.packed known.loop-values.values ++ it) held
+        ∙ sym (append_assoc (specs.packed known.loop-values.values) (specs.word (to_bits value)) known.borrow-number.new.left.now)
+        ∙ ap (λ it. it ++ known.borrow-number.new.left.now) (sym (packed-snoc known.loop-values.values value) ∙ ap specs.packed (sym pushed));
+      rest = known.number-value.ensures.rest value known.in_ok-value.is ∙ ap (drop 8) before.rest
+        ∙ drop-drop 8 (8 * length known.loop-values.values) known.args.self.old.left.now ∙ ap (λ n. drop n known.args.self.old.left.now) (let same : 8 * length known.loop-values.values + 8 ≡ 8 * length known.borrow-push.new = omega only longer in same);
+    }
+
+pub impl-Reader-a-expect-loop-i-preserved : goal.impl-Reader-a-expect-loop-i-preserved-goal
+impl-Reader-a-expect-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let i = known.loop-i.i in
+    let name = known.args.name.now in
+    let at = known.element-name.is in
+    let left = known.borrow-byte.new.left.now in
+    let first = known.in_ok-byte.field-0 in
+    record {
+      inside = omega only (at_bound name i at, next);
+      held = before.held ∙ ap (λ it. take i name ++ it) (known.byte.ensures.held first known.in_ok-byte.is)
+        ∙ ap (λ (it : ℕ). take i name ++ it ∷ left) known.if-byte-name.is
+        ∙ sym (append_assoc (take i name) [ known.element-name.value ] left)
+        ∙ ap (λ it. it ++ left) (sym (taken-next name i known.element-name.value at) ∙ ap (λ n. take n name) (sym next));
+    }
+
+pub impl-Reader-a-expect-returns-clause-held : goal.impl-Reader-a-expect-returns-clause-held-goal
+impl-Reader-a-expect-returns-clause-held known _ =
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    known.loop-i.invariant.held
+      ∙ ap₂ (λ a b. a ++ b) (taken-all known.args.name.now known.loop-i.i (omega only (test, long))) (ap (λ self. self.left.now) (sym known.end-self))
+
+pub impl-Reader-a-sizes-loop-values-preserved : goal.impl-Reader-a-sizes-loop-values-preserved-goal
+impl-Reader-a-sizes-loop-values-preserved known =
+    let before = known.loop-values.invariant in
+    let value = known.in_ok-value.field-0 in
+    let held = known.size-value.ensures.held value known.in_ok-value.is in
+    let pushed = known.push.ensures.value in
+    let longer = ap length pushed ∙ length-append known.loop-values.values [ value ] in
+    let test = known.loop-values-test.is in
+    let long = known.len-2.ensures.value in
+    record {
+      few = omega only (longer, test, long);
+      held = before.held ∙ ap (λ it. specs.words known.loop-values.values ++ it) held
+        ∙ sym (append_assoc (specs.words known.loop-values.values) (specs.word value) known.borrow-size.new.left.now)
+        ∙ ap (λ it. it ++ known.borrow-size.new.left.now) (sym (words-snoc known.loop-values.values value) ∙ ap specs.words (sym pushed));
+    }

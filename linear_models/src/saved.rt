@@ -4,33 +4,46 @@ use crate::{LogisticModel, RidgeModel};
 use tables::Error;
 use wire::{floats, put_size, Reader, Snapshot};
 
+ghost { use Rattle.wire.specs as wire_specs };
+ghost { from Prim.Native.Nat use ℕ };
+ghost { from Rattle.core.specs.Numbers.F64 use to_bits };
+ghost { from RattleGenerated.Prelude use Ok };
+ghost { from native.List use length };
+ghost { from std.List use [], ◌∷◌, ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
 const RIDGE: u8 = 1;
 const LOGISTIC: u8 = 2;
 
 // The three zeros say that no transform is stored.
-fn heading(kind: u8, width: usize) -> Vec<u8> {
+fn heading(kind: u8, width: usize) -> Vec<u8>
+    ensures { result ≡ specs.heading kind ++ wire_specs.word width }
+{
     let mut bytes = vec![b'R', b'M', b'L', b'1', kind, 0, 0, 0];
     put_size(&mut bytes, width);
     bytes
 }
 
-fn body(bytes: &mut Vec<u8>, intercept: f64, coefficients: &[f64]) {
+fn body(bytes: &mut Vec<u8>, intercept: f64, coefficients: &[f64])
+    ensures { bytes.new ≡ bytes.old ++ specs.weights intercept coefficients.now }
+{
     floats(bytes, &[intercept]);
     floats(bytes, coefficients);
 }
 
 /// Read the heading, then return the number of coefficients.
-fn open(r: &mut Reader, kind: u8) -> Result<usize, Error> {
-    let name = r.take(8)?;
-    if name[0] != b'R' || name[1] != b'M' || name[2] != b'L' || name[3] != b'1' || name[4] != kind
-        || name[5] != 0 || name[6] != 0 || name[7] != 0 {
-        return Err(Error::InvalidModel);
-    }
+fn open(r: &mut Reader, kind: u8) -> Result<usize, Error>
+    ensures { (it : _) → result ≡ Ok it → r.old.left.now ≡ specs.heading kind ++ wire_specs.word it ++ r.new.left.now }
+{
+    r.expect(&[b'R', b'M', b'L', b'1', kind, 0, 0, 0])?;
     r.size()
 }
 
 /// The intercept, then exactly `width` coefficients and nothing more.
-fn finish(r: &mut Reader, width: usize) -> Result<(f64, Vec<f64>), Error> {
+fn finish(r: &mut Reader, width: usize) -> Result<(f64, Vec<f64>), Error>
+    ensures long { (it : _) → result ≡ Ok it → length it.1 ≡ width }
+    ensures held { (it : _) → result ≡ Ok it → r.old.left.now ≡ specs.weights it.0 it.1 }
+{
     let intercept = r.number()?;
     let coefficients = r.vector(width)?;
     if !r.left.is_empty() {
@@ -40,6 +53,9 @@ fn finish(r: &mut Reader, width: usize) -> Result<(f64, Vec<f64>), Error> {
 }
 
 impl Snapshot for RidgeModel {
+    ghost saves = { λ self bytes. bytes ≡ specs.saved_ridge self.coefficients self.intercept };
+    ghost takes = { λ self width. width ≡ length self.coefficients };
+
     fn input_width(&self) -> usize { self.coefficients.len() }
 
     fn to_bytes(&self) -> Vec<u8> {
@@ -57,6 +73,9 @@ impl Snapshot for RidgeModel {
 }
 
 impl Snapshot for LogisticModel {
+    ghost saves = { λ self bytes. bytes ≡ specs.saved_logistic self.linear.coefficients self.linear.intercept self.classes };
+    ghost takes = { λ self width. width ≡ length self.linear.coefficients };
+
     fn input_width(&self) -> usize { self.linear.coefficients.len() }
 
     fn to_bytes(&self) -> Vec<u8> {

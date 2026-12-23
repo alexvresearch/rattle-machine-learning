@@ -8,9 +8,10 @@ use tables::Error;
 
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌≤◌ };
 ghost { from Rattle.core.specs.Numbers.Bits use of_little_endian };
-ghost { from RattleGenerated.Prelude use Ok };
+ghost { from Rattle.core.specs.Numbers.F64 use to_bits };
+ghost { from RattleGenerated.Prelude use Ok, ⊤ };
 ghost { from native.List use drop, length, take };
-ghost { from std.List use ◌++◌ };
+ghost { from std.List use List, ◌∷◌, ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
 /// Append a count.
@@ -31,6 +32,17 @@ pub fn floats(bytes: &mut Vec<u8>, values: &[f64])
     }
 }
 
+/// Append every count.
+pub fn sizes(bytes: &mut Vec<u8>, values: &[usize])
+    ensures { bytes.new ≡ bytes.old ++ specs.words values.now }
+{
+    let mut i = 0usize;
+    while i < values.len() {
+        put_size(bytes, values[i]);
+        i += 1;
+    }
+}
+
 /// Reads a snapshot from the front. Bytes that run out give `InvalidModel`.
 #[derive(Drop)]
 pub struct Reader<'a> {
@@ -47,6 +59,7 @@ impl<'a> Reader<'a> {
     pub fn take(&mut self, len: usize) -> Result<&'a [u8], Error>
         ensures front { (it : _) → result ≡ Ok it → (len ≤ length self.old.left.now) × (it.now ≡ take len self.old.left.now) }
         ensures rest { (it : _) → result ≡ Ok it → self.new.left.now ≡ drop len self.old.left.now }
+        ensures held { (it : _) → result ≡ Ok it → self.old.left.now ≡ it.now ++ self.new.left.now }
     {
         if self.left.len() < len {
             return Err(Error::InvalidModel);
@@ -54,6 +67,28 @@ impl<'a> Reader<'a> {
         let (head, rest) = self.left.split_at(len);
         self.left = rest;
         Ok(head)
+    }
+
+    /// The next byte.
+    pub fn byte(&mut self) -> Result<u8, Error>
+        ensures held { (it : _) → result ≡ Ok it → self.old.left.now ≡ it ∷ self.new.left.now }
+    {
+        if self.left.is_empty() { return Err(Error::InvalidModel); }
+        let first = self.left[0];
+        self.left = &self.left[1..];
+        Ok(first)
+    }
+
+    /// Step over these bytes. Any others give `InvalidModel`.
+    pub fn expect(&mut self, name: &[u8]) -> Result<(), Error>
+        ensures held { result ≡ Ok tt → self.old.left.now ≡ name.now ++ self.new.left.now }
+    {
+        let mut i = 0usize;
+        while i < name.len() {
+            if self.byte()? != name[i] { return Err(Error::InvalidModel); }
+            i += 1;
+        }
+        Ok(())
     }
 
     fn word(&mut self) -> Result<[u8; 8], Error>
@@ -69,6 +104,7 @@ impl<'a> Reader<'a> {
     }
 
     pub fn size(&mut self) -> Result<usize, Error>
+        ensures held { (it : _) → result ≡ Ok it → self.old.left.now ≡ specs.word it ++ self.new.left.now }
         ensures reads { (it : _) → result ≡ Ok it → it ≡ of_little_endian (take 8 self.old.left.now) }
         ensures rest { (it : _) → result ≡ Ok it → self.new.left.now ≡ drop 8 self.old.left.now }
     {
@@ -78,6 +114,7 @@ impl<'a> Reader<'a> {
 
     /// A finite float.
     pub fn number(&mut self) -> Result<f64, Error>
+        ensures held { (it : _) → result ≡ Ok it → self.old.left.now ≡ specs.word (to_bits it) ++ self.new.left.now }
         ensures rest { (it : _) → result ≡ Ok it → self.new.left.now ≡ drop 8 self.old.left.now }
     {
         let bytes = self.word()?;
@@ -90,6 +127,7 @@ impl<'a> Reader<'a> {
 
     /// Finite floats. The size is checked before anything is allocated.
     pub fn vector(&mut self, width: usize) -> Result<Vec<f64>, Error>
+        ensures held { (it : _) → result ≡ Ok it → self.old.left.now ≡ specs.packed it ++ self.new.left.now }
         ensures long { (it : _) → result ≡ Ok it → length it ≡ width }
         ensures rest { (it : _) → result ≡ Ok it → self.new.left.now ≡ drop (8 * width) self.old.left.now }
     {
@@ -103,11 +141,37 @@ impl<'a> Reader<'a> {
         }
         Ok(values)
     }
+
+    /// Counts, one after another. The size is checked before anything is allocated.
+    pub fn sizes(&mut self, count: usize) -> Result<Vec<usize>, Error>
+        ensures held { (it : _) → result ≡ Ok it → self.old.left.now ≡ specs.words it ++ self.new.left.now }
+        ensures long { (it : _) → result ≡ Ok it → length it ≡ count }
+    {
+        if count > self.left.len() / 8 {
+            return Err(Error::InvalidModel);
+        }
+        let mut values = Vec::with_capacity(count);
+        while values.len() < count {
+            let value = self.size()?;
+            values.push(value);
+        }
+        Ok(values)
+    }
 }
 
 /// A fitted model with a byte form. Decoding is type-specific.
 pub trait Snapshot {
-    fn input_width(&self) -> usize;
-    fn to_bytes(&self) -> Vec<u8>;
-    fn from_bytes(bytes: &[u8]) -> Result<Self, Error>;
+    /// The bytes that a model saves as.
+    ghost saves: { Self → List ℕ → Type 0 } = { λ _ _. ⊤ };
+
+    /// How many columns a model takes.
+    ghost takes: { Self → ℕ → Type 0 } = { λ _ _. ⊤ };
+
+    fn input_width(&self) -> usize
+        ensures width { takes self.now result };
+    fn to_bytes(&self) -> Vec<u8>
+        ensures saved { saves self.now result };
+    /// Whatever loads is a model that saves as these same bytes.
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error>
+        ensures loaded { (it : _) → result ≡ Ok it → saves it bytes.now };
 }

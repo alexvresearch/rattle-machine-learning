@@ -1,0 +1,63 @@
+-- Reading a number gives back the bytes it was written as.
+mod Bytes where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.wire.specs use packed, word, words
+from Rattle.core.specs.Numbers.F64 use to_bits
+from RattleIeee.Float use Float
+from RattleGenerated.Prelude use Some, ⊤
+from native.List use drop, get_elem?, length, take
+from native.Nat use add-mul-div_left, add-mul-mod_self_left, div-eq_of_lt, mod-eq_of_lt
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+abbrev pub Small : List ℕ → Type 0
+Small [] = ⊤
+Small (byte ∷ rest) = (byte < 256) × Small rest
+
+pub again : (list : List ℕ) → Small list → little_endian (length list) (of_little_endian list) ≡ list
+again [] small = refl
+again (byte ∷ rest) small =
+    let up = of_little_endian rest in
+    let low : (byte + 256 * up) % 256 ≡ byte = omega only small in
+    let high : (byte + 256 * up) / 256 ≡ up = omega only small in
+    ap₂ (λ (a : ℕ) (b : List ℕ). a ∷ b) low (ap (little_endian (length rest)) high ∙ again rest small.1)
+
+pub small-value : (list : List ℕ) → Small list → of_little_endian list < 256 ^ length list
+small-value [] small = omega
+small-value (byte ∷ rest) small =
+    let up = small-value rest small.1 in
+    let next : 256 ^ (suc (length rest)) ≡ 256 * 256 ^ length rest = grind in omega only (small, up, next)
+
+pub packed-snoc : (values : List Float) (value : Float) → packed (values ++ [ value ]) ≡ packed values ++ word (to_bits value)
+packed-snoc [] value = append-nil (word (to_bits value))
+packed-snoc (first ∷ rest) value =
+    ap (λ it. word (to_bits first) ++ it) (packed-snoc rest value) ∙ sym (append_assoc (word (to_bits first)) (packed rest) (word (to_bits value)))
+
+pub cut : {A : Type 0} (n : ℕ) (list : List A) → take n list ++ drop n list ≡ list
+cut zero list = refl
+cut (suc n) [] = refl
+cut (suc n) (first ∷ rest) = ap (λ (it : List _). first ∷ it) (cut n rest)
+
+pub all-small : (list : List ℕ) → ((i byte : ℕ) → get_elem? list i ≡ Some byte → byte < 256) → Small list
+all-small [] each = tt
+all-small (byte ∷ rest) each = (each 0 byte refl, all-small rest (λ i it at. each (suc i) it at))
+
+pub words-snoc : (values : List ℕ) (value : ℕ) → words (values ++ [ value ]) ≡ words values ++ word value
+words-snoc [] value = append-nil (word value)
+words-snoc (first ∷ rest) value =
+    ap (λ it. word first ++ it) (words-snoc rest value) ∙ sym (append_assoc (word first) (words rest) (word value))
+
+taken-suc : {A : Type 0} (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → take (suc i) list ≡ take i list ++ [ x ]
+taken-suc [] i x at = absurd (grind only at)
+taken-suc (first ∷ rest) zero x at = grind only at
+taken-suc (first ∷ rest) (suc i) x at = ap (λ (it : List _). first ∷ it) (taken-suc rest i x at)
+
+pub taken-next : {A : Type 0} (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → take (i + 1) list ≡ take i list ++ [ x ]
+taken-next list i x at = ap (λ n. take n list) (let up : i + 1 ≡ suc i = omega in up) ∙ taken-suc list i x at
+
+pub taken-all : {A : Type 0} (list : List A) (i : ℕ) → length list ≤ i → take i list ≡ list
+taken-all [] zero all = refl
+taken-all [] (suc i) all = refl
+taken-all (first ∷ rest) zero all = absurd (omega only all)
+taken-all (first ∷ rest) (suc i) all = ap (λ (it : List _). first ∷ it) (taken-all rest i (omega only all))

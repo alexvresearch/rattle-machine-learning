@@ -1,6 +1,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌
 use Rattle.core.specs as core
-from Rattle.core.specs.Numbers.F64 use abs
+use Rattle.wire.specs as wire
+from Rattle.core.specs.Numbers.F64 use abs, to_bits
 from Rattle.numeric.specs use item, linear, number, row_of
 from Rattle.numeric.specs use zero as nought
 from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
@@ -12,7 +13,7 @@ from native.Bool use eqb, ltb
 from RattleGenerated.Prelude use Some
 from native.List use drop, get_elem?, get_or, length, take
 from std.Bool use cond, true
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
@@ -161,3 +162,21 @@ gradient alpha high width table labels params (suc n) j =
 abbrev pub Settled : Float → Float → ℕ → ℕ → List Float → List ℕ → List Float → Type 0
 Settled alpha tolerance high width table labels params =
     (j : ℕ) → j < width + 1 → le (abs (gradient alpha high width table labels params (length labels) j)) tolerance ≡ true
+
+-- ---- Saved models
+
+-- The intercept, then the coefficients.
+abbrev pub weights : Float → List Float → List ℕ
+weights intercept coefficients = wire.word (to_bits intercept) ++ wire.packed coefficients
+
+-- `R M L 1`, the kind of model, and three zeros.
+abbrev pub heading : ℕ → List ℕ
+heading kind = 82 ∷ 77 ∷ 76 ∷ 49 ∷ kind ∷ 0 ∷ 0 ∷ 0 ∷ []
+
+abbrev pub saved_ridge : List Float → Float → List ℕ
+saved_ridge coefficients intercept = heading 1 ++ wire.word (length coefficients) ++ weights intercept coefficients
+
+-- Two class labels come before the weights.
+abbrev pub saved_logistic : List Float → Float → List ℕ → List ℕ
+saved_logistic coefficients intercept classes =
+    heading 2 ++ wire.word (length coefficients) ++ wire.word (get_or classes 0 0) ++ wire.word (get_or classes 1 0) ++ weights intercept coefficients
