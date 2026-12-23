@@ -14,6 +14,8 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
 from Rattle.cluster_models.crate.proofs.Lists use below-set, below-snoc, codes-below, costs-next, few-next, nones, read, snoc, snoc-long, zero-before, zeros
 from Rattle.cluster_models.crate.proofs.Means use counted-next, filled-next, means-next, room, size-none
 use Rattle.numeric.specs as numbers
+use Rattle.wire.specs as wire
+from Rattle.wire.specs.Saved use words-snoc
 from Rattle.core.specs.Numbers.F64 use rounded
 from RattleIntegers.Integer use pos
 from Rattle.counting.specs use Decodes
@@ -24,7 +26,7 @@ from RattleIeee.Float use Float, binary64
 from native.Nat use mul-le-mul_right
 from RattleGenerated.Prelude use Option, Some
 from native.List use drop, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-drop, length-set, length-take_of_le, set, take
-from std.List use List, [], ◌∷◌, ◌++◌
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
@@ -348,7 +350,14 @@ saved-impl-Snapshot-for-KMeansModel-from_bytes-loop-labels-preserved known =
     let one = snoc-long known.loop-labels.labels known.in_ok-label.field-0 in
     ( omega only (long, one, known.loop-labels-test.is, known.len-2.ensures.value)
     , subst (specs.Below known.in_ok-k.field-0) (sym pushed)
-        (below-snoc known.loop-labels.labels known.in_ok-label.field-0 known.if-label-k.is known.loop-labels.invariant.1) )
+        (below-snoc known.loop-labels.labels known.in_ok-label.field-0 known.if-label-k.is known.loop-labels.invariant.1)
+    , known.loop-labels.invariant.2
+        ∙ ap (λ it. wire.words known.loop-labels.labels ++ it) (known.size-label.ensures.held known.in_ok-label.field-0 known.in_ok-label.is)
+        ∙ sym (append_assoc (wire.words known.loop-labels.labels) (wire.word known.in_ok-label.field-0) known.borrow-size-5.new.left.now)
+        ∙ ap (λ it. it ++ known.borrow-size-5.new.left.now) (sym (words-snoc known.loop-labels.labels known.in_ok-label.field-0) ∙ ap wire.words (sym pushed)) )
+
+pub saved-impl-Snapshot-for-KMeansModel-to_bytes-returns : goal.saved-impl-Snapshot-for-KMeansModel-to_bytes-returns-goal
+saved-impl-Snapshot-for-KMeansModel-to_bytes-returns known = grind (default_tactic, append-nil, append_assoc)
 
 silhouette-named : {classes ids shown values : List ℕ} {groups : ℕ} → Decodes classes ids values → groups ≡ length classes
     → shown ≡ ids → specs.Below groups shown
@@ -642,3 +651,30 @@ impl-KMeans-run-loop-i-preserved known =
         ∙ ap (add binary64 (costs i)) (known.float.ensures.value ∙ ap numbers.number (sym held) ∙ error)
         ∙ ap costs (following next);
     }
+
+pub saved-impl-Snapshot-for-KMeansModel-from_bytes-returns : goal.saved-impl-Snapshot-for-KMeansModel-from_bytes-returns-goal
+saved-impl-Snapshot-for-KMeansModel-from_bytes-returns known = record {
+  loaded = λ it is.
+    let begin = known.new-r.ensures.value in
+    let name = known.expect.ensures.held known.in_ok-expect.is in
+    let k = known.size-k.ensures.held known.in_ok-k.field-0 known.in_ok-k.is in
+    let width = known.size-width.ensures.held known.in_ok-width.field-0 known.in_ok-width.is in
+    let n = known.size-n.ensures.held known.in_ok-n.field-0 known.in_ok-n.is in
+    let rounds = known.size-iterations.ensures.held known.in_ok-iterations.field-0 known.in_ok-iterations.is in
+    let inertia = known.number-inertia.ensures.held known.in_ok-inertia.field-0 known.in_ok-inertia.is in
+    let byte = known.byte.ensures.held known.in_ok-byte.field-0 known.in_ok-byte.is in
+    let settled : specs.flag known.match-byte.converged ≡ known.in_ok-byte.field-0 = elim known.match-byte.branch [
+      | inl way ↦ ap specs.flag way.converged-is ∙ sym way.in_0.is
+      | inr way ↦ ap specs.flag way.converged-is ∙ sym way.in_1.is
+    ] in
+    let cells = known.vector.ensures.held known.in_ok-vector.field-0 known.in_ok-vector.is in
+    let kept = known.new-centers.ensures.kept known.in-Ok.field-0 known.in-Ok.is in
+    let labels = known.loop-labels.invariant.2 in
+    let few = known.loop-labels.invariant.0 in
+    let test = known.loop-labels-test.is in
+    let count = known.len-2.ensures.value in
+    let long : length known.loop-labels.labels ≡ known.in_ok-n.field-0 = omega only (few, test, count) in
+    let none = known.is_empty.ensures.value in
+    let end = known.if-not-is_empty.is in
+    grind only (is, begin, name, k, width, n, rounds, inertia, byte, settled, cells, kept, labels, long, none, end, append-nil, append_assoc);
+}

@@ -2,9 +2,14 @@
 
 use crate::KMeansModel;
 use tables::{Error, Matrix};
-use wire::{floats, put_size, Reader, Snapshot};
+use wire::{floats, put_size, sizes, Reader, Snapshot};
+
+ghost { from std.Path use ◌≡◌ };
 
 impl Snapshot for KMeansModel {
+    ghost saves = { λ self bytes. bytes ≡ specs.saved self };
+    ghost takes = { λ self width. width ≡ self.centers.width };
+
     fn input_width(&self) -> usize { self.centers.cols() }
 
     fn to_bytes(&self) -> Vec<u8> {
@@ -16,26 +21,19 @@ impl Snapshot for KMeansModel {
         floats(&mut bytes, &[self.inertia]);
         bytes.push(if self.converged { 1 } else { 0 });
         floats(&mut bytes, self.centers.data());
-        let mut i = 0usize;
-        while i < self.labels.len() {
-            put_size(&mut bytes, self.labels[i]);
-            i += 1;
-        }
+        sizes(&mut bytes, &self.labels);
         bytes
     }
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let mut r = Reader::new(bytes);
-        let name = r.take(4)?;
-        if name[0] != b'R' || name[1] != b'K' || name[2] != b'M' || name[3] != b'1' {
-            return Err(Error::InvalidModel);
-        }
+        r.expect(&[b'R', b'K', b'M', b'1'])?;
         let k = r.size()?;
         let width = r.size()?;
         let n = r.size()?;
         let iterations = r.size()?;
         let inertia = r.number()?;
-        let converged = match r.take(1)?[0] {
+        let converged = match r.byte()? {
             0 => false,
             1 => true,
             _ => return Err(Error::InvalidModel),
@@ -55,6 +53,7 @@ impl Snapshot for KMeansModel {
             if label >= k { return Err(Error::InvalidModel); }
             labels.push(label);
         }
+        if !r.left.is_empty() { return Err(Error::InvalidModel); }
         Ok(KMeansModel { centers, labels, inertia, iterations, converged })
     }
 }

@@ -1,8 +1,10 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌
-from Rattle.core.specs.Numbers.F64 use rounded
+from Rattle.core.specs.Numbers.F64 use rounded, to_bits
 from Rattle.core.specs.Numbers.F64.Plain use greatest, least
 from Rattle.numeric.specs use First, distance, farther, number, row_of
 use Rattle.numeric.specs as numbers
+use Rattle.wire.specs as wire
+from Rattle.cluster_models.types use KMeansModel
 from RattleGenerated.Prelude use Some
 from RattleIeee.Arithmetic use add, div, sqrt, sub
 from RattleIeee.Compare use lt
@@ -10,8 +12,8 @@ from RattleIeee.Float use Float, binary64, inf
 from RattleIntegers.Integer use pos
 from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, length
-from std.Bool use cond, false
-from std.List use List
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
@@ -126,3 +128,17 @@ separated width table ids groups rows (suc i) =
 abbrev pub silhouette : (width : ℕ) (table : List Float) (ids : List ℕ) (groups rows : ℕ) → Float
 silhouette width table ids groups rows =
     div binary64 (separated width table ids groups rows rows) (rounded (pos rows))
+
+-- ---- Saved models
+
+abbrev pub flag : Bool → ℕ
+flag false = 0
+flag true = 1
+
+-- `R K M 1`, the sizes, the number of rounds, the inertia, whether it settled,
+-- the centers row by row, and one label per row.
+abbrev pub saved : KMeansModel → List ℕ
+saved it =
+    82 ∷ 75 ∷ 77 ∷ 49 ∷ wire.word it.centers.height ++ wire.word it.centers.width ++ wire.word (length it.labels)
+      ++ wire.word it.iterations ++ wire.word (to_bits it.inertia) ++ (flag it.converged ∷ [])
+      ++ wire.packed it.centers.values ++ wire.words it.labels
