@@ -1,7 +1,7 @@
 -- Choosing a cut and dividing the rows by it.
 mod Cuts where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
-from Rattle.tree_models.crate.proofs.Buckets use put-other, put-same
+from Rattle.tree_models.crate.proofs.Buckets use lists-equal, put-other, put-same
 from Rattle.tree_models.specs use beaten, between, middle, offer, offered, searched, stretch, total, value_at
 from Rattle.tree_models.types use grow-Split
 use Rattle.numeric.specs as numbers
@@ -257,3 +257,65 @@ pub searched-snoc : (least : ℕ) (gain : List (Float × ℕ) → ℕ → Float)
 searched-snoc least gain [] feature sorted best = refl
 searched-snoc least gain (it ∷ rest) feature sorted best =
     searched-snoc least gain rest feature sorted (offered least it.0 it.1 (gain it.1) best (length it.1 - 1))
+
+put-back : {A : Type 0} (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → set (set list i x) i x ≡ list
+put-back [] i x at = refl
+put-back (first ∷ rest) zero x at = let same : first ≡ x = grind only at in ap (λ it. it ∷ rest) (sym same)
+put-back (first ∷ rest) (suc i) x at = ap (λ it. first ∷ it) (put-back rest i x at)
+
+-- A row that is swapped with itself stays.
+pub swap-still : (list : List ℕ) (i cut x y : ℕ) → cut ≡ i → get_elem? list i ≡ Some x → get_elem? list cut ≡ Some y
+    → set (set list i y) cut x ≡ list
+swap-still list i cut x y same at at-2 =
+    let one = same-row x y (sym at ∙ ap (get_elem? list) (sym same) ∙ at-2) in
+    ap₂ (λ place value. set (set list i value) place x) same (sym one) ∙ put-back list i x at
+
+-- ---- Parts of a stretch
+
+pub stretch-from : (start stop i : ℕ) (list : List ℕ) (x : ℕ) → get_elem? (stretch start stop list) i ≡ Some x
+    → (start + i < stop) × (get_elem? list (start + i) ≡ Some x)
+stretch-from start stop i list x at =
+    let there = sym (drop-at start i (take stop list)) ∙ at in
+    let inside = at_bound (take stop list) (start + i) there in
+    let few = front-few stop list in
+    let less : start + i < stop = omega only (inside, few) in
+    (less, sym (take-at stop (start + i) list less) ∙ there)
+  where
+    front-few : (n : ℕ) (list : List ℕ) → length (take n list) ≤ n
+    front-few zero list = omega
+    front-few (suc n) [] = omega
+    front-few (suc n) (first ∷ rest) = let later = front-few n rest in omega only later
+
+take-long : (n : ℕ) (list : List ℕ) → n ≤ length list → length (take n list) ≡ n
+take-long zero list most = refl
+take-long (suc n) [] most = absurd (omega only most)
+take-long (suc n) (first ∷ rest) most = ap suc (take-long n rest (omega only most))
+
+drop-long : (n : ℕ) (list : List ℕ) → length (drop n list) ≡ length list - n
+drop-long zero list = omega
+drop-long (suc n) [] = omega
+drop-long (suc n) (first ∷ rest) = let later = drop-long n rest in omega only later
+
+pub stretch-long : (start stop : ℕ) (list : List ℕ) → stop ≤ length list → length (stretch start stop list) ≡ stop - start
+stretch-long start stop list most = drop-long start (take stop list) ∙ ap (λ it. it - start) (take-long stop list most)
+
+-- A stretch only depends on the places in it.
+pub stretch-same : (start stop : ℕ) (one two : List ℕ) → length one ≡ length two → stop ≤ length two
+    → ((k : ℕ) → start ≤ k → k < stop → get_elem? one k ≡ get_elem? two k) → stretch start stop one ≡ stretch start stop two
+stretch-same start stop one two long most same =
+    lists-equal (stretch start stop one) (stretch start stop two)
+      (stretch-long start stop one (omega only (long, most)) ∙ sym (stretch-long start stop two most))
+      (λ i x at.
+        let there = stretch-from start stop i two x at in
+        stretch-at start stop i one there.0 ∙ same (start + i) (omega) there.0 ∙ there.1)
+
+pub stretch-split : (start cut stop : ℕ) (list : List ℕ) → start ≤ cut → cut ≤ stop
+    → stretch start cut list ++ stretch cut stop list ≡ stretch start stop list
+stretch-split zero zero stop list low high = refl
+stretch-split zero (suc cut) zero list low high = absurd (omega only high)
+stretch-split zero (suc cut) (suc stop) [] low high = refl
+stretch-split zero (suc cut) (suc stop) (first ∷ rest) low high = ap (λ it. first ∷ it) (stretch-split zero cut stop rest (omega) (omega only high))
+stretch-split (suc start) zero stop list low high = absurd (omega only low)
+stretch-split (suc start) (suc cut) zero list low high = absurd (omega only high)
+stretch-split (suc start) (suc cut) (suc stop) [] low high = refl
+stretch-split (suc start) (suc cut) (suc stop) (first ∷ rest) low high = stretch-split start cut stop rest (omega only low) (omega only high)

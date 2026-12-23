@@ -8,7 +8,7 @@ from Rattle.core.specs.Traits.Cmp use IsAtMost
 from RattleIeee.Float use Float
 from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.numeric.types use Leaf, Split
-from RattleGenerated.Prelude use None, Some, ⊤
+from RattleGenerated.Prelude use Option, None, Some, ⊤
 from native.List use drop, get_elem?, get_or, length, take
 from RattleIeee.Arithmetic use div
 from RattleIeee.Compare use eq
@@ -251,6 +251,7 @@ grow-part = record {
       → specs.under now.x.now.width now.x.now.values now.feature now.threshold row ≡ true;
     high : (k row : ℕ) → now.cut ≤ k → k < now.i → get_elem? now.rows.old k ≡ Some row
       → specs.under now.x.now.width now.x.now.values now.feature now.threshold row ≡ false;
+    still : (now.cut ≡ now.start) ⊎ (now.cut ≡ now.i) → now.rows.old ≡ now.args.rows.old;
   };
 }
 
@@ -270,6 +271,24 @@ grow-grow generics = record {
     groups : generics.T-Target.groups now.target.old ≡ generics.T-Target.groups now.args.target.old;
     splits : specs.Splits now.x.now.width (length now.pending) now.nodes;
     leaves : specs.Leaves (generics.T-Leaf-Answer.fits (generics.T-Target.groups now.args.target.old)) now.nodes;
+    wanted : now.columns.wanted ≡ now.args.sample.max_features;
+    alike : generics.T-Target.alike now.target.old ≡ generics.T-Target.alike now.args.target.old;
+    gain : generics.T-Target.gain now.target.old ≡ generics.T-Target.gain now.args.target.old;
+    sums_up : (rows : List ℕ) (leaf : _) → generics.T-Target.sums_up now.target.old rows leaf
+      → generics.T-Target.sums_up now.args.target.old rows leaf;
+    apart : (i j : ℕ) (one two : ℕ × ℕ × ℕ) → length now.nodes ≤ i → i < j → get_elem? now.pending i ≡ Some one
+      → get_elem? now.pending j ≡ Some two → (one.1 ≤ two.0) ⊎ (two.1 ≤ one.0);
+    grown : (queue : List (List ℕ × ℕ)) × (cuts : List (Option types.grow-Split))
+      × (length queue ≡ length now.pending) × (length cuts ≡ length now.nodes)
+      × (get_elem? queue 0 ≡ Some (now.args.sample.rows, 0))
+      × specs.Ruled now.x.now.width now.x.now.values now.max_depth now.min_leaf now.args.sample.max_features
+          (generics.T-Target.alike now.args.target.old) (generics.T-Target.gain now.args.target.old)
+          (generics.T-Target.sums_up now.args.target.old) queue cuts now.nodes
+      × ((k start stop level : ℕ) → length now.nodes ≤ k → get_elem? now.pending k ≡ Some (start, stop, level)
+          → get_elem? queue k ≡ Some (specs.stretch start stop now.rows, level))
+      × specs.Deepest queue (length now.nodes) now.depth
+      × ((feature : ℕ) → feature < now.x.now.width
+          → numbers.number (numbers.item now.importances feature) ≡ specs.earned now.nodes cuts feature (length now.nodes));
   };
 }
 

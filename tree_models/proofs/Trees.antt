@@ -1,0 +1,207 @@
+-- A tree that grows by one node, with the rows of the nodes to come.
+mod Trees where
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.tree_models.crate.proofs.Buckets use back-at, front-at, joined-at
+from Rattle.tree_models.crate.proofs.Cuts use below-number, number-below, stretch-same
+from Rattle.tree_models.crate.proofs.Lists use snoc-long
+from Rattle.tree_models.specs use Chosen, credit, Deepest, earned, paid, positive, Rule, Ruled, stretch
+from Rattle.tree_models.types use grow-Split
+use Rattle.numeric.specs as numbers
+from Rattle.numeric.types use Leaf, Node, Split
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Numbers.F64.Plain use greatest
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, is_nan
+from native.List use get_elem?, length
+from native.Nat use max-eq_left, max-eq_right
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+last-or : (k i : ℕ) → k < suc i → (k < i) ⊎ (k ≡ i)
+last-or k i less = omega only less
+
+-- The first places of a longer list are those of the list.
+pub early-same : {A : Type 0} (one two : List A) (i : ℕ) → i < length one → get_elem? (one ++ two) i ≡ get_elem? one i
+early-same (first ∷ rest) two zero less = refl
+early-same (first ∷ rest) two (suc i) less = early-same rest two i (omega only less)
+early-same [] two i less = absurd (omega only less)
+
+pub place-last : {A : Type 0} (list : List A) (last : A) (n : ℕ) → n ≡ length list → get_elem? (list ++ [ last ]) n ≡ Some last
+place-last list last n is = ap (get_elem? (list ++ [ last ])) (is ∙ plus (length list)) ∙ back-at list [ last ] 0
+  where
+    plus : (n : ℕ) → n ≡ n + 0
+    plus n = omega
+
+mod _ {L : Type 0} (width : ℕ) (values : List Float) (max_depth least wanted : ℕ)
+    (alike : List ℕ → Bool) (gain : List (Float × ℕ) → ℕ → Float) (sums_up : List ℕ → L → Type 0) where
+  rule-more : (queue more : List (List ℕ × ℕ)) (rows : List ℕ) (level : ℕ) (cut : Option grow-Split) (node : Node L)
+      → Rule width values max_depth least wanted alike gain sums_up queue rows level cut node
+      → Rule width values max_depth least wanted alike gain sums_up (queue ++ more) rows level cut node
+  rule-more queue more rows level cut (Leaf leaf) rule = rule
+  rule-more queue more rows level cut (Split feature threshold left) rule =
+      ( rule.0, rule.1, rule.2, rule.3, rule.4, rule.5
+      , front-at queue more left (rule.4, level + 1) rule.6, front-at queue more (left + 1) (rule.5, level + 1) rule.7
+      , rule.8, rule.9, rule.10, rule.11, rule.12 )
+
+  pub ruled-more : (queue more : List (List ℕ × ℕ)) (cuts : List (Option grow-Split)) (nodes : List (Node L)) (rows : List ℕ) (level : ℕ)
+      (cut : Option grow-Split) (node : Node L)
+      → Ruled width values max_depth least wanted alike gain sums_up queue cuts nodes → length cuts ≡ length nodes
+      → get_elem? (queue ++ more) (length nodes) ≡ Some (rows, level)
+      → Chosen width values max_depth least wanted alike gain sums_up rows level cut
+      → Rule width values max_depth least wanted alike gain sums_up (queue ++ more) rows level cut node
+      → Ruled width values max_depth least wanted alike gain sums_up (queue ++ more) (cuts ++ [ cut ]) (nodes ++ [ node ])
+  ruled-more queue more cuts nodes rows level cut node before long at chosen rule i found there =
+      elim (joined-at nodes [ node ] i found there) [
+        | inl old ↦
+            let it = before i found old in
+            ( it.0, it.1, it.2, front-at queue more i (it.0, it.1) it.3, front-at cuts [ cut ] i it.2 it.4, it.5
+            , rule-more queue more it.0 it.1 it.2 found it.6 )
+        | inr last ↦ at-end last.0 last.1 last.2
+        ]
+    where
+      at-end : (j : ℕ) → i ≡ length nodes + j → get_elem? [ node ] j ≡ Some found
+          → (rows : List ℕ) × (level : ℕ) × (cut-2 : Option grow-Split)
+            × (get_elem? (queue ++ more) i ≡ Some (rows, level)) × (get_elem? (cuts ++ [ cut ]) i ≡ Some cut-2)
+            × Chosen width values max_depth least wanted alike gain sums_up rows level cut-2
+            × Rule width values max_depth least wanted alike gain sums_up (queue ++ more) rows level cut-2 found
+      at-end (suc j) is last = absurd (grind only last)
+      at-end zero is last =
+        let same : node ≡ found = grind only last in
+        let place : i ≡ length nodes = omega only is in
+        ( rows, level, cut, ap (get_elem? (queue ++ more)) place ∙ at, place-last cuts cut i (place ∙ sym long), chosen
+        , subst (Rule width values max_depth least wanted alike gain sums_up (queue ++ more) rows level cut) same rule )
+
+pub deepest-more : (queue more : List (List ℕ × ℕ)) (count depth level : ℕ) (rows : List ℕ) → count ≤ length queue
+    → get_elem? (queue ++ more) count ≡ Some (rows, level) → Deepest queue count depth → Deepest (queue ++ more) (suc count) (max depth level)
+deepest-more queue more count depth level rows few at before =
+    elim (either depth level) [
+      | inl low ↦
+          let is = max-eq_right low in
+          ( λ i l r less there. elim (last-or i count less) [
+              | inl old ↦ let one = before.0 i l r old (sym (early-same queue more i (omega only (old, few))) ∙ there) in omega only (one, low, is)
+              | inr here ↦ let one = here-level i l r here there in omega only (one, is)
+              ]
+          , inr (count, rows, omega, at ∙ ap (λ it. Some (rows, it)) (sym is)) )
+      | inr high ↦
+          let is = max-eq_left high in
+          ( λ i l r less there. elim (last-or i count less) [
+              | inl old ↦ let one = before.0 i l r old (sym (early-same queue more i (omega only (old, few))) ∙ there) in omega only (one, is)
+              | inr here ↦ let one = here-level i l r here there in omega only (one, high, is)
+              ]
+          , elim before.1 [
+              | inl start ↦
+                  let zero-depth = start.1 in
+                  let same : level ≡ max depth level = omega only (is, zero-depth, high) in
+                  inr (count, rows, omega, at ∙ ap (λ it. Some (rows, it)) same)
+              | inr old ↦
+                  let less = old.2 in
+                  inr (old.0, old.1, omega only less, early-same queue more old.0 (omega only (less, few)) ∙ old.3 ∙ ap (λ it. Some (old.1, it)) (sym is))
+              ] )
+      ]
+  where
+    either : (a b : ℕ) → (a ≤ b) ⊎ (b ≤ a)
+    either a b = omega
+    here-level : (i l : ℕ) (r : List ℕ) → i ≡ count → get_elem? (queue ++ more) i ≡ Some (r, l) → l ≡ level
+    here-level i l r here there =
+      let same = sym there ∙ ap (get_elem? (queue ++ more)) here ∙ at in second r rows l level same
+      where
+        second : (a b : List ℕ) (c d : ℕ) → ◌≡◌ {A = Option (List ℕ × ℕ)} (Some (a, c)) (Some (b, d)) → c ≡ d
+        second a b c d same = let pair : ◌≡◌ {A = List ℕ × ℕ} (a, c) (b, d) = grind only same in ap (λ it. it.1) pair
+
+-- ---- What the features earn
+
+earned-same : {L : Type 0} (nodes : List (Node L)) (cuts : List (Option grow-Split)) (node : Node L) (cut : Option grow-Split) (f i : ℕ)
+    → i ≤ length nodes → i ≤ length cuts → earned (nodes ++ [ node ]) (cuts ++ [ cut ]) f i ≡ earned nodes cuts f i
+earned-same nodes cuts node cut f zero one two = refl
+earned-same nodes cuts node cut f (suc i) one two =
+    ap₂ paid (earned-same nodes cuts node cut f i (omega only one) (omega only two))
+      (ap₂ (λ a b. credit a b f) (early-same nodes [ node ] i (omega only one)) (early-same cuts [ cut ] i (omega only two)))
+
+pub earned-more : {L : Type 0} (nodes : List (Node L)) (cuts : List (Option grow-Split)) (node : Node L) (cut : Option grow-Split) (f : ℕ)
+    → length cuts ≡ length nodes → earned (nodes ++ [ node ]) (cuts ++ [ cut ]) f (length (nodes ++ [ node ]))
+      ≡ paid (earned nodes cuts f (length nodes)) (credit (Some node) (Some cut) f)
+earned-more nodes cuts node cut f long =
+    ap (earned (nodes ++ [ node ]) (cuts ++ [ cut ]) f) (snoc-long nodes node ∙ next (length nodes))
+      ∙ ap₂ paid (earned-same nodes cuts node cut f (length nodes) (omega) (omega only long))
+          (ap₂ (λ a b. credit a b f) (place-last nodes node (length nodes) refl) (place-last cuts cut (length nodes) (sym long)))
+  where
+    next : (n : ℕ) → n + 1 ≡ suc n
+    next n = omega
+
+pub positive-is : (x gain : Float) → numbers.number x ≡ gain → numbers.number (greatest x numbers.zero) ≡ positive gain
+positive-is x gain is = split (lt numbers.zero x) refl
+  where
+    split : (test : Bool) → lt numbers.zero x ≡ test → numbers.number (greatest x numbers.zero) ≡ positive gain
+    split true more =
+      ap (λ it. numbers.number (cond (it || is_nan numbers.zero) x numbers.zero)) more ∙ is
+        ∙ sym (ap (λ it. cond it gain numbers.zero) (ap (lt numbers.zero) (sym is) ∙ number-below numbers.zero x ∙ more))
+    split false less =
+      ap (λ it. numbers.number (cond (it || is_nan numbers.zero) x numbers.zero)) less
+        ∙ sym (ap (λ it. cond it gain numbers.zero) (ap (lt numbers.zero) (sym is) ∙ number-below numbers.zero x ∙ less))
+
+-- ---- The ranges still to come
+
+abbrev pub Apart : ℕ → List (ℕ × ℕ × ℕ) → Type 0
+Apart from pending =
+    (i j : ℕ) (one two : ℕ × ℕ × ℕ) → from ≤ i → i < j → get_elem? pending i ≡ Some one → get_elem? pending j ≡ Some two
+      → (one.1 ≤ two.0) ⊎ (two.1 ≤ one.0)
+
+pub two-more : {A : Type 0} (list : List A) (a b x : A) (i : ℕ) → get_elem? (list ++ a ∷ b ∷ []) i ≡ Some x
+    → (get_elem? list i ≡ Some x) ⊎ (((i ≡ length list) × (a ≡ x)) ⊎ ((i ≡ length list + 1) × (b ≡ x)))
+two-more list a b x i at = elim (joined-at list (a ∷ b ∷ []) i x at) [
+  | inl old ↦ inl old
+  | inr new ↦ inr (which new.0 new.1 new.2)
+  ]
+  where
+    which : (j : ℕ) → i ≡ length list + j → get_elem? (a ∷ b ∷ []) j ≡ Some x
+        → ((i ≡ length list) × (a ≡ x)) ⊎ ((i ≡ length list + 1) × (b ≡ x))
+    which zero is at = inl (omega only is, grind only at)
+    which (suc zero) is at = inr (is, grind only at)
+    which (suc (suc j)) is at = absurd (grind only at)
+
+-- A range is replaced by its two parts.
+pub apart-more : (pending : List (ℕ × ℕ × ℕ)) (n start cut stop level next : ℕ) → get_elem? pending n ≡ Some (start, stop, level)
+    → start ≤ cut → cut ≤ stop → Apart n pending → Apart (suc n) (pending ++ (start, cut, next) ∷ (cut, stop, next) ∷ [])
+apart-more pending n start cut stop level next at low high before i j one two from less at-i at-j =
+    elim (two-more pending (start, cut, next) (cut, stop, next) two j at-j) [
+      | inl old-j ↦
+          let inside = at_bound pending j old-j in
+          before i j one two (omega only from) less (sym (early-same pending _ i (omega only (less, inside))) ∙ at-i) old-j
+      | inr (inl new) ↦
+          let place = new.0 in
+          let old-i = sym (early-same pending _ i (omega only (less, place))) ∙ at-i in
+          let far = before n i (start, stop, level) one (omega) from at old-i in
+          let s = ap (λ it. it.0) new.1 in
+          let t = ap (λ it. it.1) new.1 in
+          elim far [
+            | inl after ↦ inr (omega only (after, t, high))
+            | inr ahead ↦ inl (omega only (ahead, s))
+            ]
+      | inr (inr new) ↦
+          let place = new.0 in
+          let s = ap (λ it. it.0) new.1 in
+          let t = ap (λ it. it.1) new.1 in
+          elim (two-more pending (start, cut, next) (cut, stop, next) one i at-i) [
+            | inl old-i ↦
+                let far = before n i (start, stop, level) one (omega) from at old-i in
+                elim far [
+                  | inl after ↦ inr (omega only (after, t))
+                  | inr ahead ↦ inl (omega only (ahead, s, low))
+                  ]
+            | inr (inl first) ↦ let u = ap (λ it. it.1) first.1 in inl (omega only (u, s))
+            | inr (inr second) ↦ let same = second.0 in absurd (omega only (same, place, less))
+            ]
+      ]
+
+-- The rows of a range that is not this one stay when this one is reordered.
+pub range-kept : (old new : List ℕ) (start stop from to : ℕ) → length new ≡ length old → to ≤ length old
+    → ((k : ℕ) → (k < start) ⊎ (stop ≤ k) → get_elem? new k ≡ get_elem? old k) → (stop ≤ from) ⊎ (to ≤ start)
+    → stretch from to new ≡ stretch from to old
+range-kept old new start stop from to long inside others far =
+    stretch-same from to new old long inside (λ k low high. others k (elim far [
+      | inl after ↦ inr (omega only (after, low))
+      | inr ahead ↦ inl (omega only (ahead, high))
+      ]))

@@ -14,11 +14,12 @@ pub mod Tallies
 pub mod Buckets
 pub mod Cuts
 pub mod Votes
+pub mod Trees
 from Rattle.tree_models.crate.proofs.Cuts use
     below-number, between-is, number-below, offer-beaten, offer-short, offer-tied, offer-wins, sided-over, sided-under,
-    searched-snoc, stretch-swap, swap-apart, take-at
+    searched-snoc, stretch-swap, swap-apart, swap-still, stretch-from, stretch-long, stretch-split, take-at
 from Rattle.tree_models.crate.proofs.Votes use
-    ahead-found, ahead-most, apart-snoc, hit, lead-step, level, number-twice, offered-next, one-is, past-first, put-any, two-is,
+    ahead-found, ahead-most, apart-snoc, bump, hit, lead-step, level, number-twice, offered-next, one-is, past-first, put-any, two-is,
     uniform-all, uniform-not, votes-found, votes-most, votes-next, zero-is
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
@@ -26,6 +27,10 @@ from Rattle.tree_models.crate.proofs.Buckets use
     back-at, front-at, ordered-none, gathered-found, gathered-long, gathered-perm, joined-at, kept-put, level-step, lists-equal, next-step, numbered-apart,
     one-pass, ordered-moved, picked-tally, placed-step, put-other, rows-ascend, take-all, two-passes, valued-moved, valued-perm, valued-snoc
 use Rattle.numeric.specs as numbers
+use Rattle.numeric.types as numbers-types
+from Rattle.numeric.types use Leaf, Split
+from Rattle.tree_models.crate.proofs.Trees use
+    Apart, apart-more, deepest-more, early-same, earned-more, positive-is, range-kept, ruled-more, two-more
 from Rattle.numeric.specs.Order use rising-total
 from Rattle.core.specs.Traits.Cmp use IsAtMost, IsTotalOrder
 from Rattle.core.specs.Lemmas.Lists use moves_to
@@ -41,9 +46,9 @@ from RattleGenerated.Prelude use None, Option, Some
 from native.Bits use bit_and-two-pow-sub-one, two-pow-lt-two-pow, two-pow-pos
 from RattleLanguage.Target use address_space
 from Prim.Native.Nat use bit_and
-from native.List use get_elem?-eq-get_or, drop, drop_of_length-le, get_elem?, get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length, length-set, Perm-length-eq, replicate, set, take
+from native.List use get_elem?-eq-get_or, drop, drop_of_length-le, get_elem?, get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length, length-append, length-set, Perm-length-eq, replicate, set, take
 from std.Bool use Bool, cond, false, true
-from std.List use List, [], ◌∷◌, ◌++◌, Perm, Permᴰ
+from std.List use append-nil, append_assoc, List, [], ◌∷◌, ◌++◌, Perm, Permᴰ
 use std.List.Perm
 from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
 from RattleLanguage.Options use is_some
@@ -57,6 +62,9 @@ pub ruleset default_tactic = (auto)
 
 suc-next : (i : ℕ) → i + 1 ≡ suc i
 suc-next i = omega
+
+plus-zero : (n : ℕ) → n ≡ n + 0
+plus-zero n = omega
 
 pub total-loop-i-preserved : goal.total-loop-i-preserved-goal
 total-loop-i-preserved known =
@@ -957,6 +965,7 @@ grow-part-loop-i-init known = record {
     moved = Perm.refl _;
     low = λ k row from less _. absurd (omega only (from, less));
     high = λ k row from less _. absurd (omega only (from, less));
+    still = λ _. refl;
   }
 
 front-same : (one two : List ℕ) (j i : ℕ) → i < j → take j one ≡ take j two → get_elem? one i ≡ get_elem? two i
@@ -1070,6 +1079,12 @@ grow-part-loop-i-preserved known =
                 ∙ put-other known.loop-i.rows i k swap.1
                     (λ same. elim away [ | inl low ↦ absurd (omega only (same, low, ahead, behind)) | inr high ↦ absurd (omega only (same, high, test)) ])
                 ∙ before.others k away;
+            still = λ edge. elim edge [
+                | inl first ↦ absurd (omega only (first, up, ahead))
+                | inr last ↦
+                    let same : known.loop-i.cut ≡ i = omega only (last, up, next) in
+                    way.rows-is ∙ swap.4 ∙ swap-still known.loop-i.rows i known.loop-i.cut swap.0 swap.1 same swap.2 swap.3 ∙ before.still (inr same)
+                ];
             moved = subst (λ it. Perm (specs.stretch known.args.start known.args.stop it) (specs.stretch known.args.start known.args.stop known.args.rows.old))
               (sym (way.rows-is ∙ swap.4))
               (Perm.trans (stretch-swap known.args.start known.args.stop i known.loop-i.cut swap.0 swap.1 known.loop-i.rows
@@ -1087,6 +1102,10 @@ grow-part-loop-i-preserved known =
             long = known.if-row-threshold.rows-keeps_length ∙ before.long;
             named = subst (specs.Below limit) (sym way.rows-is) before.named;
             others = λ k away. ap (λ it. get_elem? it k) way.rows-is ∙ before.others k away;
+            still = λ edge. way.rows-is ∙ elim edge [
+                | inl first ↦ before.still (inl (sym is ∙ first))
+                | inr last ↦ absurd (omega only (last, is, next, behind))
+                ];
             moved = subst (λ it. Perm (specs.stretch known.args.start known.args.stop it) (specs.stretch known.args.start known.args.stop known.args.rows.old))
               (sym way.rows-is) before.moved;
             low = λ k found from less at. before.low k found from (subst (λ it. k < it) is less) (ap (λ it. get_elem? it k) (sym way.rows-is) ∙ at);
@@ -2220,6 +2239,101 @@ saved-check_paths-loop-work-preserved generics known =
 abbrev Range : ℕ → ℕ × ℕ × ℕ → Type 0
 Range height it = (it.0 < it.1) × (it.1 ≤ height)
 
+-- What stays the same, whether or not a split was looked for.
+pub grow-grow-leaf-requires-clause-named : goal.grow-grow-leaf-requires-clause-named-goal
+grow-grow-leaf-requires-clause-named generics known =
+    let before = known.loop-nodes.invariant in
+    let height = known.args.x.now.height in
+    let size : generics.T-Target.size known.after-if-level-max_depth.target ≡ height =
+      (elim known.after-if-level-max_depth.branch [
+        | inl way ↦ ap generics.T-Target.size way.target-is ∙ way.find-best.ensures.same.0
+        | inr way ↦ ap generics.T-Target.size way.target-is
+        ]) ∙ before.size ∙ known.requires.tall in
+    let rows : specs.Below height known.after-match-best.rows = elim known.after-match-best.branch [
+        | inl way ↦ subst (specs.Below height) (way.deref_mut.ensures.after ∙ sym way.rows-is) way.part-cut.ensures.named
+        | inr way ↦ subst (specs.Below height) (sym way.rows-is) before.rows
+        ] in
+    resized size
+      (here-below known.after-match-best.rows known.deref-2.result.now known.index.result.now known.element-value.value.0
+        known.element-value.value.1 known.deref-2.ensures.value known.index.ensures.value rows)
+
+-- What a node's cut is, whether or not one was looked for.
+chosen-is : {L : Type 0} (width : ℕ) (values : List Float) (max_depth least wanted : ℕ) (alike : List ℕ → Bool)
+    (gain : List (Float × ℕ) → ℕ → Float) (sums_up : List ℕ → L → Type 0) (rows : List ℕ) (level : ℕ) (cut : Option types.grow-Split)
+    → (max_depth ≤ level) ⊎ ((length rows / 2 < least) ⊎ (alike rows ≡ true)) → cut ≡ None
+    → specs.Chosen width values max_depth least wanted alike gain sums_up rows level cut
+chosen-is width values max_depth least wanted alike gain sums_up rows level cut way is = inr (never, is)
+  where
+    never : specs.Divides width values max_depth least wanted alike gain sums_up rows level → ⊥
+    never divides = elim way [
+      | inl deep ↦ let less = divides.0 in omega only (deep, less)
+      | inr (inl few) ↦ let most = divides.1 in omega only (few, most)
+      | inr (inr same) ↦ true-false (sym same ∙ divides.2)
+      ]
+      where
+        true-false : true ≡ false → ⊥
+        true-false same = grind only same
+
+split-one : {it other : types.grow-Split} → ◌≡◌ {A = Option types.grow-Split} (Some it) (Some other) → it ≡ other
+split-one same = grind only same
+
+pub grow-grow-loop-nodes-init : goal.grow-grow-loop-nodes-init-goal
+grow-grow-loop-nodes-init generics known =
+    let nodes = known.new-nodes.ensures.value in
+    let none-yet = ap length nodes in
+    let pending = known.vec!from_array-pending.ensures.value in
+    let height = known.vec!rows.ensures.value in
+    let one = ap length pending in
+    let each = known.requires.each in
+    let rows = known.args.sample.rows in
+    let only : (i : ℕ) (it : ℕ × ℕ × ℕ) → get_elem? known.vec!from_array-pending.result i ≡ Some it
+        → (i ≡ 0) × ((0, known.vec!rows.result, 0) ≡ it) = λ i it at. first-only i _ it (ap (λ it. get_elem? it i) (sym pending) ∙ at) in
+    record {
+      order = omega only (none-yet, one);
+      some = omega only one;
+      each = each;
+      rows = subst (λ it. specs.Below it rows) each known.ranges.sample-invariant.named;
+      ranges = λ i it at.
+        let is = (only i it at).1 in
+        subst (λ (it : ℕ × ℕ × ℕ). (it.0 < it.1) × (it.1 ≤ known.args.x.now.height)) is
+          (subst (λ it. 0 < it) (sym height) known.requires.some, omega only height);
+      columns = known.every_row.ensures.long ∙ known.cols.ensures.value;
+      kept = known.requires.kept;
+      shares = known.vec!from_zero-importances.ensures.len ∙ known.vec!cols.ensures.value;
+      size = refl;
+      groups = refl;
+      splits = subst (specs.Splits known.args.x.now.width (length known.vec!from_array-pending.result)) (sym nodes) (no-splits _ _);
+      leaves = subst (specs.Leaves (generics.T-Leaf-Answer.fits (generics.T-Target.groups known.args.target.old))) (sym nodes) (no-leaves _);
+      wanted = refl;
+      alike = refl;
+      gain = refl;
+      sums_up = λ _ _ said. said;
+      apart = λ i j one two _ less at-i at-j.
+        let a = (only i one at-i).0 in let b = (only j two at-j).0 in absurd (omega only (a, b, less));
+      grown =
+        ( [ (rows, 0) ], [], sym one, sym none-yet, refl
+        , λ i node at. absurd (nothing i node (ap (λ it. get_elem? it i) (sym nodes) ∙ at))
+        , λ k start stop level _ at.
+            let it = only k (start, stop, level) at in
+            let s = ap (λ it. it.0) it.1 in
+            let t = ap (λ it. it.1) it.1 in
+            let l = ap (λ it. it.2) it.1 in
+            ap (get_elem? [ (rows, 0) ]) it.0
+              ∙ ap₂ (λ a b. Some (a, b)) (sym (take-all known.vec!rows.result rows (omega only (each, height))) ∙ ap₂ (λ a b. specs.stretch a b rows) s t) l
+        , subst (λ it. specs.Deepest [ (rows, 0) ] it 0) (sym none-yet) ((λ i level r less _. absurd (omega only less)), inl (refl, refl))
+        , λ feature less.
+            ap (λ it. numbers.number (get_or it feature numbers.zero))
+              (known.vec!from_zero-importances.ensures.elements)
+              ∙ ap numbers.number (level known.vec!cols.result numbers.zero feature)
+              ∙ ap (specs.earned known.new-nodes.result [] feature) (sym none-yet) );
+    }
+  where
+    first-only : (i : ℕ) (only it : ℕ × ℕ × ℕ) → get_elem? [ only ] i ≡ Some it → (i ≡ 0) × (only ≡ it)
+    first-only zero only it at = (refl, grind only at)
+    first-only (suc i) only it at = absurd (grind only at)
+    nothing : (i : ℕ) (node : numbers-types.Node generics.T-Leaf.Value) → get_elem? [] i ≡ Some node → ⊥
+    nothing i node at = grind only at
+
 pub grow-grow-loop-nodes-preserved : goal.grow-grow-loop-nodes-preserved-goal
 grow-grow-loop-nodes-preserved generics known =
     let before = known.loop-nodes.invariant in
@@ -2254,6 +2368,109 @@ grow-grow-loop-nodes-preserved generics known =
             , ap generics.T-Target.groups way.target-is ∙ way.find-best.ensures.same.1 )
         | inr way ↦ absurd (none-some (sym way.best-is ∙ known.in-Some.is))
         ] in
+    let args = known.args in
+    let alike = generics.T-Target.alike args.target.old in
+    let gain = generics.T-Target.gain args.target.old in
+    let sums_up = generics.T-Target.sums_up args.target.old in
+    let values = args.x.now.values in
+    let wanted = args.sample.max_features in
+    let grown = before.grown in
+    let queue = grown.0 in
+    let cuts = grown.1 in
+    let nodes = known.loop-nodes.nodes in
+    let n = length nodes in
+    let start = known.element-value.value.0 in
+    let end = known.element-value.value.1 in
+    let level = known.element-value.value.2 in
+    let cut = known.part-cut.result in
+    let split = known.in-Some.field-0 in
+    let place : known.len-start.result ≡ n = known.len-start.ensures.value in
+    let at : get_elem? known.loop-nodes.pending n ≡ Some (start, end, level) =
+      ap (get_elem? known.loop-nodes.pending) (sym place)
+        ∙ ap (λ it. get_elem? it known.len-start.result) (sym known.deref-start.ensures.value) ∙ known.element-value.is in
+    let old = known.loop-nodes.rows in
+    let new = known.borrow-deref_mut.new in
+    let height-is = before.each in
+    let inside-stop : end ≤ length old = omega only (stop, height-is) in
+    let long-new : length new ≡ length old = sym (ap length rows-new) ∙ part.long ∙ ap length rows-old in
+    let part-others : (k : ℕ) → (k < start) ⊎ (end ≤ k) → get_elem? new k ≡ get_elem? old k = λ k far.
+      ap (λ it. get_elem? it k) (sym rows-new) ∙ part.others k far ∙ ap (λ it. get_elem? it k) rows-old in
+    let here-is : known.index-here.result.now ≡ specs.stretch start end old =
+      known.index-here.ensures.value ∙ ap (specs.stretch start end) known.deref.ensures.value in
+    let low = specs.stretch start cut new in
+    let high = specs.stretch cut end new in
+    let next = level + 1 in
+    let more-queue = (low, next) ∷ (high, next) ∷ [] in
+    let more-pending = (start, cut, next) ∷ (cut, end, next) ∷ [] in
+    let pending-is : known.borrow-push-then-cut-stop-2.new ≡ known.loop-nodes.pending ++ more-pending =
+      two ∙ ap (λ it. it ++ [ (cut, end, next) ]) one ∙ append_assoc known.loop-nodes.pending [ (start, cut, next) ] [ (cut, end, next) ] in
+    let left-is : known.len-then-cut-stop.result ≡ length queue = queued ∙ sym grown.2 in
+    let few : n < length queue = let same = grown.2 in omega only (same, count, count-2, test) in
+    let rows-at : get_elem? (queue ++ more-queue) n ≡ Some (specs.stretch start end old, level) =
+      early-same queue more-queue n few ∙ grown.6 n start end level (omega) at in
+    let chosen : specs.Chosen width values args.max_depth args.min_leaf wanted alike gain sums_up (specs.stretch start end old) level (Some split) =
+      subst (λ it. specs.Chosen width values args.max_depth args.min_leaf wanted alike gain sums_up it level (Some split)) here-is
+        (elim known.after-if-level-max_depth.branch [
+          | inl way ↦ inl
+              ( ( way.if-level-max_depth.is
+                , subst (λ it. args.min_leaf ≤ it / 2) way.len-then-level-max_depth.ensures.value way.if-len-min_leaf.is
+                , ap (λ it. it known.index-here.result.now) (sym before.alike) ∙ sym way.pure.ensures.alike ∙ way.if-not-pure.is )
+              , subst (specs.Found width values args.min_leaf wanted gain known.index-here.result.now) (sym way.best-is ∙ known.in-Some.is)
+                  (subst (λ it. specs.Found width values args.min_leaf it gain known.index-here.result.now way.find-best.result) before.wanted
+                    (subst (λ it. specs.Found width values args.min_leaf known.loop-nodes.columns.wanted it known.index-here.result.now way.find-best.result)
+                      before.gain way.find-best.ensures.found)) )
+          | inr way ↦ absurd (none-some (sym way.best-is ∙ known.in-Some.is))
+          ]) in
+    let start-cut = known.if-start-cut.is in
+    let cut-stop = known.if-cut-stop.is in
+    let ends-new : end ≤ length new = omega only (inside-stop, long-new) in
+    let rule : specs.Rule width values args.max_depth args.min_leaf wanted alike gain sums_up (queue ++ more-queue)
+        (specs.stretch start end old) level (Some split) (Split split.feature split.threshold known.len-then-cut-stop.result) =
+      ( split, refl, refl, refl, low, high
+      , ap (get_elem? (queue ++ more-queue)) (left-is ∙ plus-zero (length queue)) ∙ back-at queue more-queue 0
+      , ap (λ it. get_elem? (queue ++ more-queue) (it + 1)) left-is ∙ back-at queue more-queue 1
+      , (let size = stretch-long start cut new (omega only (cut-stop, ends-new)) in omega only (size, start-cut))
+      , (let size = stretch-long cut end new ends-new in omega only (size, cut-stop))
+      , subst (λ it. Perm it (specs.stretch start end old)) (sym (stretch-split start cut end new (omega only start-cut) (omega only cut-stop)))
+          (subst (λ it. Perm (specs.stretch start end it) (specs.stretch start end old)) rows-new
+            (subst (λ it. Perm (specs.stretch start end known.deref_mut.result.new) (specs.stretch start end it)) rows-old part.moved))
+      , λ i row there.
+          let it = stretch-from start cut i new row there in
+          part.low (start + i) row (omega) it.0 (ap (λ it. get_elem? it (start + i)) rows-new ∙ it.1)
+      , λ i row there.
+          let it = stretch-from cut end i new row there in
+          part.high (cut + i) row (omega) it.0 (ap (λ it. get_elem? it (cut + i)) rows-new ∙ it.1) ) in
+    let sums = known.loop-nodes.importances in
+    let sums-new : known.borrow-deref_mut-then-cut-stop.new ≡ set sums split.feature known.plain-deref_mut.result =
+      sym known.deref_mut-then-cut-stop.ensures.after ∙ known.end-value
+        ∙ ap (λ it. set it split.feature known.plain-deref_mut.result) known.deref_mut-then-cut-stop.ensures.before in
+    let there : split.feature < length sums = let wide = before.shares in let small = legal.0 in omega only (wide, small) in
+    let held : get_or sums split.feature numbers.zero ≡ known.element-value-2.value =
+      ap (λ it. get_or it split.feature numbers.zero) (sym known.deref-then-cut-stop.ensures.value)
+        ∙ read known.deref-then-cut-stop.result.now split.feature known.element-value-2.value numbers.zero known.element-value-2.is in
+    let more-gain : numbers.number known.plain-deref_mut.result
+        ≡ add binary64 (specs.earned nodes cuts split.feature n) (specs.positive split.gain) =
+      known.plain-deref_mut.ensures.value ∙ ap₂ (add binary64)
+        (known.float.ensures.value ∙ ap numbers.number (sym held) ∙ grown.8 split.feature legal.0)
+        (known.float-then-cut-stop.ensures.value ∙ ap numbers.number (known.max-gain.ensures.value)
+          ∙ positive-is known.plain.result split.gain known.plain.ensures.value) in
+    let rules : (generics.T-Target.alike known.after-if-level-max_depth.target ≡ generics.T-Target.alike known.loop-nodes.target)
+        × (generics.T-Target.gain known.after-if-level-max_depth.target ≡ generics.T-Target.gain known.loop-nodes.target)
+        × ((rows : List ℕ) (leaf : generics.T-Leaf.Value) → generics.T-Target.sums_up known.after-if-level-max_depth.target rows leaf
+            → generics.T-Target.sums_up known.loop-nodes.target rows leaf) =
+      elim known.after-if-level-max_depth.branch [
+        | inl way ↦
+            ( ap generics.T-Target.alike way.target-is ∙ way.find-best.ensures.rules.0
+            , ap generics.T-Target.gain way.target-is ∙ way.find-best.ensures.rules.1
+            , λ rows leaf said. way.find-best.ensures.rules.2 rows leaf (subst (λ it. generics.T-Target.sums_up it rows leaf) way.target-is said) )
+        | inr way ↦ absurd (none-some (sym way.best-is ∙ known.in-Some.is))
+        ] in
+    let columns-wanted : known.after-if-level-max_depth.columns.wanted ≡ known.loop-nodes.columns.wanted =
+      elim known.after-if-level-max_depth.branch [
+        | inl way ↦ ap (λ it. it.wanted) way.columns-is ∙ way.find-best.ensures.wanted
+        | inr way ↦ ap (λ it. it.wanted) way.columns-is
+        ] in
+    let after : length known.borrow-push.new ≡ suc n = longer ∙ suc-next n in
     let pending-new : length known.loop-nodes.pending ≡ known.len-then-cut-stop.result = sym queued in
     record {
       order = let old = before.order in omega only (more, longer, old);
@@ -2281,25 +2498,57 @@ grow-grow-loop-nodes-preserved generics known =
       leaves = subst (specs.Leaves (generics.T-Leaf-Answer.fits (generics.T-Target.groups known.args.target.old))) (sym node)
         (split-leaves known.loop-nodes.nodes known.in-Some.field-0.feature known.len-then-cut-stop.result
           known.in-Some.field-0.threshold before.leaves);
+      wanted = columns-wanted ∙ before.wanted;
+      alike = rules.0 ∙ before.alike;
+      gain = rules.1 ∙ before.gain;
+      sums_up = λ rows leaf said. before.sums_up rows leaf (rules.2 rows leaf said);
+      apart = subst (λ it. Apart (length known.borrow-push.new) it) (sym pending-is)
+        (subst (λ it. Apart it (known.loop-nodes.pending ++ more-pending)) (sym after)
+          (apart-more known.loop-nodes.pending n start cut end level next at (omega only start-cut) (omega only cut-stop) before.apart));
+      grown =
+        ( queue ++ more-queue, cuts ++ [ Some split ]
+        , length-append queue more-queue ∙ ap (λ it. it + 2) grown.2 ∙ sym more
+        , snoc-long cuts (Some split) ∙ ap (λ it. it + 1) grown.3 ∙ sym longer
+        , early-same queue more-queue 0 (omega only few) ∙ grown.4
+        , subst (specs.Ruled width values args.max_depth args.min_leaf wanted alike gain sums_up (queue ++ more-queue) (cuts ++ [ Some split ])) (sym node)
+            (ruled-more width values args.max_depth args.min_leaf wanted alike gain sums_up queue more-queue cuts nodes
+              (specs.stretch start end old) level (Some split) _ grown.5 grown.3 rows-at chosen rule)
+        , λ k s t l from found.
+            elim (two-more known.loop-nodes.pending (start, cut, next) (cut, end, next) (s, t, l) k (ap (λ it. get_elem? it k) (sym pending-is) ∙ found)) [
+              | inl older ↦
+                  let beyond : n < k = omega only (from, after) in
+                  let range = before.ranges k (s, t, l) older in
+                  let ends : t ≤ length old = let small = range.1 in omega only (small, height-is) in
+                  early-same queue more-queue k (let bound = at_bound known.loop-nodes.pending k older in let same = grown.2 in omega only (bound, same))
+                    ∙ grown.6 k s t l (omega only beyond) older
+                    ∙ ap (λ it. Some (it, l)) (sym (range-kept old new start end s t long-new ends part-others
+                        (before.apart n k (start, end, level) (s, t, l) (omega) beyond at older)))
+              | inr (inl first) ↦
+                  ap (get_elem? (queue ++ more-queue)) (first.0 ∙ sym grown.2 ∙ plus-zero (length queue)) ∙ back-at queue more-queue 0
+                    ∙ ap (λ (it : ℕ × ℕ × ℕ). Some (specs.stretch it.0 it.1 new, it.2)) first.1
+              | inr (inr second) ↦
+                  ap (get_elem? (queue ++ more-queue)) (second.0 ∙ ap (λ it. it + 1) (sym grown.2)) ∙ back-at queue more-queue 1
+                    ∙ ap (λ (it : ℕ × ℕ × ℕ). Some (specs.stretch it.0 it.1 new, it.2)) second.1
+              ]
+        , subst (λ it. specs.Deepest (queue ++ more-queue) it known.max-depth.result) (sym after)
+            (subst (specs.Deepest (queue ++ more-queue) (suc n)) (sym known.max-depth.ensures.value)
+              (deepest-more queue more-queue n known.loop-nodes.depth level (specs.stretch start end old) (omega only few) rows-at grown.7))
+        , λ feature less.
+            ap (λ it. numbers.number (get_or it feature numbers.zero)) sums-new ∙ elim (bump split.feature feature) [
+              | inl same ↦
+                  ap (λ it. numbers.number (get_or (set sums split.feature known.plain-deref_mut.result) it numbers.zero)) (sym same.0)
+                    ∙ ap numbers.number (get_or-set_same sums split.feature known.plain-deref_mut.result numbers.zero there) ∙ more-gain
+                    ∙ ap (λ it. add binary64 (specs.earned nodes cuts it n) (specs.positive split.gain)) same.0
+                    ∙ sym (ap (λ it. specs.paid (specs.earned nodes cuts feature n) (cond it (Some (specs.positive split.gain)) None))
+                        ((eqb-eq-true_iff split.feature feature).1 same.0))
+              | inr far ↦
+                  ap numbers.number (get_or-set-ne sums split.feature feature known.plain-deref_mut.result numbers.zero far.0) ∙ grown.8 feature less
+                    ∙ sym (ap (λ it. specs.paid (specs.earned nodes cuts feature n) (cond it (Some (specs.positive split.gain)) None))
+                        ((eqb-eq-false_iff split.feature feature).1 far.0))
+              ]
+              ∙ sym (earned-more nodes cuts (Split split.feature split.threshold known.len-then-cut-stop.result) (Some split) feature grown.3)
+              ∙ ap (λ it. specs.earned it (cuts ++ [ Some split ]) feature (length it)) (sym node) );
     }
-
--- What stays the same, whether or not a split was looked for.
-pub grow-grow-leaf-requires-clause-named : goal.grow-grow-leaf-requires-clause-named-goal
-grow-grow-leaf-requires-clause-named generics known =
-    let before = known.loop-nodes.invariant in
-    let height = known.args.x.now.height in
-    let size : generics.T-Target.size known.after-if-level-max_depth.target ≡ height =
-      (elim known.after-if-level-max_depth.branch [
-        | inl way ↦ ap generics.T-Target.size way.target-is ∙ way.find-best.ensures.same.0
-        | inr way ↦ ap generics.T-Target.size way.target-is
-        ]) ∙ before.size ∙ known.requires.tall in
-    let rows : specs.Below height known.after-match-best.rows = elim known.after-match-best.branch [
-        | inl way ↦ subst (specs.Below height) (way.deref_mut.ensures.after ∙ sym way.rows-is) way.part-cut.ensures.named
-        | inr way ↦ subst (specs.Below height) (sym way.rows-is) before.rows
-        ] in
-    resized size
-      (here-below known.after-match-best.rows known.deref-2.result.now known.index.result.now known.element-value.value.0
-        known.element-value.value.1 known.deref-2.ensures.value known.index.ensures.value rows)
 
 pub grow-grow-loop-nodes-preserved-2 : goal.grow-grow-loop-nodes-preserved-2-goal
 grow-grow-loop-nodes-preserved-2 generics known =
@@ -2332,6 +2581,111 @@ grow-grow-loop-nodes-preserved-2 generics known =
     let count = known.len.ensures.value in
     let count-2 = known.len-2.ensures.value in
     let test = known.loop-nodes-test.is in
+    let args = known.args in
+    let alike = generics.T-Target.alike args.target.old in
+    let gain = generics.T-Target.gain args.target.old in
+    let sums_up = generics.T-Target.sums_up args.target.old in
+    let values = args.x.now.values in
+    let wanted = args.sample.max_features in
+    let grown = before.grown in
+    let queue = grown.0 in
+    let cuts = grown.1 in
+    let nodes = known.loop-nodes.nodes in
+    let n = length nodes in
+    let start = known.element-value.value.0 in
+    let end = known.element-value.value.1 in
+    let level = known.element-value.value.2 in
+    let best = known.after-if-level-max_depth.best in
+    let old = known.loop-nodes.rows in
+    let place : known.len-start.result ≡ n = known.len-start.ensures.value in
+    let at : get_elem? known.loop-nodes.pending n ≡ Some (start, end, level) =
+      ap (get_elem? known.loop-nodes.pending) (sym place)
+        ∙ ap (λ it. get_elem? it known.len-start.result) (sym known.deref-start.ensures.value) ∙ known.element-value.is in
+    let here-is : known.index-here.result.now ≡ specs.stretch start end old =
+      known.index-here.ensures.value ∙ ap (specs.stretch start end) known.deref.ensures.value in
+    -- A cut that leaves one side empty moves no row.
+    let still : known.after-match-best.rows ≡ old = elim known.after-match-best.branch [
+        | inl way ↦
+            let inside = way.part-cut.ensures.inside in
+            let low = inside.0 in
+            let high = inside.1 in
+            way.rows-is ∙ sym way.deref_mut.ensures.after
+              ∙ way.part-cut.ensures.still (elim way.not-then-start-cut.branch [
+                  | inl way ↦ let test = way.if-start-cut.is in inl (omega only (test, low))
+                  | inr way ↦ let test = way.if-cut-stop.is in inr (omega only (test, high))
+                  ])
+              ∙ way.deref_mut.ensures.before
+        | inr way ↦ way.rows-is
+        ] in
+    let few : n < length queue = let same = grown.2 in omega only (same, count, count-2, test) in
+    let rows-at : get_elem? (queue ++ []) n ≡ Some (specs.stretch start end old, level) =
+      early-same queue [] n few ∙ grown.6 n start end level (omega) at in
+    let chosen : specs.Chosen width values args.max_depth args.min_leaf wanted alike gain sums_up (specs.stretch start end old) level best =
+      subst (λ it. specs.Chosen width values args.max_depth args.min_leaf wanted alike gain sums_up it level best) here-is
+        (elim known.after-if-level-max_depth.branch [
+          | inl way ↦ inl
+              ( ( way.if-level-max_depth.is
+                , subst (λ it. args.min_leaf ≤ it / 2) way.len-then-level-max_depth.ensures.value way.if-len-min_leaf.is
+                , ap (λ it. it known.index-here.result.now) (sym before.alike) ∙ sym way.pure.ensures.alike ∙ way.if-not-pure.is )
+              , subst (specs.Found width values args.min_leaf wanted gain known.index-here.result.now) (sym way.best-is)
+                  (subst (λ it. specs.Found width values args.min_leaf it gain known.index-here.result.now way.find-best.result) before.wanted
+                    (subst (λ it. specs.Found width values args.min_leaf known.loop-nodes.columns.wanted it known.index-here.result.now way.find-best.result)
+                      before.gain way.find-best.ensures.found)) )
+          | inr way ↦ chosen-is width values args.max_depth args.min_leaf wanted alike gain sums_up known.index-here.result.now level best
+              (elim way.not-then-level-max_depth.branch [
+                | inl way ↦ inl way.if-level-max_depth.is
+                | inr (inl way) ↦ inr (inl (subst (λ it. it / 2 < args.min_leaf) way.len-then-level-max_depth.ensures.value way.if-len-min_leaf.is))
+                | inr (inr way) ↦ inr (inr (ap (λ it. it known.index-here.result.now) (sym before.alike) ∙ sym way.pure.ensures.alike ∙ way.if-not-pure.is))
+                ]) way.best-is
+          ]) in
+    let rules : (generics.T-Target.alike known.after-if-level-max_depth.target ≡ generics.T-Target.alike known.loop-nodes.target)
+        × (generics.T-Target.gain known.after-if-level-max_depth.target ≡ generics.T-Target.gain known.loop-nodes.target)
+        × ((rows : List ℕ) (leaf : generics.T-Leaf.Value) → generics.T-Target.sums_up known.after-if-level-max_depth.target rows leaf
+            → generics.T-Target.sums_up known.loop-nodes.target rows leaf) =
+      elim known.after-if-level-max_depth.branch [
+        | inl way ↦
+            ( ap generics.T-Target.alike way.target-is ∙ way.find-best.ensures.rules.0
+            , ap generics.T-Target.gain way.target-is ∙ way.find-best.ensures.rules.1
+            , λ rows leaf said. way.find-best.ensures.rules.2 rows leaf (subst (λ it. generics.T-Target.sums_up it rows leaf) way.target-is said) )
+        | inr way ↦
+            ( ap generics.T-Target.alike way.target-is, ap generics.T-Target.gain way.target-is
+            , λ rows leaf said. subst (λ it. generics.T-Target.sums_up it rows leaf) way.target-is said )
+        ] in
+    let columns-wanted : known.after-if-level-max_depth.columns.wanted ≡ known.loop-nodes.columns.wanted =
+      elim known.after-if-level-max_depth.branch [
+        | inl way ↦ ap (λ it. it.wanted) way.columns-is ∙ way.find-best.ensures.wanted
+        | inr way ↦ ap (λ it. it.wanted) way.columns-is
+        ] in
+    let part-is : known.index.result.now ≡ specs.stretch start end old =
+      known.index.ensures.value ∙ ap (specs.stretch start end) (known.deref-2.ensures.value ∙ still) in
+    let rule : specs.Rule width values args.max_depth args.min_leaf wanted alike gain sums_up (queue ++ [])
+        (specs.stretch start end old) level best (Leaf known.leaf.result) =
+      ( subst (λ it. sums_up it known.leaf.result) part-is
+          (before.sums_up known.index.result.now known.leaf.result (rules.2 known.index.result.now known.leaf.result known.leaf.ensures.sums_up))
+      , λ it is. elim known.after-match-best.branch [
+          | inr way ↦ absurd (none-some (sym way.in-None.is ∙ is))
+          | inl way ↦
+              let same = split-one (sym way.in-Some.is ∙ is) in
+              let there : (i row : ℕ) → get_elem? (specs.stretch start end old) i ≡ Some row
+                  → (start + i < end) × (get_elem? way.deref_mut.result.new (start + i) ≡ Some row) = λ i row found.
+                let place = stretch-from start end i old row found in
+                (place.0, ap (λ it. get_elem? it (start + i)) (way.deref_mut.ensures.after ∙ sym way.rows-is ∙ still) ∙ place.1) in
+              elim way.not-then-start-cut.branch [
+                | inl none-low ↦
+                    let test = none-low.if-start-cut.is in
+                    (false, λ i row found.
+                      ap (λ (it : types.grow-Split). specs.under width values it.feature it.threshold row) (sym same)
+                        ∙ way.part-cut.ensures.high (start + i) row (omega only test) (there i row found).0 (there i row found).1)
+                | inr none-high ↦
+                    let test = none-high.if-cut-stop.is in
+                    (true, λ i row found.
+                      let less = (there i row found).0 in
+                      ap (λ (it : types.grow-Split). specs.under width values it.feature it.threshold row) (sym same)
+                        ∙ way.part-cut.ensures.low (start + i) row (omega) (omega only (test, less)) (there i row found).1)
+                ]
+          ] ) in
+    let after : length known.borrow-push-2.new ≡ suc n = longer ∙ suc-next n in
+    let all = append-nil queue in
     let fits = generics.T-Leaf-Answer.fits (generics.T-Target.groups known.args.target.old) in
     record {
       order = omega only (longer, count, count-2, test);
@@ -2353,6 +2707,27 @@ grow-grow-loop-nodes-preserved-2 generics known =
         (leaf-leaves {fits = fits} known.loop-nodes.nodes known.leaf.result
           (subst (λ it. generics.T-Leaf-Answer.fits it known.leaf.result) (known.leaf.ensures.same.1 ∙ same.2 ∙ before.groups) known.leaf.ensures.fits)
           before.leaves);
+      wanted = columns-wanted ∙ before.wanted;
+      alike = known.leaf.ensures.rules.0 ∙ rules.0 ∙ before.alike;
+      gain = known.leaf.ensures.rules.1 ∙ rules.1 ∙ before.gain;
+      sums_up = λ rows leaf said. before.sums_up rows leaf (rules.2 rows leaf (known.leaf.ensures.rules.2 rows leaf said));
+      apart = λ i j one two from less. before.apart i j one two (omega only (from, after)) less;
+      grown =
+        ( queue ++ [], cuts ++ [ best ]
+        , ap length all ∙ grown.2
+        , snoc-long cuts best ∙ ap (λ it. it + 1) grown.3 ∙ sym longer
+        , early-same queue [] 0 (omega only few) ∙ grown.4
+        , subst (specs.Ruled width values args.max_depth args.min_leaf wanted alike gain sums_up (queue ++ []) (cuts ++ [ best ])) (sym node)
+            (ruled-more width values args.max_depth args.min_leaf wanted alike gain sums_up queue [] cuts nodes
+              (specs.stretch start end old) level best (Leaf known.leaf.result) grown.5 grown.3 rows-at chosen rule)
+        , λ k s t l from found. ap (λ it. get_elem? it k) all ∙ grown.6 k s t l (omega only (from, after)) found
+            ∙ ap (λ it. Some (specs.stretch s t it, l)) (sym still)
+        , subst (λ it. specs.Deepest (queue ++ []) it known.max-depth.result) (sym after)
+            (subst (specs.Deepest (queue ++ []) (suc n)) (sym known.max-depth.ensures.value)
+              (deepest-more queue [] n known.loop-nodes.depth level (specs.stretch start end old) (omega only few) rows-at grown.7))
+        , λ feature less. grown.8 feature less
+            ∙ sym (earned-more nodes cuts (Leaf known.leaf.result) best feature grown.3)
+            ∙ ap (λ it. specs.earned it (cuts ++ [ best ]) feature (length it)) (sym node) );
     }
 
 pub saved-decode-loop-nodes-preserved : goal.saved-decode-loop-nodes-preserved-goal

@@ -196,6 +196,81 @@ stretch start stop rows = drop start (take stop rows)
 abbrev pub under : ℕ → List Float → ℕ → Float → ℕ → Bool
 under width values feature threshold row = le (cell width values feature row) threshold
 
+-- ---- Trees
+
+abbrev pub positive : Float → Float
+positive gain = cond (lt numbers.zero gain) gain numbers.zero
+
+abbrev pub credit : {L : Type 0} → Option (Node L) → Option (Option grow-Split) → ℕ → Option Float
+credit (Some (Split feature threshold left)) (Some (Some cut)) f = cond (eqb feature f) (Some (positive cut.gain)) None
+credit _ _ f = None
+
+abbrev pub paid : Float → Option Float → Float
+paid sum None = sum
+paid sum (Some more) = add binary64 sum more
+
+-- What the first `i` nodes add to a feature: the gains above zero of the
+-- splits on it.
+abbrev pub earned : {L : Type 0} → List (Node L) → List (Option grow-Split) → ℕ → ℕ → Float
+earned nodes cuts f zero = numbers.zero
+earned nodes cuts f (suc i) = paid (earned nodes cuts f i) (credit (get_elem? nodes i) (get_elem? cuts i) f)
+
+-- The greatest level among the first `count` nodes.
+abbrev pub Deepest : List (List ℕ × ℕ) → ℕ → ℕ → Type 0
+Deepest queue count depth =
+    ((i level : ℕ) (rows : List ℕ) → i < count → get_elem? queue i ≡ Some (rows, level) → level ≤ depth)
+      × (((count ≡ 0) × (depth ≡ 0)) ⊎ ((i : ℕ) × (rows : List ℕ) × (i < count) × (get_elem? queue i ≡ Some (rows, depth))))
+
+mod _ {L : Type 0} (width : ℕ) (values : List Float) (max_depth least wanted : ℕ)
+    (alike : List ℕ → Bool) (gain : List (Float × ℕ) → ℕ → Float) (sums_up : List ℕ → L → Type 0) where
+  -- Rows are only divided above the greatest depth, when each side could
+  -- keep enough of them, and when they have more than one target.
+  abbrev pub Divides : List ℕ → ℕ → Type 0
+  Divides rows level = (level < max_depth) × (least ≤ length rows / 2) × (alike rows ≡ false)
+
+  -- The cut is the best one, where these rows may be divided.
+  abbrev pub Chosen : List ℕ → ℕ → Option grow-Split → Type 0
+  Chosen rows level cut =
+      (Divides rows level × Found width values least wanted gain rows cut)
+        ⊎ ((Divides rows level → ⊥) × (cut ≡ None))
+
+  -- A leaf sums up its rows. It has no cut, or one with all rows on one side.
+  -- A split has two children, with the rows on each side of the threshold.
+  abbrev pub Rule : List (List ℕ × ℕ) → List ℕ → ℕ → Option grow-Split → Node L → Type 0
+  Rule queue rows level cut (Leaf leaf) =
+      sums_up rows leaf
+        × ((it : grow-Split) → cut ≡ Some it → (side : Bool) × ((i row : ℕ) → get_elem? rows i ≡ Some row
+            → under width values it.feature it.threshold row ≡ side))
+  Rule queue rows level cut (Split feature threshold left) =
+      (it : grow-Split) × (cut ≡ Some it) × (it.feature ≡ feature) × (it.threshold ≡ threshold)
+        × (low : List ℕ) × (high : List ℕ)
+        × (get_elem? queue left ≡ Some (low, level + 1)) × (get_elem? queue (left + 1) ≡ Some (high, level + 1))
+        × (0 < length low) × (0 < length high) × Perm (low ++ high) rows
+        × ((i row : ℕ) → get_elem? low i ≡ Some row → under width values feature threshold row ≡ true)
+        × ((i row : ℕ) → get_elem? high i ≡ Some row → under width values feature threshold row ≡ false)
+
+  -- Each node is right for its rows, its level and its cut.
+  abbrev pub Ruled : List (List ℕ × ℕ) → List (Option grow-Split) → List (Node L) → Type 0
+  Ruled queue cuts nodes =
+      (i : ℕ) (node : Node L) → get_elem? nodes i ≡ Some node
+        → (rows : List ℕ) × (level : ℕ) × (cut : Option grow-Split)
+          × (get_elem? queue i ≡ Some (rows, level)) × (get_elem? cuts i ≡ Some cut)
+          × Chosen rows level cut × Rule queue rows level cut node
+
+  -- A whole tree: the root has all the rows at level zero, and the
+  -- importances are the shares of what the splits on each feature earned.
+  abbrev pub Grown : List ℕ → List (Node L) → ℕ → List Float → Type 0
+  Grown all nodes depth importances =
+      (queue : List (List ℕ × ℕ)) × (cuts : List (Option grow-Split))
+        × (length queue ≡ length nodes) × (length cuts ≡ length nodes)
+        × (get_elem? queue 0 ≡ Some (all, 0))
+        × Ruled queue cuts nodes
+        × Deepest queue (length nodes) depth
+        × (sums : List Float) × (length sums ≡ width)
+        × ((feature : ℕ) → feature < width
+            → numbers.number (numbers.item sums feature) ≡ earned nodes cuts feature (length nodes))
+        × Shares sums importances
+
 -- ---- Classes
 
 -- The first row's answer holds for each later one.
