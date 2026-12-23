@@ -5,6 +5,7 @@ use tables::{Error, Matrix};
 use wire::{floats, Reader};
 
 ghost { from RattleGenerated.Prelude use None, Ok, Some };
+ghost { from std.List use ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 ghost { from native.List use length };
 
@@ -71,13 +72,17 @@ impl Steps {
     }
 
     /// Append one byte for each step, saying whether it is there.
-    pub fn put_flags(&self, bytes: &mut Vec<u8>) {
+    pub fn put_flags(&self, bytes: &mut Vec<u8>)
+        ensures { bytes.new ≡ bytes.old ++ specs.flags self.now }
+    {
         bytes.push(if self.imputer.is_some() { 1 } else { 0 });
         bytes.push(if self.scaler.is_some() { 1 } else { 0 });
     }
 
     /// Append the numbers of each step that is there.
-    pub fn put_values(&self, bytes: &mut Vec<u8>) {
+    pub fn put_values(&self, bytes: &mut Vec<u8>)
+        ensures { bytes.new ≡ bytes.old ++ specs.learned self.now }
+    {
         if let Some(step) = &self.imputer { floats(bytes, step.means()); }
         if let Some(step) = &self.scaler {
             floats(bytes, step.means());
@@ -86,7 +91,10 @@ impl Steps {
     }
 
     /// Read the numbers of `width` columns for each step whose flag is one.
-    pub fn read(r: &mut Reader, width: usize, fill: u8, scale: u8) -> Result<Steps, Error> {
+    pub fn read(r: &mut Reader, width: usize, fill: u8, scale: u8) -> Result<Steps, Error>
+        ensures flags { (it : _) → result ≡ Ok it → (specs.flag it.imputer ≡ fill) × (specs.flag it.scaler ≡ scale) }
+        ensures held { (it : _) → result ≡ Ok it → r.old.left.now ≡ specs.learned it ++ r.new.left.now }
+    {
         if fill > 1 || scale > 1 { return Err(Error::InvalidModel); }
         let imputer = if fill == 1 { Some(MeanImputer::from_parts(r.vector(width)?)?) } else { None };
         let scaler = if scale == 1 {

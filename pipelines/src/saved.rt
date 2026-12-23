@@ -5,10 +5,20 @@ use linear_models::{LogisticModel, RidgeModel};
 use tables::Error;
 use wire::{floats, put_size, Reader, Snapshot};
 
+ghost { use Rattle.linear_models.specs as linear };
+ghost { use Rattle.wire.specs as wire_specs };
+ghost { from Prim.Native.Nat use ℕ };
+ghost { from RattleGenerated.Prelude use Ok };
+ghost { from native.List use length };
+ghost { from std.List use ◌∷◌, ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
 const RIDGE: u8 = 1;
 const LOGISTIC: u8 = 2;
 
-fn heading(kind: u8, steps: &Steps, width: usize) -> Vec<u8> {
+fn heading(kind: u8, steps: &Steps, width: usize) -> Vec<u8>
+    ensures { result ≡ specs.heading kind steps.now ++ wire_specs.word width }
+{
     let mut bytes = vec![b'R', b'M', b'L', b'1', kind];
     steps.put_flags(&mut bytes);
     bytes.push(0);
@@ -16,20 +26,26 @@ fn heading(kind: u8, steps: &Steps, width: usize) -> Vec<u8> {
     bytes
 }
 
-fn body(bytes: &mut Vec<u8>, steps: &Steps, intercept: f64, weights: &[f64]) {
+fn body(bytes: &mut Vec<u8>, steps: &Steps, intercept: f64, weights: &[f64])
+    ensures { bytes.new ≡ bytes.old ++ specs.learned steps.now ++ linear.weights intercept weights.now }
+{
     steps.put_values(bytes);
     floats(bytes, &[intercept]);
     floats(bytes, weights);
 }
 
-pub fn save_ridge(fitted: &FittedPipeline<RidgeModel>) -> Vec<u8> {
+pub fn save_ridge(fitted: &FittedPipeline<RidgeModel>) -> Vec<u8>
+    ensures { result ≡ specs.saved_ridge fitted.now }
+{
     let model = &fitted.estimator;
     let mut bytes = heading(RIDGE, &fitted.steps, model.coefficients().len());
     body(&mut bytes, &fitted.steps, model.intercept(), model.coefficients());
     bytes
 }
 
-pub fn save_logistic(fitted: &FittedPipeline<LogisticModel>) -> Vec<u8> {
+pub fn save_logistic(fitted: &FittedPipeline<LogisticModel>) -> Vec<u8>
+    ensures { result ≡ specs.saved_logistic fitted.now }
+{
     let model = &fitted.estimator;
     let mut bytes = heading(LOGISTIC, &fitted.steps, model.coefficients().len());
     let [first, second] = model.classes();
@@ -40,18 +56,27 @@ pub fn save_logistic(fitted: &FittedPipeline<LogisticModel>) -> Vec<u8> {
 }
 
 /// Read the heading, then return the two flags and the number of weights.
-fn open(r: &mut Reader, kind: u8) -> Result<(u8, u8, usize), Error> {
-    let name = r.take(8)?;
-    if name[0] != b'R' || name[1] != b'M' || name[2] != b'L' || name[3] != b'1' || name[4] != kind || name[7] != 0 {
-        return Err(Error::InvalidModel);
+fn open(r: &mut Reader, kind: u8) -> Result<(u8, u8, usize), Error>
+    ensures {
+        (it : _) → result ≡ Ok it
+          → r.old.left.now ≡ 82 ∷ 77 ∷ 76 ∷ 49 ∷ kind ∷ it.0 ∷ it.1 ∷ 0 ∷ wire_specs.word it.2 ++ r.new.left.now
     }
+{
+    r.expect(&[b'R', b'M', b'L', b'1', kind])?;
+    let fill = r.byte()?;
+    let scale = r.byte()?;
+    r.expect(&[0])?;
     let width = r.size()?;
     if width == 0 { return Err(Error::InvalidModel); }
-    Ok((name[5], name[6], width))
+    Ok((fill, scale, width))
 }
 
 /// The steps, the intercept, then exactly `width` weights and nothing more.
-fn finish(r: &mut Reader, flags: (u8, u8, usize)) -> Result<(Steps, f64, Vec<f64>), Error> {
+fn finish(r: &mut Reader, flags: (u8, u8, usize)) -> Result<(Steps, f64, Vec<f64>), Error>
+    ensures kinds { (it : _) → result ≡ Ok it → (specs.flag it.0.imputer ≡ flags.0) × (specs.flag it.0.scaler ≡ flags.1) }
+    ensures long { (it : _) → result ≡ Ok it → length it.2 ≡ flags.2 }
+    ensures held { (it : _) → result ≡ Ok it → r.old.left.now ≡ specs.learned it.0 ++ linear.weights it.1 it.2 }
+{
     let (fill, scale, width) = flags;
     let steps = Steps::read(r, width, fill, scale)?;
     let intercept = r.number()?;
@@ -60,14 +85,18 @@ fn finish(r: &mut Reader, flags: (u8, u8, usize)) -> Result<(Steps, f64, Vec<f64
     Ok((steps, intercept, weights))
 }
 
-pub fn load_ridge(bytes: &[u8]) -> Result<FittedPipeline<RidgeModel>, Error> {
+pub fn load_ridge(bytes: &[u8]) -> Result<FittedPipeline<RidgeModel>, Error>
+    ensures { (it : _) → result ≡ Ok it → bytes.now ≡ specs.saved_ridge it }
+{
     let mut r = Reader::new(bytes);
     let flags = open(&mut r, RIDGE)?;
     let (steps, intercept, weights) = finish(&mut r, flags)?;
     Ok(FittedPipeline { estimator: RidgeModel::from_parts(weights, intercept)?, steps })
 }
 
-pub fn load_logistic(bytes: &[u8]) -> Result<FittedPipeline<LogisticModel>, Error> {
+pub fn load_logistic(bytes: &[u8]) -> Result<FittedPipeline<LogisticModel>, Error>
+    ensures { (it : _) → result ≡ Ok it → bytes.now ≡ specs.saved_logistic it }
+{
     let mut r = Reader::new(bytes);
     let flags = open(&mut r, LOGISTIC)?;
     let first = r.size()?;
@@ -77,6 +106,9 @@ pub fn load_logistic(bytes: &[u8]) -> Result<FittedPipeline<LogisticModel>, Erro
 }
 
 impl<M: Snapshot + Drop> Snapshot for FittedPipeline<M> {
+    ghost saves = { specs.Saved M-Snapshot.saves M-Snapshot.takes };
+    ghost takes = { λ self width. M-Snapshot.takes self.estimator width };
+
     fn input_width(&self) -> usize { self.estimator.input_width() }
 
     fn to_bytes(&self) -> Vec<u8> {
@@ -90,13 +122,11 @@ impl<M: Snapshot + Drop> Snapshot for FittedPipeline<M> {
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let mut r = Reader::new(bytes);
-        let name = r.take(4)?;
-        if name[0] != b'R' || name[1] != b'M' || name[2] != b'P' || name[3] != b'1' {
-            return Err(Error::InvalidModel);
-        }
+        r.expect(&[b'R', b'M', b'P', b'1'])?;
         let width = r.size()?;
-        let flags = r.take(2)?;
-        let steps = Steps::read(&mut r, width, flags[0], flags[1])?;
+        let fill = r.byte()?;
+        let scale = r.byte()?;
+        let steps = Steps::read(&mut r, width, fill, scale)?;
         let estimator = M::from_bytes(r.left)?;
         if width == 0 || width != estimator.input_width() { return Err(Error::InvalidModel); }
         Ok(FittedPipeline { estimator, steps })

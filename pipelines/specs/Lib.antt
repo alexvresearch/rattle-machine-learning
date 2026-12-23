@@ -1,9 +1,15 @@
-from Rattle.pipelines.types use steps-Steps
+from Prim.Native.Nat use ℕ
+use Rattle.linear_models.specs as linear
+from Rattle.linear_models.types use LogisticModel, RidgeModel
+from Rattle.pipelines.types use FittedPipeline, steps-Steps
 from Rattle.scaling.specs use Filled, ImputerOf, Scaled, ScalerOf
 from Rattle.scaling.types use MeanImputer, StandardScaler
 from Rattle.tables.types use Matrix
+use Rattle.wire.specs as wire
 from RattleGenerated.Prelude use None, Option, Some
+from native.List use get_or, length
 from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use ◌≡◌
 
 -- What a step that may be left out makes of a table.
@@ -40,3 +46,46 @@ Learned fill scale x steps out =
 abbrev pub changed : Matrix → Option Matrix → Matrix
 changed x None = x
 changed x (Some out) = out
+
+-- ---- Saved pipelines
+
+-- One where a step is there.
+abbrev pub flag : {A : Type 0} → Option A → ℕ
+flag None = 0
+flag (Some _) = 1
+
+abbrev pub flags : steps-Steps → List ℕ
+flags steps = flag steps.imputer ∷ flag steps.scaler ∷ []
+
+abbrev pub filling : Option MeanImputer → List ℕ
+filling None = []
+filling (Some step) = wire.packed step.means
+
+abbrev pub scaling : Option StandardScaler → List ℕ
+scaling None = []
+scaling (Some step) = wire.packed step.means ++ wire.packed step.scales
+
+-- What the steps learned: the filled means, then the scaler's means and scales.
+abbrev pub learned : steps-Steps → List ℕ
+learned steps = filling steps.imputer ++ scaling steps.scaler
+
+-- `R M L 1`, the kind of model, the two flags and a zero.
+abbrev pub heading : ℕ → steps-Steps → List ℕ
+heading kind steps = 82 ∷ 77 ∷ 76 ∷ 49 ∷ kind ∷ flag steps.imputer ∷ flag steps.scaler ∷ 0 ∷ []
+
+abbrev pub saved_ridge : FittedPipeline RidgeModel → List ℕ
+saved_ridge it =
+    heading 1 it.steps ++ wire.word (length it.estimator.coefficients) ++ learned it.steps
+      ++ linear.weights it.estimator.intercept it.estimator.coefficients
+
+abbrev pub saved_logistic : FittedPipeline LogisticModel → List ℕ
+saved_logistic it =
+    heading 2 it.steps ++ wire.word (length it.estimator.linear.coefficients)
+      ++ wire.word (get_or it.estimator.classes 0 0) ++ wire.word (get_or it.estimator.classes 1 0) ++ learned it.steps
+      ++ linear.weights it.estimator.linear.intercept it.estimator.linear.coefficients
+
+-- `R M P 1`, the width, the steps, and then the model's own bytes.
+abbrev pub Saved : {M : Type 0} → (M → List ℕ → Type 0) → (M → ℕ → Type 0) → FittedPipeline M → List ℕ → Type 0
+Saved saves takes it bytes =
+    (width : ℕ) × (own : List ℕ) × takes it.estimator width × saves it.estimator own
+      × (bytes ≡ 82 ∷ 77 ∷ 80 ∷ 49 ∷ [] ++ wire.word width ++ flags it.steps ++ learned it.steps ++ own)
