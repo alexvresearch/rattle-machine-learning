@@ -72,7 +72,9 @@ impl<'a> SquaredError<'a> {
 /// Move a mean by a weighted step towards a value. Very large numbers with
 /// opposite signs need the slower form.
 #[inline]
-pub(crate) fn toward(mean: f64, value: f64, size: usize) -> f64 {
+pub(crate) fn toward(mean: f64, value: f64, size: usize) -> f64
+    ensures { numbers.number result ≡ numbers.number (specs.toward mean value size) }
+{
     let weight = float(1.0) / count(size);
     let step = float(value) - float(mean);
     plain(if plain(step).is_finite() {
@@ -86,6 +88,9 @@ impl<'a> Target for SquaredError<'a> {
     type Leaf = f64;
     ghost size = { λ it. length it.targets.now };
     ghost groups = { λ _. 0 };
+    ghost alike = { λ it. specs.one_target it.targets.now };
+    ghost sums_up = { λ it. specs.Averaged it.targets.now };
+    ghost gain = { λ it. specs.error_drop it.scaled };
 
     fn pure(&self, rows: &[usize]) -> bool {
         let first = self.targets[rows[0]];

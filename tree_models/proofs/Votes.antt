@@ -1,0 +1,272 @@
+-- What the counts of a leaf and of a sorted column are after each row.
+mod Votes where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.tree_models.crate.proofs.Buckets use back-at, front-at, joined-at, ordered-join, ordered-cons, ordered-none
+from Rattle.tree_models.specs use ahead, float, grown, label_at, lowered, offer, offered, Ordered, row_at, uniform, votes
+use Rattle.numeric.specs as numbers
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not, take_at
+from RattleGenerated.Prelude use Option, Some
+from Rattle.tree_models.types use grow-Split
+from RattleIeee.Arithmetic use add, sub
+from RattleIeee.Float use Float, binary64, canonicalize, fin, inf, nan
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+use RattleIeee.Bits
+from native.List use replicate, drop, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, set, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+-- ---- Counting one more
+
+-- One for a match, and none otherwise.
+abbrev pub hit : ℕ → ℕ → ℕ
+hit a b = cond (eqb a b) 1 0
+
+pub bump : (a b : ℕ) → ((a ≡ b) × (hit a b ≡ 1)) ⊎ ((a ≢ b) × (hit a b ≡ 0))
+bump a b = elim (same_or_not a b) [
+  | inl same ↦ inl (same, ap (λ it. cond {A = ℕ} it 1 0) ((eqb-eq-true_iff a b).1 same))
+  | inr apart ↦ inr (apart, ap (λ it. cond {A = ℕ} it 1 0) ((eqb-eq-false_iff a b).1 apart))
+  ]
+
+votes-snoc : (labels : List ℕ) (c row : ℕ) (rows : List ℕ)
+    → votes labels c (rows ++ [ row ]) ≡ votes labels c rows + hit (get_or labels row 0) c
+votes-snoc labels c row [] = turn (hit (get_or labels row 0) c)
+  where
+    turn : (n : ℕ) → n + 0 ≡ 0 + n
+    turn n = omega
+votes-snoc labels c row (first ∷ rest) =
+    let later = votes-snoc labels c row rest in
+    shift (hit (get_or labels first 0) c) (votes labels c (rest ++ [ row ])) (votes labels c rest) (hit (get_or labels row 0) c) later
+  where
+    shift : (a b x y : ℕ) → b ≡ x + y → a + b ≡ a + x + y
+    shift a b x y is = omega only is
+
+pub votes-next : (labels : List ℕ) (c row i : ℕ) (rows : List ℕ) → get_elem? rows i ≡ Some row
+    → votes labels c (take (suc i) rows) ≡ votes labels c (take i rows) + hit (get_or labels row 0) c
+votes-next labels c row i rows at = ap (votes labels c) (take_at rows i at) ∙ votes-snoc labels c row (take i rows)
+
+-- A row with a class makes its count positive.
+pub votes-some : (labels : List ℕ) (rows : List ℕ) (i row : ℕ) → get_elem? rows i ≡ Some row → 0 < votes labels (get_or labels row 0) rows
+votes-some labels [] i row at = absurd (grind only at)
+votes-some labels (first ∷ rest) zero row at =
+    let is : first ≡ row = grind only at in
+    let one = ap (λ it. hit (get_or labels it 0) (get_or labels row 0)) is in
+    elim (bump (get_or labels row 0) (get_or labels row 0)) [
+      | inl hit ↦ let all = one ∙ hit.1 in more _ _ all
+      | inr miss ↦ absurd (miss.0 refl)
+      ]
+  where
+    more : (a b : ℕ) → a ≡ 1 → 0 < a + b
+    more a b is = omega only is
+votes-some labels (first ∷ rest) (suc i) row at = more _ _ (votes-some labels rest i row at)
+  where
+    more : (a b : ℕ) → 0 < b → 0 < a + b
+    more a b any = omega only any
+
+pub votes-found : (labels : List ℕ) (c : ℕ) (rows : List ℕ) → 0 < votes labels c rows
+    → (i : ℕ) × (row : ℕ) × (get_elem? rows i ≡ Some row) × (get_or labels row 0 ≡ c)
+votes-found labels c [] any = absurd (omega only any)
+votes-found labels c (first ∷ rest) any = elim (bump (get_or labels first 0) c) [
+  | inl hit ↦ (0, first, refl, hit.0)
+  | inr miss ↦
+      let later = votes-found labels c rest (less _ _ miss.1 any) in
+      (suc later.0, later.1, later.2, later.3)
+  ]
+  where
+    less : (a b : ℕ) → a ≡ 0 → 0 < a + b → 0 < b
+    less a b empty any = omega only (empty, any)
+
+-- One place of a list of counts moves on.
+pub put-any : {A : Type 0} (old : List A) (label : ℕ) (x default : A) (before after : ℕ → ℕ) (f : ℕ → ℕ → A)
+    → ((c : ℕ) → after c ≡ before c + hit label c) → ((c : ℕ) → get_or old c default ≡ f c (before c))
+    → label < length old → x ≡ f label (suc (before label)) → (c : ℕ) → get_or (set old label x) c default ≡ f c (after c)
+put-any {A} old label x default before after f counts held inside is c = elim (bump label c) [
+  | inl hit ↦
+      subst (λ it. get_or (set old label x) it default ≡ f it (after it)) hit.0
+        (get_or-set_same old label x default inside ∙ is ∙ ap (f label) (sym (counts label ∙ one)))
+  | inr miss ↦ get_or-set-ne old label c x default miss.0 ∙ held c ∙ ap (f c) (sym (counts c ∙ ap (λ it. before c + it) miss.1 ∙ none (before c)))
+  ]
+  where
+    none : (n : ℕ) → n + 0 ≡ n
+    none n = omega
+    one : before label + hit label label ≡ suc (before label)
+    one = elim (bump label label) [
+      | inl hit ↦ let is = hit.1 in more _ _ is
+      | inr miss ↦ absurd (miss.0 refl)
+      ]
+      where
+        more : (a b : ℕ) → b ≡ 1 → a + b ≡ suc a
+        more a b is = omega only is
+
+-- ---- The class with the most votes
+
+pub lead-step : (old new : ℕ → ℕ) (winner next label i : ℕ) → ((c : ℕ) → new c ≡ old c + hit label c)
+    → ((c : ℕ) → (old c ≤ old winner) × (c < winner → (old c < old winner) ⊎ (i ≡ 0))) → (i ≡ 0 → winner ≡ label)
+    → ((next ≡ label) × ((new winner < new label) ⊎ ((new label ≡ new winner) × (label < winner))))
+      ⊎ ((next ≡ winner) × (new label ≤ new winner) × ((new label ≢ new winner) ⊎ (winner ≤ label)))
+    → (c : ℕ) → (new c ≤ new next) × (c < next → new c < new next)
+lead-step old new winner next label i counts leads first way c =
+    let step = counts c in
+    let most = counts winner in
+    let old-c = leads c in
+    let below = old-c.0 in
+    elim way [
+      | inl take ↦
+          let to = ap new take.0 in
+          let name = take.0 in
+          elim (bump label c) [
+            | inl hit ↦
+                let same = ap new hit.0 in
+                let here = hit.0 in
+                ( omega only (to, same), λ less. absurd (omega only (less, here, name)) )
+            | inr miss ↦
+                let none = miss.1 in
+                elim take.1 [
+                  | inl wins ↦ ( omega only (to, step, none, below, most, wins), λ _. omega only (to, step, none, below, most, wins) )
+                  | inr ties ↦
+                      let tie = ties.0 in
+                      let small = ties.1 in
+                      ( omega only (to, step, none, below, most, tie)
+                      , λ less. elim (old-c.1 (omega only (less, name, small))) [
+                          | inl under ↦ omega only (to, step, none, under, most, tie)
+                          | inr start ↦ let at = first start in absurd (omega only (at, small))
+                          ] )
+                  ]
+            ]
+      | inr keep ↦
+          let to = ap new keep.0 in
+          let name = keep.0 in
+          let under = keep.1 in
+          elim (bump label c) [
+            | inl hit ↦
+                let same = ap new hit.0 in
+                let here = hit.0 in
+                ( omega only (to, same, under)
+                , λ less. elim keep.2 [
+                    | inl apart ↦ omega only (to, same, under, apart)
+                    | inr low ↦ absurd (omega only (less, here, name, low))
+                    ] )
+            | inr miss ↦
+                let none = miss.1 in
+                ( omega only (to, step, none, below, most)
+                , λ less. elim (old-c.1 (omega only (less, name))) [
+                    | inl strict ↦ omega only (to, step, none, strict, most)
+                    | inr start ↦
+                        elim (bump label winner) [
+                          | inl hit ↦ let one = hit.1 in omega only (to, step, none, below, most, one)
+                          | inr apart ↦ absurd (apart.0 (sym (first start)))
+                          ]
+                    ] )
+            ]
+      ]
+
+-- ---- Rows of one kind
+
+pub uniform-all : (test : ℕ → Bool) (rows : List ℕ) → ((i row : ℕ) → get_elem? rows i ≡ Some row → test row ≡ true)
+    → uniform test rows ≡ true
+uniform-all test [] each = refl
+uniform-all test (first ∷ rest) each =
+    ap (λ it. cond it (uniform test rest) false) (each 0 first refl) ∙ uniform-all test rest (λ i row at. each (suc i) row at)
+
+pub uniform-not : (test : ℕ → Bool) (rows : List ℕ) (i row : ℕ) → get_elem? rows i ≡ Some row → test row ≡ false
+    → uniform test rows ≡ false
+uniform-not test [] i row at is = absurd (grind only at)
+uniform-not test (first ∷ rest) zero row at is =
+    let same : first ≡ row = grind only at in
+    ap (λ it. cond it (uniform test rest) false) (ap test same ∙ is)
+uniform-not test (first ∷ rest) (suc i) row at is =
+    ap (λ it. cond (test first) it false) (uniform-not test rest i row at is) ∙ either (test first)
+  where
+    either : (it : Bool) → cond it false false ≡ false
+    either true = refl
+    either false = refl
+
+pub past-first : (i : ℕ) (rows : List ℕ) → get_elem? (drop 1 rows) i ≡ get_elem? rows (suc i)
+past-first i [] = refl
+past-first i (first ∷ rest) = refl
+
+-- ---- Counts along the sorted rows
+
+pub ahead-most : (labels : List ℕ) (sorted : List (Float × ℕ)) (c i j : ℕ) → i ≤ j → ahead labels sorted c i ≤ ahead labels sorted c j
+ahead-most labels sorted c i zero most = let is : i ≡ 0 = omega only most in let same = ap (ahead labels sorted c) is in omega only same
+ahead-most labels sorted c i (suc j) most = elim (either i j most) [
+  | inl early ↦ let before = ahead-most labels sorted c i j early in more _ _ _ before
+  | inr same ↦ let is = ap (ahead labels sorted c) same in omega only is
+  ]
+  where
+    either : (i j : ℕ) → i ≤ suc j → (i ≤ j) ⊎ (i ≡ suc j)
+    either i j most = omega only most
+    more : (a b x : ℕ) → a ≤ b → a ≤ b + x
+    more a b x most = omega only most
+
+-- A class either is not among the first rows, or one of them has it.
+pub ahead-found : (labels : List ℕ) (sorted : List (Float × ℕ)) (c n : ℕ)
+    → (ahead labels sorted c n ≡ 0) ⊎ ((j : ℕ) × (j < n) × (label_at labels sorted j ≡ c))
+ahead-found labels sorted c zero = inl refl
+ahead-found labels sorted c (suc n) = elim (bump (label_at labels sorted n) c) [
+  | inl hit ↦ inr (n, omega, hit.0)
+  | inr miss ↦ elim (ahead-found labels sorted c n) [
+      | inl empty ↦ inl (let zero-more = miss.1 in both _ _ empty zero-more)
+      | inr full ↦ inr (full.0, (let less = full.1 in omega only less), full.2)
+      ]
+  ]
+  where
+    both : (a b : ℕ) → a ≡ 0 → b ≡ 0 → a + b ≡ 0
+    both a b one two = omega only (one, two)
+
+pub votes-most : (labels : List ℕ) (c : ℕ) (rows : List ℕ) → votes labels c rows ≤ length rows
+votes-most labels c [] = omega
+votes-most labels c (first ∷ rest) =
+    let later = votes-most labels c rest in
+    elim (bump (get_or labels first 0) c) [
+      | inl hit ↦ let one = hit.1 in more _ _ _ one later
+      | inr miss ↦ let none = miss.1 in less _ _ _ none later
+      ]
+  where
+    more : (a b n : ℕ) → a ≡ 1 → b ≤ n → a + b ≤ suc n
+    more a b n is most = omega only (is, most)
+    less : (a b n : ℕ) → a ≡ 0 → b ≤ n → a + b ≤ suc n
+    less a b n is most = omega only (is, most)
+
+-- ---- Offers
+
+pub offered-next : (least other feature : ℕ) (sorted : List (Float × ℕ)) (gains : ℕ → Float) (first best : Option grow-Split)
+    (i d : ℕ) (gain : Float) → other ≡ least → best ≡ offered least feature sorted gains first d → i ≡ suc d → gain ≡ gains i
+    → offer other feature sorted best i gain ≡ offered least feature sorted gains first (suc d)
+offered-next least other feature sorted gains first best i d gain same best-is place gain-is =
+    ap₂ (λ l b. offer l feature sorted b i gain) same best-is
+      ∙ ap₂ (λ k g. offer least feature sorted (offered least feature sorted gains first d) k g) place (gain-is ∙ ap gains place)
+
+-- ---- Lists
+
+pub level : {A : Type 0} (size : ℕ) (x : A) (c : ℕ) → get_or (replicate size x) c x ≡ x
+unfolding replicate
+level zero x c = refl
+level (suc size) x zero = refl
+level (suc size) x (suc c) = level size x c
+
+pub apart-snoc : (shares : List (ℕ × Float)) (last : ℕ × Float) → Ordered (λ a b. a.0 ≢ b.0) shares
+    → ((i : ℕ) (it : ℕ × Float) → get_elem? shares i ≡ Some it → it.0 ≢ last.0)
+    → Ordered (λ a b. a.0 ≢ b.0) (shares ++ [ last ])
+apart-snoc shares last apart new =
+    ordered-join shares [ last ] apart (ordered-cons last [] (λ j y at. absurd (grind only at)) ordered-none)
+      (λ i j x y at at-2. subst (λ it. x.0 ≢ it) (ap (λ it. it.0) (only j y at-2)) (new i x at))
+  where
+    only : (j : ℕ) (y : ℕ × Float) → get_elem? [ last ] j ≡ Some y → last ≡ y
+    only zero y at = grind only at
+    only (suc j) y at = absurd (grind only at)
+
+pub number-twice : (x : Float) → numbers.number (numbers.number x) ≡ numbers.number x
+number-twice (fin _ _ _) = refl
+number-twice (inf _) = refl
+number-twice (nan _ _ _) = refl
+
+pub two-is : numbers.number (RattleIeee.Bits.of_bits binary64 4611686018427387904) ≡ float 2
+two-is = refl
+
+pub one-is : numbers.number (RattleIeee.Bits.of_bits binary64 4607182418800017408) ≡ float 1
+one-is = refl
+
+pub zero-is : numbers.number (RattleIeee.Bits.of_bits binary64 0) ≡ numbers.zero
+zero-is = refl

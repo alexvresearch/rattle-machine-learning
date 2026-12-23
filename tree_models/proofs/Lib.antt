@@ -8,22 +8,28 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not, swap_permutes, take_at
 use Rattle.tree_models.contracts {𝓁} as contracts
 use Rattle.core.contracts {𝓁} as float-copies
-from Rattle.core.specs.Traits.Clone use all_equal, AreClones, IsEquality, or_itself, same as same-number
+from Rattle.core.specs.Traits.Clone use all_equal, AreClones, Equal, IsEquality, or_itself, same as same-number
 pub mod Lists
 pub mod Tallies
 pub mod Buckets
 pub mod Cuts
+pub mod Votes
 from Rattle.tree_models.crate.proofs.Cuts use
     below-number, between-is, number-below, offer-beaten, offer-short, offer-tied, offer-wins, sided-over, sided-under,
     stretch-swap
+from Rattle.tree_models.crate.proofs.Votes use
+    ahead-found, ahead-most, apart-snoc, hit, lead-step, level, number-twice, offered-next, one-is, past-first, put-any, two-is,
+    uniform-all, uniform-not, votes-found, votes-most, votes-next, zero-is
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from Rattle.tree_models.crate.proofs.Buckets use
-    gathered-found, gathered-long, gathered-perm, joined-at, kept-put, level-step, lists-equal, next-step, numbered-apart,
+    back-at, front-at, ordered-none, gathered-found, gathered-long, gathered-perm, joined-at, kept-put, level-step, lists-equal, next-step, numbered-apart,
     one-pass, ordered-moved, picked-tally, placed-step, put-other, rows-ascend, take-all, two-passes, valued-moved, valued-perm, valued-snoc
 use Rattle.numeric.specs as numbers
 from Rattle.numeric.specs.Order use rising-total
 from Rattle.core.specs.Traits.Cmp use IsAtMost, IsTotalOrder
 from Rattle.core.specs.Lemmas.Lists use moves_to
-from RattleIeee.Arithmetic use add, div
+from RattleIeee.Arithmetic use add, div, mul, sub
 from RattleIeee.Compare use eq, le, lt
 pub mod Growing
 from Rattle.tree_models.crate.proofs.Lists use at-below, below-moved, codes-below, drop-next, drop-set, each-none, each-set, each-snoc, nones, read, snoc-at, snoc-long, Each, each-drop, each-take, lists-same, sorted-under
@@ -39,7 +45,7 @@ from native.List use get_elem?-eq-get_or, drop, drop_of_length-le, get_elem?, ge
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌, ◌++◌, Perm, Permᴰ
 use std.List.Perm
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
 from RattleLanguage.Options use is_some
 from RattleIeee.Float use Float, binary64
 from std.Option use none, some
@@ -1136,28 +1142,797 @@ classifier-impl-Answer-for-Vote-read-loop-probabilities-preserved known =
         (each-snoc {P = λ it. it.0 < known.args.classes} known.loop-probabilities.probabilities _ small before.named);
     }
 
+-- ---- Leaves
+
+-- The label of a row, as the specification reads it.
+label-of : (labels rows : List ℕ) (i row label : ℕ) → get_elem? rows i ≡ Some row → get_elem? labels row ≡ Some label
+    → get_or labels (get_or rows i 0) 0 ≡ label
+label-of labels rows i row label at named = ap (λ it. get_or labels it 0) (read rows i row 0 at) ∙ read labels row label 0 named
+
+late-at : (i row : ℕ) (rows : List ℕ) → 1 ≤ i → get_elem? rows i ≡ Some row → get_elem? (drop 1 rows) (i - 1) ≡ Some row
+late-at i row rows any at = past-first (i - 1) rows ∙ ap (get_elem? rows) (whole i any) ∙ at
+  where
+    whole : (i : ℕ) → 1 ≤ i → suc (i - 1) ≡ i
+    whole i any = omega only any
+
+pub classifier-impl-Target-for-Gini-a-pure-loop-i-preserved : goal.classifier-impl-Target-for-Gini-a-pure-loop-i-preserved-goal
+classifier-impl-Target-for-Gini-a-pure-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let some = before.0 in
+    ( omega only (next, some)
+    , λ j row from less at. elim (last-or j known.loop-i.i (subst (λ it. j < it) next less)) [
+        | inl old ↦ before.1 j row from old at
+        | inr here ↦
+            ap (λ it. get_or known.args.self.now.labels.now it 0)
+                (one-number (sym at ∙ ap (get_elem? known.args.rows.now) here ∙ known.element-rows-2.is))
+              ∙ read known.args.self.now.labels.now _ _ 0 known.element-self-labels-2.is ∙ known.if-labels-first.is
+        ] )
+
+pub classifier-impl-Target-for-Gini-a-pure-returns-then-labels-first :
+    goal.classifier-impl-Target-for-Gini-a-pure-returns-then-labels-first-goal
+classifier-impl-Target-for-Gini-a-pure-returns-then-labels-first known = record {
+    alike =
+      let labels = known.args.self.now.labels.now in
+      let rows = known.args.rows.now in
+      let head = label-of labels rows 0 known.element-rows.value known.element-self-labels.value known.element-rows.is known.element-self-labels.is in
+      let here = read labels known.element-rows-2.value known.element-self-labels-2.value 0 known.element-self-labels-2.is in
+      sym (uniform-not (λ row. eqb (get_or labels row 0) (get_or labels (get_or rows 0 0) 0)) (drop 1 rows) (known.loop-i.i - 1)
+        known.element-rows-2.value (late-at known.loop-i.i known.element-rows-2.value rows known.loop-i.invariant.0 known.element-rows-2.is)
+        (ap₂ eqb here head ∙ (eqb-eq-false_iff _ _).1 known.if-labels-first.is));
+  }
+
+pub classifier-impl-Target-for-Gini-a-pure-returns : goal.classifier-impl-Target-for-Gini-a-pure-returns-goal
+classifier-impl-Target-for-Gini-a-pure-returns known = record {
+    alike =
+      let labels = known.args.self.now.labels.now in
+      let rows = known.args.rows.now in
+      let head = label-of labels rows 0 known.element-rows.value known.element-self-labels.value known.element-rows.is known.element-self-labels.is in
+      let end = known.loop-i-test.is in
+      let long = known.len.ensures.value in
+      sym (uniform-all (λ row. eqb (get_or labels row 0) (get_or labels (get_or rows 0 0) 0)) (drop 1 rows) (λ i row at.
+        let there = sym (past-first i rows) ∙ at in
+        let inside = at_bound rows (suc i) there in
+        ap₂ eqb (known.loop-i.invariant.1 (suc i) row (omega) (omega only (inside, end, long)) there) head
+          ∙ (eqb-eq-true_iff _ _).1 refl));
+  }
+
+pub regressor-impl-Target-for-SquaredError-a-pure-loop-i-preserved :
+    goal.regressor-impl-Target-for-SquaredError-a-pure-loop-i-preserved-goal
+regressor-impl-Target-for-SquaredError-a-pure-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let some = before.0 in
+    ( omega only (next, some)
+    , λ j row from less at. elim (last-or j known.loop-i.i (subst (λ it. j < it) next less)) [
+        | inl old ↦ before.1 j row from old at
+        | inr here ↦
+            ap (λ it. eq it known.element-self-targets.value)
+              (ap (λ it. get_or known.args.self.now.targets.now it numbers.zero)
+                  (one-number (sym at ∙ ap (get_elem? known.args.rows.now) here ∙ known.element-rows-2.is))
+                ∙ read known.args.self.now.targets.now _ _ numbers.zero known.element-self-targets-2.is)
+              ∙ known.if-targets-first.is
+        ] )
+
+target-is : (targets : List Float) (rows : List ℕ) (i row : ℕ) (value : Float) → get_elem? rows i ≡ Some row
+    → get_elem? targets row ≡ Some value → specs.target_of targets rows i ≡ value
+target-is targets rows i row value at named =
+    ap (λ it. get_or targets it numbers.zero) (read rows i row 0 at) ∙ read targets row value numbers.zero named
+
+pub regressor-impl-Target-for-SquaredError-a-pure-returns-then-targets-first :
+    goal.regressor-impl-Target-for-SquaredError-a-pure-returns-then-targets-first-goal
+regressor-impl-Target-for-SquaredError-a-pure-returns-then-targets-first known = record {
+    alike =
+      let targets = known.args.self.now.targets.now in
+      let rows = known.args.rows.now in
+      let head = target-is targets rows 0 known.element-rows.value known.element-self-targets.value known.element-rows.is known.element-self-targets.is in
+      let here = read targets known.element-rows-2.value known.element-self-targets-2.value numbers.zero known.element-self-targets-2.is in
+      sym (uniform-not (λ row. eq (get_or targets row numbers.zero) (get_or targets (get_or rows 0 0) numbers.zero)) (drop 1 rows)
+        (known.loop-i.i - 1) known.element-rows-2.value
+        (late-at known.loop-i.i known.element-rows-2.value rows known.loop-i.invariant.0 known.element-rows-2.is)
+        (ap₂ eq here head ∙ known.if-targets-first.is));
+  }
+
+pub regressor-impl-Target-for-SquaredError-a-pure-returns : goal.regressor-impl-Target-for-SquaredError-a-pure-returns-goal
+regressor-impl-Target-for-SquaredError-a-pure-returns known = record {
+    alike =
+      let targets = known.args.self.now.targets.now in
+      let rows = known.args.rows.now in
+      let head = target-is targets rows 0 known.element-rows.value known.element-self-targets.value known.element-rows.is known.element-self-targets.is in
+      let end = known.loop-i-test.is in
+      let long = known.len.ensures.value in
+      sym (uniform-all (λ row. eq (get_or targets row numbers.zero) (get_or targets (get_or rows 0 0) numbers.zero)) (drop 1 rows) (λ i row at.
+        let there = sym (past-first i rows) ∙ at in
+        let inside = at_bound rows (suc i) there in
+        ap (eq (get_or targets row numbers.zero)) head
+          ∙ known.loop-i.invariant.1 (suc i) row (omega) (omega only (inside, end, long)) there));
+  }
+
+pub classifier-impl-Target-for-Gini-a-leaf-loop-i-init : goal.classifier-impl-Target-for-Gini-a-leaf-loop-i-init-goal
+classifier-impl-Target-for-Gini-a-leaf-loop-i-init known =
+    let old = known.ranges.self-invariant in
+    record {
+      winner = old.named known.element-rows.value known.element-self-labels.value known.element-self-labels.is;
+      long = old.paired.1;
+      counted = λ c. (old.clear c).2;
+      leads = λ c. (omega, λ _. inr refl);
+      first = λ row _ at.
+        sym (read known.args.self.old.labels.now _ _ 0 known.element-self-labels.is)
+          ∙ ap (λ it. get_or known.args.self.old.labels.now it 0) (one-number (sym known.element-rows.is ∙ at));
+    }
+
+front-long : {A : Type 0} (n : ℕ) (list : List A) → length (take n list) ≤ n
+front-long zero list = omega
+front-long (suc n) [] = omega
+front-long (suc n) (first ∷ rest) = let later = front-long n rest in omega only later
+
+pub classifier-impl-Target-for-Gini-a-leaf-overflow_add-votes : goal.classifier-impl-Target-for-Gini-a-leaf-overflow_add-votes-goal
+classifier-impl-Target-for-Gini-a-leaf-overflow_add-votes known =
+    let label = known.element-self-labels-2.value in
+    let rows = known.args.rows.now in
+    let held = sym (read known.deref.result.now label known.element-value.value 0 known.element-value.is)
+      ∙ ap (λ it. get_or it label 0) known.deref.ensures.value ∙ known.loop-i.invariant.counted label in
+    let most = votes-most known.args.self.old.labels.now label (take known.loop-i.i rows) in
+    let few = front-long known.loop-i.i rows in
+    let test = known.loop-i-test.is in
+    let range = known.len.range in
+    omega only (held, most, few, test, range)
+
+pub classifier-impl-Target-for-Gini-a-leaf-loop-i-preserved : goal.classifier-impl-Target-for-Gini-a-leaf-loop-i-preserved-goal
+classifier-impl-Target-for-Gini-a-leaf-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let labels = known.args.self.old.labels.now in
+    let rows = known.args.rows.now in
+    let i = known.loop-i.i in
+    let row = known.element-rows-2.value in
+    let label = known.element-self-labels-2.value in
+    let named = read labels row label 0 known.element-self-labels-2.is in
+    let place = known.i.is ∙ suc-next i in
+    let old = λ (c : ℕ). specs.votes labels c (take i rows) in
+    let new = λ (c : ℕ). specs.votes labels c (take known.i.result rows) in
+    let counts : (c : ℕ) → new c ≡ old c + hit label c = λ c.
+      ap (λ it. specs.votes labels c (take it rows)) place ∙ votes-next labels c row i rows known.element-rows-2.is
+        ∙ ap (λ it. old c + hit it c) named in
+    let inside : label < length known.loop-i.self-votes =
+      subst (λ it. label < length it) known.deref.ensures.value (at_bound known.deref.result.now label known.element-value.is) in
+    let held = sym (ap (λ it. get_or it label 0) known.deref.ensures.value)
+      ∙ read known.deref.result.now label known.element-value.value 0 known.element-value.is in
+    let list : known.borrow-deref_mut.new ≡ set known.loop-i.self-votes label known.votes.result =
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it label known.votes.result) known.deref_mut.ensures.before in
+    let counted : (c : ℕ) → get_or known.borrow-deref_mut.new c 0 ≡ new c = λ c.
+      ap (λ it. get_or it c 0) list ∙ put-any known.loop-i.self-votes label known.votes.result 0 old new (λ _ k. k) counts before.counted inside
+        (known.votes.is ∙ suc-next known.element-value.value ∙ ap suc (sym held ∙ before.counted label)) c in
+    let here : known.votes.result ≡ new label =
+      sym (ap (λ it. get_or it label 0) list ∙ get_or-set_same known.loop-i.self-votes label known.votes.result 0 inside) ∙ counted label in
+    let most : known.element-value-3.value ≡ new known.loop-i.winner =
+      sym (read known.deref-most.result.now known.loop-i.winner known.element-value-3.value 0 known.element-value-3.is)
+        ∙ ap (λ it. get_or it known.loop-i.winner 0) known.deref-most.ensures.value ∙ counted known.loop-i.winner in
+    let small = known.ranges.self-invariant.named row label known.element-self-labels-2.is in
+    let first : i ≡ 0 → known.loop-i.winner ≡ label = λ start.
+      before.first row start (ap (get_elem? rows) (sym start) ∙ known.element-rows-2.is) ∙ named in
+    let lead = lead-step old new known.loop-i.winner known.after-if-votes-most.winner label i counts before.leads first
+      (elim known.after-if-votes-most.branch [
+        | inl way ↦ inl (way.winner-is, elim way.after-if-votes-most-2.branch [
+            | inl more ↦ inl (let wins = more.if-votes-most.is in omega only (wins, here, most))
+            | inr tie ↦ inr (sym here ∙ tie.if-votes-most-else-votes-most.is ∙ most, tie.if-label-winner.is)
+            ])
+        | inr way ↦ inr (way.winner-is, (let wins = way.if-votes-most.is in omega only (wins, here, most)), elim way.not-then-votes-most.branch [
+            | inl less ↦ inl (λ same. less.if-votes-most-else-votes-most.is (here ∙ same ∙ sym most))
+            | inr tie ↦ inr tie.if-label-winner.is
+            ])
+        ]) in
+    record {
+      winner = elim known.after-if-votes-most.branch [
+          | inl way ↦ subst (λ it. it < length known.args.self.old.left) (sym way.winner-is) small
+          | inr way ↦ subst (λ it. it < length known.args.self.old.left) (sym way.winner-is) before.winner
+          ];
+      long = ap length list ∙ length-set known.loop-i.self-votes label known.votes.result ∙ before.long;
+      counted = counted;
+      leads = λ c. ((lead c).0, λ less. inl ((lead c).1 less));
+      first = λ row start _. absurd (omega only (place, start));
+    }
+
+pub classifier-impl-Target-for-Gini-a-leaf-loop-i-2-init : goal.classifier-impl-Target-for-Gini-a-leaf-loop-i-2-init-goal
+classifier-impl-Target-for-Gini-a-leaf-loop-i-2-init known =
+    let before = known.loop-i.invariant in
+    let rows = known.args.rows.now in
+    let end = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let all = take-all known.loop-i.i rows (omega only (end, long)) in
+    let new = known.new-probabilities.ensures.value in
+    record {
+      long = before.long;
+      named = subst (specs.Labels (length known.args.self.old.left)) (sym new) (λ i it at. absurd (grind only at));
+      cleared = λ c. inl (before.counted c ∙ ap (specs.votes known.args.self.old.labels.now c) all);
+      shares = λ i it at. absurd (nothing i it (ap (λ it. get_elem? it i) (sym new) ∙ at));
+      past = λ j row less _. absurd (omega only less);
+      apart = subst (specs.Ordered (λ a b. a.0 ≢ b.0)) (sym new) ordered-none;
+    }
+  where
+    nothing : (i : ℕ) (it : ℕ × Float) → get_elem? [] i ≡ Some it → ⊥
+    nothing i it at = grind only at
+
 pub classifier-impl-Target-for-Gini-a-leaf-loop-i-2-preserved :
     goal.classifier-impl-Target-for-Gini-a-leaf-loop-i-2-preserved-goal
 classifier-impl-Target-for-Gini-a-leaf-loop-i-2-preserved known =
     let before = known.loop-i-2.invariant in
     let groups = length known.args.self.old.left in
+    let labels = known.args.self.old.labels.now in
+    let rows = known.args.rows.now in
+    let i = known.loop-i-2.i in
+    let row = known.element-rows-2.value in
     let label = known.element-self-labels-2.value in
-    let small : label < groups =
-      let there = at_bound known.deref-2.result.now label known.element-value.is in
-      let long = ap length known.deref-2.ensures.value in
-      let same = before.left in omega only (there, long, same) in
-    elim known.if-deref-zero.branch [
-      | inl way ↦ record {
-          left = ap length way.self-left-is ∙ sym (ap length way.deref_mut-then-deref-zero.ensures.after)
-            ∙ way.deref_mut-then-deref-zero.range-last_length ∙ ap length way.deref_mut-then-deref-zero.ensures.before ∙ before.left;
-          named = subst (specs.Labels groups) (sym (way.probabilities-is ∙ way.push.ensures.value))
-            (each-snoc {P = λ it. it.0 < groups} known.loop-i-2.probabilities _ small before.named);
-        }
-      | inr way ↦ record {
-          left = ap length way.self-left-is ∙ before.left;
-          named = subst (specs.Labels groups) (sym way.probabilities-is) before.named;
-        }
+    let old = known.loop-i-2.self-votes in
+    let shares = known.loop-i-2.probabilities in
+    let named = read labels row label 0 known.element-self-labels-2.is in
+    let next = known.i.is in
+    let there : label < length old =
+      subst (λ it. label < length it) known.deref-votes.ensures.value (at_bound known.deref-votes.result.now label known.element-value.is) in
+    let small : label < groups = let same = before.long in omega only (there, same) in
+    let held : get_or old label 0 ≡ known.element-value.value =
+      sym (ap (λ it. get_or it label 0) known.deref-votes.ensures.value)
+        ∙ read known.deref-votes.result.now label known.element-value.value 0 known.element-value.is in
+    let label-at : (j other : ℕ) → j ≡ i → get_elem? rows j ≡ Some other → get_or labels other 0 ≡ label = λ j other here at.
+      ap (λ it. get_or labels it 0) (one-number (sym at ∙ ap (get_elem? rows) here ∙ known.element-rows-2.is)) ∙ named in
+    elim known.if-votes-gt0.branch [
+      | inl way ↦
+          let some = way.if-votes-gt0.is in
+          let share = way.plain.result in
+          let list : known.if-votes-gt0.self-votes ≡ set old label 0 =
+            way.self-votes-is ∙ sym way.deref_mut-then-votes-gt0.ensures.after ∙ way.end-value
+              ∙ ap (λ it. set it label 0) way.deref_mut-then-votes-gt0.ensures.before in
+          let more : known.if-votes-gt0.probabilities ≡ shares ++ [ (label, share) ] = way.probabilities-is ∙ way.push.ensures.value in
+          let gone : get_or known.if-votes-gt0.self-votes label 0 ≡ 0 =
+            ap (λ it. get_or it label 0) list ∙ get_or-set_same old label 0 0 there in
+          let kept : (c : ℕ) → label ≢ c → get_or known.if-votes-gt0.self-votes c 0 ≡ get_or old c 0 = λ c apart.
+            ap (λ it. get_or it c 0) list ∙ get_or-set-ne old label c 0 0 apart in
+          let none : (c : ℕ) → get_or old c 0 ≡ 0 → get_or known.if-votes-gt0.self-votes c 0 ≡ 0 = λ c zero-is.
+            elim (same_or_not label c) [
+              | inl same ↦ subst (λ it. get_or known.if-votes-gt0.self-votes it 0 ≡ 0) same gone
+              | inr apart ↦ kept c apart ∙ zero-is
+              ] in
+          let whole : known.element-value.value ≡ specs.votes labels label rows = elim (before.cleared label) [
+              | inl same ↦ sym held ∙ same
+              | inr zero-is ↦ let empty = zero-is.0 in absurd (omega only (empty, held, some))
+              ] in
+          let last-share : numbers.number share
+              ≡ div binary64 (specs.float (specs.votes labels label rows)) (specs.float (length rows)) =
+            way.plain.ensures.value ∙ ap₂ (div binary64) (way.count.ensures.value ∙ ap specs.float whole)
+              (way.count-then-votes-gt0.ensures.value ∙ ap specs.float way.len-then-votes-gt0.ensures.value) in
+          record {
+            long = ap length list ∙ length-set old label 0 ∙ before.long;
+            named = subst (specs.Labels groups) (sym more) (each-snoc {P = λ it. it.0 < groups} shares (label, share) small before.named);
+            cleared = λ c. elim (same_or_not label c) [
+                | inl same ↦ inr
+                    ( subst (λ it. get_or known.if-votes-gt0.self-votes it 0 ≡ 0) same gone, length shares + 0, share
+                    , ap (λ it. get_elem? it (length shares + 0)) more ∙ back-at shares [ (label, share) ] 0 ∙ ap (λ it. Some (it, share)) same )
+                | inr apart ↦ elim (before.cleared c) [
+                    | inl still ↦ inl (kept c apart ∙ still)
+                    | inr listed ↦ inr
+                        ( kept c apart ∙ listed.0, listed.1, listed.2
+                        , ap (λ it. get_elem? it listed.1) more ∙ front-at shares [ (label, share) ] listed.1 (c, listed.2) listed.3 )
+                    ]
+                ];
+            shares = λ j it at. elim (snoc-at shares (label, share) j it (ap (λ it. get_elem? it j) (sym more) ∙ at)) [
+                | inl early ↦ let said = before.shares j it early in (none it.0 said.0, said.1, said.2)
+                | inr last ↦
+                    subst (λ it. (get_or known.if-votes-gt0.self-votes it.0 0 ≡ 0) × (0 < specs.votes labels it.0 rows)
+                        × (numbers.number it.1 ≡ div binary64 (specs.float (specs.votes labels it.0 rows)) (specs.float (length rows))))
+                      (sym last) (gone, omega only (some, whole), last-share)
+                ];
+            past = λ j other less at. elim (last-or j i (subst (λ it. j < it) next less)) [
+                | inl early ↦ none (get_or labels other 0) (before.past j other early at)
+                | inr here ↦ subst (λ it. get_or known.if-votes-gt0.self-votes it 0 ≡ 0) (sym (label-at j other here at)) gone
+                ];
+            apart = subst (specs.Ordered (λ a b. a.0 ≢ b.0)) (sym more)
+              (apart-snoc shares (label, share) before.apart (λ j it at same.
+                let empty = (before.shares j it at).0 in
+                let there = ap (λ it. get_or old it 0) same in
+                absurd (omega only (empty, there, held, some))));
+          }
+      | inr way ↦
+          let list = way.self-votes-is in
+          let more = way.probabilities-is in
+          let empty = way.if-votes-gt0.is in
+          record {
+            long = ap length list ∙ before.long;
+            named = subst (specs.Labels groups) (sym more) before.named;
+            cleared = λ c. elim (before.cleared c) [
+                | inl still ↦ inl (ap (λ it. get_or it c 0) list ∙ still)
+                | inr listed ↦ inr (ap (λ it. get_or it c 0) list ∙ listed.0, listed.1, listed.2, ap (λ it. get_elem? it listed.1) more ∙ listed.3)
+                ];
+            shares = λ j it at.
+              let said = before.shares j it (ap (λ it. get_elem? it j) (sym more) ∙ at) in
+              (ap (λ list. get_or list it.0 0) list ∙ said.0, said.1, said.2);
+            past = λ j other less at. ap (λ it. get_or it (get_or labels other 0) 0) list ∙ elim (last-or j i (subst (λ it. j < it) next less)) [
+                | inl early ↦ before.past j other early at
+                | inr here ↦ ap (λ it. get_or old it 0) (label-at j other here at) ∙ held ∙ least-zero known.element-value.value empty
+                ];
+            apart = subst (specs.Ordered (λ a b. a.0 ≢ b.0)) (sym more) before.apart;
+          }
       ]
+  where
+    least-zero : (n : ℕ) → n ≤ 0 → n ≡ 0
+    least-zero n most = omega only most
+
+-- After the last row, every count is back at zero.
+all-clear : (labels rows votes : List ℕ) (i : ℕ) → length rows ≤ i
+    → ((j row : ℕ) → j < i → get_elem? rows j ≡ Some row → get_or votes (get_or labels row 0) 0 ≡ 0)
+    → (c : ℕ) → (get_or votes c 0 ≡ specs.votes labels c rows) ⊎ (get_or votes c 0 ≡ 0) → get_or votes c 0 ≡ 0
+all-clear labels rows votes i end past c (inr clear) = clear
+all-clear labels rows votes i end past c (inl still) = elim (none-or (specs.votes labels c rows)) [
+  | inl empty ↦ still ∙ empty
+  | inr full ↦
+      let found = votes-found labels c rows full in
+      let inside = at_bound rows found.0 found.2 in
+      ap (λ it. get_or votes it 0) (sym found.3) ∙ past found.0 found.1 (omega only (inside, end)) found.2
+  ]
+  where
+    none-or : (n : ℕ) → (n ≡ 0) ⊎ (0 < n)
+    none-or n = omega
+
+pub classifier-impl-Target-for-Gini-a-leaf-invariant_of-self : goal.classifier-impl-Target-for-Gini-a-leaf-invariant_of-self-goal
+classifier-impl-Target-for-Gini-a-leaf-invariant_of-self known =
+    let old = known.ranges.self-invariant in
+    let done = known.loop-i-2.invariant in
+    let end = known.loop-i-2-test.is in
+    let long = known.len-2.ensures.value in
+    record {
+      paired = (old.paired.0, done.long);
+      clear = λ c.
+        ( (old.clear c).0, (old.clear c).1
+        , all-clear known.args.self.old.labels.now known.args.rows.now known.loop-i-2.self-votes known.loop-i-2.i (omega only (end, long)) done.past c
+            (elim (done.cleared c) [ | inl still ↦ inl still | inr listed ↦ inr listed.0 ]) );
+      named = old.named;
+    }
+
+pub classifier-impl-Target-for-Gini-a-leaf-returns : goal.classifier-impl-Target-for-Gini-a-leaf-returns-goal
+classifier-impl-Target-for-Gini-a-leaf-returns known =
+    let labels = known.args.self.old.labels.now in
+    let rows = known.args.rows.now in
+    let first = known.loop-i.invariant in
+    let done = known.loop-i-2.invariant in
+    let end = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let end-2 = known.loop-i-2-test.is in
+    let long-2 = known.len-2.ensures.value in
+    let some = known.requires.some in
+    let all = take-all known.loop-i.i rows (omega only (end, long)) in
+    let new = known.end-self in
+    let groups = ap (λ it. length it.left) new in
+    record {
+      same = (ap (λ it. length it.labels.now) new, groups);
+      fits = subst (λ it. (known.loop-i.winner < it) × specs.Labels it known.loop-i-2.probabilities) (sym groups) (first.winner, done.named);
+      rules =
+        ( ap (λ it. specs.one_class it.labels.now) new, ap (λ it. specs.gini it.labels.now (length it.left)) new
+        , λ rows vote said. subst (λ it. specs.Voted it.labels.now rows vote.winner vote.probabilities) new said );
+      sums_up =
+        ( subst (λ it. specs.Leads labels it known.loop-i.winner) all (λ c. ((first.leads c).0, λ less. elim ((first.leads c).1 less) [
+              | inl fewer ↦ fewer
+              | inr start ↦ absurd (omega only (start, end, long, some))
+              ]))
+        , λ i it at. ((done.shares i it at).1, (done.shares i it at).2)
+        , λ c voted. elim (done.cleared c) [
+              | inl still ↦
+                  let clear = all-clear labels rows known.loop-i-2.self-votes known.loop-i-2.i (omega only (end-2, long-2)) done.past c (inl still) in
+                  absurd (omega only (clear, still, voted))
+              | inr listed ↦ (listed.1, listed.2, listed.3)
+              ]
+        , done.apart );
+    }
+
+pub regressor-impl-Target-for-SquaredError-a-leaf-loop-i-init : goal.regressor-impl-Target-for-SquaredError-a-leaf-loop-i-init-goal
+regressor-impl-Target-for-SquaredError-a-leaf-loop-i-init known =
+    let some = known.requires.some in
+    ( omega, omega only some
+    , ap numbers.number (sym (target-is known.args.self.old.targets.now known.args.rows.now 0 _ _ known.element-rows.is known.element-self-targets.is)) )
+
+pub regressor-impl-Target-for-SquaredError-a-leaf-loop-i-preserved : goal.regressor-impl-Target-for-SquaredError-a-leaf-loop-i-preserved-goal
+regressor-impl-Target-for-SquaredError-a-leaf-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let some = before.0 in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let value = specs.target_of known.args.self.old.targets.now known.args.rows.now in
+    let here : known.element-self-targets-2.value ≡ value i =
+      sym (target-is known.args.self.old.targets.now known.args.rows.now i _ _ known.element-rows-2.is known.element-self-targets-2.is) in
+    let mean : numbers.number known.loop-i.mean ≡ numbers.number (specs.mean_of value (i - 1)) =
+      sym (number-twice known.loop-i.mean) ∙ ap numbers.number before.2 in
+    ( omega only (some, next), omega only (next, test, long)
+    , known.toward-mean.ensures.value
+        ∙ ap (λ it. numbers.number (moving it known.element-self-targets-2.value (i + 1))) mean
+        ∙ ap₂ (λ (it : Float) (size : ℕ). numbers.number (specs.toward (specs.mean_of value (i - 1)) it size)) here (up i some)
+        ∙ ap (λ it. numbers.number (specs.toward (specs.mean_of value (i - 1)) (value it) (i - 1 + 2))) (whole i some)
+        ∙ ap (specs.mean_of value) (sym (last i known.i.result some next)) )
+  where
+    -- `toward`, by the mean as a number.
+    moving : Float → Float → ℕ → Float
+    moving mean value size =
+        cond (is_finite (sub binary64 (numbers.number value) mean))
+          (add binary64 mean (mul binary64 (div binary64 (specs.float 1) (specs.float size)) (sub binary64 (numbers.number value) mean)))
+          (add binary64 (mul binary64 mean (sub binary64 (specs.float 1) (div binary64 (specs.float 1) (specs.float size))))
+            (mul binary64 (numbers.number value) (div binary64 (specs.float 1) (specs.float size))))
+    up : (i : ℕ) → 1 ≤ i → i + 1 ≡ i - 1 + 2
+    up i any = omega only any
+    whole : (i : ℕ) → 1 ≤ i → i ≡ suc (i - 1)
+    whole i any = omega only any
+    last : (i j : ℕ) → 1 ≤ i → j ≡ i + 1 → j - 1 ≡ suc (i - 1)
+    last i j any is = omega only (any, is)
+
+-- ---- Scores
+
+-- The row at a place of a sorted column, and its label or value there.
+row-of : (sorted : List (Float × ℕ)) (i : ℕ) (it : Float × ℕ) → get_elem? sorted i ≡ Some it → specs.row_at sorted i ≡ it.1
+row-of sorted i it at = ap (λ it. it.1) (read sorted i it (numbers.zero, 0) at)
+
+label-is : (labels : List ℕ) (sorted : List (Float × ℕ)) (i label : ℕ) (it : Float × ℕ) → get_elem? sorted i ≡ Some it
+    → get_elem? labels it.1 ≡ Some label → specs.label_at labels sorted i ≡ label
+label-is labels sorted i label it at named = ap (λ it. get_or labels it 0) (row-of sorted i it at) ∙ read labels it.1 label 0 named
+
+scaled-is : (scaled : List Float) (sorted : List (Float × ℕ)) (i : ℕ) (value : Float) (it : Float × ℕ) → get_elem? sorted i ≡ Some it
+    → get_elem? scaled it.1 ≡ Some value → specs.scaled_at scaled sorted i ≡ value
+scaled-is scaled sorted i value it at named =
+    ap (λ it. get_or scaled it numbers.zero) (row-of sorted i it at) ∙ read scaled it.1 value numbers.zero named
+
+place-up : (i next : ℕ) → 1 ≤ i → next ≡ i + 1 → next - 1 ≡ suc (i - 1)
+place-up i next any is = omega only (any, is)
+
+place-whole : (i : ℕ) → 1 ≤ i → i ≡ suc (i - 1)
+place-whole i any = omega only any
+
+pub classifier-impl-Target-for-Gini-a-score-loop-i-preserved : goal.classifier-impl-Target-for-Gini-a-score-loop-i-preserved-goal
+classifier-impl-Target-for-Gini-a-score-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let labels = known.args.self.old.labels.now in
+    let sorted = known.args.sorted.now in
+    let i = known.loop-i.i in
+    let label = known.element-self-labels.value in
+    let old = known.loop-i.self-right in
+    let test = known.loop-i-test.is in
+    let long = known.len-n.ensures.value in
+    let place = known.i.is ∙ suc-next i in
+    let named = label-is labels sorted i label known.element-sorted.value known.element-sorted.is known.element-self-labels.is in
+    let inside : label < length old =
+      subst (λ it. label < length it) known.deref-held.ensures.value (at_bound known.deref-held.result.now label known.element-value.is) in
+    let held : known.element-value.value ≡ specs.grown (specs.ahead labels sorted label i) =
+      sym (ap (λ it. get_or it label numbers.zero) (sym known.deref-held.ensures.value)
+        ∙ read known.deref-held.result.now label known.element-value.value numbers.zero known.element-value.is) ∙ before.counted label in
+    let more = add binary64 known.element-value.value known.float-one.result in
+    let one : known.float-one.result ≡ specs.float 1 = known.float-one.ensures.value ∙ one-is in
+    let two : known.float-twice.result ≡ specs.float 2 = known.float-twice.ensures.value ∙ two-is in
+    let list : known.borrow-deref_mut.new ≡ set old label more =
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it label more) known.deref_mut.ensures.before in
+    record {
+      inside = omega only (place, test, long);
+      right = ap length list ∙ length-set old label more ∙ before.right;
+      counted = λ c. ap (λ it. get_or it c numbers.zero) list
+        ∙ put-any old label more numbers.zero (λ c. specs.ahead labels sorted c i) (λ c. specs.ahead labels sorted c known.i.result)
+            (λ _. specs.grown) (λ c. ap (specs.ahead labels sorted c) place ∙ ap (λ it. specs.ahead labels sorted c i + hit it c) named)
+            before.counted inside (ap₂ (add binary64) held one) c;
+      squares = known.right_sq.is
+        ∙ ap₂ (add binary64) before.squares
+            (ap₂ (add binary64) (ap₂ (mul binary64) two (held ∙ ap (λ it. specs.grown (specs.ahead labels sorted it i)) (sym named))) one)
+        ∙ ap (specs.squares_left labels sorted) (sym place);
+    }
+
+pub classifier-impl-Target-for-Gini-a-score-loop-i-2-preserved : goal.classifier-impl-Target-for-Gini-a-score-loop-i-2-preserved-goal
+classifier-impl-Target-for-Gini-a-score-loop-i-2-preserved known =
+    let before = known.loop-i-2.invariant in
+    let labels = known.args.self.old.labels.now in
+    let sorted = known.args.sorted.now in
+    let i = known.loop-i-2.i in
+    let d = i - 1 in
+    let label = known.element-self-labels.value in
+    let left = known.loop-i-2.self-left in
+    let right = known.loop-i-2.self-right in
+    let test = known.loop-i-2-test.is in
+    let long = known.len-n.ensures.value in
+    let next = known.i.is in
+    let past = before.past in
+    let up = place-up i known.i.result past next in
+    let whole = place-whole i past in
+    let named = label-is labels sorted d label known.element-sorted.value known.element-sorted.is known.element-self-labels.is in
+    let first = specs.grown (specs.ahead labels sorted label (length sorted)) in
+    let one : known.float-one.result ≡ specs.float 1 = known.float-one.ensures.value ∙ one-is in
+    let two : known.float-twice.result ≡ specs.float 2 = known.float-twice.ensures.value ∙ two-is in
+    let inside-left : label < length left =
+      subst (λ it. label < length it) known.deref.ensures.value (at_bound known.deref.result.now label known.element-value.is) in
+    let inside-right : label < length right =
+      subst (λ it. label < length it) known.deref-2.ensures.value (at_bound known.deref-2.result.now label known.element-value-2.is) in
+    let held-left : known.element-value.value ≡ specs.grown (specs.ahead labels sorted label d) =
+      sym (ap (λ it. get_or it label numbers.zero) (sym known.deref.ensures.value)
+        ∙ read known.deref.result.now label known.element-value.value numbers.zero known.element-value.is) ∙ before.counted-left label in
+    let held-right : known.element-value-2.value ≡ specs.lowered first (specs.ahead labels sorted label d) =
+      sym (ap (λ it. get_or it label numbers.zero) (sym known.deref-2.ensures.value)
+        ∙ read known.deref-2.result.now label known.element-value-2.value numbers.zero known.element-value-2.is) ∙ before.counted-right label in
+    let more = add binary64 known.element-value.value known.float-one.result in
+    let less = sub binary64 known.element-value-2.value known.float-one.result in
+    let list-left : known.borrow-deref_mut-2.new ≡ set left label more =
+      sym known.deref_mut-2.ensures.after ∙ known.end-value ∙ ap (λ it. set it label more) known.deref_mut-2.ensures.before in
+    let list-right : known.borrow-deref_mut-3.new ≡ set right label less =
+      sym known.deref_mut-3.ensures.after ∙ known.end-value-2 ∙ ap (λ it. set it label less) known.deref_mut-3.ensures.before in
+    let counts : (c : ℕ) → specs.ahead labels sorted c (known.i.result - 1) ≡ specs.ahead labels sorted c d + hit label c = λ c.
+      ap (specs.ahead labels sorted c) up ∙ ap (λ it. specs.ahead labels sorted c d + hit it c) named in
+    let squares-left : known.left_sq.result ≡ specs.squares_left labels sorted (suc d) =
+      known.left_sq.is ∙ ap₂ (add binary64) before.squares-left
+        (ap₂ (add binary64) (ap₂ (mul binary64) two (held-left ∙ ap (λ it. specs.grown (specs.ahead labels sorted it d)) (sym named))) one) in
+    let squares-right : known.right_sq.result ≡ specs.squares_right labels sorted (suc d) =
+      known.right_sq.is ∙ ap₂ (sub binary64) before.squares-right
+        (ap₂ (sub binary64) (ap₂ (mul binary64) two (held-right
+          ∙ ap (λ it. specs.lowered (specs.grown (specs.ahead labels sorted it (length sorted))) (specs.ahead labels sorted it d)) (sym named))) one) in
+    let end = known.loop-i-test.is in
+    let whole-inside = known.loop-i.invariant.inside in
+    let all : known.loop-i.i ≡ length sorted = omega only (end, long, whole-inside) in
+    let before-is : known.before-2.result
+        ≡ div binary64 (specs.squares_left labels sorted (length sorted)) (specs.float (length sorted)) =
+      known.before-2.is ∙ ap₂ (div binary64) (known.loop-i.invariant.squares ∙ ap (specs.squares_left labels sorted) all)
+        (known.count.ensures.value ∙ ap specs.float long) in
+    let gain = ap₂ (sub binary64)
+      (ap₂ (add binary64)
+        (ap₂ (div binary64) (squares-left ∙ ap (specs.squares_left labels sorted) (sym whole)) known.count-2.ensures.value)
+        (ap₂ (div binary64) (squares-right ∙ ap (specs.squares_right labels sorted) (sym whole))
+          (known.count-3.ensures.value ∙ ap (λ it. specs.float (it - i)) long)))
+      before-is in
+    record {
+      past = omega only next;
+      inside = omega only (next, test, long);
+      left = ap length list-left ∙ length-set left label more ∙ before.left;
+      right = ap length list-right ∙ length-set right label less ∙ before.right;
+      width = known.consider.ensures.same.0 ∙ before.width;
+      least = known.consider.ensures.same.1 ∙ before.least;
+      counted-left = λ c. ap (λ it. get_or it c numbers.zero) list-left
+        ∙ put-any left label more numbers.zero (λ c. specs.ahead labels sorted c d) (λ c. specs.ahead labels sorted c (known.i.result - 1))
+            (λ _. specs.grown) counts before.counted-left inside-left (ap₂ (add binary64) held-left one) c;
+      counted-right = λ c. ap (λ it. get_or it c numbers.zero) list-right
+        ∙ put-any right label less numbers.zero (λ c. specs.ahead labels sorted c d) (λ c. specs.ahead labels sorted c (known.i.result - 1))
+            (λ c. specs.lowered (specs.grown (specs.ahead labels sorted c (length sorted)))) counts before.counted-right inside-right
+            (ap₂ (sub binary64) held-right one) c;
+      squares-left = squares-left ∙ ap (specs.squares_left labels sorted) (sym up);
+      squares-right = squares-right ∙ ap (specs.squares_right labels sorted) (sym up);
+      offered = known.consider.ensures.offered
+        ∙ offered-next known.args.search.old.min_leaf known.loop-i-2.search.min_leaf known.args.feature sorted (specs.gini_many labels sorted)
+            known.args.search.old.best known.loop-i-2.search.best i d _ before.least before.offered whole gain
+        ∙ ap (specs.offered known.args.search.old.min_leaf known.args.feature sorted (specs.gini_many labels sorted) known.args.search.old.best) (sym up);
+    }
+
+pub classifier-impl-Target-for-Gini-a-score-loop-i-3-init : goal.classifier-impl-Target-for-Gini-a-score-loop-i-3-init-goal
+classifier-impl-Target-for-Gini-a-score-loop-i-3-init known =
+    let before = known.loop-i-2.invariant in
+    let labels = known.args.self.old.labels.now in
+    let sorted = known.args.sorted.now in
+    let i = known.loop-i-2.i in
+    let inside = before.inside in
+    record {
+      left = before.left;
+      right = before.right;
+      cleared = λ c. elim (ahead-found labels sorted c (length sorted)) [
+          | inl empty ↦
+              let most = ahead-most labels sorted c (i - 1) (length sorted) (omega only inside) in
+              let early : specs.ahead labels sorted c (i - 1) ≡ 0 = omega only (empty, most) in
+              inl ( before.counted-left c ∙ ap specs.grown early
+                  , before.counted-right c ∙ ap₂ (λ a b. specs.lowered (specs.grown a) b) empty early )
+          | inr full ↦ inr (full.0, omega, full.1, full.2)
+          ];
+    }
+
+pub classifier-impl-Target-for-Gini-a-score-loop-i-3-preserved : goal.classifier-impl-Target-for-Gini-a-score-loop-i-3-preserved-goal
+classifier-impl-Target-for-Gini-a-score-loop-i-3-preserved known =
+    let before = known.loop-i-3.invariant in
+    let labels = known.args.self.old.labels.now in
+    let sorted = known.args.sorted.now in
+    let i = known.loop-i-3.i in
+    let label = known.element-self-labels.value in
+    let left = known.loop-i-3.self-left in
+    let right = known.loop-i-3.self-right in
+    let nil = known.float-zero.result in
+    let nil-is : nil ≡ numbers.zero = known.float-zero.ensures.value ∙ zero-is in
+    let next = known.i.is in
+    let named = label-is labels sorted i label known.element-sorted.value known.element-sorted.is known.element-self-labels.is in
+    let inside-left : label < length left =
+      subst (λ it. label < length it) known.deref_mut-4.ensures.before (at_bound known.deref_mut-4.result.old label known.element-value.is) in
+    let inside-right : label < length right =
+      subst (λ it. label < length it) known.deref_mut-5.ensures.before (at_bound known.deref_mut-5.result.old label known.element-value-2.is) in
+    let list-left : known.borrow-deref_mut-4.new ≡ set left label nil =
+      sym known.deref_mut-4.ensures.after ∙ known.end-value ∙ ap (λ it. set it label nil) known.deref_mut-4.ensures.before in
+    let list-right : known.borrow-deref_mut-5.new ≡ set right label nil =
+      sym known.deref_mut-5.ensures.after ∙ known.end-value-2 ∙ ap (λ it. set it label nil) known.deref_mut-5.ensures.before in
+    record {
+      left = ap length list-left ∙ length-set left label nil ∙ before.left;
+      right = ap length list-right ∙ length-set right label nil ∙ before.right;
+      cleared = λ c. elim (same_or_not label c) [
+          | inl same ↦ inl
+              ( ap₂ (λ it c. get_or it c numbers.zero) list-left (sym same) ∙ get_or-set_same left label nil numbers.zero inside-left ∙ nil-is
+              , ap₂ (λ it c. get_or it c numbers.zero) list-right (sym same) ∙ get_or-set_same right label nil numbers.zero inside-right ∙ nil-is )
+          | inr apart ↦ elim (before.cleared c) [
+              | inl clear ↦ inl
+                  ( ap (λ it. get_or it c numbers.zero) list-left ∙ get_or-set-ne left label c nil numbers.zero apart ∙ clear.0
+                  , ap (λ it. get_or it c numbers.zero) list-right ∙ get_or-set-ne right label c nil numbers.zero apart ∙ clear.1 )
+              | inr later ↦
+                  let from = later.1 in
+                  elim (same_or_not i later.0) [
+                    | inl here ↦ absurd (apart (sym named ∙ ap (specs.label_at labels sorted) here ∙ later.3))
+                    | inr past ↦ inr (later.0, omega only (from, past, next), later.2, later.3)
+                    ]
+              ]
+          ];
+    }
+
+pub classifier-two-loop-i-preserved : goal.classifier-two-loop-i-preserved-goal
+classifier-two-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let labels = known.args.labels.now in
+    let sorted = known.args.sorted.now in
+    let i = known.loop-i.i in
+    let test = known.loop-i-test.is in
+    let long = known.len-n.ensures.value in
+    let place = known.i.is ∙ suc-next i in
+    let named = label-is labels sorted i known.element-labels.value known.element-sorted.value known.element-sorted.is known.element-labels.is in
+    ( omega only (place, test, long)
+    , known.ones.is ∙ ap₂ (add binary64) before.1 (known.count.ensures.value ∙ ap specs.float (sym named))
+        ∙ ap (specs.ones labels sorted) (sym place) )
+
+pub classifier-two-loop-i-2-preserved : goal.classifier-two-loop-i-2-preserved-goal
+classifier-two-loop-i-2-preserved known =
+    let before = known.loop-i-2.invariant in
+    let labels = known.args.labels.now in
+    let sorted = known.args.sorted.now in
+    let i = known.loop-i-2.i in
+    let d = i - 1 in
+    let n = length sorted in
+    let test = known.loop-i-2-test.is in
+    let long = known.len-n.ensures.value in
+    let next = known.i.is in
+    let past = before.past in
+    let up = place-up i known.i.result past next in
+    let whole = place-whole i past in
+    let named = label-is labels sorted d known.element-labels.value known.element-sorted.value known.element-sorted.is known.element-labels.is in
+    let end = known.loop-i-test.is in
+    let inside = known.loop-i.invariant.0 in
+    let ones : known.loop-i.ones ≡ specs.ones labels sorted n =
+      known.loop-i.invariant.1 ∙ ap (specs.ones labels sorted) (let all : known.loop-i.i ≡ n = omega only (end, long, inside) in all) in
+    let size : specs.float known.len-n.result ≡ specs.float n = ap specs.float long in
+    let left-up : known.left.result ≡ specs.ones labels sorted (suc d) =
+      known.left.is ∙ ap₂ (add binary64) before.left (known.count-4.ensures.value ∙ ap specs.float (sym named)) in
+    let left : known.left.result ≡ specs.ones labels sorted i = left-up ∙ ap (specs.ones labels sorted) (sym whole) in
+    let zeros : known.zeros.result ≡ sub binary64 (specs.float n) (specs.ones labels sorted n) =
+      known.zeros.is ∙ ap₂ (sub binary64) (known.count-2.ensures.value ∙ size) ones in
+    let right : known.right.result ≡ sub binary64 (specs.ones labels sorted n) (specs.ones labels sorted i) =
+      known.right.is ∙ ap₂ (sub binary64) ones left in
+    let other-left : known.other_left.result ≡ sub binary64 (specs.float i) (specs.ones labels sorted i) =
+      known.other_left.is ∙ ap₂ (sub binary64) known.count-5.ensures.value left in
+    let other-right = known.other_right.is ∙ ap₂ (sub binary64) zeros other-left in
+    let gain = ap₂ (sub binary64)
+      (ap₂ (add binary64)
+        (ap₂ (div binary64) (known.a.is ∙ ap₂ specs.squared_pair left other-left) known.count-6.ensures.value)
+        (ap₂ (div binary64) (known.b.is ∙ ap₂ specs.squared_pair right other-right)
+          (known.count-7.ensures.value ∙ ap (λ it. specs.float (it - i)) long)))
+      (known.before-2.is ∙ ap₂ (div binary64) (ap₂ specs.squared_pair ones zeros) (known.count-3.ensures.value ∙ size)) in
+    record {
+      past = omega only next;
+      inside = omega only (next, test, long);
+      width = known.consider.ensures.same.0 ∙ before.width;
+      least = known.consider.ensures.same.1 ∙ before.least;
+      left = left-up ∙ ap (specs.ones labels sorted) (sym up);
+      offered = known.consider.ensures.offered
+        ∙ offered-next known.args.search.old.min_leaf known.loop-i-2.search.min_leaf known.args.feature sorted (specs.gini_two labels sorted)
+            known.args.search.old.best known.loop-i-2.search.best i d _ before.least before.offered whole gain
+        ∙ ap (specs.offered known.args.search.old.min_leaf known.args.feature sorted (specs.gini_two labels sorted) known.args.search.old.best) (sym up);
+    }
+
+pub regressor-impl-Target-for-SquaredError-a-score-loop-i-preserved :
+    goal.regressor-impl-Target-for-SquaredError-a-score-loop-i-preserved-goal
+regressor-impl-Target-for-SquaredError-a-score-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let scaled = known.args.self.old.scaled in
+    let sorted = known.args.sorted.now in
+    let n = length sorted in
+    let i = known.loop-i.i in
+    let place = known.i.result in
+    let down = known.i.is in
+    let test = known.loop-i-test.is in
+    let inside = before.inside in
+    let long = known.len-n.ensures.value in
+    let k = n - i in
+    let size : n - place ≡ suc k = omega only (down, test, inside) in
+    let back : place ≡ n - suc k = omega only (down, test, inside) in
+    let value : known.element-value.value ≡ specs.scaled_at scaled sorted (n - suc k) =
+      sym (scaled-is scaled sorted place known.element-value.value known.element-sorted.value known.element-sorted.is
+        (ap (λ it. get_elem? it known.element-sorted.value.1) (sym known.deref.ensures.value) ∙ known.element-value.is))
+        ∙ ap (specs.scaled_at scaled sorted) back in
+    let right : known.right.result ≡ specs.mean_right scaled sorted (n - place) =
+      known.right.is
+        ∙ ap₂ (add binary64) before.right (ap₂ (div binary64) (ap₂ (sub binary64) value before.right)
+            (known.count.ensures.value ∙ ap specs.float (ap (λ it. it - place) long ∙ size)))
+        ∙ ap (specs.mean_right scaled sorted) (sym size) in
+    let old = known.loop-i.self-suffix in
+    let list : known.borrow-deref_mut.new ≡ set old place known.right.result =
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it place known.right.result) known.deref_mut.ensures.before in
+    let there : place < length old =
+      subst (λ it. place < length it) known.deref_mut.ensures.before (at_bound known.deref_mut.result.old place known.element-value-2.is) in
+    record {
+      inside = omega only (down, inside);
+      some = omega only (down, test);
+      long = ap length list ∙ length-set old place known.right.result ∙ before.long;
+      right = right;
+      suffix = λ j from less. ap (λ it. get_or it j numbers.zero) list ∙ elim (same_or_not place j) [
+          | inl same ↦ ap (λ it. get_or (set old place known.right.result) it numbers.zero) (sym same)
+              ∙ get_or-set_same old place known.right.result numbers.zero there ∙ right ∙ ap (λ it. specs.mean_right scaled sorted (n - it)) same
+          | inr apart ↦ get_or-set-ne old place j known.right.result numbers.zero apart
+              ∙ before.suffix j (omega only (from, down, apart, test)) less
+          ];
+    }
+
+pub regressor-impl-Target-for-SquaredError-a-score-loop-i-2-preserved :
+    goal.regressor-impl-Target-for-SquaredError-a-score-loop-i-2-preserved-goal
+regressor-impl-Target-for-SquaredError-a-score-loop-i-2-preserved known =
+    let before = known.loop-i-2.invariant in
+    let scaled = known.args.self.old.scaled in
+    let sorted = known.args.sorted.now in
+    let n = length sorted in
+    let i = known.loop-i-2.i in
+    let d = i - 1 in
+    let test = known.loop-i-2-test.is in
+    let long = known.len-n.ensures.value in
+    let next = known.i.is in
+    let past = before.past in
+    let up = place-up i known.i.result past next in
+    let whole = place-whole i past in
+    let end = known.loop-i-test.is in
+    let value : known.element-value.value ≡ specs.scaled_at scaled sorted d =
+      sym (scaled-is scaled sorted d known.element-value.value known.element-sorted.value known.element-sorted.is
+        (ap (λ it. get_elem? it known.element-sorted.value.1) (sym known.deref-2.ensures.value) ∙ known.element-value.is)) in
+    let left-up : known.left.result ≡ specs.mean_left scaled sorted (suc d) =
+      known.left.is ∙ ap₂ (add binary64) before.left (ap₂ (div binary64) (ap₂ (sub binary64) value before.left)
+        (known.count-2.ensures.value ∙ ap specs.float whole)) in
+    let left : known.left.result ≡ specs.mean_left scaled sorted i = left-up ∙ ap (specs.mean_left scaled sorted) (sym whole) in
+    let right : known.element-value-2.value ≡ specs.mean_right scaled sorted (n - i) =
+      sym (ap (λ it. get_or it i numbers.zero) (sym known.deref-3.ensures.value)
+        ∙ read known.deref-3.result.now i known.element-value-2.value numbers.zero known.element-value-2.is)
+        ∙ known.loop-i.invariant.suffix i (omega only (end, past)) (omega only (test, long)) in
+    let gap = known.gap.is ∙ ap₂ (sub binary64) left right in
+    let gain = ap₂ (mul binary64) (ap₂ (mul binary64) gap gap)
+      (ap₂ (div binary64)
+        (ap₂ (mul binary64) known.count-3.ensures.value (known.count-4.ensures.value ∙ ap (λ it. specs.float (it - i)) long))
+        (known.count-5.ensures.value ∙ ap specs.float long)) in
+    record {
+      past = omega only next;
+      inside = omega only (next, test, long);
+      width = known.consider.ensures.same.0 ∙ before.width;
+      least = known.consider.ensures.same.1 ∙ before.least;
+      left = left-up ∙ ap (specs.mean_left scaled sorted) (sym up);
+      offered = known.consider.ensures.offered
+        ∙ offered-next known.args.search.old.min_leaf known.loop-i-2.search.min_leaf known.args.feature sorted (specs.error_drop scaled sorted)
+            known.args.search.old.best known.loop-i-2.search.best i d _ before.least before.offered whole gain
+        ∙ ap (specs.offered known.args.search.old.min_leaf known.args.feature sorted (specs.error_drop scaled sorted) known.args.search.old.best) (sym up);
+    }
+
+itself-same : {A : Type 0} → IsEquality (or_itself (Equal {A = A}))
+itself-same a b (inl same) = same
+itself-same a b (inr same) = same-number a b same
+
+pub classifier-impl-DecisionTreeClassifier-fit_sample-invariant_of-target :
+    goal.classifier-impl-DecisionTreeClassifier-fit_sample-invariant_of-target-goal
+classifier-impl-DecisionTreeClassifier-fit_sample-invariant_of-target known =
+    let one : known.vec!from_elem.result ≡ replicate known.vec!len.result known.vec!float.result =
+      all_equal itself-same _ _ known.vec!from_elem.ensures.elements in
+    let two : known.vec!from_elem-2.result ≡ replicate known.vec!len-2.result known.vec!float-2.result =
+      all_equal itself-same _ _ known.vec!from_elem-2.ensures.elements in
+    let long = known.vec!from_elem.ensures.len ∙ known.vec!len.ensures.value in
+    let long-2 = known.vec!from_elem-2.ensures.len ∙ known.vec!len-2.ensures.value in
+    let long-3 = known.vec!from_zero.ensures.len ∙ known.vec!len-3.ensures.value in
+    record {
+      paired = (long-2 ∙ sym long, long-3 ∙ sym long);
+      clear = λ c.
+        ( ap (λ it. get_or it c numbers.zero) (one ∙ ap (replicate known.vec!len.result) (known.vec!float.ensures.value ∙ zero-is))
+            ∙ level known.vec!len.result numbers.zero c
+        , ap (λ it. get_or it c numbers.zero) (two ∙ ap (replicate known.vec!len-2.result) (known.vec!float-2.ensures.value ∙ zero-is))
+            ∙ level known.vec!len-2.result numbers.zero c
+        , ap (λ it. get_or it c 0) known.vec!from_zero.ensures.elements ∙ level known.vec!len-3.result 0 c );
+      named = subst (λ it. specs.Below it known.deref.result.now) (sym long)
+        (subst (specs.Below (length known.args.y.now.classes)) (sym known.deref.ensures.value) known.ranges.y-invariant.named);
+    }
 
 pub classifier-impl-DecisionTreeClassifier-fit_sample-invariant_of-result :
     goal.classifier-impl-DecisionTreeClassifier-fit_sample-invariant_of-result-goal

@@ -8,10 +8,10 @@ use tables::{Classifier, ClassifierModel, Error, Matrix};
 use wire::{put_size, Reader};
 
 ghost { use Rattle.numeric.specs as numbers };
-ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌ };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌, ◌-◌ };
 ghost { from Rattle.numeric.types use Leaf };
 ghost { from RattleGenerated.Prelude use Ok, Some };
-ghost { from native.List use get_elem?, length };
+ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.Path use ◌≡◌ };
 
 /// Multiclass tree using Gini impurity. A depth of zero fits a constant model.
@@ -90,13 +90,17 @@ impl Labels {
     }
 }
 
-/// Both lists of counts are zero between calls.
+/// All counts are zero between calls.
 #[derive(Drop)]
 struct Gini<'a> {
     labels: &'a [usize],
     left: Vec<Float>,
     right: Vec<Float>,
-    ghost paired: { length right ≡ length left },
+    votes: Vec<usize>,
+    ghost paired: { (length right ≡ length left) × (length votes ≡ length left) },
+    ghost clear: {
+        (c : ℕ) → (get_or left c numbers.zero ≡ numbers.zero) × (get_or right c numbers.zero ≡ numbers.zero) × (get_or votes c 0 ≡ 0)
+    },
     ghost named: { specs.Below (length left) labels.now },
 }
 
@@ -104,6 +108,9 @@ impl<'a> Target for Gini<'a> {
     type Leaf = Vote;
     ghost size = { λ it. length it.labels.now };
     ghost groups = { λ it. length it.left };
+    ghost alike = { λ it. specs.one_class it.labels.now };
+    ghost sums_up = { λ it rows vote. specs.Voted it.labels.now rows vote.winner vote.probabilities };
+    ghost gain = { λ it. specs.gini it.labels.now (length it.left) };
 
     fn pure(&self, rows: &[usize]) -> bool {
         let first = self.labels[rows[0]];
@@ -116,15 +123,13 @@ impl<'a> Target for Gini<'a> {
     }
 
     fn leaf(&mut self, rows: &[usize]) -> Vote {
-        let zero = float(0.0);
-        let one = float(1.0);
         let mut winner = self.labels[rows[0]];
         let mut i = 0usize;
         while i < rows.len() {
             let label = self.labels[rows[i]];
-            let votes = self.left[label] + one;
-            self.left[label] = votes;
-            let most = self.left[winner];
+            let votes = self.votes[label] + 1;
+            self.votes[label] = votes;
+            let most = self.votes[winner];
             if votes > most || (votes == most && label < winner) { winner = label; }
             i += 1;
         }
@@ -133,9 +138,10 @@ impl<'a> Target for Gini<'a> {
         let mut i = 0usize;
         while i < rows.len() {
             let label = self.labels[rows[i]];
-            if self.left[label] > zero {
-                probabilities.push((label, plain(self.left[label] / count(rows.len()))));
-                self.left[label] = zero;
+            let votes = self.votes[label];
+            if votes > 0 {
+                probabilities.push((label, plain(count(votes) / count(rows.len()))));
+                self.votes[label] = 0;
             }
             i += 1;
         }
@@ -191,7 +197,12 @@ impl<'a> Target for Gini<'a> {
 fn two(labels: &[usize], search: &mut Search, feature: usize, sorted: &[(f64, usize)])
     requires column { feature < search.old.width }
     requires named { specs.Named (length labels.now) sorted.now }
-    ensures { search.new.width ≡ search.old.width }
+    requires some { 0 < length sorted.now }
+    ensures same { (search.new.width ≡ search.old.width) × (search.new.min_leaf ≡ search.old.min_leaf) }
+    ensures offered {
+        search.new.best ≡ specs.offered search.old.min_leaf feature sorted.now (specs.gini_two labels.now sorted.now)
+          search.old.best (length sorted.now - 1)
+    }
 {
     let n = sorted.len();
     let mut ones = float(0.0);
@@ -249,6 +260,7 @@ impl DecisionTreeClassifier {
             labels: &y.encoded,
             left: vec![float(0.0); y.classes.len()],
             right: vec![float(0.0); y.classes.len()],
+            votes: vec![0usize; y.classes.len()],
         };
         let tree = grow(x, self.max_depth, self.min_leaf, sample, &mut target, orders);
         ClassificationTree { tree, classes: y.classes.clone() }

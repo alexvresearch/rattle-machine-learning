@@ -8,11 +8,13 @@ from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64
 from RattleIntegers.Integer use pos
 from RattleIeee.Bits use of_bits as float_of_bits
-from native.Bool use eqb, ltb
+from native.Bool use eqb, leb, ltb
 from native.List use drop, get_elem?, get_or, length, take
 use Rattle.numeric.specs as numbers
 from Rattle.core.specs.Traits.Cmp use IsAtMost
-from std.Bool use Bool, cond, false
+from std.Bool use Bool, cond, false, true
+from std.Logic use ◌≢◌
+from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite, least
 from std.List use List, [], ◌∷◌, ◌++◌, Perm
 from std.Path use ◌≡◌
 
@@ -174,3 +176,155 @@ stretch start stop rows = drop start (take stop rows)
 -- Which side of the threshold a row is on.
 abbrev pub under : ℕ → List Float → ℕ → Float → ℕ → Bool
 under width values feature threshold row = le (cell width values feature row) threshold
+
+-- ---- Classes
+
+-- The first row's answer holds for each later one.
+abbrev pub uniform : (ℕ → Bool) → List ℕ → Bool
+uniform test [] = true
+uniform test (row ∷ rows) = cond (test row) (uniform test rows) false
+
+abbrev pub one_class : List ℕ → List ℕ → Bool
+one_class labels rows = uniform (λ row. eqb (get_or labels row 0) (get_or labels (get_or rows 0 0) 0)) (drop 1 rows)
+
+abbrev pub votes : List ℕ → ℕ → List ℕ → ℕ
+votes labels c [] = 0
+votes labels c (row ∷ rows) = cond (eqb (get_or labels row 0) c) 1 0 + votes labels c rows
+
+-- The winner has the most votes, and of equals it is the smallest class.
+abbrev pub Leads : List ℕ → List ℕ → ℕ → Type 0
+Leads labels rows winner =
+    (c : ℕ) → (votes labels c rows ≤ votes labels winner rows) × (c < winner → votes labels c rows < votes labels winner rows)
+
+-- Each class among the rows is listed once, with its share of them.
+abbrev pub Voted : List ℕ → List ℕ → ℕ → List (ℕ × Float) → Type 0
+Voted labels rows winner shares =
+    Leads labels rows winner
+      × ((i : ℕ) (it : ℕ × Float) → get_elem? shares i ≡ Some it
+          → (0 < votes labels it.0 rows)
+            × (numbers.number it.1 ≡ div binary64 (float (votes labels it.0 rows)) (float (length rows))))
+      × ((c : ℕ) → 0 < votes labels c rows → (i : ℕ) × (share : Float) × (get_elem? shares i ≡ Some (c, share)))
+      × Ordered (λ a b. a.0 ≢ b.0) shares
+
+-- Counting up from zero in floats.
+abbrev pub grown : ℕ → Float
+grown zero = numbers.zero
+grown (suc k) = add binary64 (grown k) (float 1)
+
+abbrev pub lowered : Float → ℕ → Float
+lowered from zero = from
+lowered from (suc k) = sub binary64 (lowered from k) (float 1)
+
+abbrev pub row_at : List (Float × ℕ) → ℕ → ℕ
+row_at sorted i = (get_or sorted i (numbers.zero, 0)).1
+
+abbrev pub label_at : List ℕ → List (Float × ℕ) → ℕ → ℕ
+label_at labels sorted i = get_or labels (row_at sorted i) 0
+
+-- How many of the first `i` sorted rows have a class.
+abbrev pub ahead : List ℕ → List (Float × ℕ) → ℕ → ℕ → ℕ
+ahead labels sorted c zero = 0
+ahead labels sorted c (suc i) = ahead labels sorted c i + cond (eqb (label_at labels sorted i) c) 1 0
+
+-- The sum of squared class counts of the first `i` rows.
+abbrev pub squares_left : List ℕ → List (Float × ℕ) → ℕ → Float
+squares_left labels sorted zero = numbers.zero
+squares_left labels sorted (suc i) =
+    add binary64 (squares_left labels sorted i)
+      (add binary64 (mul binary64 (float 2) (grown (ahead labels sorted (label_at labels sorted i) i))) (float 1))
+
+-- The same of the other rows.
+abbrev pub squares_right : List ℕ → List (Float × ℕ) → ℕ → Float
+squares_right labels sorted zero = squares_left labels sorted (length sorted)
+squares_right labels sorted (suc i) =
+    sub binary64 (squares_right labels sorted i)
+      (sub binary64
+        (mul binary64 (float 2)
+          (lowered (grown (ahead labels sorted (label_at labels sorted i) (length sorted)))
+            (ahead labels sorted (label_at labels sorted i) i)))
+        (float 1))
+
+-- How much a cut before place `i` lowers the weighted Gini impurity.
+abbrev pub gini_many : List ℕ → List (Float × ℕ) → ℕ → Float
+gini_many labels sorted i =
+    sub binary64
+      (add binary64 (div binary64 (squares_left labels sorted i) (float i))
+        (div binary64 (squares_right labels sorted i) (float (length sorted - i))))
+      (div binary64 (squares_left labels sorted (length sorted)) (float (length sorted)))
+
+abbrev pub ones : List ℕ → List (Float × ℕ) → ℕ → Float
+ones labels sorted zero = numbers.zero
+ones labels sorted (suc i) = add binary64 (ones labels sorted i) (float (label_at labels sorted i))
+
+abbrev pub squared_pair : Float → Float → Float
+squared_pair a b = add binary64 (mul binary64 a a) (mul binary64 b b)
+
+-- The same with only two classes.
+abbrev pub gini_two : List ℕ → List (Float × ℕ) → ℕ → Float
+gini_two labels sorted i =
+    sub binary64
+      (add binary64
+        (div binary64
+          (squared_pair (ones labels sorted i) (sub binary64 (float i) (ones labels sorted i))) (float i))
+        (div binary64
+          (squared_pair (sub binary64 (ones labels sorted (length sorted)) (ones labels sorted i))
+            (sub binary64 (sub binary64 (float (length sorted)) (ones labels sorted (length sorted)))
+              (sub binary64 (float i) (ones labels sorted i))))
+          (float (length sorted - i))))
+      (div binary64
+        (squared_pair (ones labels sorted (length sorted))
+          (sub binary64 (float (length sorted)) (ones labels sorted (length sorted))))
+        (float (length sorted)))
+
+abbrev pub gini : List ℕ → ℕ → List (Float × ℕ) → ℕ → Float
+gini labels classes sorted i =
+    cond (cond (eqb classes 2) (leb (length sorted) 67108864) false) (gini_two labels sorted i) (gini_many labels sorted i)
+
+-- ---- Means
+
+abbrev pub one_target : List Float → List ℕ → Bool
+one_target targets rows = uniform (λ row. eq (get_or targets row numbers.zero) (get_or targets (get_or rows 0 0) numbers.zero)) (drop 1 rows)
+
+-- A mean moves by a weighted step towards a value.
+abbrev pub toward : Float → Float → ℕ → Float
+toward mean value size =
+    cond (is_finite (sub binary64 (numbers.number value) (numbers.number mean)))
+      (add binary64 (numbers.number mean)
+        (mul binary64 (div binary64 (float 1) (float size)) (sub binary64 (numbers.number value) (numbers.number mean))))
+      (add binary64
+        (mul binary64 (numbers.number mean) (sub binary64 (float 1) (div binary64 (float 1) (float size))))
+        (mul binary64 (numbers.number value) (div binary64 (float 1) (float size))))
+
+-- The mean of the first `i + 1` values, in their order.
+abbrev pub mean_of : (ℕ → Float) → ℕ → Float
+mean_of value zero = numbers.number (value 0)
+mean_of value (suc i) = numbers.number (toward (mean_of value i) (value (suc i)) (i + 2))
+
+abbrev pub target_of : List Float → List ℕ → ℕ → Float
+target_of targets rows i = get_or targets (get_or rows i 0) numbers.zero
+
+abbrev pub Averaged : List Float → List ℕ → Float → Type 0
+Averaged targets rows leaf = numbers.number leaf ≡ mean_of (target_of targets rows) (length rows - 1)
+
+abbrev pub scaled_at : List Float → List (Float × ℕ) → ℕ → Float
+scaled_at scaled sorted i = get_or scaled (row_at sorted i) numbers.zero
+
+abbrev pub step : Float → Float → ℕ → Float
+step mean value size = add binary64 mean (div binary64 (sub binary64 value mean) (float size))
+
+-- The mean of the first `i` sorted rows, and that of the last `k`.
+abbrev pub mean_left : List Float → List (Float × ℕ) → ℕ → Float
+mean_left scaled sorted zero = numbers.zero
+mean_left scaled sorted (suc i) = step (mean_left scaled sorted i) (scaled_at scaled sorted i) (suc i)
+
+abbrev pub mean_right : List Float → List (Float × ℕ) → ℕ → Float
+mean_right scaled sorted zero = numbers.zero
+mean_right scaled sorted (suc k) = step (mean_right scaled sorted k) (scaled_at scaled sorted (length sorted - suc k)) (suc k)
+
+-- How much a cut before place `i` lowers the squared error.
+abbrev pub error_drop : List Float → List (Float × ℕ) → ℕ → Float
+error_drop scaled sorted i =
+    mul binary64
+      (mul binary64 (sub binary64 (mean_left scaled sorted i) (mean_right scaled sorted (length sorted - i)))
+        (sub binary64 (mean_left scaled sorted i) (mean_right scaled sorted (length sorted - i))))
+      (div binary64 (mul binary64 (float i) (float (length sorted - i))) (float (length sorted)))

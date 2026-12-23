@@ -6,15 +6,16 @@ use Rattle.tree_models.types as types
 use Rattle.numeric.specs as numbers
 from Rattle.core.specs.Traits.Cmp use IsAtMost
 from RattleIeee.Float use Float
-from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.numeric.types use Leaf, Split
 from RattleGenerated.Prelude use None, Some, ⊤
 from native.List use drop, get_elem?, get_or, length, take
 from RattleIeee.Arithmetic use div
+from RattleIeee.Compare use eq
 from RattleIeee.Float use binary64
 from std.Bool use false, true
 from std.List use Perm
-from std.Logic use ◌⊎◌
+from std.Logic use ◌⊎◌, ◌≢◌
 from std.Path use ◌≡◌
 
 -- Totals
@@ -42,37 +43,88 @@ classifier-impl-Answer-for-Vote-read = record {
   };
 }
 
+abbrev pub classifier-impl-Target-for-Gini-a-pure : goal.classifier-impl-Target-for-Gini-a-pure-given {0}
+classifier-impl-Target-for-Gini-a-pure = record {
+  loop-i = λ now. (1 ≤ now.i) × ((j row : ℕ) → 1 ≤ j → j < now.i → get_elem? now.rows.now j ≡ Some row
+    → get_or now.self.now.labels.now row 0 ≡ now.first);
+}
+
 abbrev pub classifier-impl-Target-for-Gini-a-leaf : goal.classifier-impl-Target-for-Gini-a-leaf-given {0}
 classifier-impl-Target-for-Gini-a-leaf = record {
   loop-i = λ now. record {
     winner : now.winner < length now.args.self.old.left;
-    left : length now.self.old.left ≡ length now.args.self.old.left;
+    long : length now.self.old.votes ≡ length now.args.self.old.left;
+    counted : (c : ℕ) → get_or now.self.old.votes c 0 ≡ specs.votes now.args.self.old.labels.now c (take now.i now.rows.now);
+    leads : (c : ℕ)
+      → (specs.votes now.args.self.old.labels.now c (take now.i now.rows.now)
+          ≤ specs.votes now.args.self.old.labels.now now.winner (take now.i now.rows.now))
+        × (c < now.winner → (specs.votes now.args.self.old.labels.now c (take now.i now.rows.now)
+            < specs.votes now.args.self.old.labels.now now.winner (take now.i now.rows.now)) ⊎ (now.i ≡ 0));
+    first : (row : ℕ) → now.i ≡ 0 → get_elem? now.rows.now 0 ≡ Some row → now.winner ≡ get_or now.args.self.old.labels.now row 0;
   };
   loop-i-2 = λ now. record {
-    left : length now.self.old.left ≡ length now.args.self.old.left;
+    long : length now.self.old.votes ≡ length now.args.self.old.left;
     named : specs.Labels (length now.args.self.old.left) now.probabilities;
+    cleared : (c : ℕ)
+      → (get_or now.self.old.votes c 0 ≡ specs.votes now.args.self.old.labels.now c now.rows.now)
+        ⊎ ((get_or now.self.old.votes c 0 ≡ 0) × (i : ℕ) × (share : Float) × (get_elem? now.probabilities i ≡ Some (c, share)));
+    shares : (i : ℕ) (it : ℕ × Float) → get_elem? now.probabilities i ≡ Some it
+      → (get_or now.self.old.votes it.0 0 ≡ 0) × (0 < specs.votes now.args.self.old.labels.now it.0 now.rows.now)
+        × (numbers.number it.1 ≡ div binary64 (specs.float (specs.votes now.args.self.old.labels.now it.0 now.rows.now))
+            (specs.float (length now.rows.now)));
+    past : (j row : ℕ) → j < now.i → get_elem? now.rows.now j ≡ Some row
+      → get_or now.self.old.votes (get_or now.args.self.old.labels.now row 0) 0 ≡ 0;
+    apart : specs.Ordered (λ a b. a.0 ≢ b.0) now.probabilities;
   };
 }
 
 abbrev pub classifier-impl-Target-for-Gini-a-score : goal.classifier-impl-Target-for-Gini-a-score-given {0}
 classifier-impl-Target-for-Gini-a-score = record {
-  loop-i = λ now. length now.self.old.right ≡ length now.args.self.old.left;
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.sorted.now;
+    right : length now.self.old.right ≡ length now.args.self.old.left;
+    counted : (c : ℕ) → get_or now.self.old.right c numbers.zero
+      ≡ specs.grown (specs.ahead now.args.self.old.labels.now now.sorted.now c now.i);
+    squares : now.right_sq ≡ specs.squares_left now.args.self.old.labels.now now.sorted.now now.i;
+  };
   loop-i-2 = λ now. record {
     past : 1 ≤ now.i;
+    inside : now.i ≤ length now.sorted.now;
     left : length now.self.old.left ≡ length now.args.self.old.left;
     right : length now.self.old.right ≡ length now.args.self.old.left;
     width : now.search.old.width ≡ now.args.search.old.width;
+    least : now.search.old.min_leaf ≡ now.args.search.old.min_leaf;
+    counted-left : (c : ℕ) → get_or now.self.old.left c numbers.zero
+      ≡ specs.grown (specs.ahead now.args.self.old.labels.now now.sorted.now c (now.i - 1));
+    counted-right : (c : ℕ) → get_or now.self.old.right c numbers.zero
+      ≡ specs.lowered (specs.grown (specs.ahead now.args.self.old.labels.now now.sorted.now c (length now.sorted.now)))
+          (specs.ahead now.args.self.old.labels.now now.sorted.now c (now.i - 1));
+    squares-left : now.left_sq ≡ specs.squares_left now.args.self.old.labels.now now.sorted.now (now.i - 1);
+    squares-right : now.right_sq ≡ specs.squares_right now.args.self.old.labels.now now.sorted.now (now.i - 1);
+    offered : now.search.old.best ≡ specs.offered now.args.search.old.min_leaf now.feature now.sorted.now
+      (specs.gini_many now.args.self.old.labels.now now.sorted.now) now.args.search.old.best (now.i - 1);
   };
   loop-i-3 = λ now. record {
     left : length now.self.old.left ≡ length now.args.self.old.left;
     right : length now.self.old.right ≡ length now.args.self.old.left;
+    cleared : (c : ℕ)
+      → ((get_or now.self.old.left c numbers.zero ≡ numbers.zero) × (get_or now.self.old.right c numbers.zero ≡ numbers.zero))
+        ⊎ ((j : ℕ) × (now.i ≤ j) × (j < length now.sorted.now) × (specs.label_at now.args.self.old.labels.now now.sorted.now j ≡ c));
   };
 }
 
 abbrev pub classifier-two : goal.classifier-two-given {0}
 classifier-two = record {
-  loop-i = λ _. ⊤;
-  loop-i-2 = λ now. (1 ≤ now.i) × (now.search.old.width ≡ now.args.search.old.width);
+  loop-i = λ now. (now.i ≤ length now.sorted.now) × (now.ones ≡ specs.ones now.labels.now now.sorted.now now.i);
+  loop-i-2 = λ now. record {
+    past : 1 ≤ now.i;
+    inside : now.i ≤ length now.sorted.now;
+    width : now.search.old.width ≡ now.args.search.old.width;
+    least : now.search.old.min_leaf ≡ now.args.search.old.min_leaf;
+    left : now.left ≡ specs.ones now.labels.now now.sorted.now (now.i - 1);
+    offered : now.search.old.best ≡ specs.offered now.args.search.old.min_leaf now.feature now.sorted.now
+      (specs.gini_two now.labels.now now.sorted.now) now.args.search.old.best (now.i - 1);
+  };
 }
 
 abbrev pub classifier-impl-ClassifierModel-for-ClassificationTree-predict :
@@ -290,10 +342,37 @@ regressor-impl-SquaredError-a-new = record {
   loop-i-2 = λ now. (now.i ≤ length now.targets.now) × (length now.scaled ≡ now.i);
 }
 
+abbrev pub regressor-impl-Target-for-SquaredError-a-pure : goal.regressor-impl-Target-for-SquaredError-a-pure-given {0}
+regressor-impl-Target-for-SquaredError-a-pure = record {
+  loop-i = λ now. (1 ≤ now.i) × ((j row : ℕ) → 1 ≤ j → j < now.i → get_elem? now.rows.now j ≡ Some row
+    → eq (get_or now.self.now.targets.now row numbers.zero) now.first ≡ true);
+}
+
+abbrev pub regressor-impl-Target-for-SquaredError-a-leaf : goal.regressor-impl-Target-for-SquaredError-a-leaf-given {0}
+regressor-impl-Target-for-SquaredError-a-leaf = record {
+  loop-i = λ now. (1 ≤ now.i) × (now.i ≤ length now.rows.now)
+    × (numbers.number now.mean ≡ specs.mean_of (specs.target_of now.args.self.old.targets.now now.rows.now) (now.i - 1));
+}
+
 abbrev pub regressor-impl-Target-for-SquaredError-a-score : goal.regressor-impl-Target-for-SquaredError-a-score-given {0}
 regressor-impl-Target-for-SquaredError-a-score = record {
-  loop-i = λ now. (now.i ≤ now.n) × (length now.self.old.suffix ≡ length now.args.self.old.targets.now);
-  loop-i-2 = λ now. (1 ≤ now.i) × (now.search.old.width ≡ now.args.search.old.width);
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.sorted.now;
+    some : 1 ≤ now.i;
+    long : length now.self.old.suffix ≡ length now.args.self.old.targets.now;
+    right : now.right ≡ specs.mean_right now.args.self.old.scaled now.sorted.now (length now.sorted.now - now.i);
+    suffix : (j : ℕ) → now.i ≤ j → j < length now.sorted.now → get_or now.self.old.suffix j numbers.zero
+      ≡ specs.mean_right now.args.self.old.scaled now.sorted.now (length now.sorted.now - j);
+  };
+  loop-i-2 = λ now. record {
+    past : 1 ≤ now.i;
+    inside : now.i ≤ length now.sorted.now;
+    width : now.search.old.width ≡ now.args.search.old.width;
+    least : now.search.old.min_leaf ≡ now.args.search.old.min_leaf;
+    left : now.left ≡ specs.mean_left now.args.self.old.scaled now.sorted.now (now.i - 1);
+    offered : now.search.old.best ≡ specs.offered now.args.search.old.min_leaf now.feature now.sorted.now
+      (specs.error_drop now.args.self.old.scaled now.sorted.now) now.args.search.old.best (now.i - 1);
+  };
 }
 
 abbrev pub regressor-impl-RegressorModel-for-RegressionTree-predict :

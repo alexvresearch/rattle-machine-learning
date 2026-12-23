@@ -8,11 +8,12 @@ use tables::{Error, Matrix};
 use wire::Reader;
 
 ghost { use Rattle.numeric.specs as numbers };
-ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌ };
+ghost { from RattleIeee.Float use Float };
 ghost { from Rattle.numeric.types use Leaf };
 ghost { from RattleGenerated.Prelude use Ok, Some };
 ghost { from native.List use get_elem?, length, take };
-ghost { from std.Bool use false, true };
+ghost { from std.Bool use Bool, false, true };
 ghost { from std.List use List, Perm };
 ghost { from std.Logic use ◌⊎◌ };
 ghost { from std.Path use ◌≡◌ };
@@ -96,24 +97,44 @@ pub(crate) trait Target {
     // How many training rows and classes there are.
     ghost size: { Self → ℕ };
     ghost groups: { Self → ℕ };
+    // Whether all rows have one target, what a leaf says of its rows, and
+    // the gain of a cut before a place of the sorted rows.
+    ghost alike: { Self → List ℕ → Bool };
+    ghost sums_up: { Self → List ℕ → Self-Leaf → Type 0 };
+    ghost gain: { Self → List (Float × ℕ) → ℕ → Float };
 
     fn pure(&self, rows: &[usize]) -> bool
         requires some { 0 < length rows.now }
-        requires named { specs.Below (size self.now) rows.now };
+        requires named { specs.Below (size self.now) rows.now }
+        ensures alike { result ≡ alike self.now rows.now };
 
     fn leaf(&mut self, rows: &[usize]) -> Self::Leaf
         requires some { 0 < length rows.now }
         requires named { specs.Below (size self.old) rows.now }
         ensures same { (size self.new ≡ size self.old) × (groups self.new ≡ groups self.old) }
-        ensures fits { Self-Leaf-Answer.fits (groups self.new) result };
+        ensures fits { Self-Leaf-Answer.fits (groups self.new) result }
+        ensures rules {
+            (alike self.new ≡ alike self.old) × (gain self.new ≡ gain self.old)
+              × ((rows : List ℕ) (leaf : Self-Leaf) → sums_up self.new rows leaf → sums_up self.old rows leaf)
+        }
+        ensures sums_up { sums_up self.old rows.now result };
 
     /// Offer every cut of the rows in this order of a feature.
     fn score(&mut self, search: &mut Search, feature: usize, sorted: &[(f64, usize)])
         requires column { feature < search.old.width }
+        requires some { 0 < length sorted.now }
         requires few { length sorted.now ≤ size self.old }
         requires named { specs.Named (size self.old) sorted.now }
         ensures same { (size self.new ≡ size self.old) × (groups self.new ≡ groups self.old) }
-        ensures width { search.new.width ≡ search.old.width };
+        ensures rules {
+            (alike self.new ≡ alike self.old) × (gain self.new ≡ gain self.old)
+              × ((rows : List ℕ) (leaf : Self-Leaf) → sums_up self.new rows leaf → sums_up self.old rows leaf)
+        }
+        ensures width { (search.new.width ≡ search.old.width) × (search.new.min_leaf ≡ search.old.min_leaf) }
+        ensures offered {
+            search.new.best ≡ specs.offered search.old.min_leaf feature sorted.now (gain self.old sorted.now)
+              search.old.best (length sorted.now - 1)
+        };
 }
 
 /// The rows and the randomness that one tree gets.
@@ -198,6 +219,7 @@ fn find<T: Target>(
 ) -> Option<Split>
     requires wide { length columns.old.order ≡ x.now.width }
     requires tall { T-Target.size target.old ≡ x.now.height }
+    requires some { 0 < length rows.now }
     requires few { length rows.now ≤ x.now.height }
     requires named { specs.Below x.now.height rows.now }
     requires kept { specs.Kept x.now.width x.now.values x.now.height orders.old }
