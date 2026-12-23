@@ -2,8 +2,9 @@ from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
 use Prim.Native.Nat as nat
 from Rattle.core.specs.Numbers.F64 use abs, from_bits, sqrt, to_bits
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
-from Rattle.neighbor_models.types use Distance, Neighbor, Uniform, Weights
+from Rattle.neighbor_models.types use Distance, NearestNeighbors, Neighbor, Uniform, Weights
 use Rattle.counting.specs as counting
+use Rattle.wire.specs as wire
 pub from Rattle.numeric.specs use row_of
 from Rattle.numeric.specs use number, zero
 use Rattle.numeric.specs as numeric
@@ -15,7 +16,7 @@ from RattleIntegers.Integer use negsuc, pos
 from native.Bool use eqb
 from native.List use get_elem?, get_or, length
 from std.Bool use Bool, cond, false, true, ◌&&◌
-from std.List use List, Mem, Nodup, [], ◌∷◌
+from std.List use List, Mem, Nodup, [], ◌∷◌, ◌++◌
 from std.Logic use ◌↔◌, ◌⊎◌
 from std.Path use ◌≡◌
 
@@ -159,3 +160,20 @@ Coded classes codes labels =
 
 abbrev pub uniform : Weights
 uniform = Uniform
+
+-- ---- Saved models
+
+abbrev pub flag : Weights → ℕ
+flag Uniform = 0
+flag Distance = 1
+
+-- `R N`, the kind of model, `1`, the weighting, the sizes, k, and the training rows.
+abbrev pub saved : ℕ → NearestNeighbors → Weights → List ℕ
+saved kind it weights =
+    82 ∷ 78 ∷ kind ∷ 49 ∷ flag weights ∷ wire.word it.train.height ++ wire.word it.train.width ++ wire.word it.k
+      ++ wire.packed it.train.values
+
+-- The original label of each training row.
+abbrev pub named : List ℕ → List ℕ → List ℕ
+named _ [] = []
+named classes (id ∷ rest) = wire.word (get_or classes id 0) ++ named classes rest

@@ -7,6 +7,7 @@ pub mod Ranks
 pub mod Signs
 use Rattle.neighbor_models.crate.needs {𝓁} as goal
 use Rattle.neighbor_models.specs as specs
+use Rattle.wire.specs as wire
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
 use Rattle.numeric.specs as numeric_specs
 from Rattle.numeric.specs.Rows use first-number, get-early, get-last, number-twice, row-early, row-last, table-long, take-all
@@ -574,4 +575,65 @@ impl-RegressorModel-for-KNeighborsRegressorModel-predict-loop-i-preserved known 
                 ∙ ap numeric_specs.number (get-last out _ i numeric_specs.zero (here ∙ sym before.long)) ∙ known.blend.ensures.value
                 ∙ ap (λ it. numeric_specs.number (specs.blended self.weights self.targets it (length it)).0) known.deref.ensures.value )
         ];
+    }
+
+-- ---- Saved models
+
+found-label : {A : Type 0} (list : List A) (i : ℕ) (x default : A) → get_elem? list i ≡ Some x → get_or list i default ≡ x
+found-label list i x default at =
+    let same = get_elem?-eq-get_or list default (at_bound list i at) in grind only (same, at)
+
+saved-label : (classes : List ℕ) (id first label : ℕ) → id ≡ first → get_elem? classes first ≡ Some label → get_or classes id 0 ≡ label
+saved-label classes id first label same names = ap (λ k. get_or classes k 0) same ∙ found-label classes first label 0 names
+
+-- Each code stands for its label, so writing the labels from the class table
+-- writes the same bytes.
+relabelled : (classes codes labels : List ℕ) → length codes ≡ length labels
+    → ((i value : ℕ) → get_elem? labels i ≡ Some value → (id : ℕ) × (get_elem? codes i ≡ Some id) × (get_elem? classes id ≡ Some value))
+    → specs.named classes codes ≡ wire.words labels
+relabelled classes [] [] long each = refl
+relabelled classes [] (_ ∷ _) long each = absurd (omega only long)
+relabelled classes (_ ∷ _) [] long each = absurd (omega only long)
+relabelled classes (id ∷ codes) (label ∷ labels) long each =
+    let (first, at, names) = each 0 label refl in
+    let named : get_or classes id 0 ≡ label = saved-label classes id first label (grind only at) names in
+    ap₂ (λ a b. wire.word a ++ b) named (relabelled classes codes labels (omega only long) (λ i value at. each (suc i) value at))
+
+pub saved-impl-Snapshot-for-KNeighborsClassifierModel-from_bytes-returns :
+    goal.saved-impl-Snapshot-for-KNeighborsClassifierModel-from_bytes-returns-goal
+saved-impl-Snapshot-for-KNeighborsClassifierModel-from_bytes-returns known = record {
+  loaded = λ it is.
+    let (search, weights, rest) = known.in_ok-search.field-0 in
+    let held = known.decode-search.ensures.held known.in_ok-search.field-0 known.in_ok-search.is in
+    let labels = known.sizes-labels.ensures.held known.in_ok-labels.field-0 known.in_ok-labels.is in
+    let kept = known.from_search.ensures.kept in
+    let coded = known.from_search.ensures.coded.2 in
+    let named = relabelled known.from_search.result.classes known.from_search.result.targets known.deref.result.now coded.0 coded.1 in
+    let same = known.deref.ensures.value in
+    let none = known.is_empty.ensures.value in
+    let end = known.if-not-is_empty.is in
+    grind only (is, held, labels, kept, named, same, none, end, append-nil, append_assoc);
+}
+
+pub saved-impl-Snapshot-for-KNeighborsClassifierModel-to_bytes-loop-i-preserved :
+    goal.saved-impl-Snapshot-for-KNeighborsClassifierModel-to_bytes-loop-i-preserved-goal
+saved-impl-Snapshot-for-KNeighborsClassifierModel-to_bytes-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let model = known.args.self.now in
+    let i = known.loop-i.i in
+    let id = known.element-value.value in
+    let label = known.element-value-2.value in
+    let next = known.i.is in
+    let at : get_elem? model.targets i ≡ Some id = let same = known.deref-2.ensures.value in let is = known.element-value.is in grind only (same, is) in
+    let names : get_elem? model.classes id ≡ Some label = let same = known.deref.ensures.value in let is = known.element-value-2.is in grind only (same, is) in
+    let value = found-label model.classes id label 0 names in
+    let rest : drop i model.targets ≡ id ∷ drop (i + 1) model.targets = grind (drop_next) in
+    let split : wire.word (get_or model.classes id 0) ++ specs.named model.classes (drop (i + 1) model.targets) ≡ specs.named model.classes (drop i model.targets) =
+      ap (specs.named model.classes) (sym rest) in
+    record {
+      inside = omega only (at_bound model.targets i at, next);
+      done = ap₂ (λ a n. a ++ specs.named model.classes (drop n model.targets)) known.put_size.ensures.value next
+        ∙ append_assoc known.loop-i.bytes (wire.word label) (specs.named model.classes (drop (i + 1) model.targets))
+        ∙ ap (λ it. known.loop-i.bytes ++ (wire.word it ++ specs.named model.classes (drop (i + 1) model.targets))) (sym value)
+        ∙ ap (λ it. known.loop-i.bytes ++ it) split ∙ before.done;
     }

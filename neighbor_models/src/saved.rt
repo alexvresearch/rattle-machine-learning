@@ -5,16 +5,20 @@ use crate::{KNeighborsClassifierModel, KNeighborsRegressorModel, NearestNeighbor
 use tables::{Error, Matrix};
 use wire::{floats, put_size, Reader, Snapshot};
 
+ghost { use Rattle.wire.specs as wire_specs };
 ghost { from Prim.Native.Nat use ℕ };
 ghost { from RattleGenerated.Prelude use Ok };
 ghost { from native.List use length };
+ghost { from std.List use ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
 const SEARCH: u8 = b'S';
 const CLASSIFIER: u8 = b'C';
 const REGRESSOR: u8 = b'R';
 
-fn encode(kind: u8, search: &NearestNeighbors, weights: Weights) -> Vec<u8> {
+fn encode(kind: u8, search: &NearestNeighbors, weights: Weights) -> Vec<u8>
+    ensures { result ≡ specs.saved kind search.now weights }
+{
     let mut bytes = vec![b'R', b'N', kind, b'1'];
     bytes.push(match weights { Weights::Uniform => 0, Weights::Distance => 1 });
     put_size(&mut bytes, search.train.rows());
@@ -24,13 +28,13 @@ fn encode(kind: u8, search: &NearestNeighbors, weights: Weights) -> Vec<u8> {
     bytes
 }
 
-fn decode<'a>(kind: u8, bytes: &'a [u8]) -> Result<(NearestNeighbors, Weights, Reader<'a>), Error> {
+fn decode<'a>(kind: u8, bytes: &'a [u8]) -> Result<(NearestNeighbors, Weights, Reader<'a>), Error>
+    ensures plain { (it : _) → result ≡ Ok it → kind ≡ 83 → it.1 ≡ specs.uniform }
+    ensures held { (it : _) → result ≡ Ok it → bytes.now ≡ specs.saved kind it.0 it.1 ++ it.2.left.now }
+{
     let mut r = Reader::new(bytes);
-    let name = r.take(4)?;
-    if name[0] != b'R' || name[1] != b'N' || name[2] != kind || name[3] != b'1' {
-        return Err(Error::InvalidModel);
-    }
-    let weights = match r.take(1)?[0] {
+    r.expect(&[b'R', b'N', kind, b'1'])?;
+    let weights = match r.byte()? {
         0 => Weights::Uniform,
         1 if kind != SEARCH => Weights::Distance,
         _ => return Err(Error::InvalidModel),
@@ -53,17 +57,26 @@ fn decode<'a>(kind: u8, bytes: &'a [u8]) -> Result<(NearestNeighbors, Weights, R
 }
 
 impl Snapshot for NearestNeighbors {
+    ghost saves = { λ self bytes. bytes ≡ specs.saved 83 self specs.uniform };
+    ghost takes = { λ self width. width ≡ self.train.width };
+
     fn input_width(&self) -> usize { self.train.cols() }
 
     fn to_bytes(&self) -> Vec<u8> { encode(SEARCH, self, Weights::Uniform) }
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        let (search, _, _) = decode(SEARCH, bytes)?;
+        let (search, _, r) = decode(SEARCH, bytes)?;
+        if !r.left.is_empty() { return Err(Error::InvalidModel); }
         Ok(search)
     }
 }
 
 impl Snapshot for KNeighborsClassifierModel {
+    ghost saves = {
+        λ self bytes. bytes ≡ specs.saved 67 self.search self.weights ++ specs.named self.classes self.targets
+    };
+    ghost takes = { λ self width. width ≡ self.search.train.width };
+
     fn input_width(&self) -> usize { self.search.train.cols() }
 
     fn to_bytes(&self) -> Vec<u8> {
@@ -80,15 +93,18 @@ impl Snapshot for KNeighborsClassifierModel {
     fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let (search, weights, mut r) = decode(CLASSIFIER, bytes)?;
         let rows = search.train.rows();
-        let mut labels = Vec::with_capacity(rows);
-        while labels.len() < rows {
-            labels.push(r.size()?);
-        }
+        let labels = r.sizes(rows)?;
+        if !r.left.is_empty() { return Err(Error::InvalidModel); }
         Ok(KNeighborsClassifierModel::from_search(search, weights, &labels))
     }
 }
 
 impl Snapshot for KNeighborsRegressorModel {
+    ghost saves = {
+        λ self bytes. bytes ≡ specs.saved 82 self.search self.weights ++ wire_specs.packed self.targets
+    };
+    ghost takes = { λ self width. width ≡ self.search.train.width };
+
     fn input_width(&self) -> usize { self.search.train.cols() }
 
     fn to_bytes(&self) -> Vec<u8> {
@@ -100,6 +116,7 @@ impl Snapshot for KNeighborsRegressorModel {
     fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let (search, weights, mut r) = decode(REGRESSOR, bytes)?;
         let targets = r.vector(search.train.rows())?;
+        if !r.left.is_empty() { return Err(Error::InvalidModel); }
         Ok(KNeighborsRegressorModel { search, weights, targets })
     }
 }
