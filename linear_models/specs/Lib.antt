@@ -1,10 +1,18 @@
-from Prim.Native.Nat use ℕ, ◌*◌
-from Rattle.numeric.specs use linear, number, zero
-from RattleIeee.Compare use lt
-from RattleIeee.Float use Float
-from native.List use drop, get_or, take
-from std.Bool use cond
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌
+use Rattle.core.specs as core
+from Rattle.core.specs.Numbers.F64 use abs
+from Rattle.numeric.specs use item, linear, number, row_of
+from Rattle.numeric.specs use zero as nought
+from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
+from RattleIeee.Compare use eq, le, lt
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64, neg
+from RattleIntegers.Integer use pos
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, take
+from std.Bool use cond, true
 from std.List use List
+from std.Path use ◌≡◌
 
 -- The intercept plus each feature of a row times its coefficient, each step
 -- rounded as in the kernel.
@@ -13,4 +21,106 @@ score intercept coefficients table width row =
     linear (number intercept) coefficients (take width (drop (row * width) table))
 
 abbrev pub label : List ℕ → Float → ℕ
-label classes value = cond (lt zero value) (get_or classes 1 0) (get_or classes 0 0)
+label classes value = cond (lt nought value) (get_or classes 1 0) (get_or classes 0 0)
+
+abbrev pub float : ℕ → Float
+float n = of_int binary64 (pos n)
+
+-- The solver's triangle by row and column, and a line that is rotated into it.
+abbrev pub Grid : Type 0
+Grid = ℕ → ℕ → Float
+
+abbrev pub Line : Type 0
+Line = ℕ → Float
+
+-- `size` rows of `size + 1` cells, one row after the other.
+abbrev pub cells : ℕ → List Float → Grid
+cells size list i j = item list (i * (size + 1) + j)
+
+abbrev pub Agrees : ℕ → Grid → List Float → Type 0
+Agrees size grid list = (i j : ℕ) → i < size → j < size + 1 → cells size list i j ≡ grid i j
+
+abbrev pub AgreesLine : ℕ → Line → List Float → Type 0
+AgreesLine size line list = (j : ℕ) → j < size + 1 → item list j ≡ line j
+
+-- The square root of the penalty on the diagonal, but not for the intercept.
+abbrev pub start : Float → Grid
+start alpha i j = cond (ltb 0 i) (cond (eqb i j) (sqrt binary64 (number alpha)) nought) nought
+
+-- The weight, the weighted features and the response.
+abbrev pub entry : List Float → Float → Float → Line
+entry features weight response zero = weight
+entry features weight response (suc j) =
+    cond (ltb j (length features)) (mul binary64 (number (item features j)) weight) response
+
+abbrev pub reach : Float → Float → Float
+reach a b = number (core.power_model.hypot a b)
+
+-- One Givens rotation of row `i` and the line. It clears the line's cell `i`.
+abbrev pub mixed : Float → Float → Float → Float → Float
+mixed a b u v =
+    add binary64 (mul binary64 (div binary64 a (reach a b)) u) (mul binary64 (div binary64 b (reach a b)) v)
+
+abbrev pub cleared : Float → Float → Float → Float → Float
+cleared a b u v =
+    sub binary64 (mul binary64 (div binary64 a (reach a b)) v) (mul binary64 (div binary64 b (reach a b)) u)
+
+abbrev pub turned : ℕ → Grid → Line → Grid
+turned i grid line k j =
+    cond (eq (line i) nought) (grid k j)
+      (cond (eqb k i)
+        (cond (ltb i j) (mixed (grid i i) (line i) (grid i j) (line j))
+          (cond (eqb i j) (reach (grid i i) (line i)) (grid k j)))
+        (grid k j))
+
+abbrev pub carried : ℕ → Grid → Line → Line
+carried i grid line j =
+    cond (eq (line i) nought) (line j)
+      (cond (ltb i j) (cleared (grid i i) (line i) (grid i j) (line j)) (line j))
+
+abbrev pub rotations : ℕ → Grid → Line → Grid × Line
+rotations zero grid line = (grid, line)
+rotations (suc i) grid line =
+    ( turned i (rotations i grid line).0 (rotations i grid line).1
+    , carried i (rotations i grid line).0 (rotations i grid line).1 )
+
+-- One weighted row, rotated into the triangle.
+abbrev pub absorbed : Grid → List Float → Float → Float → Grid
+absorbed grid features weight response =
+    (rotations (length features + 1) grid (entry features weight response)).0
+
+abbrev pub gathered : Float → (rows : ℕ → List Float) → (weights targets : ℕ → Float) → ℕ → Grid
+gathered alpha rows weights targets zero = start alpha
+gathered alpha rows weights targets (suc n) =
+    absorbed (gathered alpha rows weights targets n) (rows n) (weights n) (targets n)
+
+-- What is left of `total` after `count` terms of row `i`, from column `from`.
+abbrev pub remaining : Grid → List Float → (i from count : ℕ) → Float → Float
+remaining grid params i from zero total = total
+remaining grid params i from (suc count) total =
+    remaining grid params i (suc from) count
+      (sub binary64 total (mul binary64 (grid i from) (number (item params from))))
+
+-- Back substitution: each parameter from those after it.
+abbrev pub Solves : ℕ → Grid → List Float → Type 0
+Solves size grid params =
+    (length params ≡ size)
+      × ((i : ℕ) → i < size
+          → number (item params i)
+            ≡ div binary64 (remaining grid params i (suc i) (size - suc i) (grid i size)) (grid i i))
+
+-- The penalized least-squares fit of each target on its row.
+abbrev pub LeastSquares : Float → ℕ → List Float → List Float → List Float → Type 0
+LeastSquares alpha width table targets params =
+    Solves (width + 1)
+      (gathered alpha (row_of width table) (λ _. float 1) (λ i. number (item targets i)) (length targets))
+      params
+
+-- The logistic function, from the exponential of `-|z|`.
+abbrev pub tail : Float → Float
+tail z = number (core.exp_model.exp64 (neg (abs z)))
+
+abbrev pub sigmoid : Float → Float
+sigmoid z =
+    cond (lt z nought) (div binary64 (tail z) (add binary64 (float 1) (tail z)))
+      (div binary64 (float 1) (add binary64 (float 1) (tail z)))

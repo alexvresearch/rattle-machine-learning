@@ -14,6 +14,7 @@ ghost { use Rattle.numeric.specs as numbers };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
 ghost { from RattleGenerated.Prelude use Ok, Some };
 ghost { from native.List use get_or, length };
+ghost { from std.List use ◌∷◌ };
 ghost { from std.Path use ◌≡◌ };
 
 type Float = MaybeNan<f64>;
@@ -22,9 +23,17 @@ fn float(value: f64) -> Float
     ensures { result ≡ numbers.number value }
 { MaybeNan::new(value) }
 
-fn count(value: usize) -> Float {
+fn count(value: usize) -> Float
+    ensures { result ≡ specs.float value }
+{
     FloatCast::cast(value)
 }
+
+/// The length of the vector (a, b).
+#[inline(always)]
+fn reach(a: Float, b: Float) -> Float
+    ensures { result ≡ specs.reach a b }
+{ float(plain(a).hypot(plain(b))) }
 
 fn all_finite(values: &[f64]) -> bool {
     let mut i = 0usize;
@@ -44,6 +53,7 @@ fn all_finite(values: &[f64]) -> bool {
 /// Start with sqrt(alpha) times the identity, excluding the intercept.
 fn triangle(size: usize, alpha: f64) -> Result<Vec<Float>, Error>
     ensures long { (it : _) → result ≡ Ok it → (length it ≡ size * (size + 1)) }
+    ensures start { (it : _) → result ≡ Ok it → specs.Agrees size (specs.start alpha) it }
 {
     if !alpha.is_finite() || alpha < 0.0 {
         return Err(Error::InvalidParameter);
@@ -67,6 +77,10 @@ fn triangle(size: usize, alpha: f64) -> Result<Vec<Float>, Error>
 fn absorb(triangle: &mut [Float], row: &mut [Float], features: &[f64], weight: Float, response: Float)
     requires wide { length row.old ≡ length features.now + 2 }
     requires tall { length triangle.old ≡ (length features.now + 1) * (length features.now + 2) }
+    ensures absorbed {
+        (grid : specs.Grid) → specs.Agrees (length features.now + 1) grid triangle.old
+        → specs.Agrees (length features.now + 1) (specs.absorbed grid features.now weight response) triangle.new
+    }
 {
     let size = features.len() + 1;
     let span = size + 1;
@@ -83,7 +97,7 @@ fn absorb(triangle: &mut [Float], row: &mut [Float], features: &[f64], weight: F
         if !(b == float(0.0)) {
             let start = i * span;
             let a = triangle[start + i];
-            let r = float(plain(a).hypot(plain(b)));
+            let r = reach(a, b);
             let c = a / r;
             let s = b / r;
             triangle[start + i] = r;
@@ -103,6 +117,7 @@ fn absorb(triangle: &mut [Float], row: &mut [Float], features: &[f64], weight: F
 fn solve(triangle: &[Float], size: usize, rows: usize) -> Result<Vec<f64>, Error>
     requires square { length triangle.now ≡ size * (size + 1) }
     ensures long { (it : _) → result ≡ Ok it → length it ≡ size }
+    ensures solved { (it : _) → result ≡ Ok it → specs.Solves size (specs.cells size triangle.now) it }
 {
     let mut params = vec![0.0; size];
     let most = if rows > size { rows } else { size };
@@ -184,6 +199,7 @@ impl RidgeModel {
     fn of(params: &[f64]) -> Self
         requires some { 2 ≤ length params.now }
         ensures width { length result.coefficients + 1 ≡ length params.now }
+        ensures whole { params.now ≡ result.intercept ∷ result.coefficients }
     {
         let mut coefficients = Vec::with_capacity(params.len() - 1);
         coefficients.extend_from_slice(&params[1..]);
@@ -195,7 +211,7 @@ impl RidgeModel {
         ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
         ensures scores {
             (it : _) → result ≡ Ok it → (i : ℕ) → i < x.now.height
-            → numbers.number (get_or it i numbers.zero)
+            → get_or it i numbers.zero
               ≡ specs.score self.now.intercept self.now.coefficients x.now.values x.now.width i
         }
     {
@@ -215,6 +231,11 @@ impl RidgeModel {
 }
 
 impl RegressorModel for RidgeModel {
+    ghost predicts = {
+        λ self x scores.
+            (i : ℕ) → i < x.height → get_or scores i numbers.zero ≡ specs.score self.intercept self.coefficients x.values x.width i
+    };
+
     fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
         self.scores(x)
     }
@@ -222,6 +243,10 @@ impl RegressorModel for RidgeModel {
 
 impl Regressor for Ridge {
     type Model = RidgeModel;
+    ghost fits = {
+        λ self x y model.
+            specs.LeastSquares self.alpha x.width x.values y (model.intercept ∷ model.coefficients)
+    };
 
     fn fit(&self, x: &Matrix, y: &[f64]) -> Result<RidgeModel, Error> {
         x.check_fit(y.len())?;
@@ -314,6 +339,11 @@ impl LogisticModel {
     /// Probability of the larger class label for each row.
     pub fn predict_proba(&self, x: &Matrix) -> Result<Vec<f64>, Error>
         ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures probabilities {
+            (it : _) → result ≡ Ok it → (i : ℕ) → i < x.now.height
+            → numbers.number (get_or it i numbers.zero)
+              ≡ specs.sigmoid (specs.score self.now.linear.intercept self.now.linear.coefficients x.now.values x.now.width i)
+        }
     {
         let mut scores = self.linear.scores(x)?;
         let mut i = 0usize;
@@ -345,12 +375,20 @@ impl LogisticModel {
 }
 
 impl ClassifierModel for LogisticModel {
+    ghost predicts = {
+        λ self x labels.
+            (i : ℕ) → i < x.height
+            → get_or labels i 0 ≡ specs.label self.classes (specs.score self.linear.intercept self.linear.coefficients x.values x.width i)
+    };
+
     fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
         self.labels(x)
     }
 }
 
-fn sigmoid(z: f64) -> Float {
+fn sigmoid(z: f64) -> Float
+    ensures { result ≡ specs.sigmoid z }
+{
     let tail = float((-z.abs()).exp());
     let one = float(1.0);
     if z < 0.0 { tail / (one + tail) } else { one / (one + tail) }

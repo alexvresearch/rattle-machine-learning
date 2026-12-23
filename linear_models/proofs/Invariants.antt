@@ -3,13 +3,50 @@ mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.linear_models.crate.given {𝓁} as goal
 use Rattle.linear_models.specs as specs
 use Rattle.numeric.specs as numbers
-from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Float use binary64
 from native.List use get_or, length
+from std.Logic use ◌⊎◌, ◌≢◌
 from std.Path use ◌≡◌
 
 abbrev pub triangle : goal.triangle-given {0}
 triangle = record {
-  loop-i = λ now. length now.out ≡ now.size * (now.size + 1);
+  loop-i = λ now. record {
+    long : length now.out ≡ now.size * (now.size + 1);
+    done : (k : ℕ) → 0 < k → k < now.i → k < now.size → specs.cells now.size now.out k k ≡ now.ridge;
+    rest : (k l : ℕ) → k < now.size → l < now.size + 1 → (k ≡ 0) ⊎ ((now.i ≤ k) ⊎ (k ≢ l))
+      → specs.cells now.size now.out k l ≡ numbers.zero;
+  };
+}
+
+abbrev pub absorb : goal.absorb-given {0}
+absorb = record {
+  loop-j = λ now. record {
+    long : length now.row ≡ length now.features.now + 2;
+    inside : now.j ≤ length now.features.now;
+    done : (k : ℕ) → k ≤ now.j → numbers.item now.row k ≡ specs.entry now.features.now now.weight now.response k;
+  };
+  loop-i = λ now. record {
+    long : length now.row ≡ length now.features.now + 2;
+    tall : length now.triangle ≡ (length now.features.now + 1) * (length now.features.now + 2);
+    inside : now.i ≤ now.size;
+    same : (grid : specs.Grid) → specs.Agrees now.size grid now.args.triangle.old
+      → specs.Agrees now.size (specs.rotations now.i grid (specs.entry now.features.now now.weight now.response)).0 now.triangle
+        × specs.AgreesLine now.size (specs.rotations now.i grid (specs.entry now.features.now now.weight now.response)).1 now.row;
+  };
+  loop-j-2 = λ now. record {
+    long : length now.row ≡ length now.features.now + 2;
+    tall : length now.triangle ≡ (length now.features.now + 1) * (length now.features.now + 2);
+    past : now.i < now.j;
+    inside : now.j ≤ now.span;
+    turned : (k : ℕ) → now.i < k → k < now.j → numbers.item now.triangle (now.start + k)
+      ≡ add binary64 (mul binary64 now.c (numbers.item now.triangle-initial (now.start + k))) (mul binary64 now.s (numbers.item now.row-initial k));
+    carried : (k : ℕ) → now.i < k → k < now.j → numbers.item now.row k
+      ≡ sub binary64 (mul binary64 now.c (numbers.item now.row-initial k)) (mul binary64 now.s (numbers.item now.triangle-initial (now.start + k)));
+    kept : (n : ℕ) → (n ≤ now.start + now.i) ⊎ (now.start + now.j ≤ n) → numbers.item now.triangle n ≡ numbers.item now.triangle-initial n;
+    held : (k : ℕ) → (k ≤ now.i) ⊎ (now.j ≤ k) → numbers.item now.row k ≡ numbers.item now.row-initial k;
+  };
 }
 
 abbrev pub solve : goal.solve-given {0}
@@ -17,11 +54,19 @@ solve = record {
   loop-i = λ now. record {
     inside : now.i ≤ now.size;
     long : length now.params ≡ now.size;
+    done : (k : ℕ) → now.i ≤ k → k < now.size
+      → numbers.number (numbers.item now.params k)
+        ≡ div binary64
+            (specs.remaining (specs.cells now.size now.triangle.now) now.params k (suc k) (now.size - suc k) (specs.cells now.size now.triangle.now k now.size))
+            (specs.cells now.size now.triangle.now k k);
   };
   loop-j = λ now. now.j ≤ now.i + 1;
   loop-j-2 = λ now. record {
     past : now.i < now.j;
     inside : now.j ≤ now.size;
+    same : specs.remaining (specs.cells now.size now.triangle.now) now.params now.i now.j (now.size - now.j) now.rest
+      ≡ specs.remaining (specs.cells now.size now.triangle.now) now.params now.i (suc now.i) (now.size - suc now.i)
+          (specs.cells now.size now.triangle.now now.i now.size);
   };
 }
 
@@ -30,7 +75,7 @@ impl-RidgeModel-scores = record {
   loop-i = λ now. record {
     inside : now.i ≤ now.x.now.height;
     long : length now.out ≡ now.i;
-    done : (k : ℕ) → k < now.i → numbers.number (get_or now.out k numbers.zero)
+    done : (k : ℕ) → k < now.i → get_or now.out k numbers.zero
       ≡ specs.score now.self.now.intercept now.self.now.coefficients now.x.now.values now.x.now.width k;
   };
 }
@@ -40,12 +85,23 @@ impl-Regressor-for-Ridge-fit = record {
   loop-i = λ now. record {
     upper : length now.upper ≡ now.size * (now.size + 1);
     row : length now.row ≡ now.size + 1;
+    inside : now.i ≤ length now.y.now;
+    gathered : specs.Agrees now.size
+      (specs.gathered now.self.now.alpha (numbers.row_of now.x.now.width now.x.now.values) (λ _. specs.float 1)
+        (λ i. numbers.number (numbers.item now.y.now i)) now.i) now.upper;
   };
 }
 
 abbrev pub impl-LogisticModel-predict_proba : goal.impl-LogisticModel-predict_proba-given {0}
 impl-LogisticModel-predict_proba = record {
-  loop-i = λ now. length now.scores ≡ now.x.now.height;
+  loop-i = λ now. record {
+    long : length now.scores ≡ now.x.now.height;
+    inside : now.i ≤ now.x.now.height;
+    done : (k : ℕ) → k < now.i → numbers.number (numbers.item now.scores k)
+      ≡ specs.sigmoid (specs.score now.self.now.linear.intercept now.self.now.linear.coefficients now.x.now.values now.x.now.width k);
+    later : (k : ℕ) → now.i ≤ k → k < now.x.now.height → numbers.item now.scores k
+      ≡ specs.score now.self.now.linear.intercept now.self.now.linear.coefficients now.x.now.values now.x.now.width k;
+  };
 }
 
 abbrev pub impl-LogisticModel-labels : goal.impl-LogisticModel-labels-given {0}

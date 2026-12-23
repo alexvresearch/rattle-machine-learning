@@ -6,7 +6,9 @@
 ghost { use Rattle.counting.specs as counting_specs };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌ };
 ghost { from RattleGenerated.Prelude use Ok };
+ghost { from RattleIeee.Float use Float };
 ghost { from native.List use drop, length, take };
+ghost { from std.List use List };
 ghost { from std.Path use ◌≡◌ };
 
 #[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
@@ -151,23 +153,39 @@ impl Matrix {
 /// Learns class labels from a table.
 pub trait Classifier {
     type Model: ClassifierModel + Drop;
-    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<Self::Model, Error>;
+    /// What a fit on a table and its labels returns. The default says nothing.
+    ghost fits: { Self → types.Matrix → List ℕ → Self-Model → Type 0 } = { λ _ _ _ _. ⊤ };
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<Self::Model, Error>
+        ensures fitted { (it : _) → result ≡ Ok it → fits self.now x.now y.now it };
 }
 
 /// Predicts one class label per row.
 pub trait ClassifierModel {
+    /// What a prediction for a table returns. The default says nothing.
+    ghost predicts: { Self → types.Matrix → List ℕ → Type 0 } = { λ _ _ _. ⊤ };
+
     fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error>
-        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height };
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures predicted { (it : _) → result ≡ Ok it → predicts self.now x.now it };
 }
 
 /// Learns numeric targets from a table.
 pub trait Regressor {
     type Model: RegressorModel + Drop;
-    fn fit(&self, x: &Matrix, y: &[f64]) -> Result<Self::Model, Error>;
+    /// What a fit on a table and its targets returns. The default says nothing.
+    ghost fits: { Self → types.Matrix → List Float → Self-Model → Type 0 } = { λ _ _ _ _. ⊤ };
+
+    fn fit(&self, x: &Matrix, y: &[f64]) -> Result<Self::Model, Error>
+        ensures fitted { (it : _) → result ≡ Ok it → fits self.now x.now y.now it };
 }
 
 /// Predicts one number per row.
 pub trait RegressorModel {
+    /// What a prediction for a table returns. The default says nothing.
+    ghost predicts: { Self → types.Matrix → List Float → Type 0 } = { λ _ _ _. ⊤ };
+
     fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error>
-        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height };
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures predicted { (it : _) → result ≡ Ok it → predicts self.now x.now it };
 }
