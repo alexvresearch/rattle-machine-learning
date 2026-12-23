@@ -12,9 +12,10 @@ use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorMod
 
 ghost { use Rattle.numeric.specs as numbers };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
-ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from RattleGenerated.Prelude use None, Ok, Some };
 ghost { from native.List use get_or, length };
-ghost { from std.List use ◌∷◌ };
+ghost { from std.Bool use Bool, true };
+ghost { from std.List use [], ◌∷◌ };
 ghost { from std.Path use ◌≡◌ };
 
 type Float = MaybeNan<f64>;
@@ -418,6 +419,7 @@ fn loss(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64) ->
 
 /// The two labels in ascending order, or `None` unless there are exactly two.
 fn two_labels(y: &[usize]) -> Option<(usize, usize)>
+    ensures { (it : _) → result ≡ Some it → specs.TwoLabels y.now it.0 it.1 }
 {
     if y.is_empty() {
         return None;
@@ -459,6 +461,10 @@ fn step(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64, to
     requires rows { length y.now ≤ x.now.height }
     requires wide { length params.now ≡ x.now.width + 1 }
     ensures long { (it : _) → result ≡ Ok (Some it) → length it ≡ length params.now * (length params.now + 1) }
+    ensures settled {
+        result ≡ Ok None → length y.now ≡ x.now.height
+        → specs.Settled alpha tolerance positive x.now.width x.now.values y.now params.now
+    }
 {
     let size = params.len();
     let mut upper = triangle(size, alpha)?;
@@ -507,6 +513,17 @@ fn step(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64, to
 
 impl Classifier for LogisticRegression {
     type Model = LogisticModel;
+    // The two labels, the number of steps, and what it means to converge.
+    ghost fits = {
+        λ self x y model.
+            (low : ℕ) × (high : ℕ) × (rounds : ℕ) × (converged : Bool)
+              × (model.classes ≡ low ∷ high ∷ [])
+              × specs.TwoLabels y low high
+              × (model.training ≡ Some (rounds, converged))
+              × (rounds ≤ self.max_iter)
+              × (converged ≡ true
+                  → specs.Settled self.alpha self.tolerance high x.width x.values y (model.linear.intercept ∷ model.linear.coefficients))
+    };
 
     fn fit(&self, x: &Matrix, y: &[usize]) -> Result<LogisticModel, Error> {
         x.check_fit(y.len())?;

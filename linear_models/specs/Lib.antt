@@ -9,9 +9,11 @@ from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64, neg
 from RattleIntegers.Integer use pos
 from native.Bool use eqb, ltb
-from native.List use drop, get_or, length, take
+from RattleGenerated.Prelude use Some
+from native.List use drop, get_elem?, get_or, length, take
 from std.Bool use cond, true
-from std.List use List
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
 -- The intercept plus each feature of a row times its coefficient, each step
@@ -124,3 +126,38 @@ abbrev pub sigmoid : Float → Float
 sigmoid z =
     cond (lt z nought) (div binary64 (tail z) (add binary64 (float 1) (tail z)))
       (div binary64 (float 1) (add binary64 (float 1) (tail z)))
+
+-- Exactly two labels occur, and `low` is the smaller.
+abbrev pub TwoLabels : List ℕ → ℕ → ℕ → Type 0
+TwoLabels labels low high =
+    (low < high)
+      × ((i : ℕ) × (get_elem? labels i ≡ Some low))
+      × ((i : ℕ) × (get_elem? labels i ≡ Some high))
+      × ((i label : ℕ) → get_elem? labels i ≡ Some label → (label ≡ low) ⊎ (label ≡ high))
+
+-- The label minus its probability. It takes the small side of the logistic function.
+abbrev pub residual : ℕ → ℕ → Float → Float
+residual high label z = cond (eqb label high) (sigmoid (neg z)) (number (neg (sigmoid z)))
+
+abbrev pub score_of : List Float → ℕ → List Float → ℕ → Float
+score_of params width table row = score (item params 0) (drop 1 params) table width row
+
+abbrev pub penalty : Float → List Float → ℕ → Float
+penalty alpha params zero = nought
+penalty alpha params (suc j) = mul binary64 (number (item params (suc j))) (number alpha)
+
+abbrev pub push : List Float → Float → ℕ → Float
+push features residual zero = residual
+push features residual (suc j) = mul binary64 (number (item features j)) residual
+
+-- The gradient of the penalized log loss after the first `rows` rows.
+abbrev pub gradient : Float → ℕ → ℕ → List Float → List ℕ → List Float → (rows : ℕ) → Line
+gradient alpha high width table labels params zero j = penalty alpha params j
+gradient alpha high width table labels params (suc n) j =
+    sub binary64 (gradient alpha high width table labels params n j)
+      (push (row_of width table n) (residual high (get_or labels n 0) (score_of params width table n)) j)
+
+-- Every component of the whole gradient is within the tolerance.
+abbrev pub Settled : Float → Float → ℕ → ℕ → List Float → List ℕ → List Float → Type 0
+Settled alpha tolerance high width table labels params =
+    (j : ℕ) → j < width + 1 → le (abs (gradient alpha high width table labels params (length labels) j)) tolerance ≡ true

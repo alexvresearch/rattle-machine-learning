@@ -5,8 +5,12 @@ use Rattle.linear_models.specs as specs
 use Rattle.numeric.specs as numbers
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Compare use le
 from RattleIeee.Float use binary64
-from native.List use get_or, length
+from RattleGenerated.Prelude use Some
+from Rattle.core.specs.Numbers.F64 use abs
+from std.Bool use true
+from native.List use get_elem?, get_or, length
 from std.Logic use ◌⊎◌, ◌≢◌
 from std.Path use ◌≡◌
 
@@ -115,16 +119,48 @@ impl-LogisticModel-labels = record {
   };
 }
 
+abbrev pub two_labels : goal.two_labels-given {0}
+two_labels = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.y.now;
+    low : (at : ℕ) × (get_elem? now.y.now at ≡ Some now.lo);
+    high : (at : ℕ) × (get_elem? now.y.now at ≡ Some now.hi);
+    order : now.lo ≤ now.hi;
+  };
+  loop-i-2 = λ now. record {
+    inside : now.i ≤ length now.y.now;
+    either : (k label : ℕ) → k < now.i → get_elem? now.y.now k ≡ Some label → (label ≡ now.lo) ⊎ (label ≡ now.hi);
+  };
+}
+
 abbrev pub step : goal.step-given {0}
 step = record {
-  loop-j = λ now. length now.grad ≡ now.size;
+  loop-j = λ now. record {
+    long : length now.grad ≡ now.size;
+    past : 0 < now.j;
+    done : (k : ℕ) → k < now.j → k < now.size → numbers.item now.grad k ≡ specs.penalty now.alpha now.params.now k;
+  };
   loop-i = λ now. record {
     upper : length now.upper ≡ now.size * (now.size + 1);
     buffer : length now.buffer ≡ now.size + 1;
     grad : length now.grad ≡ now.size;
+    inside : now.i ≤ length now.y.now;
+    done : (k : ℕ) → k < now.size → numbers.item now.grad k
+      ≡ specs.gradient now.alpha now.positive now.x.now.width now.x.now.values now.y.now now.params.now now.i k;
   };
-  loop-j-2 = λ now. length now.grad ≡ now.size;
-  loop-j-3 = λ now. now.j ≤ now.size;
+  loop-j-2 = λ now. record {
+    long : length now.grad ≡ now.size;
+    inside : now.j ≤ now.x.now.width;
+    done : (k : ℕ) → k ≤ now.j → numbers.item now.grad k
+      ≡ specs.gradient now.alpha now.positive now.x.now.width now.x.now.values now.y.now now.params.now (suc now.i) k;
+    later : (k : ℕ) → now.j < k → k < now.size → numbers.item now.grad k
+      ≡ specs.gradient now.alpha now.positive now.x.now.width now.x.now.values now.y.now now.params.now now.i k;
+  };
+  loop-j-3 = λ now. record {
+    inside : now.j ≤ now.size;
+    small : now.settled ≡ true → (k : ℕ) → k < now.j
+      → le (abs (numbers.item now.grad k)) now.tolerance ≡ true;
+  };
 }
 
 abbrev pub impl-Classifier-for-LogisticRegression-fit : goal.impl-Classifier-for-LogisticRegression-fit-given {0}
