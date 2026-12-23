@@ -1,12 +1,14 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌, ◌*◌
 from Rattle.numeric.types use Leaf, Node, Split
-from Rattle.tree_models.types use Set, Visit, saved-Step
+from Rattle.tree_models.types use Set, Visit, order-Orders, order-Ranks, saved-Step
 from RattleGenerated.Prelude use Some
 from RattleIeee.Float use Float
 from native.Bool use eqb
-from native.List use get_elem?, get_or
+from native.List use drop, get_elem?, get_or, length, take
+use Rattle.numeric.specs as numbers
+from Rattle.core.specs.Traits.Cmp use IsAtMost
 from std.Bool use Bool, cond
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌∷◌, ◌++◌, Perm
 from std.Path use ◌≡◌
 
 -- Every item is below `limit`.
@@ -54,3 +56,46 @@ mod _ {L : Type 0} where
 abbrev pub Allowed : ℕ → ℕ → saved-Step → Type 0
 Allowed nodes width (Visit node) = node < nodes
 Allowed nodes width (Set feature low high) = feature < width
+
+-- ---- Rows in order
+
+-- The relation holds between each item and all later ones.
+abbrev pub Ordered : {A : Type 0} → (A → A → Type 0) → List A → Type 0
+Ordered {A} R list = (i j : ℕ) (x y : A) → i < j → get_elem? list i ≡ Some x → get_elem? list j ≡ Some y → R x y
+
+abbrev pub key : List ℕ → ℕ → Bool → ℕ → ℕ
+key ranks bits high row = digit bits high (get_or ranks row 0)
+
+-- The rows with one key, in their order.
+abbrev pub picked : (ℕ → ℕ) → ℕ → List ℕ → List ℕ
+picked k d [] = []
+picked k d (row ∷ rows) = cond (eqb (k row) d) (row ∷ picked k d rows) (picked k d rows)
+
+-- The rows with each key below `n`, one key after the other.
+abbrev pub gathered : (ℕ → ℕ) → ℕ → List ℕ → List ℕ
+gathered k zero rows = []
+gathered k (suc n) rows = gathered k n rows ++ picked k n rows
+
+-- A row's value in one column.
+abbrev pub cell : ℕ → List Float → ℕ → ℕ → Float
+cell width values feature row = get_or (take width (drop (row * width) values)) feature numbers.zero
+
+-- Each row beside its value.
+abbrev pub valued : ℕ → List Float → ℕ → List ℕ → List (Float × ℕ)
+valued width values feature [] = []
+valued width values feature (row ∷ rows) = (cell width values feature row, row) ∷ valued width values feature rows
+
+abbrev pub Ascending : List (Float × ℕ) → Type 0
+Ascending = Ordered (λ a b. IsAtMost numbers.rising a.0 b.0)
+
+-- A row with a rank at most another's has a value at most that one's.
+abbrev pub Ranked : ℕ → List Float → ℕ → ℕ → List ℕ → Type 0
+Ranked width values height feature ranks =
+    (a b : ℕ) → a < height → b < height → get_or ranks a 0 ≤ get_or ranks b 0
+      → IsAtMost numbers.rising (cell width values feature a) (cell width values feature b)
+
+-- Each column's ranks that are kept are those of this table.
+abbrev pub Kept : ℕ → List Float → ℕ → order-Orders → Type 0
+Kept width values height orders =
+    (feature : ℕ) (ranks : order-Ranks) → get_elem? orders.columns feature ≡ Some (Some ranks)
+      → (length ranks.by_row ≡ height) × Ranked width values height feature ranks.by_row

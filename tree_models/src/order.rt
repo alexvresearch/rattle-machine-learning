@@ -1,11 +1,12 @@
 //! Stable feature ordering for repeated splits on one immutable matrix.
 
-use std::cmp::Ordering;
 use tables::Matrix;
 
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌<◌, ◌≤◌ };
+ghost { use Rattle.numeric.specs as numbers };
 ghost { from native.List use get_elem?, get_or, length };
 ghost { from RattleGenerated.Prelude use Some };
+ghost { from std.List use [], Perm };
 ghost { from std.Path use ◌≡◌ };
 
 /// Each row's rank in one column. Equal values share a rank.
@@ -17,18 +18,13 @@ struct Ranks {
     ghost few: { levels ≤ 16777216 },
 }
 
-fn rising(a: &(f64, usize), b: &(f64, usize)) -> Ordering {
-    match a.0.partial_cmp(&b.0) {
-        Some(order) => order,
-        None => Ordering::Equal,
-    }
-}
-
 impl Ranks {
     fn build(x: &Matrix, feature: usize) -> Self
         requires column { feature < x.now.width }
         requires some { 0 < x.now.height }
         requires few { x.now.height ≤ 16777216 }
+        ensures long { length result.by_row ≡ x.now.height }
+        ensures ranked { specs.Ranked x.now.width x.now.values x.now.height feature result.by_row }
     {
         let mut pairs = Vec::with_capacity(x.rows());
         let mut i = 0usize;
@@ -38,7 +34,9 @@ impl Ranks {
         }
         // The order among equal values here is immaterial. They get the
         // same rank, including both signs of zero.
-        pairs.sort_unstable_by(|a, b| rising(a, b));
+        pairs.sort_unstable_by(
+            |a, b| ensures { result ≡ numbers.rising a.now.0 b.now.0 } { numeric::rising(a.0, b.0) },
+        );
         let mut by_row = vec![0u32; x.rows()];
         let mut level = 0u32;
         let mut i = 0usize;
@@ -78,6 +76,9 @@ fn starts(ranks: &[u32], rows: &[usize], bits: usize, high: bool, buckets: usize
     ensures room {
         (d : ℕ) → get_or out.new d 0 + specs.tally ranks.now bits high d rows.now ≤ length rows.now
     }
+    ensures begins {
+        (d : ℕ) → d < buckets → get_or out.new d 0 ≡ length (specs.gathered (specs.key ranks.now bits high) d rows.now)
+    }
 {
     clear(out, buckets);
     let mut i = 0usize;
@@ -105,6 +106,8 @@ fn pass(
     requires small { (i rank : ℕ) → get_elem? ranks.now i ≡ Some rank → specs.digit bits high rank < buckets }
     ensures long { length out.new ≡ length rows.now }
     ensures named { specs.Below (length ranks.now) out.new }
+    ensures gathered { out.new ≡ specs.gathered (specs.key ranks.now bits high) buckets rows.now }
+    ensures permutes { Perm out.new rows.now }
 {
     starts(ranks, rows, bits, high, buckets, counts);
     clear(out, rows.len());
@@ -125,6 +128,7 @@ fn pairs(x: &Matrix, feature: usize, rows: &[usize], out: &mut Vec<(f64, usize)>
     requires named { specs.Below x.now.height rows.now }
     ensures long { length out.new ≡ length rows.now }
     ensures named { specs.Named x.now.height out.new }
+    ensures valued { out.new ≡ specs.valued x.now.width x.now.values feature rows.now }
 {
     out.clear();
     let mut i = 0usize;
@@ -148,11 +152,16 @@ pub(crate) struct Orders {
 }
 
 impl Orders {
-    pub(crate) fn single() -> Self {
+    pub(crate) fn single() -> Self
+        ensures empty { result.columns ≡ [] }
+        ensures kept { (width height : ℕ) (values : _) → specs.Kept width values height result }
+    {
         Orders { columns: Vec::new(), remaining: 0, counts: Vec::new(), first: Vec::new(), second: Vec::new() }
     }
 
-    pub(crate) fn forest(x: &Matrix, trees: usize) -> Self {
+    pub(crate) fn forest(x: &Matrix, trees: usize) -> Self
+        ensures { specs.Kept x.now.width x.now.values x.now.height result }
+    {
         let mut orders = Orders::single();
         if trees < 3 || x.rows() < 256 || x.rows() > 16777216 { return orders; }
         while orders.columns.len() < x.cols() {
@@ -167,8 +176,12 @@ impl Orders {
     pub(crate) fn sort(&mut self, x: &Matrix, feature: usize, rows: &[usize], out: &mut Vec<(f64, usize)>)
         requires column { feature < x.now.width }
         requires named { specs.Below x.now.height rows.now }
+        requires kept { specs.Kept x.now.width x.now.values x.now.height self.old }
         ensures long { length out.new ≡ length rows.now }
         ensures named { specs.Named x.now.height out.new }
+        ensures kept { specs.Kept x.now.width x.now.values x.now.height self.new }
+        ensures permutes { Perm out.new (specs.valued x.now.width x.now.values feature rows.now) }
+        ensures ascending { specs.Ascending out.new }
     {
         if rows.len() >= 128 && feature < self.columns.len() {
             if self.columns[feature].is_none() && x.rows() <= self.remaining && rows.len() >= x.rows() / 4 {
@@ -199,6 +212,8 @@ impl Orders {
             }
         }
         pairs(x, feature, rows, out);
-        out.sort_by(|a, b| rising(a, b));
+        out.sort_by(
+            |a, b| ensures { result ≡ numbers.rising a.now.0 b.now.0 } { numeric::rising(a.0, b.0) },
+        );
     }
 }

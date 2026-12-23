@@ -85,6 +85,17 @@ pub sorted-under : {A : Type 0} {limit : ℕ} (old new : List (A × ℕ)) → Pe
 sorted-under old new same before i item at =
     mem-under old item before (Perm.subset (Perm.symm same) item (at-mem new i item at))
 
+below-mem : {limit : ℕ} (list : List ℕ) (item : ℕ) → Each (λ it. it < limit) list → Mem item list → item < limit
+below-mem [] item before here = absurd (not-mem-nil here)
+below-mem {limit} (first ∷ rest) item before here =
+    Or.elim le_prop (eq-or-mem_of_mem-cons here)
+      (λ same. subst (λ it. it < limit) (sym same) (before zero first refl))
+      (λ later. below-mem rest item (λ j. before (suc j)) later)
+
+pub below-moved : {limit : ℕ} {old new : List ℕ} → Perm old new → Each (λ it. it < limit) old → Each (λ it. it < limit) new
+below-moved {old = old} {new = new} same before i item at =
+    below-mem old item before (Perm.subset (Perm.symm same) item (at-mem new i item at))
+
 pub nones : (size j : ℕ) → ◌≡◌ {A = ℕ} (get_or (replicate size 0) j 0) 0
 unfolding replicate
 nones zero j = refl

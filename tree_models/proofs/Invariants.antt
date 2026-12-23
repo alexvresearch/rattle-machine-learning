@@ -3,9 +3,12 @@ mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.tree_models.crate.given {𝓁} as goal
 use Rattle.tree_models.specs as specs
 use Rattle.tree_models.types as types
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
+use Rattle.numeric.specs as numbers
+from Rattle.core.specs.Traits.Cmp use IsAtMost
+from RattleIeee.Float use Float
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.numeric.types use Leaf, Split
-from RattleGenerated.Prelude use Some, ⊤
+from RattleGenerated.Prelude use None, Some, ⊤
 from native.List use drop, get_elem?, get_or, length, take
 from std.Path use ◌≡◌
 
@@ -112,6 +115,18 @@ forest-impl-RegressorModel-for-RegressionForest-predict = record {
   loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.values ≡ now.i);
 }
 
+abbrev pub forest-impl-Classifier-for-RandomForestClassifier-fit :
+    goal.forest-impl-Classifier-for-RandomForestClassifier-fit-given {0}
+forest-impl-Classifier-for-RandomForestClassifier-fit = record {
+  loop-trees = λ now. specs.Kept now.x.now.width now.x.now.values now.x.now.height now.orders;
+}
+
+abbrev pub forest-impl-Regressor-for-RandomForestRegressor-fit :
+    goal.forest-impl-Regressor-for-RandomForestRegressor-fit-given {0}
+forest-impl-Regressor-for-RandomForestRegressor-fit = record {
+  loop-trees = λ now. specs.Kept now.x.now.width now.x.now.values now.x.now.height now.orders;
+}
+
 -- Growing
 
 abbrev pub grow-every_row : goal.grow-every_row-given {0}
@@ -129,6 +144,7 @@ grow-find generics = record {
   loop-j = λ now. record {
     wide : length now.columns.old.order ≡ now.x.now.width;
     search : now.search.width ≡ now.x.now.width;
+    kept : specs.Kept now.x.now.width now.x.now.values now.x.now.height now.orders.old;
     size : generics.T-Target.size now.target.old ≡ generics.T-Target.size now.args.target.old;
     groups : generics.T-Target.groups now.target.old ≡ generics.T-Target.groups now.args.target.old;
   };
@@ -155,6 +171,7 @@ grow-grow generics = record {
     ranges : (i : ℕ) (it : ℕ × ℕ × ℕ) → get_elem? now.pending i ≡ Some it
       → (it.0 < it.1) × (it.1 ≤ now.x.now.height);
     columns : length now.columns.order ≡ now.x.now.width;
+    kept : specs.Kept now.x.now.width now.x.now.values now.x.now.height now.orders.old;
     shares : length now.importances ≡ now.x.now.width;
     size : generics.T-Target.size now.target.old ≡ generics.T-Target.size now.args.target.old;
     groups : generics.T-Target.groups now.target.old ≡ generics.T-Target.groups now.args.target.old;
@@ -167,8 +184,15 @@ grow-grow generics = record {
 
 abbrev pub order-impl-Ranks-build : goal.order-impl-Ranks-build-given {0}
 order-impl-Ranks-build = record {
-  loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.pairs ≡ now.i) × specs.Named now.x.now.height now.pairs;
+  loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.pairs ≡ now.i) × specs.Named now.x.now.height now.pairs
+    × ((i : ℕ) (x : Float × ℕ) → get_elem? now.pairs i ≡ Some x
+        → (x.1 ≡ i) × (x.0 ≡ specs.cell now.x.now.width now.x.now.values now.feature i));
   loop-i-2 = λ now. record {
+    under-level : (j : ℕ) (a : Float × ℕ) → j < now.i → get_elem? now.pairs j ≡ Some a → get_or now.by_row a.1 0 ≤ now.level;
+    top : (j k : ℕ) (a b : Float × ℕ) → j < now.i → suc k ≡ now.i → get_elem? now.pairs j ≡ Some a → get_elem? now.pairs k ≡ Some b
+      → get_or now.by_row a.1 0 ≡ now.level → IsAtMost numbers.rising b.0 a.0;
+    ranked : (j k : ℕ) (a b : Float × ℕ) → j < now.i → k < now.i → get_elem? now.pairs j ≡ Some a → get_elem? now.pairs k ≡ Some b
+      → get_or now.by_row a.1 0 ≤ get_or now.by_row b.1 0 → IsAtMost numbers.rising a.0 b.0;
     inside : now.i ≤ length now.pairs;
     long : length now.by_row ≡ now.x.now.height;
     few : now.level ≤ now.i;
@@ -176,6 +200,11 @@ order-impl-Ranks-build = record {
     under : 0 < now.i → now.level < now.i;
     named : specs.Below (now.level + 1) now.by_row;
   };
+}
+
+abbrev pub order-impl-Orders-forest : goal.order-impl-Orders-forest-given {0}
+order-impl-Orders-forest = record {
+  loop-orders = λ now. (i : ℕ) (it : _) → get_elem? now.orders.columns i ≡ Some it → it ≡ None;
 }
 
 abbrev pub order-starts : goal.order-starts-given {0}
@@ -196,6 +225,9 @@ order-starts = record {
     after : (d : ℕ) → now.d ≤ d → get_or now.out.old d 0
       ≡ specs.tally now.ranks.now now.bits now.high d now.rows.now;
     sum : now.start + specs.sum (drop now.d now.out.old) ≡ length now.rows.now;
+    start : now.start ≡ length (specs.gathered (specs.key now.ranks.now now.bits now.high) now.d now.rows.now);
+    begins : (d : ℕ) → d < now.d → get_or now.out.old d 0
+      ≡ length (specs.gathered (specs.key now.ranks.now now.bits now.high) d now.rows.now);
   };
 }
 
@@ -208,12 +240,19 @@ order-pass = record {
     room : (d : ℕ) → get_or now.counts.old d 0
       + specs.tally now.ranks.now now.bits now.high d (drop now.i now.rows.now) ≤ length now.rows.now;
     named : specs.Below (length now.ranks.now) now.out.old;
+    next : (d : ℕ) → d < now.buckets → get_or now.counts.old d 0
+      ≡ length (specs.gathered (specs.key now.ranks.now now.bits now.high) d now.rows.now)
+        + length (specs.picked (specs.key now.ranks.now now.bits now.high) d (take now.i now.rows.now));
+    placed : (d i row : ℕ) → d < now.buckets
+      → get_elem? (specs.picked (specs.key now.ranks.now now.bits now.high) d (take now.i now.rows.now)) i ≡ Some row
+      → get_elem? now.out.old (length (specs.gathered (specs.key now.ranks.now now.bits now.high) d now.rows.now) + i) ≡ Some row;
   };
 }
 
 abbrev pub order-pairs : goal.order-pairs-given {0}
 order-pairs = record {
-  loop-i = λ now. (now.i ≤ length now.rows.now) × (length now.out.old ≡ now.i) × specs.Named now.x.now.height now.out.old;
+  loop-i = λ now. (now.i ≤ length now.rows.now) × (length now.out.old ≡ now.i) × specs.Named now.x.now.height now.out.old
+    × (now.out.old ≡ specs.valued now.x.now.width now.x.now.values now.feature (take now.i now.rows.now));
 }
 
 -- The regressor
