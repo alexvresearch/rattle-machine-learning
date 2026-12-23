@@ -1,14 +1,20 @@
 //! What a fit learns about the columns of a table.
 
+use counting::find_text;
 use crate::table::valid_names;
 use crate::{Column, Table};
 use pipelines::Steps;
 use scaling::{MeanImputer, StandardScaler};
 use tables::{Error, Matrix};
 
-ghost { from Prim.Native.Nat use ◌<◌, ◌≤◌ };
+ghost { use Rattle.counting.specs as texts };
+ghost { use Rattle.scaling.specs as scaling };
+ghost { from Rattle.numeric.specs use zero };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
 ghost { from RattleGenerated.Prelude use Ok, Some };
-ghost { from native.List use length };
+ghost { from native.List use get_elem?, get_or, length };
+ghost { from std.Bool use false, true };
+ghost { from std.Logic use ◌⊎◌ };
 
 /// Each input column occupies one output block, in input order. Numeric
 /// columns occupy one cell. Categorical blocks follow sorted training labels.
@@ -21,6 +27,7 @@ pub struct MixedSchema {
     width: usize,
     ghost named: { length names ≡ length vocabularies },
     ghost total: { width ≡ specs.spread vocabularies },
+    ghost ordered: { specs.Ordered vocabularies },
 }
 
 /// One finite number for each numeric column, of which there are some.
@@ -33,11 +40,68 @@ fn usable(values: &[f64], numeric: usize) -> bool {
 }
 
 /// Whether there are labels, each above the one before it.
-fn rising(labels: &[String]) -> bool {
+fn rising(labels: &[String]) -> bool
+    ensures { result ≡ true → texts.Alphabetical labels.now }
+{
     if labels.is_empty() { return false; }
     let mut i = 1usize;
     while i < labels.len() {
         if labels[i - 1] >= labels[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+/// Copy column `place` of `numbers` into column `offset` of a table.
+fn put_numbers(table: &mut Vec<f64>, width: usize, offset: usize, numbers: &Matrix, place: usize)
+    requires shape { length table.old ≡ numbers.now.height * width }
+    requires inside { (offset < width) × (place < numbers.now.width) }
+    ensures long { length table.new ≡ length table.old }
+    ensures put {
+        (i : ℕ) → i < numbers.now.height
+        → get_or table.new (i * width + offset) zero ≡ get_or numbers.now.values (i * numbers.now.width + place) zero
+    }
+    ensures others {
+        (i j : ℕ) → j < width → (j ≡ offset → ⊥) → get_or table.new (i * width + j) zero ≡ get_or table.old (i * width + j) zero
+    }
+{
+    let mut i = 0usize;
+    while i < numbers.rows() {
+        table[i * width + offset] = numbers.row(i)[place];
+        i += 1;
+    }
+}
+
+/// Put a one in the column of each row's label, where the labels' columns
+/// start at `offset`. False if a label is unknown and that is not ignored.
+fn put_labels(table: &mut Vec<f64>, width: usize, offset: usize, words: &[String], labels: &[String], ignore: bool) -> bool
+    requires shape { length table.old ≡ length words.now * width }
+    requires inside { offset + length labels.now ≤ width }
+    requires alphabetical { texts.Alphabetical labels.now }
+    requires blank {
+        (i j : ℕ) → i < length words.now → j < length labels.now → get_or table.old (i * width + (offset + j)) zero ≡ zero
+    }
+    ensures long { length table.new ≡ length table.old }
+    ensures put {
+        result ≡ true → (i j : ℕ) (word label : _) → get_elem? words.now i ≡ Some word → get_elem? labels.now j ≡ Some label
+        → get_or table.new (i * width + (offset + j)) zero ≡ scaling.mark label word
+    }
+    ensures others {
+        (i j : ℕ) → j < width → (j < offset) ⊎ (offset + length labels.now ≤ j)
+        → get_or table.new (i * width + j) zero ≡ get_or table.old (i * width + j) zero
+    }
+    ensures known {
+        result ≡ true → ignore ≡ false → (i : ℕ) (word : _) → get_elem? words.now i ≡ Some word → texts.Listed word labels.now
+    }
+{
+    let mut i = 0usize;
+    while i < words.len() {
+        match find_text(labels, words[i].as_str()) {
+            Some(j) => table[i * width + (offset + j)] = 1.0,
+            None => {
+                if !ignore { return false; }
+            }
+        }
         i += 1;
     }
     true
@@ -68,7 +132,10 @@ impl MixedSchema {
     pub(crate) fn from_parts(
         names: Vec<String>, vocabularies: Vec<Option<Vec<String>>>, steps: Steps, ignore_unknown: bool,
     ) -> Result<Self, Error>
-        ensures kept { (it : _) → result ≡ Ok it → it.vocabularies ≡ vocabularies }
+        ensures kept {
+            (it : _) → result ≡ Ok it
+            → (it.names ≡ names) × (it.vocabularies ≡ vocabularies) × (it.steps ≡ steps) × (it.ignore_unknown ≡ ignore_unknown)
+        }
     {
         if names.len() != vocabularies.len() || !valid_names(&names) { return Err(Error::InvalidModel); }
         let mut width = 0usize;
@@ -123,6 +190,13 @@ impl MixedSchema {
               → (values.now.height ≡ specs.height x.now.columns) × (values.now.width ≡ specs.numerics x.now.columns)
         }
         ensures size { (it : _) → result ≡ Ok it → (it.height ≡ specs.height x.now.columns) × (it.width ≡ self.now.width) }
+        ensures encoded {
+            (it : _) → result ≡ Ok it
+            → specs.Encoded x.now.columns self.now.vocabularies (specs.source numeric) it
+        }
+        ensures known {
+            (it : _) → result ≡ Ok it → self.now.ignore_unknown ≡ false → specs.Known x.now.columns self.now.vocabularies
+        }
     {
         let rows = x.rows();
         let Some(cells) = rows.checked_mul(self.width) else { return Err(Error::Shape); };
@@ -134,25 +208,13 @@ impl MixedSchema {
             match (&x.columns[c], &self.vocabularies[c]) {
                 (Column::Numeric(_), None) => {
                     let Some(numbers) = numeric else { return Err(Error::FeatureMismatch); };
-                    let mut i = 0usize;
-                    while i < rows {
-                        values[i * self.width + offset] = numbers.row(i)[place];
-                        i += 1;
-                    }
+                    put_numbers(&mut values, self.width, offset, numbers, place);
                     place += 1;
                     offset += 1;
                 }
-                (Column::Categorical(texts), Some(labels)) => {
-                    let mut i = 0usize;
-                    while i < rows {
-                        let text = texts[i].as_str();
-                        match labels.binary_search_by(|label| label.as_str().cmp(text)) {
-                            Ok(j) => values[i * self.width + offset + j] = 1.0,
-                            Err(_) => {
-                                if !self.ignore_unknown { return Err(Error::UnknownCategory); }
-                            }
-                        }
-                        i += 1;
+                (Column::Categorical(words), Some(labels)) => {
+                    if !put_labels(&mut values, self.width, offset, words, labels, self.ignore_unknown) {
+                        return Err(Error::UnknownCategory);
                     }
                     offset += labels.len();
                 }
@@ -166,6 +228,11 @@ impl MixedSchema {
     /// Apply the stored training schema without learning from new rows.
     pub fn transform(&self, x: &Table) -> Result<Matrix, Error>
         ensures size { (it : _) → result ≡ Ok it → (it.height ≡ specs.height x.now.columns) × (it.width ≡ self.now.width) }
+        ensures cells {
+            (it : _) → result ≡ Ok it
+            → specs.Transformed self.now.steps self.now.vocabularies self.now.ignore_unknown x.now.columns it
+        }
+        ensures names { (it : _) → result ≡ Ok it → x.now.names ≡ self.now.names }
     {
         if self.names != x.names || !self.fits(x) { return Err(Error::FeatureMismatch); }
         let Some(raw) = x.numeric()? else { return self.encode(x, None); };

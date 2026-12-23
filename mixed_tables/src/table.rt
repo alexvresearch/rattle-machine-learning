@@ -3,8 +3,11 @@
 use model_selection::Samples;
 use tables::{Error, Matrix};
 
-ghost { from Prim.Native.Nat use ◌<◌, ◌≤◌ };
-ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌ };
+ghost { from Rattle.mixed_tables.types use Categorical };
+ghost { from RattleGenerated.Prelude use None, Ok, Some };
+ghost { from native.List use get_elem? };
+ghost { from std.Path use ◌≡◌ };
 ghost { from native.List use length };
 
 #[derive(Clone, Debug, Drop)]
@@ -14,9 +17,18 @@ pub enum Column {
 }
 
 impl Column {
-    pub fn categorical(values: &[&str]) -> Self {
+    pub fn categorical(values: &[&str]) -> Self
+        ensures {
+            (texts : _) × (result ≡ Categorical texts) × (length texts ≡ length values.now)
+              × ((i : ℕ) (text : _) → get_elem? values.now i ≡ Some text → get_elem? texts i ≡ Some text.now)
+        }
+    {
         let mut texts = Vec::with_capacity(values.len());
-        for value in values { texts.push(value.to_string()); }
+        let mut i = 0usize;
+        while i < values.len() {
+            texts.push(String::from(values[i]));
+            i += 1;
+        }
         Column::Categorical(texts)
     }
 
@@ -61,6 +73,7 @@ fn has_infinite(values: &[f64]) -> bool {
 /// The numbers at these rows.
 fn numbers_at(values: &[f64], rows: &[usize]) -> Vec<f64>
     requires inside { specs.Below (length values.now) rows.now }
+    ensures taken { specs.Taken rows.now values.now result }
     ensures long { length result ≡ length rows.now }
 {
     let mut out = Vec::with_capacity(rows.len());
@@ -75,6 +88,7 @@ fn numbers_at(values: &[f64], rows: &[usize]) -> Vec<f64>
 /// The texts at these rows.
 fn texts_at(values: &[String], rows: &[usize]) -> Vec<String>
     requires inside { specs.Below (length values.now) rows.now }
+    ensures taken { specs.Taken rows.now values.now result }
     ensures long { length result ≡ length rows.now }
 {
     let mut out = Vec::with_capacity(rows.len());
@@ -97,7 +111,11 @@ pub struct Table {
 
 impl Table {
     /// Columns must be equally long and names must be unique and nonempty.
-    pub fn new(fields: Vec<(&str, Column)>) -> Result<Self, Error> {
+    pub fn new(fields: Vec<(&str, Column)>) -> Result<Self, Error>
+        ensures kept {
+            (it : _) → result ≡ Ok it → (it.names ≡ specs.field-names fields) × (it.columns ≡ specs.field-columns fields)
+        }
+    {
         if fields.is_empty() { return Err(Error::Shape); }
         let rows = fields[0].1.len();
         let mut names = Vec::with_capacity(fields.len());
@@ -107,7 +125,7 @@ impl Table {
             if let Column::Numeric(values) = &column {
                 if has_infinite(values) { return Err(Error::NonFinite); }
             }
-            names.push(name.to_string());
+            names.push(String::from(name));
             columns.push(column);
         }
         if !valid_names(&names) { return Err(Error::InvalidParameter); }
@@ -132,6 +150,8 @@ impl Table {
             (it : _) → result ≡ Ok it
               → (specs.height it.columns ≡ length indices.now) × (length it.columns ≡ length self.now.columns)
         }
+        ensures names { (it : _) → result ≡ Ok it → it.names ≡ self.now.names }
+        ensures rows { (it : _) → result ≡ Ok it → specs.Selected indices.now self.now.columns it.columns }
     {
         let rows = self.rows();
         let mut i = 0usize;
@@ -157,6 +177,8 @@ impl Table {
             (it : _) (values : _) → result ≡ Ok it → it ≡ Some values
               → (values.height ≡ specs.height self.now.columns) × (values.width ≡ specs.numerics self.now.columns)
         }
+        ensures gathered { (it : _) (values : _) → result ≡ Ok it → it ≡ Some values → specs.Gathered self.now.columns values }
+        ensures none { result ≡ Ok None → specs.numerics self.now.columns ≡ 0 }
     {
         let rows = self.rows();
         let mut numeric: Vec<&[f64]> = Vec::new();

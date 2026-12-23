@@ -1,8 +1,18 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
-from Rattle.mixed_tables.types use table-Column, Numeric, Categorical
-from RattleGenerated.Prelude use None, Option, Some
-from native.List use get_elem?, length
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌
+use Rattle.counting.specs as texts
+use Rattle.numeric.specs as numbers
+use Rattle.pipelines.specs as pipelines
+use Rattle.scaling.specs as scaling
+from Rattle.pipelines.types use steps-Steps
+from Rattle.tables.types use Matrix
+from Rattle.mixed_tables.types use schema-MixedSchema, table-Column, table-Table, Numeric, Categorical
+from RattleGenerated.Prelude use None, Option, Some, ⊤
+from RattleIeee.Float use Float
+from RattleOwnership.References use RefValue
+from native.List use get_elem?, get_or, length, take
+from std.Bool use Bool, false
 from std.List use List, [], ◌∷◌
+from std.Logic use ◌↔◌
 from std.Path use ◌≡◌
 
 -- Every item is below `limit`.
@@ -42,3 +52,124 @@ block (Some labels) = length labels
 abbrev pub spread : {A : Type 0} → List (Option (List A)) → ℕ
 spread [] = 0
 spread (first ∷ rest) = block first + spread rest
+
+-- ---- Choosing rows
+
+-- Item `i` of the result is the item at row `rows[i]`.
+abbrev pub Taken : {A : Type 0} → List ℕ → List A → List A → Type 0
+Taken rows from out = (i row : ℕ) → get_elem? rows i ≡ Some row → get_elem? out i ≡ get_elem? from row
+
+abbrev pub Chosen : List ℕ → table-Column → table-Column → Type 0
+Chosen rows (Numeric from) (Numeric out) = Taken rows from out
+Chosen rows (Categorical from) (Categorical out) = Taken rows from out
+Chosen rows (Numeric _) (Categorical _) = ⊥
+Chosen rows (Categorical _) (Numeric _) = ⊥
+
+-- Every column keeps its place and has the same rows chosen.
+abbrev pub Selected : List ℕ → List table-Column → List table-Column → Type 0
+Selected rows from out =
+    (c : ℕ) (column : table-Column) → get_elem? from c ≡ Some column
+    → (chosen : table-Column) × (get_elem? out c ≡ Some chosen) × Chosen rows column chosen
+
+-- ---- Numeric columns side by side
+
+-- How many numeric columns come before column `c`.
+abbrev pub place : List table-Column → ℕ → ℕ
+place columns c = numerics (take c columns)
+
+abbrev pub Gathered : List table-Column → Matrix → Type 0
+Gathered columns table =
+    (c i : ℕ) (values : List Float) (value : Float) → get_elem? columns c ≡ Some (Numeric values) → get_elem? values i ≡ Some value
+    → get_or table.values (i * table.width + place columns c) numbers.zero ≡ value
+
+-- ---- Rows laid out for an estimator
+
+-- The first cell of column `c` in a row.
+abbrev pub offset : {A : Type 0} → List (Option (List A)) → ℕ → ℕ
+offset words c = spread (take c words)
+
+-- The cells of a table that may be absent.
+abbrev pub cell : Option Matrix → ℕ → ℕ → Float
+cell None _ _ = numbers.zero
+cell (Some table) i p = get_or table.values (i * table.width + p) numbers.zero
+
+abbrev pub source : Option (RefValue Matrix) → Option Matrix
+source None = None
+source (Some table) = Some table.now
+
+-- A numeric column fills one cell. A categorical one has a cell for each label.
+abbrev pub Laid : (source : Option Matrix) (out : List Float) (width rows at place : ℕ)
+    → table-Column → Option (List texts.Text) → Type 0
+Laid source out width rows at place (Numeric _) None =
+    (i : ℕ) → i < rows → get_or out (i * width + at) numbers.zero ≡ cell source i place
+Laid source out width rows at place (Categorical words) (Some labels) =
+    (i j : ℕ) (word label : texts.Text) → get_elem? words i ≡ Some word → get_elem? labels j ≡ Some label
+    → get_or out (i * width + (at + j)) numbers.zero ≡ scaling.mark label word
+Laid source out width rows at place (Numeric _) (Some _) = ⊥
+Laid source out width rows at place (Categorical _) None = ⊥
+
+abbrev pub Encoded : List table-Column → List (Option (List texts.Text)) → Option Matrix → Matrix → Type 0
+Encoded columns words source out =
+    (c : ℕ) (column : table-Column) (word : Option (List texts.Text)) → get_elem? columns c ≡ Some column → get_elem? words c ≡ Some word
+    → Laid source out.values out.width (height columns) (offset words c) (place columns c) column word
+
+-- Unless unknown labels are allowed, each text is one of its column's labels.
+abbrev pub Covered : table-Column → Option (List texts.Text) → Type 0
+Covered (Categorical words) (Some labels) = (i : ℕ) (word : texts.Text) → get_elem? words i ≡ Some word → texts.Listed word labels
+Covered _ _ = ⊤
+
+abbrev pub Known : List table-Column → List (Option (List texts.Text)) → Type 0
+Known columns words =
+    (c : ℕ) (column : table-Column) (word : Option (List texts.Text)) → get_elem? columns c ≡ Some column → get_elem? words c ≡ Some word
+    → Covered column word
+
+-- The numeric columns after their steps, if there are any.
+abbrev pub Prepared : steps-Steps → List table-Column → Option Matrix → Type 0
+Prepared steps columns None = numerics columns ≡ 0
+Prepared steps columns (Some out) = (raw : Matrix) × Gathered columns raw × pipelines.Applied steps raw out
+
+abbrev pub Transformed : steps-Steps → List (Option (List texts.Text)) → Bool → List table-Column → Matrix → Type 0
+Transformed steps words ignore columns out =
+    (source : Option Matrix) × Prepared steps columns source × Encoded columns words source out × (ignore ≡ false → Known columns words)
+
+-- ---- What a fit learns
+
+-- Each label list is in ascending order without repeats.
+abbrev pub Ordered : List (Option (List texts.Text)) → Type 0
+Ordered words = (c : ℕ) (labels : List texts.Text) → get_elem? words c ≡ Some (Some labels) → texts.Alphabetical labels
+
+-- A categorical column's labels are the texts in it.
+abbrev pub Vocabulary : table-Column → Option (List texts.Text) → Type 0
+Vocabulary (Numeric _) None = ⊤
+Vocabulary (Categorical words) (Some labels) = (text : texts.Text) → texts.Listed text labels ↔ texts.Listed text words
+Vocabulary (Numeric _) (Some _) = ⊥
+Vocabulary (Categorical _) None = ⊥
+
+abbrev pub Vocabularies : List table-Column → List (Option (List texts.Text)) → Type 0
+Vocabularies columns words =
+    (c : ℕ) (column : table-Column) → get_elem? columns c ≡ Some column
+    → (word : Option (List texts.Text)) × (get_elem? words c ≡ Some word) × Vocabulary column word
+
+-- The steps are learned from the numeric columns, if there are any.
+abbrev pub Learned : Bool → Bool → List table-Column → steps-Steps → Option Matrix → Type 0
+Learned fill scale columns steps None = (numerics columns ≡ 0) × (steps.imputer ≡ None) × (steps.scaler ≡ None)
+Learned fill scale columns steps (Some out) = (raw : Matrix) × Gathered columns raw × pipelines.Learned fill scale raw steps out
+
+abbrev pub field-names : List (RefValue texts.Text × table-Column) → List texts.Text
+field-names [] = []
+field-names (field ∷ rest) = field.0.now ∷ field-names rest
+
+abbrev pub field-columns : List (RefValue texts.Text × table-Column) → List table-Column
+field-columns [] = []
+field-columns (field ∷ rest) = field.1 ∷ field-columns rest
+
+abbrev pub Laid-out : schema-MixedSchema → table-Table → Matrix → Type 0
+Laid-out schema table out =
+    (table.names ≡ schema.names) × Transformed schema.steps schema.vocabularies schema.ignore_unknown table.columns out
+
+-- The schema is learned from the table, and `features` is the table laid out by it.
+abbrev pub Fitted : Bool → Bool → Bool → table-Table → schema-MixedSchema → Matrix → Type 0
+Fitted fill scale ignore table schema features =
+    (schema.names ≡ table.names) × (schema.ignore_unknown ≡ ignore) × Vocabularies table.columns schema.vocabularies
+      × (source : Option Matrix) × Learned fill scale table.columns schema.steps source
+      × Encoded table.columns schema.vocabularies source features

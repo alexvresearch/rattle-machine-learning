@@ -2,16 +2,36 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.mixed_tables.crate.given {𝓁} as goal
 use Rattle.mixed_tables.specs as specs
-from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
-from RattleGenerated.Prelude use Some, ⊤
+use Rattle.counting.specs as texts
+use Rattle.scaling.specs as scaling
+from Rattle.core.specs.Traits.Cmp use Less, text_cmp
+from Rattle.mixed_tables.types use Numeric, table-Column
+from Rattle.numeric.specs use zero
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Option, Some, ⊤
+from RattleIeee.Float use Float
+from RattleOwnership.References use RefValue
 from Rattle.std.contracts use string-String-read-Hidden
-from native.List use get_elem?, length, take
+from native.List use get_elem?, get_or, length, take
+from std.Bool use false
+from std.List use List, ◌++◌
+from std.Logic use ◌⊎◌, ◌↔◌
 from std.Path use ◌≡◌
 
 abbrev pub fitting-learn : goal.fitting-learn-given {0}
 fitting-learn = record {
-  loop-c = λ now. (now.c ≤ length now.columns.now) × (length now.vocabularies ≡ now.c);
-  loop-value = λ _. ⊤;
+  loop-c = λ now. record {
+    inside : now.c ≤ length now.columns.now;
+    long : length now.vocabularies ≡ now.c;
+    learned : (d : ℕ) (column : table-Column) → d < now.c → get_elem? now.columns.now d ≡ Some column
+      → (word : Option (List texts.Text)) × (get_elem? now.vocabularies d ≡ Some word) × specs.Vocabulary column word;
+  };
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.values.now;
+    long : length now.labels ≡ now.i;
+    same : (j : ℕ) (text : texts.Text) → j < now.i
+      → (get_elem? now.labels j ≡ Some (record { now = text })) ↔ (get_elem? now.values.now j ≡ Some text);
+  };
 }
 
 abbrev pub saved-impl-Snapshot-for-FittedMixed-M-from_bytes :
@@ -22,7 +42,42 @@ saved-impl-Snapshot-for-FittedMixed-M-from_bytes generics = record {
 }
 
 abbrev pub schema-rising : goal.schema-rising-given {0}
-schema-rising = record { loop-i = λ now. 1 ≤ now.i; }
+schema-rising = record {
+  loop-i = λ now. record {
+    some : 1 ≤ now.i;
+    climbs : (j : ℕ) (x y : texts.Text) → j + 1 < now.i → get_elem? now.labels.now j ≡ Some x
+      → get_elem? now.labels.now (j + 1) ≡ Some y → text_cmp x y ≡ Less;
+  };
+}
+
+abbrev pub schema-put_numbers : goal.schema-put_numbers-given {0}
+schema-put_numbers = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ now.numbers.now.height;
+    long : length now.table.old ≡ length now.args.table.old;
+    put : (a : ℕ) → a < now.i → get_or now.table.old (a * now.width + now.offset) zero
+      ≡ get_or now.numbers.now.values (a * now.numbers.now.width + now.place) zero;
+    others : (a j : ℕ) → j < now.width → (j ≡ now.offset → ⊥)
+      → get_or now.table.old (a * now.width + j) zero ≡ get_or now.args.table.old (a * now.width + j) zero;
+  };
+}
+
+abbrev pub schema-put_labels : goal.schema-put_labels-given {0}
+schema-put_labels = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.words.now;
+    long : length now.table.old ≡ length now.args.table.old;
+    put : (a j : ℕ) (word label : texts.Text) → a < now.i → get_elem? now.words.now a ≡ Some word
+      → get_elem? now.labels.now j ≡ Some label
+      → get_or now.table.old (a * now.width + (now.offset + j)) zero ≡ scaling.mark label word;
+    blank : (a j : ℕ) → now.i ≤ a → a < length now.words.now → j < length now.labels.now
+      → get_or now.table.old (a * now.width + (now.offset + j)) zero ≡ zero;
+    others : (a j : ℕ) → j < now.width → (j < now.offset) ⊎ (now.offset + length now.labels.now ≤ j)
+      → get_or now.table.old (a * now.width + j) zero ≡ get_or now.args.table.old (a * now.width + j) zero;
+    known : now.ignore ≡ false → (a : ℕ) (word : texts.Text) → a < now.i → get_elem? now.words.now a ≡ Some word
+      → texts.Listed word now.labels.now;
+  };
+}
 
 abbrev pub schema-impl-MixedSchema-from_parts : goal.schema-impl-MixedSchema-from_parts-given {0}
 schema-impl-MixedSchema-from_parts = record {
@@ -30,6 +85,8 @@ schema-impl-MixedSchema-from_parts = record {
     inside : now.c ≤ length now.vocabularies;
     few : now.numeric ≤ now.c;
     width : now.width ≡ specs.spread (take now.c now.vocabularies);
+    ordered : (d : ℕ) (labels : List texts.Text) → d < now.c → get_elem? now.vocabularies d ≡ Some (Some labels)
+      → texts.Alphabetical labels;
   };
 }
 
@@ -40,9 +97,16 @@ schema-impl-MixedSchema-encode = record {
     cells : length now.values ≡ length now.values-initial;
     offset : now.offset ≡ specs.spread (take now.c now.self.now.vocabularies);
     place : now.place ≡ specs.numerics (take now.c now.x.now.columns);
+    laid : (d : ℕ) (column : table-Column) (word : Option (List texts.Text)) → d < now.c
+      → get_elem? now.x.now.columns d ≡ Some column → get_elem? now.self.now.vocabularies d ≡ Some word
+      → specs.Laid (specs.source now.numeric) now.values now.self.now.width now.rows
+          (specs.offset now.self.now.vocabularies d) (specs.place now.x.now.columns d) column word;
+    blank : (i j : ℕ) → i < now.rows → now.offset ≤ j → j < now.self.now.width
+      → get_or now.values (i * now.self.now.width + j) zero ≡ zero;
+    known : now.self.now.ignore_unknown ≡ false → (d : ℕ) (column : table-Column) (word : Option (List texts.Text)) → d < now.c
+      → get_elem? now.x.now.columns d ≡ Some column → get_elem? now.self.now.vocabularies d ≡ Some word
+      → specs.Covered column word;
   };
-  loop-i = λ now. length now.values ≡ length now.values-initial;
-  loop-i-in-Some = λ now. length now.values ≡ length now.values-initial;
 }
 
 abbrev pub table-valid_names : goal.table-valid_names-given {0}
@@ -51,19 +115,39 @@ table-valid_names = record {
   loop-i-2 = λ now. 1 ≤ now.i;
 }
 
+abbrev pub table-impl-Column-categorical : goal.table-impl-Column-categorical-given {0}
+table-impl-Column-categorical = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.values.now;
+    long : length now.texts ≡ now.i;
+    same : (j : ℕ) (text : RefValue texts.Text) → j < now.i → get_elem? now.values.now j ≡ Some text
+      → get_elem? now.texts j ≡ Some text.now;
+  };
+}
+
 abbrev pub table-numbers_at : goal.table-numbers_at-given {0}
 table-numbers_at = record {
-  loop-i = λ now. (now.i ≤ length now.rows.now) × (length now.out ≡ now.i);
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.rows.now;
+    long : length now.out ≡ now.i;
+    taken : (j row : ℕ) → j < now.i → get_elem? now.rows.now j ≡ Some row → get_elem? now.out j ≡ get_elem? now.values.now row;
+  };
 }
 
 abbrev pub table-texts_at : goal.table-texts_at-given {0}
 table-texts_at = record {
-  loop-i = λ now. (now.i ≤ length now.rows.now) × (length now.out ≡ now.i);
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.rows.now;
+    long : length now.out ≡ now.i;
+    taken : (j row : ℕ) → j < now.i → get_elem? now.rows.now j ≡ Some row → get_elem? now.out j ≡ get_elem? now.values.now row;
+  };
 }
 
 abbrev pub table-impl-Table-new : goal.table-impl-Table-new-given {0}
 table-impl-Table-new = record {
-  loop-name = λ now. (length now.names ≡ length now.columns) × specs.Even now.rows now.columns;
+  loop-name = λ now. (length now.names ≡ length now.columns) × specs.Even now.rows now.columns
+    × (now.names ++ specs.field-names now.name-iterator ≡ specs.field-names now.args.fields)
+    × (now.columns ++ specs.field-columns now.name-iterator ≡ specs.field-columns now.args.fields);
 }
 
 abbrev pub table-impl-Table-select : goal.table-impl-Table-select-given {0}
@@ -73,6 +157,8 @@ table-impl-Table-select = record {
     inside : now.c ≤ length now.self.now.columns;
     long : length now.columns ≡ now.c;
     even : specs.Even (length now.indices.now) now.columns;
+    chosen : (d : ℕ) (column : table-Column) → d < now.c → get_elem? now.self.now.columns d ≡ Some column
+      → (chosen : table-Column) × (get_elem? now.columns d ≡ Some chosen) × specs.Chosen now.indices.now column chosen;
   };
 }
 
@@ -82,7 +168,20 @@ table-impl-Table-numeric = record {
     inside : now.c ≤ length now.self.now.columns;
     long : length now.numeric ≡ specs.numerics (take now.c now.self.now.columns);
     even : (i : ℕ) (item : _) → get_elem? now.numeric i ≡ Some item → length item.now ≡ now.rows;
+    found : (d : ℕ) (values : List Float) → d < now.c → get_elem? now.self.now.columns d ≡ Some (Numeric values)
+      → get_elem? now.numeric (specs.place now.self.now.columns d) ≡ Some (record { now = values });
   };
-  loop-i = λ _. ⊤;
-  loop-j = λ _. ⊤;
+  loop-i = λ now. record {
+    inside : now.i ≤ now.rows;
+    long : length now.values ≡ now.i * length now.numeric;
+    done : (a p : ℕ) (values : RefValue (List Float)) (value : Float) → a < now.i → get_elem? now.numeric p ≡ Some values
+      → get_elem? values.now a ≡ Some value → get_or now.values (a * length now.numeric + p) zero ≡ value;
+  };
+  loop-j = λ now. record {
+    inside : now.j ≤ length now.numeric;
+    long : length now.values ≡ now.i * length now.numeric + now.j;
+    done : (a p : ℕ) (values : RefValue (List Float)) (value : Float) → (a < now.i) ⊎ ((a ≡ now.i) × (p < now.j))
+      → get_elem? now.numeric p ≡ Some values
+      → get_elem? values.now a ≡ Some value → get_or now.values (a * length now.numeric + p) zero ≡ value;
+  };
 }

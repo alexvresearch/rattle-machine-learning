@@ -1,0 +1,229 @@
+-- Columns of a table filled one block at a time.
+mod Layout where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
+from Rattle.core.specs.Lemmas.Traits.Hash use same_text
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some, same_or_not
+from Rattle.core.specs.Traits.Cmp use Less, list_eq, text_cmp, text_eq
+use Rattle.counting.specs as texts
+from Rattle.counting.specs.Names use other-name, same-name, unlisted
+use Rattle.mixed_tables.specs as specs
+from Rattle.mixed_tables.crate.proofs.Sums use cell
+from Rattle.mixed_tables.types use Categorical, Numeric, table-Column
+use Rattle.numeric.specs as numbers
+from Rattle.numeric.specs.Rows use get-early, get-last
+use Rattle.scaling.specs as scaling
+from Rattle.tables.types use Matrix
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Float use Float
+from RattleOwnership.References use RefValue
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length, replicate, set, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub all-zero : (count k : ℕ) → get_or (replicate count numbers.zero) k numbers.zero ≡ numbers.zero
+unfolding replicate
+all-zero zero k = refl
+all-zero (suc count) zero = refl
+all-zero (suc count) (suc k) = all-zero count k
+
+true-first : (a b : Bool) → a && b ≡ true → a ≡ true
+true-first true b e = refl
+true-first false b e = absurd (grind only e)
+
+pub same-names : (xs ys : List texts.Text) → list_eq text_eq xs ys ≡ true → xs ≡ ys
+same-names [] [] _ = refl
+same-names [] (_ ∷ _) e = absurd (grind only e)
+same-names (_ ∷ _) [] e = absurd (grind only e)
+same-names (x ∷ xs) (y ∷ ys) e =
+    let first : text_eq x y ≡ true = true-first (text_eq x y) (list_eq text_eq xs ys) e in
+    let rest : list_eq text_eq xs ys ≡ true = grind only (e, first) in
+    ap (λ it. it ∷ xs) (same_text x y first) ∙ ap (λ it. y ∷ it) (same-names xs ys rest)
+
+read : {A : Type 0} (list : List A) (i : ℕ) (x default : A) → get_elem? list i ≡ Some x → get_or list i default ≡ x
+read list i x default at =
+    let same = get_elem?-eq-get_or list default (at_bound list i at) in grind only (same, at)
+
+past : {A : Type 0} (n i : ℕ) (list : List A) (default : A) → get_or (drop n list) i default ≡ get_or list (n + i) default
+past zero i list default = ap (λ it. get_or list it default) omega
+past (suc n) i [] default = refl
+past (suc n) i (x ∷ list) default =
+    let moved : suc (n + i) ≡ suc n + i = omega in
+    past n i list default ∙ ap (λ it. get_or (x ∷ list) it default) moved
+
+within : {A : Type 0} (n i : ℕ) (list : List A) (default : A) → i < n → get_or (take n list) i default ≡ get_or list i default
+within zero i list default below = absurd (omega only below)
+within (suc n) i [] default below = refl
+within (suc n) zero (x ∷ list) default below = refl
+within (suc n) (suc i) (x ∷ list) default below = within n i list default (omega only below)
+
+-- An item of a row is a cell of the table.
+pub row-cell : (table : List Float) (w i p : ℕ) (value : Float) → p < w → get_elem? (take w (drop (i * w) table)) p ≡ Some value
+    → value ≡ get_or table (i * w + p) numbers.zero
+row-cell table w i p value inside at =
+    sym (read (take w (drop (i * w) table)) p value numbers.zero at)
+      ∙ within w p (drop (i * w) table) numbers.zero inside ∙ past (i * w) p table numbers.zero
+
+-- Different places of a table are different cells.
+pub cells-apart : (a i w j k : ℕ) → j < w → k < w → (a ≡ i → j ≡ k → ⊥) → a * w + j ≢ i * w + k
+cells-apart a i w j k left right other same =
+    let cases : (a < i) ⊎ ((a ≡ i) ⊎ (i < a)) = omega in
+    elim cases [
+      | inl before ↦ let low = cell {i = a} {rows = i} {place = j} {width = w} before left in omega only (low, same)
+      | inr later ↦ elim later [
+          | inl equal ↦
+              let row = ap (λ it. it * w) equal in
+              other equal (omega only (row, same))
+          | inr after ↦ let low = cell {i = i} {rows = a} {place = k} {width = w} after right in omega only (low, same)
+          ]
+      ]
+
+-- ---- One categorical column
+
+abbrev pub Put : List texts.Text → List texts.Text → List Float → (w at rows : ℕ) → Type 0
+Put words labels table w at rows =
+    (a j : ℕ) (word label : texts.Text) → a < rows → get_elem? words a ≡ Some word → get_elem? labels j ≡ Some label
+    → get_or table (a * w + (at + j)) numbers.zero ≡ scaling.mark label word
+
+abbrev pub Blank : List texts.Text → List texts.Text → List Float → (w at rows : ℕ) → Type 0
+Blank words labels table w at rows =
+    (a j : ℕ) → rows ≤ a → a < length words → j < length labels → get_or table (a * w + (at + j)) numbers.zero ≡ numbers.zero
+
+mod _ (words labels : List texts.Text) (table : List Float) (w at i : ℕ) (word : texts.Text)
+    (order : texts.Alphabetical labels) (room : at + length labels ≤ w) (here : get_elem? words i ≡ Some word)
+    (put : Put words labels table w at i) (blank : Blank words labels table w at i) where
+
+  early-row : (p : ℕ) (value : Float) → p < length labels → (a j : ℕ) (text label : texts.Text) → a < i
+      → get_elem? words a ≡ Some text → get_elem? labels j ≡ Some label
+      → get_or (set table (i * w + (at + p)) value) (a * w + (at + j)) numbers.zero ≡ scaling.mark label text
+  early-row p value inside a j text label old at-a at-j =
+      let below = at_bound labels j at-j in
+      let apart = cells-apart a i w (at + j) (at + p) (omega only (below, room)) (omega only (inside, room)) (λ same _. omega only (same, old)) in
+      get_or-set-ne table (i * w + (at + p)) (a * w + (at + j)) value numbers.zero (λ same. apart (sym same)) ∙ put a j text label old at-a at-j
+
+  pub put-found : (p : ℕ) → get_elem? labels p ≡ Some word → i * w + (at + p) < length table
+      → Put words labels (set table (i * w + (at + p)) (scaling.float 1)) w at (i + 1)
+  put-found p found large a j text label early at-a at-j =
+      let cases : (a < i) ⊎ (a ≡ i) = omega only early in
+      let inside = at_bound labels p found in
+      let below = at_bound labels j at-j in
+      elim cases [
+        | inl old ↦ early-row p (scaling.float 1) inside a j text label old at-a at-j
+        | inr now ↦
+            let same-word : text ≡ word = grind only (at-a, here, now) in
+            let row : a * w + (at + j) ≡ i * w + (at + j) = ap (λ it. it * w + (at + j)) now in
+            elim (same_or_not j p) [
+              | inl equal ↦
+                  let same-label : label ≡ word = grind only (at-j, found, equal) in
+                  ap (λ it. get_or (set table (i * w + (at + p)) (scaling.float 1)) it numbers.zero)
+                      (row ∙ ap (λ it. i * w + (at + it)) equal)
+                    ∙ get_or-set_same table (i * w + (at + p)) (scaling.float 1) numbers.zero large
+                    ∙ sym (ap (λ it. cond it (scaling.float 1) numbers.zero)
+                        (ap (text_eq label) (same-word ∙ sym same-label) ∙ same-name label))
+              | inr apart ↦
+                  get_or-set-ne table (i * w + (at + p)) (a * w + (at + j)) (scaling.float 1) numbers.zero
+                      (λ same. omega only (same, row, apart))
+                    ∙ blank a j (omega only now) (at_bound words a at-a) below
+                    ∙ sym (ap (λ it. cond it (scaling.float 1) numbers.zero)
+                        (ap (text_eq label) same-word ∙ other-name labels j p label word order at-j found apart))
+              ]
+        ]
+
+  pub blank-found : (p : ℕ) → p < length labels
+      → Blank words labels (set table (i * w + (at + p)) (scaling.float 1)) w at (i + 1)
+  blank-found p inside a j later small below =
+      let apart = cells-apart a i w (at + j) (at + p) (omega only (below, room)) (omega only (inside, room)) (λ same _. omega only (same, later)) in
+      get_or-set-ne table (i * w + (at + p)) (a * w + (at + j)) (scaling.float 1) numbers.zero (λ same. apart (sym same))
+        ∙ blank a j (omega only later) small below
+
+  pub put-missing : (texts.Listed word labels → ⊥) → Put words labels table w at (i + 1)
+  put-missing missing a j text label early at-a at-j =
+      let cases : (a < i) ⊎ (a ≡ i) = omega only early in
+      elim cases [
+        | inl old ↦ put a j text label old at-a at-j
+        | inr now ↦
+            let same-word : text ≡ word = grind only (at-a, here, now) in
+            blank a j (omega only now) (at_bound words a at-a) (at_bound labels j at-j)
+              ∙ sym (ap (λ it. cond it (scaling.float 1) numbers.zero)
+                  (ap (text_eq label) same-word ∙ unlisted labels j label word at-j missing))
+        ]
+
+-- ---- All columns
+
+pub spread-before : {A : Type 0} (list : List (Option (List A))) (d c : ℕ) (item : Option (List A)) → d < c → get_elem? list d ≡ Some item
+    → specs.offset list d + specs.block item ≤ specs.offset list c
+spread-before [] d c item less at = absurd (grind only at)
+spread-before (first ∷ rest) d zero item less at = absurd (omega only less)
+spread-before (first ∷ rest) zero (suc c) item less at =
+    let same : first ≡ item = grind only at in let part = ap specs.block same in omega only part
+spread-before (first ∷ rest) (suc d) (suc c) item less at =
+    let later = spread-before rest d c item (omega only less) at in omega only later
+
+-- A column stays laid out while the cells before `limit` keep their values.
+pub laid-kept : (source : Option Matrix) (old new : List Float) (w rows at place limit : ℕ) (column : table-Column)
+    (word : Option (List texts.Text)) → at + specs.block word ≤ limit
+    → ((i j : ℕ) → j < limit → get_or new (i * w + j) numbers.zero ≡ get_or old (i * w + j) numbers.zero)
+    → specs.Laid source old w rows at place column word → specs.Laid source new w rows at place column word
+laid-kept source old new w rows at place limit (Numeric _) None room same laid = λ i below.
+    same i at (omega only room) ∙ laid i below
+laid-kept source old new w rows at place limit (Categorical words) (Some labels) room same laid = λ i j word label at-i at-j.
+    let below = at_bound labels j at-j in
+    same i (at + j) (omega only (room, below)) ∙ laid i j word label at-i at-j
+laid-kept source old new w rows at place limit (Numeric _) (Some _) room same laid = laid
+laid-kept source old new w rows at place limit (Categorical _) None room same laid = laid
+
+-- ---- Lists
+
+pub some-same : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
+some-same {A} {x} {y} e = ap (λ it. elim it as (λ _. A) [ | Some a ↦ a | None ↦ x ]) e
+
+climb : (list : List texts.Text)
+    → ((j : ℕ) (x y : texts.Text) → get_elem? list j ≡ Some x → get_elem? list (j + 1) ≡ Some y → text_cmp x y ≡ Less)
+    → (gap i : ℕ) (x y : texts.Text) → get_elem? list i ≡ Some x → get_elem? list (i + 1 + gap) ≡ Some y → text_cmp x y ≡ Less
+climb list step zero i x y first second =
+    let same : i + 1 + 0 ≡ i + 1 = omega in
+    step i x y first (ap (get_elem? list) (sym same) ∙ second)
+climb list step (suc gap) i x y first second =
+    let top = at_bound list (i + 1 + suc gap) second in
+    let middle = has_some list (i + 1 + gap) (omega only top) in
+    let same : i + 1 + suc gap ≡ i + 1 + gap + 1 = omega in
+    text_total.trans x middle.0 y (climb list step gap i x middle.0 first middle.1)
+      (step (i + 1 + gap) middle.0 y middle.1 (ap (get_elem? list) (sym same) ∙ second))
+
+-- Texts that each come before the next are in order.
+pub in-order : (list : List texts.Text)
+    → ((j : ℕ) (x y : texts.Text) → get_elem? list j ≡ Some x → get_elem? list (j + 1) ≡ Some y → text_cmp x y ≡ Less)
+    → texts.Alphabetical list
+in-order list step i j x y before first second =
+    let same : i + 1 + (j - (i + 1)) ≡ j = omega only before in
+    climb list step (j - (i + 1)) i x y first (ap (get_elem? list) same ∙ second)
+
+-- ---- Numeric columns side by side
+
+pub tabulate-next : (columns : List (RefValue (List Float))) (table : List Float) (i j : ℕ) (column : RefValue (List Float)) (value : Float)
+    → length table ≡ i * length columns + j → get_elem? columns j ≡ Some column → get_elem? column.now i ≡ Some value
+    → ((a p : ℕ) (values : RefValue (List Float)) (it : Float) → (a < i) ⊎ ((a ≡ i) × (p < j)) → get_elem? columns p ≡ Some values
+        → get_elem? values.now a ≡ Some it → get_or table (a * length columns + p) numbers.zero ≡ it)
+    → (a p : ℕ) (values : RefValue (List Float)) (it : Float) → (a < i) ⊎ ((a ≡ i) × (p < j + 1)) → get_elem? columns p ≡ Some values
+    → get_elem? values.now a ≡ Some it → get_or (table ++ [ value ]) (a * length columns + p) numbers.zero ≡ it
+tabulate-next columns table i j column value long here at done a p values it when at-p at-a =
+    let inside = at_bound columns p at-p in
+    let n = length columns in
+    elim when [
+      | inl old ↦
+          let low = cell {i = a} {rows = i} {place = p} {width = n} old inside in
+          get-early table [ value ] (a * n + p) numbers.zero (omega only (low, long)) ∙ done a p values it (inl old) at-p at-a
+      | inr row ↦
+          let same = ap (λ it. it * n) row.0 in
+          let cases : (p < j) ⊎ (p ≡ j) = let most = row.1 in omega only most in
+          elim cases [
+            | inl left ↦
+                get-early table [ value ] (a * n + p) numbers.zero (omega only (same, left, long)) ∙ done a p values it (inr (row.0, left)) at-p at-a
+            | inr now ↦
+                let mine : values ≡ column = grind only (at-p, here, now) in
+                let got : it ≡ value = some-same (sym at-a ∙ ap (λ it. get_elem? it.now a) mine ∙ ap (get_elem? column.now) row.0 ∙ at) in
+                get-last table value (a * n + p) numbers.zero (omega only (same, now, long)) ∙ sym got
+          ]
+      ]

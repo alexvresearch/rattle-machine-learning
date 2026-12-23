@@ -7,6 +7,8 @@ use scaling::OneHotEncoder;
 use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
 
 ghost { from RattleGenerated.Prelude use Ok, ⊤ };
+ghost { from std.Bool use false, true };
+ghost { from std.Path use ◌≡◌ };
 ghost { from native.List use length };
 
 #[derive(Clone, Debug, Drop)]
@@ -26,6 +28,7 @@ pub struct FittedMixed<M> {
 /// The sorted labels of each categorical column.
 fn learn(columns: &[Column]) -> Result<Vec<Option<Vec<String>>>, Error>
     ensures long { (it : _) → result ≡ Ok it → length it ≡ length columns.now }
+    ensures learned { (it : _) → result ≡ Ok it → specs.Vocabularies columns.now it }
 {
     let mut vocabularies = Vec::with_capacity(columns.len());
     let mut c = 0usize;
@@ -34,7 +37,11 @@ fn learn(columns: &[Column]) -> Result<Vec<Option<Vec<String>>>, Error>
             Column::Numeric(_) => None,
             Column::Categorical(values) => {
                 let mut labels: Vec<&str> = Vec::with_capacity(values.len());
-                for value in values { labels.push(value.as_str()); }
+                let mut i = 0usize;
+                while i < values.len() {
+                    labels.push(values[i].as_str());
+                    i += 1;
+                }
                 Some(OneHotEncoder::fit(&labels)?.categories().to_vec())
             }
         });
@@ -44,22 +51,32 @@ fn learn(columns: &[Column]) -> Result<Vec<Option<Vec<String>>>, Error>
 }
 
 impl<E> MixedPipeline<E> {
-    pub fn new(estimator: E) -> Self {
+    pub fn new(estimator: E) -> Self
+        ensures {
+            (result.estimator ≡ estimator) × (result.fill ≡ false) × (result.scale ≡ false) × (result.ignore_unknown ≡ false)
+        }
+    {
         MixedPipeline { estimator, fill: false, scale: false, ignore_unknown: false }
     }
 
-    pub fn impute(mut self) -> Self {
+    pub fn impute(mut self) -> Self
+        ensures { result ≡ record self { fill = true } }
+    {
         self.fill = true;
         self
     }
 
-    pub fn standardize(mut self) -> Self {
+    pub fn standardize(mut self) -> Self
+        ensures { result ≡ record self { scale = true } }
+    {
         self.scale = true;
         self
     }
 
     /// Map each unknown category to an all-zero block. The default rejects it.
-    pub fn ignore_unknown(mut self) -> Self {
+    pub fn ignore_unknown(mut self) -> Self
+        ensures { result ≡ record self { ignore_unknown = true } }
+    {
         self.ignore_unknown = true;
         self
     }
@@ -68,6 +85,10 @@ impl<E> MixedPipeline<E> {
     fn prepare(&self, x: &Table, targets: usize) -> Result<(MixedSchema, Matrix), Error>
         ensures size {
             (it : _) → result ≡ Ok it → (it.1.height ≡ specs.height x.now.columns) × (it.1.width ≡ it.0.width)
+        }
+        ensures learned {
+            (it : _) → result ≡ Ok it
+            → specs.Fitted self.now.fill self.now.scale self.now.ignore_unknown x.now it.0 it.1
         }
     {
         if x.rows() != targets { return Err(Error::LengthMismatch); }
@@ -103,6 +124,7 @@ impl<M> FittedMixed<M> {
         ensures size {
             (it : _) → result ≡ Ok it → (it.height ≡ specs.height x.now.columns) × (it.width ≡ self.now.schema.width)
         }
+        ensures cells { (it : _) → result ≡ Ok it → specs.Laid-out self.now.schema x.now it }
     { self.schema.transform(x) }
 }
 
@@ -133,6 +155,11 @@ impl<E: Regressor> Judge<MixedPipeline<E>, Table, f64> for SquaredError {
 impl<E: Classifier> MixedPipeline<E> {
     pub fn fit_classifier(&self, x: &Table, y: &[usize]) -> Result<FittedMixed<E::Model>, Error>
         panics_only_if { ⊤ }
+        ensures fitted {
+            (it : _) → result ≡ Ok it
+            → (features : _) × specs.Fitted self.now.fill self.now.scale self.now.ignore_unknown x.now it.schema features
+              × E-Classifier.fits self.now.estimator features y.now it.estimator
+        }
     {
         let (schema, features) = self.prepare(x, y.len())?;
         Ok(FittedMixed { estimator: self.estimator.fit(&features, y)?, schema })
@@ -160,6 +187,10 @@ impl<M: ClassifierModel> FittedMixed<M> {
     pub fn predict_classifier(&self, x: &Table) -> Result<Vec<usize>, Error>
         panics_only_if { ⊤ }
         ensures rows { (it : _) → result ≡ Ok it → length it ≡ specs.height x.now.columns }
+        ensures predicted {
+            (it : _) → result ≡ Ok it
+            → (features : _) × specs.Laid-out self.now.schema x.now features × M-ClassifierModel.predicts self.now.estimator features it
+        }
     {
         self.estimator.predict(&self.schema.transform(x)?)
     }
@@ -168,6 +199,11 @@ impl<M: ClassifierModel> FittedMixed<M> {
 impl<E: Regressor> MixedPipeline<E> {
     pub fn fit_regressor(&self, x: &Table, y: &[f64]) -> Result<FittedMixed<E::Model>, Error>
         panics_only_if { ⊤ }
+        ensures fitted {
+            (it : _) → result ≡ Ok it
+            → (features : _) × specs.Fitted self.now.fill self.now.scale self.now.ignore_unknown x.now it.schema features
+              × E-Regressor.fits self.now.estimator features y.now it.estimator
+        }
     {
         let (schema, features) = self.prepare(x, y.len())?;
         Ok(FittedMixed { estimator: self.estimator.fit(&features, y)?, schema })
@@ -195,6 +231,10 @@ impl<M: RegressorModel> FittedMixed<M> {
     pub fn predict_regressor(&self, x: &Table) -> Result<Vec<f64>, Error>
         panics_only_if { ⊤ }
         ensures rows { (it : _) → result ≡ Ok it → length it ≡ specs.height x.now.columns }
+        ensures predicted {
+            (it : _) → result ≡ Ok it
+            → (features : _) × specs.Laid-out self.now.schema x.now features × M-RegressorModel.predicts self.now.estimator features it
+        }
     {
         self.estimator.predict(&self.schema.transform(x)?)
     }
