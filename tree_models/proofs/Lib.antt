@@ -5,21 +5,26 @@ use Rattle.tree_models.specs as specs
 use Rattle.tree_models.types as types
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not, take_at
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not, swap_permutes, take_at
 use Rattle.tree_models.contracts {𝓁} as contracts
 use Rattle.core.contracts {𝓁} as float-copies
 from Rattle.core.specs.Traits.Clone use all_equal, AreClones, IsEquality, or_itself, same as same-number
 pub mod Lists
 pub mod Tallies
 pub mod Buckets
+pub mod Cuts
+from Rattle.tree_models.crate.proofs.Cuts use
+    below-number, between-is, number-below, offer-beaten, offer-short, offer-tied, offer-wins, sided-over, sided-under,
+    stretch-swap
 from Rattle.tree_models.crate.proofs.Buckets use
     gathered-found, gathered-long, gathered-perm, joined-at, kept-put, level-step, lists-equal, next-step, numbered-apart,
-    one-pass, ordered-moved, picked-tally, placed-step, rows-ascend, take-all, two-passes, valued-moved, valued-perm, valued-snoc
+    one-pass, ordered-moved, picked-tally, placed-step, put-other, rows-ascend, take-all, two-passes, valued-moved, valued-perm, valued-snoc
 use Rattle.numeric.specs as numbers
 from Rattle.numeric.specs.Order use rising-total
 from Rattle.core.specs.Traits.Cmp use IsAtMost, IsTotalOrder
 from Rattle.core.specs.Lemmas.Lists use moves_to
-from RattleIeee.Compare use eq
+from RattleIeee.Arithmetic use add, div
+from RattleIeee.Compare use eq, le, lt
 pub mod Growing
 from Rattle.tree_models.crate.proofs.Lists use at-below, below-moved, codes-below, drop-next, drop-set, each-none, each-set, each-snoc, nones, read, snoc-at, snoc-long, Each, each-drop, each-take, lists-same, sorted-under
 from Rattle.tree_models.crate.proofs.Growing use
@@ -36,11 +41,58 @@ from std.List use List, [], ◌∷◌, ◌++◌, Perm, Permᴰ
 use std.List.Perm
 from std.Logic use inl, inr, ◌⊎◌
 from RattleLanguage.Options use is_some
-from RattleIeee.Float use Float
+from RattleIeee.Float use Float, binary64
 from std.Option use none, some
 from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
 pub ruleset default_tactic = (auto)
+
+-- ---- Totals
+
+suc-next : (i : ℕ) → i + 1 ≡ suc i
+suc-next i = omega
+
+pub total-loop-i-preserved : goal.total-loop-i-preserved-goal
+total-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let values = known.args.values.now in
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    ( (let bound = at_bound values i known.element-values.is in omega only (bound, next))
+    , known.sum.is
+        ∙ ap₂ (add binary64) before.1
+            (known.float.ensures.value ∙ ap numbers.number (sym (read values i known.element-values.value numbers.zero known.element-values.is)))
+        ∙ ap (specs.total values) (sym (next ∙ suc-next i)) )
+
+last-or : (k i : ℕ) → k < i + 1 → (k < i) ⊎ (k ≡ i)
+last-or k i less = omega only less
+
+pub normalize-loop-i-preserved : goal.normalize-loop-i-preserved-goal
+normalize-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let values = known.loop-i.values in
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let value = known.plain-values.result in
+    let inside = at_bound values i known.element-values.is in
+    record {
+      long = length-set values i value ∙ before.long;
+      done = λ k less row. elim (last-or k i (subst (λ it. k < it) next less)) [
+        | inl old ↦
+            ap numbers.number (get_or-set-ne values i k value numbers.zero (λ same. absurd (omega only (same, old)))) ∙ before.done k old row
+        | inr new ↦
+            ap (λ it. numbers.number (numbers.item (set values i value) it)) new
+              ∙ ap numbers.number (get_or-set_same values i value numbers.zero inside)
+              ∙ known.plain-values.ensures.value
+              ∙ ap₂ (div binary64)
+                  (known.float.ensures.value ∙ ap numbers.number
+                    (sym (read values i known.element-values.value numbers.zero known.element-values.is) ∙ before.later i (omega)
+                      ∙ ap (numbers.item known.args.values.old) (sym new)))
+                  known.float-then-sum-gt0.ensures.value
+        ];
+      later = λ k from.
+        get_or-set-ne values i k value numbers.zero (λ same. absurd (omega only (same, from, next))) ∙ before.later k (omega only (from, next));
+    }
 
 -- ---- Ordering
 
@@ -50,9 +102,6 @@ narrow bits small =
 
 none-some : {A : Type 0} {it : A} → ◌≡◌ {A = Option A} none (Some it) → ⊥
 none-some same = absurd (grind only same)
-
-suc-next : (i : ℕ) → i + 1 ≡ suc i
-suc-next i = omega
 
 pub order-digit-overflow_sub-result : goal.order-digit-overflow_sub-result-goal
 order-digit-overflow_sub-result known =
@@ -806,7 +855,17 @@ grow-every_row-loop-i-preserved known =
     ( omega only (test, next)
     , ap length pushed ∙ snoc-long known.loop-i.all _ ∙ ap (◌+ 1) before.1 ∙ sym next
     , subst (specs.Below known.args.rows) (sym pushed)
-        (each-snoc {P = λ it. it < known.args.rows} known.loop-i.all known.loop-i.i test before.2) )
+        (each-snoc {P = λ it. it < known.args.rows} known.loop-i.all known.loop-i.i test before.2)
+    , λ i row at. elim (joined-at known.loop-i.all [ known.loop-i.i ] i row (ap (λ it. get_elem? it i) (sym pushed) ∙ at)) [
+      | inl near ↦ before.3 i row near
+      | inr far ↦ last-number i row far.0 far.1 far.2
+      ] )
+  where
+    last-number : (i row j : ℕ) → i ≡ length known.loop-i.all + j → get_elem? [ known.loop-i.i ] j ≡ Some row → row ≡ i
+    last-number i row (suc j) place at = absurd (grind only at)
+    last-number i row zero place at =
+      let is : known.loop-i.i ≡ row = grind only at in
+      let long = known.loop-i.invariant.1 in omega only (is, place, long)
 
 pub grow-impl-Sample-new-loop-rows-preserved : goal.grow-impl-Sample-new-loop-rows-preserved-goal
 grow-impl-Sample-new-loop-rows-preserved known =
@@ -853,6 +912,22 @@ grow-impl-Columns-pick-invariant_of-self known = record {
         ];
   }
 
+one-number : {x y : ℕ} → ◌≡◌ {A = Option ℕ} (Some x) (Some y) → x ≡ y
+one-number same = grind only same
+
+pub grow-part-loop-i-init : goal.grow-part-loop-i-init-goal
+grow-part-loop-i-init known = record {
+    ahead = omega;
+    behind = omega;
+    inside = known.requires.inside.0;
+    long = refl;
+    named = known.requires.named;
+    others = λ _ _. refl;
+    moved = Perm.refl _;
+    low = λ k row from less _. absurd (omega only (from, less));
+    high = λ k row from less _. absurd (omega only (from, less));
+  }
+
 pub grow-part-loop-i-preserved : goal.grow-part-loop-i-preserved-goal
 grow-part-loop-i-preserved known =
     let before = known.loop-i.invariant in
@@ -861,18 +936,43 @@ grow-part-loop-i-preserved known =
     let ahead = before.ahead in
     let behind = before.behind in
     let limit = known.args.x.now.height in
+    let test-row = specs.under known.args.x.now.width known.args.x.now.values known.args.feature known.args.threshold in
+    let i = known.loop-i.i in
+    let row = known.element-rows.value in
+    let held : specs.cell known.args.x.now.width known.args.x.now.values known.args.feature row ≡ known.element-value.value =
+      ap (λ it. get_or it known.args.feature numbers.zero) (sym known.row.ensures.value)
+        ∙ read known.row.result.now known.args.feature known.element-value.value numbers.zero known.element-value.is in
     elim known.if-row-threshold.branch [
       | inl way ↦
           let swap = way.swap.ensures.value in
           let done = swapped {limit = limit} known.loop-i.rows way.borrow-swap.new known.loop-i.i known.loop-i.cut
             swap.0 swap.1 swap.2 swap.3 swap.4 before.named in
           let up = way.cut-is ∙ way.cut.is in
+          let first : row ≡ swap.0 = one-number (sym known.element-rows.is ∙ swap.2) in
+          let sides = sided-under test-row known.args.start known.loop-i.cut i swap.0 swap.1 known.loop-i.rows way.borrow-swap.new
+            ahead behind swap.2 swap.3 swap.4
+            (subst (λ it. test-row it ≡ true) first (ap (λ it. le it known.args.threshold) held ∙ way.if-row-threshold.is))
+            before.low before.high in
           record {
             ahead = omega only (up, ahead);
             behind = omega only (up, behind, next);
             inside = omega only (test, next);
             long = known.if-row-threshold.rows-keeps_length ∙ before.long;
             named = subst (specs.Below limit) (sym way.rows-is) done.0;
+            others = λ k away.
+              ap (λ it. get_elem? it k) (way.rows-is ∙ swap.4)
+                ∙ put-other (set known.loop-i.rows i swap.1) known.loop-i.cut k swap.0
+                    (λ same. elim away [ | inl low ↦ absurd (omega only (same, low, ahead)) | inr high ↦ absurd (omega only (same, high, behind, test)) ])
+                ∙ put-other known.loop-i.rows i k swap.1
+                    (λ same. elim away [ | inl low ↦ absurd (omega only (same, low, ahead, behind)) | inr high ↦ absurd (omega only (same, high, test)) ])
+                ∙ before.others k away;
+            moved = subst (λ it. Perm (specs.stretch known.args.start known.args.stop it) (specs.stretch known.args.start known.args.stop known.args.rows.old))
+              (sym (way.rows-is ∙ swap.4))
+              (Perm.trans (stretch-swap known.args.start known.args.stop i known.loop-i.cut swap.0 swap.1 known.loop-i.rows
+                (omega only (ahead, behind)) test ahead (omega only (behind, test)) swap.2 swap.3) before.moved);
+            low = λ k found from less at. sides.0 k found from (subst (λ it. k < it) up less) (ap (λ it. get_elem? it k) (sym way.rows-is) ∙ at);
+            high = λ k found from less at. sides.1 k found (subst (λ it. it ≤ k) up from) (subst (λ it. k < it) next less)
+              (ap (λ it. get_elem? it k) (sym way.rows-is) ∙ at);
           }
       | inr way ↦
           let is = way.cut-is in
@@ -882,8 +982,101 @@ grow-part-loop-i-preserved known =
             inside = omega only (test, next);
             long = known.if-row-threshold.rows-keeps_length ∙ before.long;
             named = subst (specs.Below limit) (sym way.rows-is) before.named;
+            others = λ k away. ap (λ it. get_elem? it k) way.rows-is ∙ before.others k away;
+            moved = subst (λ it. Perm (specs.stretch known.args.start known.args.stop it) (specs.stretch known.args.start known.args.stop known.args.rows.old))
+              (sym way.rows-is) before.moved;
+            low = λ k found from less at. before.low k found from (subst (λ it. k < it) is less) (ap (λ it. get_elem? it k) (sym way.rows-is) ∙ at);
+            high = λ k found from less at.
+              sided-over test-row known.loop-i.cut i row known.loop-i.rows known.element-rows.is
+                (ap (λ it. le it known.args.threshold) held ∙ way.if-row-threshold.is) before.high k found
+                (subst (λ it. it ≤ k) is from) (subst (λ it. k < it) next less) (ap (λ it. get_elem? it k) (sym way.rows-is) ∙ at);
           }
       ]
+
+pub grow-impl-Columns-pick-returns-clause-moved : goal.grow-impl-Columns-pick-returns-clause-moved-goal
+grow-impl-Columns-pick-returns-clause-moved known =
+    subst (λ it. Perm it known.args.self.old.order) (ap (λ it. it.order) (sym known.end-self))
+      (elim known.if-wanted-len.branch [
+        | inl way ↦
+            let swap = way.swap.ensures.value in
+            subst (λ it. Perm it known.args.self.old.order) (sym (way.self-order-is ∙ sym way.deref_mut.ensures.after ∙ swap.4))
+              (subst (Perm (set (set way.deref_mut.result.old known.args.j swap.1) way.other.result swap.0)) way.deref_mut.ensures.before
+                (swap_permutes way.deref_mut.result.old known.args.j way.other.result swap.2 swap.3))
+        | inr way ↦ subst (λ it. Perm it known.args.self.old.order) (sym way.self-order-is) (Perm.refl known.args.self.old.order)
+        ])
+
+front-kept : (n i : ℕ) (list : List ℕ) (x : ℕ) → n ≤ i → take n (set list i x) ≡ take n list
+front-kept zero i list x most = refl
+front-kept (suc n) i [] x most = refl
+front-kept (suc n) zero (first ∷ rest) x most = absurd (omega only most)
+front-kept (suc n) (suc i) (first ∷ rest) x most = ap (λ it. first ∷ it) (front-kept n i rest x (omega only most))
+
+pub grow-impl-Columns-pick-returns-clause-before : goal.grow-impl-Columns-pick-returns-clause-before-goal
+grow-impl-Columns-pick-returns-clause-before known =
+    let j = known.args.j in
+    ap (λ it. take j it.order) known.end-self ∙ elim known.if-wanted-len.branch [
+      | inl way ↦
+          let swap = way.swap.ensures.value in
+          let up = way.other.is in
+          ap (take j) (way.self-order-is ∙ sym way.deref_mut.ensures.after ∙ swap.4)
+            ∙ front-kept j way.other.result (set way.deref_mut.result.old j swap.1) swap.0 (omega only up)
+            ∙ front-kept j j way.deref_mut.result.old swap.1 (omega) ∙ ap (take j) way.deref_mut.ensures.before
+      | inr way ↦ ap (take j) way.self-order-is
+      ]
+
+read-pair : (list : List (Float × ℕ)) (i : ℕ) (x : Float × ℕ) → get_elem? list i ≡ Some x → get_or list i (numbers.zero, 0) ≡ x
+read-pair list i x at = read list i x (numbers.zero, 0) at
+
+pub grow-impl-Search-consider-returns-then-len-min_leaf-clause-offered : goal.grow-impl-Search-consider-returns-then-len-min_leaf-clause-offered-goal
+grow-impl-Search-consider-returns-then-len-min_leaf-clause-offered known =
+    let sorted = known.args.sorted.now in
+    let i = known.args.i in
+    let least = known.args.self.old.min_leaf in
+    let best = known.args.self.old.best in
+    let value = ap (λ it. it.0) (read-pair sorted (i - 1) known.element-sorted.value known.element-sorted.is) in
+    let next = ap (λ it. it.0) (read-pair sorted i known.element-sorted-2.value known.element-sorted-2.is) in
+    ap (λ it. it.best) known.end-self ∙ sym (elim known.after-if-value-next-2.branch [
+      | inl outer ↦ elim outer.after-if-value-next-3.branch [
+          | inl way ↦ offer-tied least known.args.feature sorted best i known.args.gain (ap₂ eq value next ∙ way.if-value-next.is)
+          | inr way ↦ offer-short least known.args.feature sorted best i known.args.gain (ap₂ eq value next ∙ way.if-value-next.is) (inl way.if-i-min_leaf.is)
+          ]
+      | inr way ↦ offer-short least known.args.feature sorted best i known.args.gain (ap₂ eq value next ∙ way.if-value-next.is)
+          (inr (subst (λ it. it - i < least) way.len.ensures.value way.if-len-min_leaf.is))
+      ])
+
+pub grow-impl-Search-consider-returns-then-gain-gain-clause-offered : goal.grow-impl-Search-consider-returns-then-gain-gain-clause-offered-goal
+grow-impl-Search-consider-returns-then-gain-gain-clause-offered known =
+    let sorted = known.args.sorted.now in
+    let i = known.args.i in
+    let least = known.args.self.old.min_leaf in
+    let best = known.args.self.old.best in
+    let value = ap (λ it. it.0) (read-pair sorted (i - 1) known.element-sorted.value known.element-sorted.is) in
+    let next = ap (λ it. it.0) (read-pair sorted i known.element-sorted-2.value known.element-sorted-2.is) in
+    ap (λ it. it.best) known.end-self ∙ sym (offer-beaten least known.args.feature sorted best i known.args.gain
+      (ap₂ eq value next ∙ known.if-value-next.is) known.if-i-min_leaf.is
+      (subst (λ it. least ≤ it - i) known.len.ensures.value known.if-len-min_leaf.is)
+      (ap (λ it. specs.beaten it known.args.gain) known.in-Some.is ∙ known.if-gain-gain.is))
+
+pub grow-impl-Search-consider-returns-clause-offered : goal.grow-impl-Search-consider-returns-clause-offered-goal
+grow-impl-Search-consider-returns-clause-offered known =
+    let sorted = known.args.sorted.now in
+    let i = known.args.i in
+    let least = known.args.self.old.min_leaf in
+    let best = known.args.self.old.best in
+    let value = ap (λ it. it.0) (read-pair sorted (i - 1) known.element-sorted.value known.element-sorted.is) in
+    let next = ap (λ it. it.0) (read-pair sorted i known.element-sorted-2.value known.element-sorted-2.is) in
+    let won : specs.beaten best known.args.gain ≡ false = elim known.after-match-best.branch [
+      | inl way ↦ ap (λ it. specs.beaten it known.args.gain) way.in-Some.is ∙ way.if-gain-gain.is
+      | inr way ↦ ap (λ it. specs.beaten it known.args.gain) way.in-None.is
+      ] in
+    let threshold = between-is known.midpoint-mid.result known.element-sorted.value.0 known.element-sorted-2.value.0 known.if-mid-next.threshold
+      known.midpoint-mid.ensures.value (elim known.if-mid-next.branch [
+        | inl way ↦ inl (way.if-mid-next.is, way.threshold-is)
+        | inr way ↦ inr (way.if-mid-next.is, way.threshold-is)
+        ]) ∙ ap₂ specs.between (sym value) (sym next) in
+    ap (λ it. it.best) known.end-self ∙ sym (offer-wins least known.args.feature sorted best i known.args.gain known.if-mid-next.threshold
+      (ap₂ eq value next ∙ known.if-value-next.is) known.if-i-min_leaf.is
+      (subst (λ it. least ≤ it - i) known.len.ensures.value known.if-len-min_leaf.is) won threshold)
 
 pub grow-impl-Columns-pick-returns-clause-inside : goal.grow-impl-Columns-pick-returns-clause-inside-goal
 grow-impl-Columns-pick-returns-clause-inside known =

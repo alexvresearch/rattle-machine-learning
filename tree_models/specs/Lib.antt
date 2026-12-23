@@ -1,13 +1,18 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌, ◌*◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌, ◌*◌, ◌-◌
 from Rattle.numeric.types use Leaf, Node, Split
-from Rattle.tree_models.types use Set, Visit, order-Orders, order-Ranks, saved-Step
-from RattleGenerated.Prelude use Some
-from RattleIeee.Float use Float
-from native.Bool use eqb
+from Rattle.tree_models.types use Set, Visit, grow-Split, order-Orders, order-Ranks, saved-Step
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Compare use eq, le, lt
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from RattleIeee.Bits use of_bits as float_of_bits
+from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, get_or, length, take
 use Rattle.numeric.specs as numbers
 from Rattle.core.specs.Traits.Cmp use IsAtMost
-from std.Bool use Bool, cond
+from std.Bool use Bool, cond, false
 from std.List use List, [], ◌∷◌, ◌++◌, Perm
 from std.Path use ◌≡◌
 
@@ -99,3 +104,73 @@ abbrev pub Kept : ℕ → List Float → ℕ → order-Orders → Type 0
 Kept width values height orders =
     (feature : ℕ) (ranks : order-Ranks) → get_elem? orders.columns feature ≡ Some (Some ranks)
       → (length ranks.by_row ≡ height) × Ranked width values height feature ranks.by_row
+
+-- ---- Cuts
+
+abbrev pub float : ℕ → Float
+float n = of_int binary64 (pos n)
+
+abbrev pub half : Float
+half = float_of_bits binary64 4602678819172646912
+
+-- The middle. Opposite signs could overflow the difference.
+abbrev pub middle : Float → Float → Float
+middle a b =
+    cond (cond (lt a numbers.zero) (lt numbers.zero b) false)
+      (add binary64 (mul binary64 (numbers.number a) half) (mul binary64 (numbers.number b) half))
+      (add binary64 (numbers.number a) (mul binary64 (sub binary64 (numbers.number b) (numbers.number a)) half))
+
+-- Where rows with these two values part. The middle can round up to the upper one.
+abbrev pub between : Float → Float → Float
+between value next = cond (lt (middle value next) next) (middle value next) value
+
+abbrev pub value_at : List (Float × ℕ) → ℕ → Float
+value_at sorted i = (get_or sorted i (numbers.zero, 0)).0
+
+-- A cut wins only with a greater gain.
+abbrev pub beaten : Option grow-Split → Float → Bool
+beaten None gain = false
+beaten (Some it) gain = le gain it.gain
+
+-- Offer a cut before place `i`. Equal values stay together, and each side
+-- keeps at least `least` rows.
+abbrev pub offer : ℕ → ℕ → List (Float × ℕ) → Option grow-Split → ℕ → Float → Option grow-Split
+offer least feature sorted best i gain =
+    cond (eq (value_at sorted (i - 1)) (value_at sorted i)) best
+      (cond (ltb i least) best
+        (cond (ltb (length sorted - i) least) best
+          (cond (beaten best gain) best
+            (Some (record {
+              feature = feature;
+              threshold = between (value_at sorted (i - 1)) (value_at sorted i);
+              gain = gain;
+            })))))
+
+-- The first `count` cuts, offered from the left.
+abbrev pub offered : ℕ → ℕ → List (Float × ℕ) → (ℕ → Float) → Option grow-Split → ℕ → Option grow-Split
+offered least feature sorted gains best zero = best
+offered least feature sorted gains best (suc i) =
+    offer least feature sorted (offered least feature sorted gains best i) (suc i) (gains (suc i))
+
+-- ---- Totals
+
+abbrev pub total : List Float → ℕ → Float
+total values zero = numbers.zero
+total values (suc i) = add binary64 (total values i) (numbers.number (numbers.item values i))
+
+-- Each value divided by their total, where that is positive.
+abbrev pub Shares : List Float → List Float → Type 0
+Shares old new =
+    (i : ℕ) → i < length old → numbers.number (numbers.item new i)
+      ≡ cond (lt numbers.zero (total old (length old)))
+          (div binary64 (numbers.number (numbers.item old i)) (total old (length old)))
+          (numbers.number (numbers.item old i))
+
+-- ---- Dividing rows
+
+abbrev pub stretch : ℕ → ℕ → List ℕ → List ℕ
+stretch start stop rows = drop start (take stop rows)
+
+-- Which side of the threshold a row is on.
+abbrev pub under : ℕ → List Float → ℕ → Float → ℕ → Bool
+under width values feature threshold row = le (cell width values feature row) threshold

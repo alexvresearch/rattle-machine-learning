@@ -10,7 +10,27 @@ from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.numeric.types use Leaf, Split
 from RattleGenerated.Prelude use None, Some, ⊤
 from native.List use drop, get_elem?, get_or, length, take
+from RattleIeee.Arithmetic use div
+from RattleIeee.Float use binary64
+from std.Bool use false, true
+from std.List use Perm
+from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
+
+-- Totals
+
+abbrev pub total : goal.total-given {0}
+total = record { loop-i = λ now. (now.i ≤ length now.values.now) × (now.sum ≡ specs.total now.values.now now.i); }
+
+abbrev pub normalize : goal.normalize-given {0}
+normalize = record {
+  loop-i = λ now. record {
+    long : length now.values.old ≡ length now.args.values.old;
+    done : (k : ℕ) → k < now.i → k < length now.args.values.old → numbers.number (numbers.item now.values.old k)
+      ≡ div binary64 (numbers.number (numbers.item now.args.values.old k)) (numbers.number now.sum);
+    later : (k : ℕ) → now.i ≤ k → numbers.item now.values.old k ≡ numbers.item now.args.values.old k;
+  };
+}
 
 -- The classifier
 
@@ -131,7 +151,8 @@ forest-impl-Regressor-for-RandomForestRegressor-fit = record {
 
 abbrev pub grow-every_row : goal.grow-every_row-given {0}
 grow-every_row = record {
-  loop-i = λ now. (now.i ≤ now.rows) × (length now.all ≡ now.i) × specs.Below now.rows now.all;
+  loop-i = λ now. (now.i ≤ now.rows) × (length now.all ≡ now.i) × specs.Below now.rows now.all
+    × ((i row : ℕ) → get_elem? now.all i ≡ Some row → row ≡ i);
 }
 
 abbrev pub grow-impl-Sample-new : goal.grow-impl-Sample-new-given {0}
@@ -158,6 +179,12 @@ grow-part = record {
     inside : now.i ≤ now.stop;
     long : length now.rows.old ≡ length now.args.rows.old;
     named : specs.Below now.x.now.height now.rows.old;
+    others : (k : ℕ) → (k < now.start) ⊎ (now.stop ≤ k) → get_elem? now.rows.old k ≡ get_elem? now.args.rows.old k;
+    moved : Perm (specs.stretch now.start now.stop now.rows.old) (specs.stretch now.start now.stop now.args.rows.old);
+    low : (k row : ℕ) → now.start ≤ k → k < now.cut → get_elem? now.rows.old k ≡ Some row
+      → specs.under now.x.now.width now.x.now.values now.feature now.threshold row ≡ true;
+    high : (k row : ℕ) → now.cut ≤ k → k < now.i → get_elem? now.rows.old k ≡ Some row
+      → specs.under now.x.now.width now.x.now.values now.feature now.threshold row ≡ false;
   };
 }
 

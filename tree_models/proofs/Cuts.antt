@@ -1,0 +1,207 @@
+-- Choosing a cut and dividing the rows by it.
+mod Cuts where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.tree_models.crate.proofs.Buckets use put-other, put-same
+from Rattle.tree_models.specs use beaten, between, middle, offer, stretch, total, value_at
+from Rattle.tree_models.types use grow-Split
+use Rattle.numeric.specs as numbers
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not, swap_permutes
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Compare use eq, le, lt
+from RattleIeee.Float use Float, fin, inf, nan
+from native.Bool use ltb
+from native.List use drop, get_elem?, get_or, length, set, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌, Perm
+use std.List.Perm
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+-- ---- Stretches
+
+take-put : {A : Type 0} (n i : ℕ) (list : List A) (x : A) → i < n → take n (set list i x) ≡ set (take n list) i x
+take-put zero i list x less = absurd (omega only less)
+take-put (suc n) i [] x less = refl
+take-put (suc n) zero (first ∷ rest) x less = refl
+take-put (suc n) (suc i) (first ∷ rest) x less = ap (λ it. first ∷ it) (take-put n i rest x (omega only less))
+
+drop-put : {A : Type 0} (s i : ℕ) (list : List A) (x : A) → s ≤ i → drop s (set list i x) ≡ set (drop s list) (i - s) x
+drop-put zero i list x most = ap (λ it. set list it x) (minus-none i)
+  where
+    minus-none : (i : ℕ) → i ≡ i - 0
+    minus-none i = omega
+drop-put (suc s) i [] x most = refl
+drop-put (suc s) zero (first ∷ rest) x most = absurd (omega only most)
+drop-put (suc s) (suc i) (first ∷ rest) x most = drop-put s i rest x (omega only most) ∙ ap (λ it. set (drop s rest) it x) (less-one s i)
+  where
+    less-one : (s i : ℕ) → i - s ≡ suc i - suc s
+    less-one s i = omega
+
+pub stretch-put : (start stop i : ℕ) (list : List ℕ) (x : ℕ) → start ≤ i → i < stop
+    → stretch start stop (set list i x) ≡ set (stretch start stop list) (i - start) x
+stretch-put start stop i list x low high = ap (drop start) (take-put stop i list x high) ∙ drop-put start i (take stop list) x low
+
+take-at : {A : Type 0} (n i : ℕ) (list : List A) → i < n → get_elem? (take n list) i ≡ get_elem? list i
+take-at zero i list less = absurd (omega only less)
+take-at (suc n) i [] less = refl
+take-at (suc n) zero (first ∷ rest) less = refl
+take-at (suc n) (suc i) (first ∷ rest) less = take-at n i rest (omega only less)
+
+drop-at : {A : Type 0} (s i : ℕ) (list : List A) → get_elem? (drop s list) i ≡ get_elem? list (s + i)
+drop-at zero i list = ap (get_elem? list) (none i)
+  where
+    none : (i : ℕ) → i ≡ 0 + i
+    none i = omega
+drop-at (suc s) i [] = refl
+drop-at (suc s) i (first ∷ rest) = drop-at s i rest ∙ ap (get_elem? (first ∷ rest)) (shift s i)
+  where
+    shift : (s i : ℕ) → suc (s + i) ≡ suc s + i
+    shift s i = omega
+
+pub stretch-at : (start stop i : ℕ) (list : List ℕ) → start + i < stop
+    → get_elem? (stretch start stop list) i ≡ get_elem? list (start + i)
+stretch-at start stop i list less = drop-at start i (take stop list) ∙ take-at stop (start + i) list less
+
+-- Two rows of a stretch change places.
+pub stretch-swap : (start stop one other x y : ℕ) (list : List ℕ) → start ≤ one → one < stop → start ≤ other → other < stop
+    → get_elem? list one ≡ Some x → get_elem? list other ≡ Some y
+    → Perm (stretch start stop (set (set list one y) other x)) (stretch start stop list)
+stretch-swap start stop one other x y list low high low-2 high-2 at at-2 =
+    subst (λ it. Perm it (stretch start stop list))
+      (sym (stretch-put start stop other (set list one y) x low-2 high-2
+        ∙ ap (λ it. set it (other - start) x) (stretch-put start stop one list y low high)))
+      (swap_permutes (stretch start stop list) (one - start) (other - start)
+        (inside one low high ∙ at) (inside other low-2 high-2 ∙ at-2))
+  where
+    back : (i : ℕ) → start ≤ i → start + (i - start) ≡ i
+    back i low = omega only low
+    inside : (i : ℕ) → start ≤ i → i < stop → get_elem? (stretch start stop list) (i - start) ≡ get_elem? list i
+    inside i low high =
+      stretch-at start stop (i - start) list (let is = back i low in omega only (is, high)) ∙ ap (get_elem? list) (back i low)
+
+-- ---- One row of a partition
+
+same-row : (x y : ℕ) → ◌≡◌ {A = Option ℕ} (Some x) (Some y) → x ≡ y
+same-row x y same = grind only same
+
+last-or : (k i : ℕ) → k < i + 1 → (k < i) ⊎ (k ≡ i)
+last-or k i less = omega only less
+
+pub sided-under : (test : ℕ → Bool) (start cut i x y : ℕ) (rows new : List ℕ) → start ≤ cut → cut ≤ i
+    → get_elem? rows i ≡ Some x → get_elem? rows cut ≡ Some y → new ≡ set (set rows i y) cut x → test x ≡ true
+    → ((k row : ℕ) → start ≤ k → k < cut → get_elem? rows k ≡ Some row → test row ≡ true)
+    → ((k row : ℕ) → cut ≤ k → k < i → get_elem? rows k ≡ Some row → test row ≡ false)
+    → ((k row : ℕ) → start ≤ k → k < cut + 1 → get_elem? new k ≡ Some row → test row ≡ true)
+      × ((k row : ℕ) → cut + 1 ≤ k → k < i + 1 → get_elem? new k ≡ Some row → test row ≡ false)
+sided-under test start cut i x y rows new ahead behind at at-cut is passes low high =
+    ( λ k row from less found. elim (last-or k cut less) [
+        | inl old ↦ low k row from old (sym (apart k (λ same. absurd (omega only (same, old, behind))) (λ same. absurd (omega only (same, old)))) ∙ found)
+        | inr here ↦
+            let there = put-same (set rows i y) cut x (at_bound-set) in
+            let value = same-row x row (sym there ∙ ap (λ it. get_elem? it cut) (sym is) ∙ ap (get_elem? new) (sym here) ∙ found) in
+            subst (λ it. test it ≡ true) value passes
+        ]
+    , λ k row from less found. elim (last-or k i less) [
+        | inl old ↦ high k row (omega only from) old (sym (apart k (λ same. absurd (omega only (same, old))) (λ same. absurd (omega only (same, from)))) ∙ found)
+        | inr here ↦
+            let moved = put-other (set rows i y) cut i x (λ same. absurd (omega only (same, here, from)))
+              ∙ put-same rows i y (at_bound rows i at) in
+            let value = same-row y row (sym moved ∙ ap (λ it. get_elem? it i) (sym is) ∙ ap (get_elem? new) (sym here) ∙ found) in
+            subst (λ it. test it ≡ false) value (high cut y (omega) (omega only (here, from)) at-cut)
+        ] )
+  where
+    apart : (k : ℕ) → i ≢ k → cut ≢ k → get_elem? new k ≡ get_elem? rows k
+    apart k far near = ap (λ it. get_elem? it k) is ∙ put-other (set rows i y) cut k x near ∙ put-other rows i k y far
+    at_bound-set : cut < length (set rows i y)
+    at_bound-set = subst (λ it. cut < it) (sym (kept rows i)) (at_bound rows cut at-cut)
+      where
+        kept : (list : List ℕ) (place : ℕ) → length (set list place y) ≡ length list
+        kept [] place = refl
+        kept (first ∷ rest) zero = refl
+        kept (first ∷ rest) (suc place) = ap suc (kept rest place)
+
+pub sided-over : (test : ℕ → Bool) (cut i x : ℕ) (rows : List ℕ) → get_elem? rows i ≡ Some x → test x ≡ false
+    → ((k row : ℕ) → cut ≤ k → k < i → get_elem? rows k ≡ Some row → test row ≡ false)
+    → (k row : ℕ) → cut ≤ k → k < i + 1 → get_elem? rows k ≡ Some row → test row ≡ false
+sided-over test cut i x rows at fails high k row from less found = elim (last-or k i less) [
+  | inl old ↦ high k row from old found
+  | inr here ↦ subst (λ it. test it ≡ false) (same-row x row (sym at ∙ ap (get_elem? rows) (sym here) ∙ found)) fails
+  ]
+
+-- ---- Values that may be a NaN
+
+pub below-number : (x y : Float) → lt (numbers.number x) y ≡ lt x y
+below-number (fin _ _ _) y = refl
+below-number (inf _) y = refl
+below-number (nan _ _ _) (fin _ _ _) = refl
+below-number (nan _ _ _) (inf _) = refl
+below-number (nan _ _ _) (nan _ _ _) = refl
+
+pub number-below : (x y : Float) → lt x (numbers.number y) ≡ lt x y
+number-below (fin _ _ _) (fin _ _ _) = refl
+number-below (fin _ _ _) (inf _) = refl
+number-below (fin _ _ _) (nan _ _ _) = refl
+number-below (inf _) (fin _ _ _) = refl
+number-below (inf _) (inf _) = refl
+number-below (inf _) (nan _ _ _) = refl
+number-below (nan _ _ _) (fin _ _ _) = refl
+number-below (nan _ _ _) (inf _) = refl
+number-below (nan _ _ _) (nan _ _ _) = refl
+
+-- A value below another is no NaN, so it is written one way.
+pub below-is-number : (x y : Float) → lt x y ≡ true → numbers.number x ≡ x
+below-is-number (fin _ _ _) y less = refl
+below-is-number (inf _) y less = refl
+below-is-number (nan _ _ _) (fin _ _ _) less = absurd (grind only less)
+below-is-number (nan _ _ _) (inf _) less = absurd (grind only less)
+below-is-number (nan _ _ _) (nan _ _ _) less = absurd (grind only less)
+
+-- ---- One offer
+
+pick : {A : Type 0} {test : Bool} {a b : A} → test ≡ true → cond test a b ≡ a
+pick {a = a} {b = b} is = ap (λ it. cond it a b) is
+
+skip : {A : Type 0} {test : Bool} {a b : A} → test ≡ false → cond test a b ≡ b
+skip {a = a} {b = b} is = ap (λ it. cond it a b) is
+
+below-yes : (a b : ℕ) → a < b → ltb a b ≡ true
+below-yes a b less = grind only less
+
+below-no : (a b : ℕ) → b ≤ a → ltb a b ≡ false
+below-no a b most = grind only most
+
+pub offer-tied : (least feature : ℕ) (sorted : List (Float × ℕ)) (best : Option grow-Split) (i : ℕ) (gain : Float)
+    → eq (value_at sorted (i - 1)) (value_at sorted i) ≡ true → offer least feature sorted best i gain ≡ best
+offer-tied least feature sorted best i gain same = pick same
+
+pub offer-short : (least feature : ℕ) (sorted : List (Float × ℕ)) (best : Option grow-Split) (i : ℕ) (gain : Float)
+    → eq (value_at sorted (i - 1)) (value_at sorted i) ≡ false → (i < least) ⊎ ((length sorted - i) < least)
+    → offer least feature sorted best i gain ≡ best
+offer-short least feature sorted best i gain apart (inl few) = skip apart ∙ pick (below-yes i least few)
+offer-short least feature sorted best i gain apart (inr few) = skip apart ∙ same (ltb i least) (pick (below-yes (length sorted - i) least few))
+  where
+    same : (test : Bool) {other : Option grow-Split} → other ≡ best → cond test best other ≡ best
+    same true is = refl
+    same false is = is
+
+pub offer-beaten : (least feature : ℕ) (sorted : List (Float × ℕ)) (best : Option grow-Split) (i : ℕ) (gain : Float)
+    → eq (value_at sorted (i - 1)) (value_at sorted i) ≡ false → least ≤ i → least ≤ length sorted - i
+    → beaten best gain ≡ true → offer least feature sorted best i gain ≡ best
+offer-beaten least feature sorted best i gain apart left right lost =
+    skip apart ∙ skip (below-no i least left) ∙ skip (below-no (length sorted - i) least right) ∙ pick lost
+
+pub offer-wins : (least feature : ℕ) (sorted : List (Float × ℕ)) (best : Option grow-Split) (i : ℕ) (gain threshold : Float)
+    → eq (value_at sorted (i - 1)) (value_at sorted i) ≡ false → least ≤ i → least ≤ length sorted - i
+    → beaten best gain ≡ false → threshold ≡ between (value_at sorted (i - 1)) (value_at sorted i)
+    → offer least feature sorted best i gain ≡ Some (record { feature = feature; threshold = threshold; gain = gain; })
+offer-wins least feature sorted best i gain threshold apart left right won is =
+    skip apart ∙ skip (below-no i least left) ∙ skip (below-no (length sorted - i) least right) ∙ skip won
+      ∙ ap (λ it. Some (record { feature = feature; threshold = it; gain = gain; })) (sym is)
+
+pub between-is : (mid value next threshold : Float) → numbers.number mid ≡ middle value next
+    → ((lt mid next ≡ true) × (threshold ≡ mid)) ⊎ ((lt mid next ≡ false) × (threshold ≡ value)) → threshold ≡ between value next
+between-is mid value next threshold is (inl low) =
+    low.1 ∙ sym (below-is-number mid next low.0) ∙ is
+      ∙ sym (pick (ap (λ it. lt it next) (sym is) ∙ below-number mid next ∙ low.0))
+between-is mid value next threshold is (inr high) =
+    high.1 ∙ sym (skip (ap (λ it. lt it next) (sym is) ∙ below-number mid next ∙ high.0))

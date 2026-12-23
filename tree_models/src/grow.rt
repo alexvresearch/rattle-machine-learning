@@ -11,8 +11,10 @@ ghost { use Rattle.numeric.specs as numbers };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
 ghost { from Rattle.numeric.types use Leaf };
 ghost { from RattleGenerated.Prelude use Ok, Some };
-ghost { from native.List use get_elem?, length };
-ghost { from std.List use List };
+ghost { from native.List use get_elem?, length, take };
+ghost { from std.Bool use false, true };
+ghost { from std.List use List, Perm };
+ghost { from std.Logic use ◌⊎◌ };
 ghost { from std.Path use ◌≡◌ };
 
 /// What a leaf holds.
@@ -70,7 +72,8 @@ impl Search {
     pub(crate) fn consider(&mut self, feature: usize, sorted: &[(f64, usize)], i: usize, gain: Float)
         requires column { feature < self.old.width }
         requires inside { (0 < i) × (i < length sorted.now) }
-        ensures { self.new.width ≡ self.old.width }
+        ensures same { (self.new.width ≡ self.old.width) × (self.new.min_leaf ≡ self.old.min_leaf) }
+        ensures offered { self.new.best ≡ specs.offer self.old.min_leaf feature sorted.now self.old.best i gain }
     {
         let value = sorted[i - 1].0;
         let next = sorted[i].0;
@@ -125,6 +128,7 @@ pub(crate) struct Sample {
 fn every_row(rows: usize) -> Vec<usize>
     ensures long { length result ≡ rows }
     ensures named { specs.Below rows result }
+    ensures each { (i row : ℕ) → get_elem? result i ≡ Some row → row ≡ i }
 {
     let mut all = Vec::with_capacity(rows);
     let mut i = 0usize;
@@ -174,7 +178,10 @@ impl Columns {
     fn pick(&mut self, j: usize) -> usize
         requires { j < length self.old.order }
         ensures inside { result < length self.old.order }
-        ensures same { length self.new.order ≡ length self.old.order }
+        ensures same { (length self.new.order ≡ length self.old.order) × (self.new.wanted ≡ self.old.wanted) }
+        ensures moved { Perm self.new.order self.old.order }
+        ensures before { take j self.new.order ≡ take j self.old.order }
+        ensures picked { get_elem? self.new.order j ≡ Some result }
     {
         if self.wanted < self.order.len() {
             let other = j + self.draws.index(self.order.len() - j);
@@ -222,6 +229,16 @@ fn part(x: &Matrix, rows: &mut [usize], start: usize, stop: usize, feature: usiz
     requires named { specs.Below x.now.height rows.old }
     ensures inside { (start ≤ result) × (result ≤ stop) }
     ensures long { length rows.new ≡ length rows.old }
+    ensures others { (k : ℕ) → (k < start) ⊎ (stop ≤ k) → get_elem? rows.new k ≡ get_elem? rows.old k }
+    ensures moved { Perm (specs.stretch start stop rows.new) (specs.stretch start stop rows.old) }
+    ensures low {
+        (k row : ℕ) → start ≤ k → k < result → get_elem? rows.new k ≡ Some row
+          → specs.under x.now.width x.now.values feature threshold row ≡ true
+    }
+    ensures high {
+        (k row : ℕ) → result ≤ k → k < stop → get_elem? rows.new k ≡ Some row
+          → specs.under x.now.width x.now.values feature threshold row ≡ false
+    }
     ensures named { specs.Below x.now.height rows.new }
 {
     let mut cut = start;

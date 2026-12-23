@@ -18,19 +18,27 @@ use numeric::plain;
 use std::num::MaybeNan;
 use std::num::casts::FloatCast;
 
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ◌<◌ };
 ghost { from native.List use length };
 ghost { from std.Path use ◌≡◌ };
 
 type Float = MaybeNan<f64>;
 
 #[inline(always)]
-fn float(value: f64) -> Float { MaybeNan::new(value) }
+fn float(value: f64) -> Float
+    ensures { result ≡ numbers.number value }
+{ MaybeNan::new(value) }
 
 #[inline(always)]
-fn count(value: usize) -> Float { FloatCast::cast(value) }
+fn count(value: usize) -> Float
+    ensures { result ≡ specs.float value }
+{ FloatCast::cast(value) }
 
 /// The middle of two numbers. Opposite signs could overflow the difference.
-fn midpoint(a: f64, b: f64) -> f64 {
+fn midpoint(a: f64, b: f64) -> f64
+    ensures { numbers.number result ≡ specs.middle a b }
+{
     let half = float(0.5);
     plain(if a < 0.0 && b > 0.0 {
         float(a) * half + float(b) * half
@@ -40,7 +48,9 @@ fn midpoint(a: f64, b: f64) -> f64 {
 }
 
 /// The sum, added from the left.
-fn total(values: &[f64]) -> f64 {
+fn total(values: &[f64]) -> f64
+    ensures { numbers.number result ≡ specs.total values.now (length values.now) }
+{
     let mut sum = float(0.0);
     let mut i = 0usize;
     while i < values.len() {
@@ -52,7 +62,8 @@ fn total(values: &[f64]) -> f64 {
 
 /// Divide by the total where that is positive.
 fn normalize(values: &mut [f64])
-    ensures { length values.new ≡ length values.old }
+    ensures long { length values.new ≡ length values.old }
+    ensures shares { specs.Shares values.old values.new }
 {
     let sum = total(values);
     if sum > 0.0 {
