@@ -2,14 +2,16 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.model_selection.crate.given {𝓁} as goal
 use Rattle.model_selection.specs as specs
+use Rattle.counting.specs as counts
 use Rattle.model_selection.types as types
 from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use Some, ⊤
 from Rattle.model_selection.crate.proofs.Blocks use weighs
 from Rattle.model_selection.crate.proofs.Groups use Dealt, empty, Fair, heavy, named, size
 from Rattle.model_selection.crate.proofs.Strata use below, turning
-from native.List use get_elem?, length, take
-from std.Logic use ◌⊎◌
+from Rattle.core.specs.Traits.Cmp use Less
+from native.List use get_elem?, get_or, length, take
+from std.Logic use ◌⊎◌, ◌↔◌, ◌≢◌
 from std.Path use ◌≡◌
 
 abbrev pub folds-arranged : goal.folds-arranged-given {0}
@@ -94,6 +96,7 @@ time-numbers = record {
     inside : (now.args.start ≤ now.i) × (now.i ≤ now.stop);
     long : now.args.start + length now.out ≡ now.i;
     items : (i it : ℕ) → get_elem? now.out i ≡ Some it → (now.args.start ≤ it) × (it < now.i);
+    exact : now.out ≡ specs.ranged now.args.start now.i;
   };
 }
 
@@ -105,6 +108,9 @@ time-beginnings generics = record {
     some : 0 < length now.starts;
     rising : specs.Rising now.starts;
     items : specs.Below now.i now.starts;
+    in-time : (row : ℕ) (x y : _) → row + 1 < now.i → get_elem? now.timestamps.now row ≡ Some x
+      → get_elem? now.timestamps.now (row + 1) ≡ Some y → generics.T-PartialOrd.partial_cmp y x ≢ Some Less;
+    fresh : (row : ℕ) → row < now.i → counts.Among row now.starts ↔ specs.Fresh generics.T-PartialEq.eq now.timestamps.now row;
   };
 }
 
@@ -113,6 +119,11 @@ time-impl-TimePlan-new generics = record {
   loop-windows = λ now. record {
     few : length now.windows ≤ now.k;
     place : now.test ≡ now.first + length now.windows * now.horizon;
+    planned : (i : ℕ) (it : types.time-Window) → get_elem? now.windows i ≡ Some it
+      → specs.spans it ≡ (( (get_or now.starts (now.first + i * now.horizon - now.gap - now.most) (length now.timestamps.now)
+                          , get_or now.starts (now.first + i * now.horizon - now.gap) (length now.timestamps.now))
+                        , ( get_or now.starts (now.first + i * now.horizon) (length now.timestamps.now)
+                          , get_or now.starts (now.first + i * now.horizon + now.horizon) (length now.timestamps.now))));
     past : (i : ℕ) (it : types.time-Window) → get_elem? now.windows i ≡ Some it → specs.Past (length now.timestamps.now) it;
   };
 }

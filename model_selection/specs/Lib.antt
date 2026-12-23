@@ -1,12 +1,13 @@
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌-◌
+from Rattle.core.specs.Traits.Cmp use Less, Ordering
 use Rattle.counting.specs as counts
 from Rattle.model_selection.types use folds-FoldRows, Grouped, Ordered, time-Window
-from RattleGenerated.Prelude use Some, ⊤
+from RattleGenerated.Prelude use None, Option, Some, ⊤
 from native.Bool use eqb, leb, ltb
 from native.List use drop, get_elem?, get_or, length, take
-from std.Bool use cond, not, ◌&&◌
+from std.Bool use Bool, cond, false, not, ◌&&◌
 from std.List use List, [], ◌∷◌, ◌++◌, Perm
-from std.Logic use ◌≢◌
+from std.Logic use ◌⊎◌, ◌≢◌, ◌↔◌
 from std.Path use ◌≡◌
 
 -- Every item is below `limit`.
@@ -112,3 +113,47 @@ Whole groups (Grouped ids) =
 -- Every fold tests some row.
 abbrev pub Filled : folds-FoldRows → ℕ → Type 0
 Filled rows count = (fold : ℕ) → fold < count → 0 < length (tests rows count fold)
+
+-- The numbers from `start` up to `stop`.
+abbrev pub ranged : (start stop : ℕ) → List ℕ
+ranged start stop = counts.counting start (stop - start)
+
+-- A timestamp differs from the one before it, or is the first.
+abbrev pub Fresh : {T : Type 0} → (T → T → Bool) → List T → ℕ → Type 0
+Fresh eq stamps i =
+    (i ≡ 0) ⊎ ((x y : _) → get_elem? stamps (i - 1) ≡ Some x → get_elem? stamps i ≡ Some y → eq y x ≡ false)
+
+-- The rows where a new timestamp begins.
+abbrev pub Starts : {T : Type 0} → (T → T → Bool) → List T → List ℕ → Type 0
+Starts eq stamps starts = (i : ℕ) → i < length stamps → counts.Among i starts ↔ Fresh eq stamps i
+
+-- Where the period with this number begins. The one after the last begins at the end.
+abbrev pub edge : (rows : ℕ) → List ℕ → ℕ → ℕ
+edge rows starts period = get_or starts period rows
+
+-- The first period to train on, of those before `stop`.
+abbrev pub oldest : Option ℕ → ℕ → ℕ
+oldest None stop = 0
+oldest (Some most) stop = stop - most
+
+-- Window `i` of `count`. The windows test the last periods, `horizon` each.
+-- A window trains on the periods before its gap, `most` of them at the most.
+abbrev pub window : (rows : ℕ) (starts : List ℕ) (count horizon gap : ℕ) → Option ℕ → ℕ → (ℕ × ℕ) × (ℕ × ℕ)
+window rows starts count horizon gap most i =
+    let test = length starts - count * horizon + i * horizon in
+    ( (edge rows starts (oldest most (test - gap)), edge rows starts (test - gap))
+    , (edge rows starts test, edge rows starts (test + horizon)) )
+
+abbrev pub spans : time-Window → (ℕ × ℕ) × (ℕ × ℕ)
+spans it = ((it.train.start, it.train.end), (it.test.start, it.test.end))
+
+-- What the windows are of.
+abbrev pub Planned : {T : Type 0} → (T → T → Bool) → List T → (count horizon gap : ℕ) → Option ℕ → List time-Window → Type 0
+Planned eq stamps count horizon gap most windows =
+    (starts : List ℕ) × Rising starts × Starts eq stamps starts
+      × ((i : ℕ) (it : time-Window) → get_elem? windows i ≡ Some it → spans it ≡ window (length stamps) starts count horizon gap most i)
+
+-- No timestamp is less than the one before it.
+abbrev pub InTime : {T : Type 0} → (T → T → Option Ordering) → List T → Type 0
+InTime compare stamps =
+    (i : ℕ) (x y : _) → get_elem? stamps i ≡ Some x → get_elem? stamps (i + 1) ≡ Some y → compare y x ≢ Some Less

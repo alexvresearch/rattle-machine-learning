@@ -27,6 +27,7 @@ struct Window {
 /// The numbers from `start` up to `stop`.
 fn numbers(start: usize, stop: usize) -> Vec<usize>
     requires { start ≤ stop }
+    ensures exact { result ≡ specs.ranged start stop }
     ensures long { length result ≡ stop - start }
     ensures inside { (i it : ℕ) → get_elem? result i ≡ Some it → (start ≤ it) × (it < stop) }
 {
@@ -45,6 +46,8 @@ fn beginnings<T: Ord>(timestamps: &[T]) -> Result<Vec<usize>, Error>
     ensures some { (it : _) → result ≡ Ok it → 0 < length it }
     ensures rising { (it : _) → result ≡ Ok it → specs.Rising it }
     ensures inside { (it : _) → result ≡ Ok it → specs.Below (length timestamps.now) it }
+    ensures in_time { (it : _) → result ≡ Ok it → specs.InTime T-PartialOrd.partial_cmp timestamps.now }
+    ensures fresh { (it : _) → result ≡ Ok it → specs.Starts T-PartialEq.eq timestamps.now it }
 {
     let mut starts = vec![0usize];
     let mut i = 1usize;
@@ -65,6 +68,10 @@ impl TimePlan {
     ) -> Result<Self, Error>
         ensures rows { (it : _) → result ≡ Ok it → it.rows ≡ length timestamps.now }
         ensures count { (it : _) → result ≡ Ok it → length it.windows ≡ k }
+        ensures in_time { (it : _) → result ≡ Ok it → specs.InTime T-PartialOrd.partial_cmp timestamps.now }
+        ensures planned {
+            (it : _) → result ≡ Ok it → specs.Planned T-PartialEq.eq timestamps.now k horizon gap max_train it.windows
+        }
     {
         let Some(held) = k.checked_mul(horizon) else { return Err(Error::InvalidSplit); };
         let most = max_train.unwrap_or(usize::MAX);
@@ -102,6 +109,14 @@ impl TimePlan {
 
     /// A window's rows. No training row comes after a tested one.
     pub fn fold(&self, i: usize) -> Result<Split, Error>
+        ensures train_rows {
+            (it : _) (window : _) → result ≡ Ok it → get_elem? self.now.windows i ≡ Some window
+              → it.train ≡ specs.ranged window.train.start window.train.end
+        }
+        ensures test_rows {
+            (it : _) (window : _) → result ≡ Ok it → get_elem? self.now.windows i ≡ Some window
+              → it.test ≡ specs.ranged window.test.start window.test.end
+        }
         ensures past {
             (it : _) → result ≡ Ok it → (a b earlier later : ℕ)
               → get_elem? it.train a ≡ Some earlier → get_elem? it.test b ≡ Some later → earlier < later

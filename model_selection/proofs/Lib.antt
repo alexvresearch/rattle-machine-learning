@@ -4,9 +4,9 @@ use Rattle.model_selection.crate.needs {𝓁} as goal
 use Rattle.model_selection.contracts {𝓁} as contracts
 use Rattle.model_selection.specs as specs
 use Rattle.counting.specs as counts
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total
-from Rattle.core.specs.Traits.Cmp use IsAtMost, IsTotalOrder, nat_cmp
+from Rattle.core.specs.Traits.Cmp use IsAtMost, IsTotalOrder, Less, nat_cmp
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
 from Rattle.core.specs.Traits.Clone use all_equal, IsEquality, same as same-number
@@ -21,19 +21,19 @@ from Rattle.model_selection.crate.proofs.Strata use arranged-climbs, balanced, b
 from Rattle.model_selection.crate.proofs.Blocks use block-at, is, one-fold, one-place, positions-at, put-other, put-same, weighs, weighs-perm
 from Rattle.model_selection.crate.proofs.Lists use
     back-below, counting-long, Each, each-snoc, front-below, once-below, once-long, read, rising-le, rising-one, rising-snoc,
-    seconds-perm, seconds-snoc, shuffled, snoc-long, split-once, take-all, take-next
-from RattleGenerated.Prelude use Ok, Option, Result, Some
+    seconds-perm, seconds-snoc, shuffled, snoc-at, snoc-long, split-once, take-all, take-next
+from RattleGenerated.Prelude use None, Ok, Option, Result, Some
 from RattleLanguage.Options use is_some
 from Rattle.model_selection.types use Ordered
 from Rattle.numeric.specs.Rows use early-same, place-last
 from native.Bool use eqb
 from Rattle.std.specs.Collections.BinaryHeap use Takes
 from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length, length-set, Perm-length-eq, set, take
-from native.Nat use suc-mul
-from std.Bool use not, true
+from native.Nat use suc-mul, mul-le-mul_right
+from std.Bool use false, not, true
 from std.List use List, [], ◌∷◌, ◌++◌, Perm
 use std.List.Perm
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr, ◌⊎◌, ◌↔◌, ◌≢◌
 from std.Option use none, some
 from std.Path use Path, ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
@@ -872,6 +872,15 @@ scoring-evaluate-in_bounds-value-3 generics known =
 
 -- ---- Time
 
+counting-snoc : (base rows : ℕ) → counts.counting base (rows + 1) ≡ counts.counting base rows ++ [ base + rows ]
+counting-snoc base rows = ap (counts.counting base) (let up : rows + 1 ≡ suc rows = omega in up) ∙ grown base rows
+  where
+    grown : (base rows : ℕ) → counts.counting base (suc rows) ≡ counts.counting base rows ++ [ base + rows ]
+    grown base zero = ap (λ it. [ it ]) (let same : base ≡ base + 0 = omega in same)
+    grown base (suc rows) =
+        let place : base + 1 + rows ≡ base + suc rows = omega in
+        ap (λ (it : List ℕ). base ∷ it) (grown (base + 1) rows ∙ ap (λ it. counts.counting (base + 1) rows ++ [ it ]) place)
+
 pub time-numbers-loop-i-preserved : goal.time-numbers-loop-i-preserved-goal
 time-numbers-loop-i-preserved known =
     let before = known.loop-i.invariant in
@@ -888,7 +897,19 @@ time-numbers-loop-i-preserved known =
       items = subst (Each (λ it. (start ≤ it) × (it < known.i.result))) (sym pushed)
         (each-snoc {P = λ it. (start ≤ it) × (it < known.i.result)} known.loop-i.out known.loop-i.i
           (omega only (inside, next)) (λ i it at. let old = before.items i it at in omega only (old, next)));
+      exact =
+        let more : known.i.result - start ≡ known.loop-i.i - start + 1 = omega only (next, inside) in
+        let place : start + (known.loop-i.i - start) ≡ known.loop-i.i = omega only inside in
+        pushed ∙ ap (λ it. it ++ [ known.loop-i.i ]) before.exact
+          ∙ sym (ap (counts.counting start) more ∙ counting-snoc start (known.loop-i.i - start)
+              ∙ ap (λ it. counts.counting start (known.loop-i.i - start) ++ [ it ]) place);
     }
+
+pub time-numbers-returns-clause-exact : goal.time-numbers-returns-clause-exact-goal
+time-numbers-returns-clause-exact known =
+    let inside = known.loop-i.invariant.inside in
+    let test = known.loop-i-test.is in
+    known.loop-i.invariant.exact ∙ ap (specs.ranged known.args.start) (let same : known.loop-i.i ≡ known.args.stop = omega only (inside, test) in same)
 
 pub time-numbers-returns-clause-inside : goal.time-numbers-returns-clause-inside-goal
 time-numbers-returns-clause-inside known i it at =
@@ -904,11 +925,23 @@ time-beginnings-loop-i-init generics known =
       some = rw is omega;
       rising = subst specs.Rising (sym is) (rising-one 0);
       items = subst (specs.Below 1) (sym is) one;
+      in-time = λ row x y less _ _. absurd (omega only less);
+      fresh = λ row less.
+        let zero-is : row ≡ 0 = omega only less in
+        (λ _. inl zero-is, λ _. (0, ap (λ it. get_elem? it 0) is ∙ ap Some (sym zero-is)));
     }
   where
     one : specs.Below 1 [ 0 ]
     one zero item at = let same : 0 ≡ item = grind only at in omega only same
     one (suc i) item at = absurd (grind only at)
+
+some-or : {A : Type 0} → A → Option A → A
+some-or other (Some it) = it
+some-or other None = other
+
+some-is : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
+unfolding some-or
+some-is {x = x} same = ap (some-or x) same
 
 pub time-beginnings-loop-i-preserved : goal.time-beginnings-loop-i-preserved-goal
 time-beginnings-loop-i-preserved generics known =
@@ -919,6 +952,39 @@ time-beginnings-loop-i-preserved generics known =
     let there = at_bound known.args.timestamps.now i known.element-timestamps.is in
     let grown : (list : List ℕ) → specs.Below i list → specs.Below known.i.result list =
       λ list old j it at. let small = old j it at in omega only (small, next) in
+    let stamps = known.args.timestamps.now in
+    let same-new = known.eq.ensures.value in
+    let in-time : (row : ℕ) (x y : _) → row + 1 < known.i.result → get_elem? stamps row ≡ Some x → get_elem? stamps (row + 1) ≡ Some y
+        → generics.T-PartialOrd.partial_cmp y x ≢ Some Less =
+      λ row x y less at-x at-y.
+        let cases : (row + 1 < i) ⊎ (row + 1 ≡ i) = omega only (less, next) in
+        elim cases [
+          | inl old ↦ before.in-time row x y old at-x at-y
+          | inr now ↦ λ bad.
+              let one : known.element-timestamps.value ≡ y = some-is (sym known.element-timestamps.is ∙ ap (get_elem? stamps) (sym now) ∙ at-y) in
+              let back : i - 1 ≡ row = omega only now in
+              let two : known.element-timestamps-2.value ≡ x = some-is (sym known.element-timestamps-2.is ∙ ap (get_elem? stamps) back ∙ at-x) in
+              let less-is : known.partial_cmp.result ≡ Some Less =
+                known.partial_cmp.ensures.value ∙ ap₂ generics.T-PartialOrd.partial_cmp one two ∙ bad in
+              elim known.after-match-partial_cmp.branch [
+                | inl way ↦ absurd (grind only (sym way.value-is ∙ known.if.is))
+                | inr way ↦ elim way.not-in-Some.branch [
+                    | inl missing ↦ absurd (grind only (sym missing.in-None.is ∙ less-is))
+                    | inr found ↦
+                        let mine : found.in-Some.field-0 ≡ Less = some-is (sym found.in-Some.is ∙ less-is) in
+                        elim found.in_default.is [
+                          | inl equal ↦ absurd (grind only (sym equal.is ∙ mine))
+                          | inr greater ↦ absurd (grind only (sym greater.is ∙ mine))
+                          ]
+                    ]
+                ]
+          ] in
+    let fresh-here : generics.T-PartialEq.eq known.element-timestamps.value known.element-timestamps-2.value ≡ false
+        → specs.Fresh generics.T-PartialEq.eq stamps i =
+      λ apart. inr (λ x y at-x at-y.
+        ap₂ generics.T-PartialEq.eq (some-is (sym at-y ∙ known.element-timestamps.is)) (some-is (sym at-x ∙ known.element-timestamps-2.is)) ∙ apart) in
+    let old-only : (row : ℕ) → row < i → counts.Among row known.loop-i.starts ↔ specs.Fresh generics.T-PartialEq.eq stamps row =
+      before.fresh in
     elim known.if-not-eq.branch [
       | inl way ↦
           let is = way.starts-is ∙ way.push.ensures.value in
@@ -929,6 +995,24 @@ time-beginnings-loop-i-preserved generics known =
             rising = subst specs.Rising (sym is) (rising-snoc known.loop-i.starts i before.items before.rising);
             items = subst (specs.Below known.i.result) (sym is)
               (each-snoc {P = λ it. it < known.i.result} known.loop-i.starts i (omega only next) (grown known.loop-i.starts before.items));
+            in-time = in-time;
+            fresh = λ row less.
+              let cases : (row < i) ⊎ (row ≡ i) = omega only (less, next) in
+              elim cases [
+                | inl old ↦
+                    ( λ found. (old-only row old).0 (elim (snoc-at known.loop-i.starts i found.0 row (ap (λ it. get_elem? it found.0) (sym is) ∙ found.1)) [
+                        | inl there ↦ (found.0, there)
+                        | inr last ↦ let same = last.1 in absurd (omega only (old, same))
+                        ])
+                    , λ fresh.
+                        let found = (old-only row old).1 fresh in
+                        (found.0, ap (λ it. get_elem? it found.0) is
+                          ∙ early-same known.loop-i.starts [ i ] found.0 (at_bound known.loop-i.starts found.0 found.1) ∙ found.1) )
+                | inr now ↦
+                    ( λ _. subst (specs.Fresh generics.T-PartialEq.eq stamps) (sym now) (fresh-here (sym same-new ∙ way.if-not-eq.is))
+                    , λ _. (length known.loop-i.starts, ap (λ it. get_elem? it (length known.loop-i.starts)) is
+                        ∙ place-last known.loop-i.starts i (length known.loop-i.starts) refl ∙ ap Some (sym now)) )
+                ];
           }
       | inr way ↦
           record {
@@ -937,8 +1021,38 @@ time-beginnings-loop-i-preserved generics known =
             some = subst (λ it. 0 < length it) (sym way.starts-is) before.some;
             rising = subst specs.Rising (sym way.starts-is) before.rising;
             items = subst (specs.Below known.i.result) (sym way.starts-is) (grown known.loop-i.starts before.items);
+            in-time = in-time;
+            fresh = λ row less.
+              let cases : (row < i) ⊎ (row ≡ i) = omega only (less, next) in
+              subst (λ it. counts.Among row it ↔ specs.Fresh generics.T-PartialEq.eq stamps row) (sym way.starts-is) (elim cases [
+                | inl old ↦ old-only row old
+                | inr now ↦
+                    ( λ found. let small = before.items found.0 row found.1 in absurd (omega only (small, now))
+                    , λ fresh. absurd (elim fresh [
+                        | inl zero-is ↦ omega only (zero-is, now, past)
+                        | inr apart ↦
+                            let is-false = apart known.element-timestamps-2.value known.element-timestamps.value
+                              (ap (λ it. get_elem? stamps (it - 1)) now ∙ known.element-timestamps-2.is)
+                              (ap (get_elem? stamps) now ∙ known.element-timestamps.is) in
+                            grind only (sym (sym same-new ∙ way.if-not-eq.is) ∙ is-false)
+                        ]) )
+                ]);
           }
       ]
+
+pub time-beginnings-returns-clause-fresh : goal.time-beginnings-returns-clause-fresh-goal
+time-beginnings-returns-clause-fresh generics known it is =
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    subst (specs.Starts generics.T-PartialEq.eq known.args.timestamps.now) (ok-is is)
+      (λ row less. known.loop-i.invariant.fresh row (omega only (less, test, long)))
+
+pub time-beginnings-returns-clause-in_time : goal.time-beginnings-returns-clause-in_time-goal
+time-beginnings-returns-clause-in_time generics known it is row x y at-x at-y =
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let there = at_bound known.args.timestamps.now (row + 1) at-y in
+    known.loop-i.invariant.in-time row x y (omega only (there, test, long)) at-x at-y
 
 pub time-beginnings-returns-clause-some : goal.time-beginnings-returns-clause-some-goal
 time-beginnings-returns-clause-some generics known it is = subst (λ list. 0 < length list) (ok-is is) known.loop-i.invariant.some
@@ -1005,12 +1119,83 @@ time-impl-TimePlan-new-loop-windows-preserved generics known =
       place =
         let all = ap (λ it. it * known.args.horizon) (longer ∙ suc-next made) ∙ suc-mul made known.args.horizon in
         omega only (test-is, place, all);
+      planned = λ i it at.
+        elim (snoc-at known.loop-windows.windows _ i it (ap (λ list. get_elem? list i) (sym pushed) ∙ at)) [
+          | inl old ↦ before.planned i it old
+          | inr new ↦
+              let test-at : test ≡ known.first.result + i * known.args.horizon =
+                place ∙ ap (λ n. known.first.result + n * known.args.horizon) (sym new.0) in
+              let one = read bounds begin v-1 rows at-1 in
+              let two = read bounds stop v-2 rows at-2 in
+              let three = read bounds test v-3 rows at-3 in
+              let four = read bounds after v-4 rows at-4 in
+              let stop-at = stop-is ∙ ap (λ n. n - known.args.gap) test-at in
+              let begin-at = begin-is ∙ ap (λ n. n - known.unwrap_or-most.result) stop-at in
+              let after-at = ap (λ n. n + known.args.horizon) test-at in
+              let g : ℕ → ℕ = λ n. get_or bounds n rows in
+              ap specs.spans new.1
+                ∙ ap₂ (λ a b. (a, b))
+                    (ap₂ (λ a b. (a, b)) (sym one ∙ ap g begin-at) (sym two ∙ ap g stop-at))
+                    (ap₂ (λ a b. (a, b)) (sym three ∙ ap g test-at) (sym four ∙ ap g after-at))
+          ];
       past = subst (Each (specs.Past rows)) (sym pushed)
         (each-snoc {P = specs.Past rows} known.loop-windows.windows _ window before.past);
     }
   where
     suc-next : (n : ℕ) → n + 1 ≡ suc n
     suc-next n = omega
+
+-- Past the last item, a list that ends in the default reads the same.
+padded : (list : List ℕ) (last i : ℕ) → get_or (list ++ [ last ]) i last ≡ get_or list i last
+padded [] last zero = refl
+padded [] last (suc i) = refl
+padded (first ∷ rest) last zero = refl
+padded (first ∷ rest) last (suc i) = padded rest last i
+
+pub time-impl-TimePlan-new-returns-clause-planned : goal.time-impl-TimePlan-new-returns-clause-planned-goal
+time-impl-TimePlan-new-returns-clause-planned generics known it is =
+    let starts = known.in_ok-starts.field-0 in
+    let rows = length known.args.timestamps.now in
+    let k = known.args.k in
+    let horizon = known.args.horizon in
+    let made : known.borrow-push.new ≡ starts ++ [ rows ] =
+      known.push.ensures.value ∙ ap (λ it. starts ++ [ it ]) known.len-4.ensures.value in
+    let held : known.in-Some.field-0 ≡ k * horizon =
+      let made = known.checked_mul-held.ensures.value in let more = known.in-Some.is in grind in
+    let first : known.first.result ≡ length starts - k * horizon =
+      known.first.is ∙ ap₂ (λ a b. a - b) known.len-3.ensures.value held in
+    subst (λ plan. specs.Planned generics.T-PartialEq.eq known.args.timestamps.now k horizon known.args.gap known.args.max_train plan.windows) (ok-is is)
+      ( starts
+      , known.beginnings-starts.ensures.rising starts known.in_ok-starts.is
+      , known.beginnings-starts.ensures.fresh starts known.in_ok-starts.is
+      , λ i window at.
+          let test = known.first.result + i * horizon in
+          let test-at : test ≡ length starts - k * horizon + i * horizon = ap (λ n. n + i * horizon) first in
+          let g : (n m : ℕ) → n ≡ m → get_or known.borrow-push.new n rows ≡ specs.edge rows starts m =
+            λ n m same. ap₂ (λ list place. get_or list place rows) made same ∙ padded starts rows m in
+          let less = at_bound known.loop-windows.windows i at in
+          let few = known.loop-windows.invariant.few in
+          let turn : (i + 1) * horizon ≤ k * horizon = mul-le-mul_right horizon (omega only (less, few)) in
+          let next = (let it : (i + 1) * horizon ≡ i * horizon + horizon = grind in it) in
+          let small = known.len-3.range in
+          let sized = known.len-3.ensures.value in
+          let enough = known.if-len-held.is in
+          let sized-2 = known.len-2.ensures.value in
+          let bound : test - known.args.gap < 2 ^ 64 =
+            let wide = known.wide_words.address_space in omega only (turn, next, small, sized, sized-2, enough, held, known.first.is, wide) in
+          let oldest : test - known.args.gap - known.unwrap_or-most.result ≡ specs.oldest known.args.max_train (test - known.args.gap) =
+            oldest-is known.args.max_train known.unwrap_or-most.result (test - known.args.gap) known.unwrap_or-most.ensures.chooses bound in
+          known.loop-windows.invariant.planned i window at
+            ∙ ap₂ (λ a b. (a, b))
+                (ap₂ (λ a b. (a, b))
+                  (g _ _ (oldest ∙ ap (λ n. specs.oldest known.args.max_train (n - known.args.gap)) test-at))
+                  (g _ _ (ap (λ n. n - known.args.gap) test-at)))
+                (ap₂ (λ a b. (a, b)) (g _ _ test-at) (g _ _ (ap (λ n. n + horizon) test-at))) )
+  where
+    oldest-is : (most : Option ℕ) (value stop : ℕ) → value ≡ elim most [ | Some it ↦ it | None ↦ 18446744073709551615 ] → stop < 2 ^ 64
+        → stop - value ≡ specs.oldest most stop
+    oldest-is None value stop chosen small = omega only (chosen, small)
+    oldest-is (Some most) value stop chosen small = omega only chosen
 
 law : {A : Type 0} {R : A → A → Type 0} (exact : Option (IsEquality R)) → is_some exact ≡ true → IsEquality R
 law none never = absurd (grind only never)
