@@ -71,6 +71,7 @@ fn row_order(rows: usize, k: usize, seed: Option<u64>) -> Result<Vec<usize>, Err
 fn arranged(order: &[usize], keys: &[usize]) -> Vec<usize>
     requires paired { length keys.now ≡ length order.now }
     ensures same { Perm result order.now }
+    ensures by_key { specs.Arranged keys.now order.now result }
 {
     let mut pairs = Vec::with_capacity(order.len());
     let mut i = 0usize;
@@ -145,6 +146,8 @@ impl FoldPlan {
     /// offset across classes also balances total fold lengths.
     pub fn stratified(y: &[usize], k: usize, seed: u64) -> Result<Self, Error>
         ensures rows { (it : _) → result ≡ Ok it → specs.size it.rows ≡ length y.now }
+        ensures count { (it : _) → result ≡ Ok it → it.count ≡ k }
+        ensures balanced { (it : _) → result ≡ Ok it → specs.Balanced y.now it.rows it.count }
     {
         let order = row_order(y.len(), k, Some(seed))?;
         let order = arranged(&order, &picked(y, &order));

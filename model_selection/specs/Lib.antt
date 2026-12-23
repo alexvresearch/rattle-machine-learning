@@ -3,8 +3,8 @@ use Rattle.counting.specs as counts
 from Rattle.model_selection.types use folds-FoldRows, Grouped, Ordered, time-Window
 from RattleGenerated.Prelude use Some, ⊤
 from native.Bool use eqb
-from native.List use drop, get_elem?, length, take
-from std.Bool use not
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use cond, not
 from std.List use List, [], ◌∷◌, ◌++◌, Perm
 from std.Path use ◌≡◌
 
@@ -62,3 +62,27 @@ trains (Grouped ids) count fold = counts.positions (λ it. not (eqb it fold)) 0 
 -- Each tested row holds the number of its fold.
 abbrev pub Assigned : folds-FoldRows → ℕ → List ℕ → Type 0
 Assigned rows count ids = (fold row : ℕ) → fold < count → counts.Among row (tests rows count fold) → get_elem? ids row ≡ Some fold
+
+-- Each row beside its key.
+abbrev pub paired : (keys rows : List ℕ) → List (ℕ × ℕ)
+paired [] _ = []
+paired (_ ∷ _) [] = []
+paired (key ∷ keys) (row ∷ rows) = (key, row) ∷ paired keys rows
+
+-- No pair has a smaller key than one before it.
+abbrev pub Rises : List (ℕ × ℕ) → Type 0
+Rises pairs = (i j : ℕ) (x y : ℕ × ℕ) → i < j → get_elem? pairs i ≡ Some x → get_elem? pairs j ≡ Some y → x.0 ≤ y.0
+
+-- The rows of the same pairs, in the order of their keys.
+abbrev pub Arranged : (keys rows out : List ℕ) → Type 0
+Arranged keys rows out = (pairs : List (ℕ × ℕ)) × Perm (paired keys rows) pairs × Rises pairs × (out ≡ seconds pairs)
+
+-- How many of these rows have the label.
+abbrev pub having : ℕ → List ℕ → List ℕ → ℕ
+having label y [] = 0
+having label y (row ∷ rows) = cond (eqb (get_or y row 0) label) 1 0 + having label y rows
+
+-- No fold tests two more rows of a class than another fold does.
+abbrev pub Balanced : List ℕ → folds-FoldRows → ℕ → Type 0
+Balanced y rows count =
+    (label f g : ℕ) → f < count → g < count → having label y (tests rows count f) ≤ having label y (tests rows count g) + 1

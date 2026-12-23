@@ -1,0 +1,377 @@
+-- Rows dealt to folds in turn, class by class.
+mod Strata where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.model_selection.crate.proofs.Blocks use start-next, weighs, weighs-one, weighs-perm
+from Rattle.model_selection.specs use Arranged, Balanced, having, paired, Rises, seconds, start, tests
+from Rattle.model_selection.types use Ordered
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, take
+from native.Nat use div-add-mod, div-eq_of_lt-le, mod-lt
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌, Perm
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+-- ---- Dividing one more
+
+abbrev pub below : ℕ → ℕ → ℕ
+below turn fold = cond (ltb turn fold) 1 0
+
+by-below : (turn fold : ℕ) → ((turn < fold) × (below turn fold ≡ 1)) ⊎ ((fold ≤ turn) × (below turn fold ≡ 0))
+by-below turn fold =
+    let cases : (turn < fold) ⊎ (fold ≤ turn) = omega in
+    elim cases [
+      | inl less ↦ inl (less, grind only less)
+      | inr more ↦ inr (more, grind only more)
+      ]
+
+-- One more row lengthens the blocks up to the fold that takes it.
+start-more : (k n fold : ℕ) → 0 < k → fold ≤ k → start (n + 1) k fold ≡ start n k fold + below (n % k) fold
+start-more k n fold some few =
+    let q = n / k in
+    let r = n % k in
+    let whole : k * q + r ≡ n = div-add-mod n k in
+    let small : r < k = mod-lt n some in
+    let whole-2 = div-add-mod (n + 1) k in
+    let turn-1 : q * k ≡ k * q = grind in
+    let turn-2 : (q + 1) * k ≡ k * q + k = grind in
+    let turn-3 : (q + 1 + 1) * k ≡ k * q + k + k = grind in
+    let deal : fold * (q + 1) ≡ fold * q + fold = grind in
+    let bump = by-below r fold in
+    let cases : (r + 1 < k) ⊎ (r + 1 ≡ k) = omega only small in
+    elim cases [
+      | inl room ↦
+          let same : (n + 1) / k ≡ q = div-eq_of_lt-le {k = q} k {m = n + 1} (omega only (turn-1, whole)) (omega only (turn-2, whole, room)) in
+          let part = ap (λ it. k * it) same in
+          let rest : (n + 1) % k ≡ r + 1 = omega only (whole-2, part, whole) in
+          ap₂ (λ a b. fold * a + min fold b) same rest ∙ omega only bump
+      | inr full ↦
+          let same : (n + 1) / k ≡ q + 1 =
+            div-eq_of_lt-le {k = q + 1} k {m = n + 1} (omega only (turn-2, whole, full)) (omega only (turn-3, whole, full, some)) in
+          let part = ap (λ it. k * it) same in
+          let turn-4 : k * (q + 1) ≡ k * q + k = grind in
+          let rest : (n + 1) % k ≡ 0 = omega only (whole-2, part, whole, turn-4, full) in
+          ap₂ (λ a b. fold * a + min fold b) same rest ∙ omega only (bump, deal, few, full)
+      ]
+
+start-width : (k n fold : ℕ) → start n k (fold + 1) ≡ start n k fold + n / k + below fold (n % k)
+start-width k n fold =
+    let next : (fold + 1) * (n / k) ≡ fold * (n / k) + n / k = grind in
+    let bump = by-below fold (n % k) in omega only (next, bump)
+
+-- ---- Folds in turn
+
+abbrev pub turning : (k base rows : ℕ) → List ℕ
+turning k base zero = []
+turning k base (suc rows) = base % k ∷ turning k (base + 1) rows
+
+pub turning-snoc : (k base rows : ℕ) → turning k base (rows + 1) ≡ turning k base rows ++ [ (base + rows) % k ]
+turning-snoc k base rows = ap (turning k base) (let up : rows + 1 ≡ suc rows = omega in up) ∙ grown base rows
+  where
+    grown : (base rows : ℕ) → turning k base (suc rows) ≡ turning k base rows ++ [ (base + rows) % k ]
+    grown base zero = ap (λ it. [ it % k ]) (let same : base ≡ base + 0 = omega in same)
+    grown base (suc rows) =
+        let place : base + 1 + rows ≡ base + suc rows = omega in
+        ap (λ (it : List ℕ). base % k ∷ it) (grown (base + 1) rows ∙ ap (λ it. turning k (base + 1) rows ++ [ it % k ]) place)
+
+pub turning-long : (k base rows : ℕ) → length (turning k base rows) ≡ rows
+turning-long k base zero = refl
+turning-long k base (suc rows) = ap suc (turning-long k (base + 1) rows)
+
+abbrev dealt : (k base : ℕ) → List ℕ → List (ℕ × ℕ)
+dealt k base order = paired (turning k base (length order)) order
+
+lows-dealt : (k base fold : ℕ) (order : List ℕ) → 0 < k → fold ≤ k
+    → weighs (λ (p : ℕ × ℕ). below p.0 fold) (dealt k base order) + start base k fold ≡ start (base + length order) k fold
+lows-dealt k base fold [] some few =
+    let none : weighs (λ (p : ℕ × ℕ). below p.0 fold) (dealt k base []) ≡ 0 = refl in
+    let same : start base k fold ≡ start (base + 0) k fold = ap (λ it. start it k fold) (let it : base ≡ base + 0 = omega in it) in
+    omega only (none, same)
+lows-dealt k base fold (row ∷ rest) some few =
+    let step = start-more k base fold some few in
+    let later = lows-dealt k (base + 1) fold rest some few in
+    let same = ap (λ it. start it k fold) (let it : base + 1 + length rest ≡ base + suc (length rest) = omega in it) in
+    omega only (step, later, same)
+
+-- ---- Blocks of a rising list
+
+abbrev hit : ℕ → List ℕ → ℕ → ℕ
+hit label y row = cond (eqb (get_or y row 0) label) 1 0
+
+abbrev whole : ℕ → List ℕ → ℕ × ℕ → ℕ
+whole label y pair = hit label y pair.1
+
+abbrev cut : ℕ → List ℕ → ℕ → ℕ × ℕ → ℕ
+cut label y fold pair = cond (ltb pair.0 fold) (hit label y pair.1) 0
+
+abbrev mark : ℕ → List ℕ → ℕ → ℕ × ℕ → ℕ
+mark label y fold pair = cond (eqb pair.0 fold) (hit label y pair.1) 0
+
+cut-next : (label : ℕ) (y : List ℕ) (fold : ℕ) (pairs : List (ℕ × ℕ))
+    → weighs (cut label y (fold + 1)) pairs ≡ weighs (cut label y fold) pairs + weighs (mark label y fold) pairs
+cut-next label y fold [] = refl
+cut-next label y fold (pair ∷ rest) =
+    let later = cut-next label y fold rest in
+    let cases : (pair.0 < fold) ⊎ ((pair.0 ≡ fold) ⊎ (fold < pair.0)) = omega in
+    let one : cut label y (fold + 1) pair ≡ cut label y fold pair + mark label y fold pair = elim cases [
+      | inl less ↦ grind only less
+      | inr more ↦ elim more [
+          | inl same ↦ grind only same
+          | inr over ↦ grind only over
+          ]
+      ] in
+    omega only (later, one)
+
+above-none : (label : ℕ) (y : List ℕ) (fold : ℕ) (pairs : List (ℕ × ℕ))
+    → ((i : ℕ) (x : ℕ × ℕ) → get_elem? pairs i ≡ Some x → fold ≤ x.0)
+    → (weighs (λ (p : ℕ × ℕ). below p.0 fold) pairs ≡ 0) × (weighs (cut label y fold) pairs ≡ 0)
+above-none label y fold [] all = (refl, refl)
+above-none label y fold (pair ∷ rest) all =
+    let later = above-none label y fold rest (λ i. all (suc i)) in
+    let over = all 0 pair refl in
+    let one : below pair.0 fold ≡ 0 = grind only over in
+    let two : cut label y fold pair ≡ 0 = grind only over in
+    (omega only (later, one), omega only (later, two))
+
+rises-rest : (pair : ℕ × ℕ) (rest : List (ℕ × ℕ)) → Rises (pair ∷ rest) → Rises rest
+rises-rest pair rest rises i j x y less = rises (suc i) (suc j) x y (omega only less)
+
+-- The first pairs of a rising list are those of the earlier folds.
+front : (label : ℕ) (y : List ℕ) (fold : ℕ) (pairs : List (ℕ × ℕ)) → Rises pairs
+    → weighs (whole label y) (take (weighs (λ (p : ℕ × ℕ). below p.0 fold) pairs) pairs) ≡ weighs (cut label y fold) pairs
+front label y fold [] rises = refl
+front label y fold (pair ∷ rest) rises = elim (by-below pair.0 fold) [
+    | inl fits ↦
+        let size = weighs (λ (p : ℕ × ℕ). below p.0 fold) rest in
+        let up : below pair.0 fold + size ≡ suc size = let is = fits.1 in omega only is in
+        let later = front label y fold rest (rises-rest pair rest rises) in
+        let one : cut label y fold pair ≡ whole label y pair = let less = fits.0 in grind only less in
+        ap (λ it. weighs (whole label y) (take it (pair ∷ rest))) up ∙ omega only (later, one)
+    | inr past ↦
+        let none = above-none label y fold (pair ∷ rest) (all past.0) in
+        ap (λ it. weighs (whole label y) (take it (pair ∷ rest))) none.0 ∙ sym none.1
+    ]
+  where
+    all : fold ≤ pair.0 → (i : ℕ) (x : ℕ × ℕ) → get_elem? (pair ∷ rest) i ≡ Some x → fold ≤ x.0
+    all over zero x at = let same : pair ≡ x = grind only at in subst (λ it. fold ≤ it.0) same over
+    all over (suc i) x at = let more = rises 0 (suc i) pair x omega refl at in omega only (over, more)
+
+split-weight : {A : Type 0} (weight : A → ℕ) (a b : ℕ) (list : List A) → a ≤ b
+    → weighs weight (drop a (take b list)) + weighs weight (take a list) ≡ weighs weight (take b list)
+split-weight weight zero b list less = omega
+split-weight weight (suc a) zero list less = absurd (omega only less)
+split-weight weight (suc a) (suc b) [] less = refl
+split-weight weight (suc a) (suc b) (first ∷ rest) less =
+    let later = split-weight weight a b rest (omega only less) in omega only later
+
+having-seconds : (label : ℕ) (y : List ℕ) (pairs : List (ℕ × ℕ)) → having label y (seconds pairs) ≡ weighs (whole label y) pairs
+having-seconds label y [] = refl
+having-seconds label y (pair ∷ rest) = ap (λ it. hit label y pair.1 + it) (having-seconds label y rest)
+
+seconds-take : (n : ℕ) (pairs : List (ℕ × ℕ)) → take n (seconds pairs) ≡ seconds (take n pairs)
+seconds-take zero pairs = refl
+seconds-take (suc n) [] = refl
+seconds-take (suc n) (pair ∷ rest) = ap (λ it. pair.1 ∷ it) (seconds-take n rest)
+
+seconds-drop : (n : ℕ) (pairs : List (ℕ × ℕ)) → drop n (seconds pairs) ≡ seconds (drop n pairs)
+seconds-drop zero pairs = refl
+seconds-drop (suc n) [] = refl
+seconds-drop (suc n) (pair ∷ rest) = seconds-drop n rest
+
+-- A block of the arranged rows has the rows that were dealt to its fold.
+block-has : (label : ℕ) (y : List ℕ) (k fold : ℕ) (order : List ℕ) (pairs : List (ℕ × ℕ)) → fold < k
+    → Perm (dealt k 0 order) pairs → Rises pairs
+    → having label y (drop (start (length order) k fold) (take (start (length order) k (fold + 1)) (seconds pairs)))
+        ≡ weighs (mark label y fold) (dealt k 0 order)
+block-has label y k fold order pairs less same rises =
+    let n = length order in
+    let a = start n k fold in
+    let b = start n k (fold + 1) in
+    let size : (f : ℕ) → f ≤ k → weighs (λ (p : ℕ × ℕ). below p.0 f) pairs ≡ start n k f = λ f few.
+      let moved = weighs-perm (λ (p : ℕ × ℕ). below p.0 f) same in
+      let all = lows-dealt k 0 f order (omega only less) few in
+      let zero-is = start-none f in
+      let shown = ap (λ it. start it k f) (let it : 0 + n ≡ n = omega in it) in
+      omega only (moved, all, zero-is, shown) in
+    let front-1 = ap (λ it. weighs (whole label y) (take it pairs)) (sym (size fold (omega only less))) ∙ front label y fold pairs rises in
+    let front-2 = ap (λ it. weighs (whole label y) (take it pairs)) (sym (size (fold + 1) (omega only less))) ∙ front label y (fold + 1) pairs rises in
+    let split = split-weight (whole label y) a b pairs (start-next n k fold) in
+    let step = cut-next label y fold pairs in
+    let moved = weighs-perm (mark label y fold) same in
+    let shown : having label y (drop a (take b (seconds pairs))) ≡ weighs (whole label y) (drop a (take b pairs)) =
+      ap (λ it. having label y (drop a it)) (seconds-take b pairs) ∙ ap (having label y) (seconds-drop a (take b pairs))
+        ∙ having-seconds label y (drop a (take b pairs)) in
+    omega only (front-1, front-2, split, step, moved, shown)
+  where
+    start-none : (f : ℕ) → start 0 k f ≡ 0
+    start-none f =
+        let whole-is = div-add-mod 0 k in
+        let rest : 0 % k ≡ 0 = omega only whole-is in
+        let part : 0 / k ≡ 0 = div-eq_of_lt-le {k = 0} k {m = 0} (let it : 0 * k ≡ 0 = grind in omega only it) (let it : (0 + 1) * k ≡ k = grind in omega only (it, less)) in
+        ap₂ (λ a b. f * a + min f b) part rest ∙ (let it : f * 0 ≡ 0 = grind in omega only it)
+
+-- ---- One class among rows in the order of their classes
+
+abbrev pub Climbs : List ℕ → List ℕ → Type 0
+Climbs y order = (i j a b : ℕ) → i < j → get_elem? order i ≡ Some a → get_elem? order j ≡ Some b → get_or y a 0 ≤ get_or y b 0
+
+climbs-rest : (y : List ℕ) (row : ℕ) (rest : List ℕ) → Climbs y (row ∷ rest) → Climbs y rest
+climbs-rest y row rest climbs i j a b less = climbs (suc i) (suc j) a b (omega only less)
+
+over-none : (label : ℕ) (y : List ℕ) (k base fold : ℕ) (order : List ℕ)
+    → ((i a : ℕ) → get_elem? order i ≡ Some a → label < get_or y a 0) → weighs (mark label y fold) (dealt k base order) ≡ 0
+over-none label y k base fold [] all = refl
+over-none label y k base fold (row ∷ rest) all =
+    let later = over-none label y k (base + 1) fold rest (λ i. all (suc i)) in
+    let over = all 0 row refl in
+    let one : hit label y row ≡ 0 = grind only over in
+    let two : mark label y fold (base % k, row) ≡ 0 = grind only one in
+    omega only (later, two)
+
+-- Between two places, the class takes whole turns.
+abbrev Turns : ℕ → List ℕ → ℕ → ℕ → List ℕ → ℕ → ℕ → Type 0
+Turns label y k base order b m =
+    (fold : ℕ) → fold < k
+      → weighs (mark label y fold) (dealt k base order) + (start b k (fold + 1) + start (b + m) k fold)
+          ≡ start (b + m) k (fold + 1) + start b k fold
+
+none-turns : (label : ℕ) (y : List ℕ) (k base b : ℕ) (order : List ℕ)
+    → ((i a : ℕ) → get_elem? order i ≡ Some a → label < get_or y a 0) → Turns label y k base order b 0
+none-turns label y k base b order all fold less =
+    let none = over-none label y k base fold order all in
+    let same : b + 0 ≡ b = omega in
+    let one = ap (λ it. start it k fold) same in
+    let two = ap (λ it. start it k (fold + 1)) same in
+    omega only (none, one, two)
+
+later-over : (label : ℕ) (y : List ℕ) (row : ℕ) (rest : List ℕ) → Climbs y (row ∷ rest) → label < get_or y row 0
+    → (i a : ℕ) → get_elem? (row ∷ rest) i ≡ Some a → label < get_or y a 0
+later-over label y row rest climbs over zero a at =
+    let same : row ≡ a = grind only at in subst (λ it. label < get_or y it 0) same over
+later-over label y row rest climbs over (suc i) a at =
+    let more = climbs 0 (suc i) row a omega refl at in omega only (over, more)
+
+in-run : (label : ℕ) (y : List ℕ) (k base : ℕ) (order : List ℕ) → 0 < k → Climbs y order
+    → ((i a : ℕ) → get_elem? order i ≡ Some a → label ≤ get_or y a 0) → (m : ℕ) × Turns label y k base order base m
+in-run label y k base [] some climbs all = (0, none-turns label y k base base [] (λ i a at. absurd (grind only at)))
+in-run label y k base (row ∷ rest) some climbs all =
+    let least = all 0 row refl in
+    let cases : (label < get_or y row 0) ⊎ (get_or y row 0 ≡ label) = omega only least in
+    elim cases [
+      | inl over ↦ (0, none-turns label y k base base (row ∷ rest) (later-over label y row rest climbs over))
+      | inr same ↦
+          let later = in-run label y k (base + 1) rest some (climbs-rest y row rest climbs) (λ i. all (suc i)) in
+          (suc later.0, λ fold less.
+            let step-1 = start-more k base fold some (omega only less) in
+            let step-2 = start-more k base (fold + 1) some (omega only less) in
+            let rest-is = later.1 fold less in
+            let sum : base + 1 + later.0 ≡ base + suc later.0 = omega in
+            let one = ap (λ it. start it k fold) sum in
+            let two = ap (λ it. start it k (fold + 1)) sum in
+            let here : mark label y fold (base % k, row) + below (base % k) fold ≡ below (base % k) (fold + 1) =
+              here-is fold (base % k) same in
+            omega only (step-1, step-2, rest-is, one, two, here))
+      ]
+  where
+    here-is : (fold turn : ℕ) → get_or y row 0 ≡ label → mark label y fold (turn, row) + below turn fold ≡ below turn (fold + 1)
+    here-is fold turn same =
+        let one : hit label y row ≡ 1 = grind only same in
+        let cases : (turn < fold) ⊎ ((turn ≡ fold) ⊎ (fold < turn)) = omega in
+        elim cases [
+          | inl less ↦ grind only (less, one)
+          | inr more ↦ elim more [
+              | inl equal ↦ grind only (equal, one)
+              | inr over ↦ grind only (over, one)
+              ]
+          ]
+
+class-turns : (label : ℕ) (y : List ℕ) (k base : ℕ) (order : List ℕ) → 0 < k → Climbs y order
+    → (b m : ℕ) × Turns label y k base order b m
+class-turns label y k base [] some climbs = (base, 0, none-turns label y k base base [] (λ i a at. absurd (grind only at)))
+class-turns label y k base (row ∷ rest) some climbs =
+    let cases : (get_or y row 0 < label) ⊎ (label ≤ get_or y row 0) = omega in
+    elim cases [
+      | inl less ↦
+          let later = class-turns label y k (base + 1) rest some (climbs-rest y row rest climbs) in
+          (later.0, later.1, λ fold few.
+            let is = later.2 fold few in
+            let one : hit label y row ≡ 0 = grind only less in
+            let two : mark label y fold (base % k, row) ≡ 0 = grind only one in
+            omega only (is, two))
+      | inr more ↦
+          let run = in-run label y k base (row ∷ rest) some climbs (every more) in (base, run.0, run.1)
+      ]
+  where
+    every : label ≤ get_or y row 0 → (i a : ℕ) → get_elem? (row ∷ rest) i ≡ Some a → label ≤ get_or y a 0
+    every more zero a at = let same : row ≡ a = grind only at in subst (λ it. label ≤ get_or y it 0) same more
+    every more (suc i) a at = let rise = climbs 0 (suc i) row a omega refl at in omega only (more, rise)
+
+even-deal : (label : ℕ) (y : List ℕ) (k f g : ℕ) (order : List ℕ) → f < k → g < k → Climbs y order
+    → weighs (mark label y f) (dealt k 0 order) ≤ weighs (mark label y g) (dealt k 0 order) + 1
+even-deal label y k f g order less-f less-g climbs =
+    let turns = class-turns label y k 0 order (omega only less-f) climbs in
+    let b = turns.0 in
+    let e = b + turns.1 in
+    let one = turns.2 f less-f in
+    let two = turns.2 g less-g in
+    let w-1 = start-width k b f in
+    let w-2 = start-width k e f in
+    let w-3 = start-width k b g in
+    let w-4 = start-width k e g in
+    let c-1 = by-below f (b % k) in
+    let c-2 = by-below f (e % k) in
+    let c-3 = by-below g (b % k) in
+    let c-4 = by-below g (e % k) in
+    omega only (one, two, w-1, w-2, w-3, w-4, c-1, c-2, c-3, c-4)
+
+-- ---- The rows in the order of their classes
+
+abbrev odd : List ℕ → ℕ × ℕ → ℕ
+odd y pair = cond (eqb pair.0 (get_or y pair.1 0)) 0 1
+
+even-pairs : (y keys order : List ℕ) → ((i row : ℕ) → get_elem? order i ≡ Some row → get_or keys i 0 ≡ get_or y row 0)
+    → weighs (odd y) (paired keys order) ≡ 0
+even-pairs y [] order keyed = refl
+even-pairs y (key ∷ keys) [] keyed = refl
+even-pairs y (key ∷ keys) (row ∷ rest) keyed =
+    let later = even-pairs y keys rest (λ i. keyed (suc i)) in
+    let same : key ≡ get_or y row 0 = keyed 0 row refl in
+    let one : odd y (key, row) ≡ 0 = grind only same in omega only (later, one)
+
+second-at : (pairs : List (ℕ × ℕ)) (i row : ℕ) → get_elem? (seconds pairs) i ≡ Some row
+    → (pair : ℕ × ℕ) × (get_elem? pairs i ≡ Some pair) × (pair.1 ≡ row)
+second-at [] i row at = absurd (grind only at)
+second-at (pair ∷ rest) zero row at = (pair, refl, grind only at)
+second-at (pair ∷ rest) (suc i) row at = second-at rest i row at
+
+pub arranged-climbs : (y keys order out : List ℕ) → ((i row : ℕ) → get_elem? order i ≡ Some row → get_or keys i 0 ≡ get_or y row 0)
+    → Arranged keys order out → Climbs y out
+arranged-climbs y keys order out keyed (pairs, same, rises, is) i j a b less at-a at-b =
+    let none : weighs (odd y) pairs ≡ 0 = sym (weighs-perm (odd y) same) ∙ even-pairs y keys order keyed in
+    let label : (n row : ℕ) (pair : ℕ × ℕ) → get_elem? pairs n ≡ Some pair → pair.1 ≡ row → pair.0 ≡ get_or y row 0 =
+      λ n row pair at is-row.
+        let most = weighs-one (odd y) pairs n pair at in
+        let zero-is : odd y pair ≡ 0 = omega only (most, none) in
+        let equal : pair.0 ≡ get_or y pair.1 0 = grind only zero-is in
+        equal ∙ ap (λ it. get_or y it 0) is-row in
+    let one = second-at pairs i a (ap (λ it. get_elem? it i) (sym is) ∙ at-a) in
+    let two = second-at pairs j b (ap (λ it. get_elem? it j) (sym is) ∙ at-b) in
+    let order-is = rises i j one.0 two.0 less one.1 two.1 in
+    let same-1 = label i a one.0 one.1 one.2 in
+    let same-2 = label j b two.0 two.1 two.2 in
+    omega only (order-is, same-1, same-2)
+
+pub balanced : (y : List ℕ) (k : ℕ) (order out : List ℕ) → Climbs y order → length out ≡ length order
+    → Arranged (turning k 0 (length order)) order out → Balanced y (Ordered out) k
+balanced y k order out climbs long (pairs, same, rises, is) label f g less-f less-g =
+    let of : (fold : ℕ) → fold < k → having label y (tests (Ordered out) k fold) ≡ weighs (mark label y fold) (dealt k 0 order) =
+      λ fold less.
+        ap (λ n. having label y (drop (start n k fold) (take (start n k (fold + 1)) out))) long
+          ∙ ap (λ it. having label y (drop (start (length order) k fold) (take (start (length order) k (fold + 1)) it))) is
+          ∙ block-has label y k fold order pairs less same rises in
+    let one = of f less-f in
+    let two = of g less-g in
+    let even = even-deal label y k f g order less-f less-g climbs in
+    omega only (one, two, even)

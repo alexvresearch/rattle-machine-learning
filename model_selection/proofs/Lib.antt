@@ -4,22 +4,26 @@ use Rattle.model_selection.crate.needs {𝓁} as goal
 use Rattle.model_selection.contracts {𝓁} as contracts
 use Rattle.model_selection.specs as specs
 use Rattle.counting.specs as counts
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total
+from Rattle.core.specs.Traits.Cmp use IsAtMost, IsTotalOrder, nat_cmp
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.core.specs.Traits.Clone use all_equal, IsEquality, same as same-number
 pub mod Blocks
 pub mod Lists
+pub mod Strata
+from Rattle.model_selection.crate.proofs.Strata use arranged-climbs, balanced, turning, turning-long, turning-snoc
 from Rattle.model_selection.crate.proofs.Blocks use block-at, one-fold, one-place, positions-at, put-other, put-same
 from Rattle.model_selection.crate.proofs.Lists use
-    back-below, counting-long, Each, each-snoc, front-below, once-below, once-long, rising-le, rising-one, rising-snoc,
+    back-below, counting-long, Each, each-snoc, front-below, once-below, once-long, read, rising-le, rising-one, rising-snoc,
     seconds-perm, seconds-snoc, shuffled, snoc-long, split-once, take-all, take-next
 from RattleGenerated.Prelude use Ok, Option, Result, Some
 from RattleLanguage.Options use is_some
 from Rattle.model_selection.types use Ordered
 from Rattle.numeric.specs.Rows use early-same, place-last
 from native.Bool use eqb
-from native.List use get_elem?, get_or, length, length-set, Perm-length-eq, set, take
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, length-set, Perm-length-eq, set, take
 from native.Nat use suc-mul
 from std.Bool use true
 from std.List use List, [], ◌∷◌, ◌++◌, Perm
@@ -31,6 +35,9 @@ from std.Path use Path, ◌≡◌, ◌∙◌, ap, refl, subst, sym
 pub ruleset default_tactic = (auto)
 
 -- ---- Folds
+
+ok-is : {A E : Type 0} {one other : A} → Path (Result A E) (Ok one) (Ok other) → one ≡ other
+ok-is same = grind only same
 
 pub folds-row_order-returns-clause-once : goal.folds-row_order-returns-clause-once-goal
 folds-row_order-returns-clause-once known it is =
@@ -44,6 +51,18 @@ folds-row_order-returns-clause-once known it is =
         ] in
     subst (λ all. Perm all (counts.counting 0 known.args.rows)) same once
 
+paired-at : (keys rows : List ℕ) (i key row : ℕ) → get_elem? keys i ≡ Some key → get_elem? rows i ≡ Some row
+    → get_elem? (specs.paired keys rows) i ≡ Some (key, row)
+paired-at [] rows i key row at-k at-r = absurd (grind only at-k)
+paired-at (first ∷ keys) [] i key row at-k at-r = absurd (grind only at-r)
+paired-at (first ∷ keys) (top ∷ rows) zero key row at-k at-r = grind only (at-k, at-r)
+paired-at (first ∷ keys) (top ∷ rows) (suc i) key row at-k at-r = paired-at keys rows i key row at-k at-r
+
+paired-long : (keys rows : List ℕ) → length keys ≡ length rows → length (specs.paired keys rows) ≡ length rows
+paired-long [] rows same = same
+paired-long (first ∷ keys) [] same = refl
+paired-long (first ∷ keys) (top ∷ rows) same = ap suc (paired-long keys rows (omega only same))
+
 pub folds-arranged-loop-i-preserved : goal.folds-arranged-loop-i-preserved-goal
 folds-arranged-loop-i-preserved known =
     let before = known.loop-i.invariant in
@@ -51,7 +70,96 @@ folds-arranged-loop-i-preserved known =
     let pushed = known.push.ensures.value in
     ( omega only (at_bound known.args.order.now known.loop-i.i known.element-order.is, next)
     , ap specs.seconds pushed ∙ seconds-snoc known.loop-i.pairs _ ∙ ap (λ it. it ++ [ known.element-order.value ]) before.1
-        ∙ sym (take-next known.args.order.now known.loop-i.i known.i.result known.element-order.value known.element-order.is next) )
+        ∙ sym (take-next known.args.order.now known.loop-i.i known.i.result known.element-order.value known.element-order.is next)
+    , pushed ∙ ap (λ it. it ++ [ (known.element-keys.value, known.element-order.value) ]) before.2
+        ∙ sym (take-next (specs.paired known.args.keys.now known.args.order.now) known.loop-i.i known.i.result _
+            (paired-at known.args.keys.now known.args.order.now known.loop-i.i _ _ known.element-keys.is known.element-order.is) next) )
+
+by-key : IsTotalOrder (λ (x y : ℕ × ℕ). nat_cmp x.0 y.0)
+by-key = record {
+    antisymm = λ x y. nat_total.antisymm x.0 y.0;
+    trans = λ x y z. nat_total.trans x.0 y.0 z.0;
+    congr = λ x y z. nat_total.congr x.0 y.0 z.0;
+  }
+
+at-most : (x y : ℕ) → IsAtMost nat_cmp x y → x ≤ y
+at-most x y most =
+    let cases : (x ≤ y) ⊎ (y < x) = omega in
+    elim cases [ | inl fine ↦ fine | inr over ↦ absurd (most (grind only over)) ]
+
+pub folds-arranged-returns-clause-by_key : goal.folds-arranged-returns-clause-by_key-goal
+folds-arranged-returns-clause-by_key known =
+    let one = known.loop-i.invariant in
+    let two = known.loop-i-2.invariant in
+    let keys = known.args.keys.now in
+    let order = known.args.order.now in
+    let old : known.deref_mut.result.old ≡ specs.paired keys order =
+      known.deref_mut.ensures.before ∙ one.2
+        ∙ take-all (specs.paired keys order) known.loop-i.i
+            (let long = paired-long keys order known.requires.paired in
+             let test = known.loop-i-test.is in
+             let count = known.len-2.ensures.value in omega only (long, test, count)) in
+    let sorts = known.sort_by.ensures.sorts (λ x y. nat_cmp x.0 y.0)
+      (by-key, λ before two result after reached made. 
+        let is = made.lower.self-returns ∙ made.lower.cmp.ensures in (λ less. sym is ∙ less, λ less. is ∙ less)) in
+    let test = known.loop-i-2-test.is in
+    let count = known.len-4.ensures.value in
+    ( known.deref_mut.result.new
+    , subst (λ it. Perm it known.deref_mut.result.new) old known.sort_by.ensures.permutes
+    , (λ i j x y less at-x at-y. at-most x.0 y.0 (sorts.0 i j x y less at-x at-y))
+    , two.1 ∙ ap specs.seconds (take-all known.borrow-deref_mut.new known.loop-i-2.i (omega only (test, count)) ∙ sym known.deref_mut.ensures.after) )
+
+pub folds-impl-FoldPlan-stratified-loop-i-preserved : goal.folds-impl-FoldPlan-stratified-loop-i-preserved-goal
+folds-impl-FoldPlan-stratified-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let count = known.len-3.ensures.value in
+    let k = known.args.k in
+    let i = known.loop-i.i in
+    ( omega only (next, test, count)
+    , known.push.ensures.value ∙ ap (λ it. it ++ [ i % k ]) before.1
+        ∙ ap (λ it. turning k 0 i ++ [ it % k ]) (let same : i ≡ 0 + i = omega in same)
+        ∙ sym (turning-snoc k 0 i) ∙ ap (turning k 0) (sym next) )
+
+same-read : (a b : List ℕ) (i j row : ℕ) → get_elem? a i ≡ get_elem? b j → i < length a → get_or a i 0 ≡ get_or b j 0
+same-read a b i j row same inside =
+    let one = get_elem?-eq-get_or a 0 inside in
+    let two = read b j (get_or a i 0) 0 (sym same ∙ one) in sym two
+
+pub folds-impl-FoldPlan-stratified-arranged-order-2-requires-clause-paired :
+    goal.folds-impl-FoldPlan-stratified-arranged-order-2-requires-clause-paired-goal
+folds-impl-FoldPlan-stratified-arranged-order-2-requires-clause-paired known =
+    let test = known.loop-i-test.is in
+    let count = known.len-3.ensures.value in
+    let inside = known.loop-i.invariant.0 in
+    let one = ap length (known.deref-5.ensures.value ∙ known.loop-i.invariant.1) ∙ turning-long known.args.k 0 known.loop-i.i in
+    let two = ap length known.deref-4.ensures.value in
+    omega only (test, count, inside, one, two)
+
+pub folds-impl-FoldPlan-stratified-returns-clause-balanced : goal.folds-impl-FoldPlan-stratified-returns-clause-balanced-goal
+folds-impl-FoldPlan-stratified-returns-clause-balanced known it is =
+    let y = known.args.y.now in
+    let k = known.args.k in
+    let first = known.in_ok-order.field-0 in
+    let order = known.arranged-order.result in
+    let test = known.loop-i-test.is in
+    let count = known.len-3.ensures.value in
+    let inside = known.loop-i.invariant.0 in
+    let all : known.loop-i.i ≡ length order = omega only (test, count, inside) in
+    let turns : known.deref-5.result.now ≡ turning k 0 (length order) =
+      known.deref-5.ensures.value ∙ known.loop-i.invariant.1 ∙ ap (turning k 0) all in
+    let climbs = arranged-climbs y known.deref-3.result.now known.deref.result.now order
+      (λ i row at.
+        let taken = known.picked.ensures.taken i row (ap (λ it. get_elem? it i) (known.deref-2.ensures.value ∙ sym known.deref.ensures.value) ∙ at) in
+        ap (λ it. get_or it i 0) known.deref-3.ensures.value ∙ same-read known.picked.result y i row row taken
+            (let there = at_bound known.deref.result.now i at in let long = known.picked.ensures.long in
+             let shown = ap length (known.deref-2.ensures.value ∙ sym known.deref.ensures.value) in omega only (there, long, shown)))
+      known.arranged-order.ensures.by_key in
+    let dealt = subst (λ it. specs.Arranged it order known.arranged-order-2.result) turns
+      (subst (λ it. specs.Arranged known.deref-5.result.now it known.arranged-order-2.result) known.deref-4.ensures.value known.arranged-order-2.ensures.by_key) in
+    let long = Perm-length-eq known.arranged-order-2.ensures.same ∙ ap length known.deref-4.ensures.value in
+    subst (λ plan. specs.Balanced y plan.rows plan.count) (ok-is is) (balanced y k order known.arranged-order-2.result climbs long dealt)
 
 pub folds-arranged-loop-i-2-preserved : goal.folds-arranged-loop-i-2-preserved-goal
 folds-arranged-loop-i-2-preserved known =
@@ -105,9 +213,6 @@ folds-runs-loop-end-preserved known =
             runs = subst (specs.Runs rows) (sym way.runs-is) before.runs;
           }
       ]
-
-ok-is : {A E : Type 0} {one other : A} → Path (Result A E) (Ok one) (Ok other) → one ≡ other
-ok-is same = grind only same
 
 planned : (rows : ℕ) (order : List ℕ) → Perm order (counts.counting 0 rows) → Perm order (counts.counting 0 (length order))
 planned rows order once = subst (λ it. Perm order (counts.counting 0 it)) (sym (once-long rows order once)) once
