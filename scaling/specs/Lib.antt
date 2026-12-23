@@ -9,7 +9,11 @@ from RattleIeee.Compare use eq
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64, fin, is_nan
 from RattleIntegers.Integer use pos
-from native.List use get_or, length
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.counting.specs use Listed, Text
+from RattleGenerated.Prelude use Some
+from RattleOwnership.References use RefValue
+from native.List use get_elem?, get_or, length
 from std.Bool use cond
 from std.List use List
 from std.Path use ◌≡◌
@@ -57,6 +61,20 @@ abbrev pub known : List Float → ℕ → ℕ → ℕ → ℕ × Float
 known _ _ _ zero = (0, nought)
 known table width column (suc rows) =
     learned (cell table width rows column) (known table width column rows)
+
+-- ---- One column for each category
+
+abbrev pub mark : Text → Text → Float
+mark name label = cond (text_eq name label) (float 1) nought
+
+-- A row's cell is one in the column of its label, and zero elsewhere.
+abbrev pub Marked : List Text → List (RefValue Text) → List Float → Type 0
+Marked names labels table =
+    (i j : ℕ) (label name : Text) → get_elem? labels i ≡ Some (record { now = label }) → get_elem? names j ≡ Some name
+    → get_or table (i * length names + j) nought ≡ mark name label
+
+abbrev pub Known : List Text → List (RefValue Text) → Type 0
+Known names labels = (i : ℕ) (label : Text) → get_elem? labels i ≡ Some (record { now = label }) → Listed label names
 
 -- ---- Fitted steps as a whole
 

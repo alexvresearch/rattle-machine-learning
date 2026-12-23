@@ -1,0 +1,33 @@
+-- Lemmas about lists of different texts in ascending order.
+mod Names where
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, flipped, text_total
+from Rattle.core.specs.Lemmas.Traits.Hash use same_text
+from Rattle.core.specs.Traits.Cmp use Less, is_eq, text_cmp, text_eq
+from Rattle.counting.specs use Alphabetical, Listed, Text
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?
+from std.Bool use Bool, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub same-name : (x : Text) → text_eq x x ≡ true
+same-name x = ap is_eq (equals_itself text_total x)
+
+pub other-name : (names : List Text) (i j : ℕ) (x y : Text) → Alphabetical names
+    → get_elem? names i ≡ Some x → get_elem? names j ≡ Some y → i ≢ j → text_eq x y ≡ false
+other-name names i j x y order first second other =
+    let cases : (i < j) ⊎ (j < i) = omega only other in
+    elim cases [
+      | inl before ↦ ap is_eq (order i j x y before first second)
+      | inr after ↦ ap is_eq (flipped text_total {x = y} {y = x} (order j i y x after second first))
+      ]
+
+pub unlisted : (names : List Text) (i : ℕ) (x text : Text) → get_elem? names i ≡ Some x
+    → (Listed text names → ⊥) → text_eq x text ≡ false
+unlisted names i x text at missing = choose (text_eq x text) refl
+  where
+    choose : (b : Bool) → text_eq x text ≡ b → text_eq x text ≡ false
+    choose false is = is
+    choose true is = absurd (missing (i, at ∙ ap (λ it. Some it) (same_text x text is)))

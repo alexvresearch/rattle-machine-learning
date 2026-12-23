@@ -3,15 +3,18 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
+use counting::{distinct_texts, find_text};
 use numeric::plain;
 use std::num::MaybeNan;
 use std::num::casts::FloatCast;
 use tables::{Error, Matrix};
 
+ghost { use Rattle.counting.specs as texts };
 ghost { use Rattle.numeric.specs as numbers };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
 ghost { from RattleGenerated.Prelude use Ok, Some };
-ghost { from std.Bool use true };
+ghost { from std.Bool use false, true };
+ghost { from std.Logic use ◌↔◌ };
 ghost { from native.List use get_or, length };
 ghost { from std.Path use ◌≡◌ };
 
@@ -267,20 +270,20 @@ impl MeanImputer {
 #[derive(Clone, Debug, Drop)]
 pub struct OneHotEncoder {
     categories: Vec<String>,
+    ghost alphabetical: { texts.Alphabetical categories },
 }
 
 impl OneHotEncoder {
-    pub fn fit(labels: &[&str]) -> Result<Self, Error> {
+    pub fn fit(labels: &[&str]) -> Result<Self, Error>
+        ensures same {
+            (it : _) → result ≡ Ok it
+            → (text : texts.Text) → texts.Listed text it.categories ↔ texts.Listed (record { now = text }) labels.now
+        }
+    {
         if labels.is_empty() {
             return Err(Error::Empty);
         }
-        let mut categories = Vec::with_capacity(labels.len());
-        for label in labels {
-            categories.push(label.to_string());
-        }
-        categories.sort();
-        categories.dedup();
-        Ok(OneHotEncoder { categories })
+        Ok(OneHotEncoder { categories: distinct_texts(labels) })
     }
 
     pub fn categories(&self) -> &[String]
@@ -290,6 +293,8 @@ impl OneHotEncoder {
     /// Encode labels that were all seen in `fit`.
     pub fn transform(&self, labels: &[&str]) -> Result<Matrix, Error>
         ensures size { (it : _) → result ≡ Ok it → (it.height ≡ length labels.now) × (it.width ≡ length self.now.categories) }
+        ensures cells { (it : _) → result ≡ Ok it → specs.Marked self.now.categories labels.now it.values }
+        ensures known { (it : _) → result ≡ Ok it → specs.Known self.now.categories labels.now }
     {
         self.encode(labels, false)
     }
@@ -297,12 +302,15 @@ impl OneHotEncoder {
     /// Encode labels, leaving a row of zeros for each one not seen in `fit`.
     pub fn transform_or_zero(&self, labels: &[&str]) -> Result<Matrix, Error>
         ensures size { (it : _) → result ≡ Ok it → (it.height ≡ length labels.now) × (it.width ≡ length self.now.categories) }
+        ensures cells { (it : _) → result ≡ Ok it → specs.Marked self.now.categories labels.now it.values }
     {
         self.encode(labels, true)
     }
 
     fn encode(&self, labels: &[&str], ignore: bool) -> Result<Matrix, Error>
         ensures size { (it : _) → result ≡ Ok it → (it.height ≡ length labels.now) × (it.width ≡ length self.now.categories) }
+        ensures cells { (it : _) → result ≡ Ok it → specs.Marked self.now.categories labels.now it.values }
+        ensures known { ignore ≡ false → (it : _) → result ≡ Ok it → specs.Known self.now.categories labels.now }
     {
         let width = self.categories.len();
         let Some(cells) = width.checked_mul(labels.len()) else {
@@ -311,10 +319,9 @@ impl OneHotEncoder {
         let mut values = vec![0.0; cells];
         let mut i = 0usize;
         while i < labels.len() {
-            let label = labels[i];
-            match self.categories.binary_search_by(|name| name.as_str().cmp(label)) {
-                Ok(j) => values[i * width + j] = 1.0,
-                Err(_) => {
+            match find_text(&self.categories, labels[i]) {
+                Some(j) => values[i * width + j] = 1.0,
+                None => {
                     if !ignore {
                         return Err(Error::UnknownCategory);
                     }

@@ -1,0 +1,96 @@
+-- One row of a one-hot table at a time.
+mod Marks where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.counting.specs use Alphabetical, Listed, Text
+from Rattle.counting.specs.Names use other-name, same-name, unlisted
+use Rattle.numeric.specs as numbers
+use Rattle.scaling.specs as specs
+from RattleGenerated.Prelude use Some
+from RattleIeee.Float use Float
+from RattleOwnership.References use RefValue
+from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length, replicate, set
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub all-zero : (count k : ℕ) → get_or (replicate count numbers.zero) k numbers.zero ≡ numbers.zero
+unfolding replicate
+all-zero zero k = refl
+all-zero (suc count) zero = refl
+all-zero (suc count) (suc k) = all-zero count k
+
+pub row-before : (a i w j : ℕ) → a < i → j < w → a * w + j < i * w
+row-before a i w j less inside =
+    let room : a * w + w ≤ i * w = grind less in omega only (room, inside)
+
+-- The table's rows before `i` are marked, and the rest is zero.
+abbrev pub MarkedRows : List Text → List (RefValue Text) → List Float → (w i : ℕ) → Type 0
+MarkedRows names labels table w i =
+    ((a j : ℕ) (label name : Text) → a < i → get_elem? labels a ≡ Some (record { now = label }) → get_elem? names j ≡ Some name
+        → get_or table (a * w + j) numbers.zero ≡ specs.mark name label)
+      × ((k : ℕ) → i * w ≤ k → get_or table k numbers.zero ≡ numbers.zero)
+
+pub marked-row : (names : List Text) (labels : List (RefValue Text)) (table : List Float) (w i p : ℕ) (label : Text) → Alphabetical names
+    → w ≡ length names → get_elem? labels i ≡ Some (record { now = label }) → get_elem? names p ≡ Some label
+    → i * w + p < length table → MarkedRows names labels table w i
+    → MarkedRows names labels (set table (i * w + p) (specs.float 1)) w (i + 1)
+marked-row names labels table w i p label order wide at found room (done, rest) = (all, after)
+  where
+    inside : p < w
+    inside = let below = at_bound names p found in omega only (below, wide)
+    all : (a j : ℕ) (text name : Text) → a < i + 1 → get_elem? labels a ≡ Some (record { now = text }) → get_elem? names j ≡ Some name
+        → get_or (set table (i * w + p) (specs.float 1)) (a * w + j) numbers.zero ≡ specs.mark name text
+    all a j text name early at-a at-j =
+        let below = at_bound names j at-j in
+        let cases : (a < i) ⊎ (a ≡ i) = omega only early in
+        elim cases [
+          | inl old ↦
+              let left = row-before a i w j old (omega only (below, wide)) in
+              get_or-set-ne table (i * w + p) (a * w + j) (specs.float 1) numbers.zero (λ same. omega only (same, left))
+                ∙ done a j text name old at-a at-j
+          | inr now ↦
+              let row : a * w + j ≡ i * w + j = ap (λ it. it * w + j) now in
+              let same-label : text ≡ label = grind only (at-a, at, now) in
+              elim (same_or_not j p) [
+                | inl here ↦
+                    let same-text : name ≡ label = grind only (at-j, found, here) in
+                    ap (λ it. get_or (set table (i * w + p) (specs.float 1)) it numbers.zero) (row ∙ ap (λ it. i * w + it) here)
+                      ∙ get_or-set_same table (i * w + p) (specs.float 1) numbers.zero room
+                      ∙ sym (ap (λ it. cond it (specs.float 1) numbers.zero)
+                          (ap (λ it. text_eq name it) (same-label ∙ sym same-text) ∙ same-name name))
+                | inr apart ↦
+                    get_or-set-ne table (i * w + p) (a * w + j) (specs.float 1) numbers.zero (λ same. omega only (same, row, apart))
+                      ∙ rest (a * w + j) (omega only row)
+                      ∙ sym (ap (λ it. cond it (specs.float 1) numbers.zero)
+                          (ap (λ it. text_eq name it) same-label ∙ other-name names j p name label order at-j found apart))
+                ]
+          ]
+    after : (k : ℕ) → (i + 1) * w ≤ k → get_or (set table (i * w + p) (specs.float 1)) k numbers.zero ≡ numbers.zero
+    after k above =
+        let next : (i + 1) * w ≡ i * w + w = grind in
+        get_or-set-ne table (i * w + p) k (specs.float 1) numbers.zero (λ same. omega only (same, above, next, inside))
+          ∙ rest k (omega only (above, next))
+
+pub empty-row : (names : List Text) (labels : List (RefValue Text)) (table : List Float) (w i : ℕ) (label : Text)
+    → w ≡ length names → get_elem? labels i ≡ Some (record { now = label }) → (Listed label names → ⊥)
+    → MarkedRows names labels table w i → MarkedRows names labels table w (i + 1)
+empty-row names labels table w i label wide at missing (done, rest) = (all, after)
+  where
+    all : (a j : ℕ) (text name : Text) → a < i + 1 → get_elem? labels a ≡ Some (record { now = text }) → get_elem? names j ≡ Some name
+        → get_or table (a * w + j) numbers.zero ≡ specs.mark name text
+    all a j text name early at-a at-j =
+        let cases : (a < i) ⊎ (a ≡ i) = omega only early in
+        elim cases [
+          | inl old ↦ done a j text name old at-a at-j
+          | inr now ↦
+              let row : a * w + j ≡ i * w + j = ap (λ it. it * w + j) now in
+              let same-label : text ≡ label = grind only (at-a, at, now) in
+              rest (a * w + j) (omega only row)
+                ∙ sym (ap (λ it. cond it (specs.float 1) numbers.zero)
+                    (ap (λ it. text_eq name it) same-label ∙ unlisted names j name label at-j missing))
+          ]
+    after : (k : ℕ) → (i + 1) * w ≤ k → get_or table k numbers.zero ≡ numbers.zero
+    after k above = let next : (i + 1) * w ≡ i * w + w = grind in rest k (omega only (above, next))
