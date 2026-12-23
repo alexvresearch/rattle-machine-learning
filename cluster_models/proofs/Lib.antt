@@ -2,25 +2,31 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 pub mod Lists
 pub mod Means
+pub mod Separation
+from Rattle.cluster_models.crate.proofs.Separation use
+    gain-keeps, gain-takes, number-greatest, number-least, other-same, other-skip, other-take, reach-here, reach-past, same-lt
+from Rattle.core.specs.Numbers.F64.Plain use greatest, least
 use Rattle.cluster_models.crate.needs {𝓁} as goal
 use Rattle.cluster_models.specs as specs
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
 from Rattle.cluster_models.crate.proofs.Lists use below-set, below-snoc, codes-below, costs-next, few-next, nones, read, snoc, snoc-long, zero-before, zeros
 from Rattle.cluster_models.crate.proofs.Means use counted-next, filled-next, means-next, room, size-none
 use Rattle.numeric.specs as numbers
 from Rattle.core.specs.Numbers.F64 use rounded
 from RattleIntegers.Integer use pos
 from Rattle.counting.specs use Decodes
-from RattleIeee.Arithmetic use add
+from RattleIeee.Arithmetic use add, div, sqrt, sub
+from native.Bool use ltb
+from std.Bool use cond, false, true
 from RattleIeee.Float use Float, binary64
 from native.Nat use mul-le-mul_right
 from RattleGenerated.Prelude use Option, Some
 from native.List use drop, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-drop, length-set, length-take_of_le, set, take
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
 pub ruleset default_tactic = (auto)
 
@@ -371,7 +377,7 @@ pub silhouette-silhouette_score-in_bounds-value-3 : goal.silhouette-silhouette_s
 silhouette-silhouette_score-in_bounds-value-3 known =
     let small = silhouette-named known.encode-keys.ensures.decodes known.len-groups.ensures.value known.deref-own.ensures.value
       known.loop-i.i known.element-value.value known.element-value.is in
-    let long = known.reach-sums.ensures.value known.in_ok-sums.field-0 known.in_ok-sums.is in
+    let long = known.reach-sums.ensures.long known.in_ok-sums.field-0 known.in_ok-sums.is in
     let shown = ap length known.deref-then-deref-gt1-2.ensures.value in
     omega only (small, long, shown)
 
@@ -382,6 +388,214 @@ silhouette-silhouette_score-in_bounds-value-4 known =
     let long = known.sizes-counts.ensures.long in
     let shown = ap length known.deref-then-deref-gt1-3.ensures.value in
     omega only (small, long, shown)
+
+pub silhouette-reach-loop-j-init : goal.silhouette-reach-loop-j-init-goal
+silhouette-reach-loop-j-init known =
+    record {
+      inside = omega;
+      long = known.vec!from_zero-sums.ensures.len;
+      summed = λ c _.
+        ap (λ it. numbers.number (get_or it c numbers.zero)) known.vec!from_zero-sums.ensures.elements
+          ∙ ap numbers.number (zeros known.args.groups c);
+    }
+
+pub silhouette-reach-loop-j-preserved : goal.silhouette-reach-loop-j-preserved-goal
+silhouette-reach-loop-j-preserved known =
+    let before = known.loop-j.invariant in
+    let next = known.j.is in
+    let j = known.loop-j.j in
+    let place = known.element-ids.value in
+    let sums = known.loop-j.sums in
+    let ids = known.args.ids.now in
+    let x = known.args.x.now in
+    let made : known.borrow-deref_mut.new ≡ set sums place known.plain-sum.result =
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it place known.plain-sum.result) known.deref_mut.ensures.before in
+    let small = known.requires.named j place known.element-ids.is in
+    let inside : place < length sums = let long = before.long in omega only (small, long) in
+    let label = read ids j place 0 known.element-ids.is in
+    let up : suc j ≡ known.j.result = omega only next in
+    record {
+      inside = omega only (at_bound ids j known.element-ids.is, next);
+      long = ap length made ∙ length-set sums place known.plain-sum.result ∙ before.long;
+      summed = λ c less.
+        ap (λ it. numbers.number (get_or it c numbers.zero)) made ∙ (elim (same_or_not place c) [
+          | inl same ↦
+              let old : numbers.number known.element-value.value ≡ specs.reached x.width x.values ids known.args.row c j =
+                ap numbers.number (sym (read sums place known.element-value.value numbers.zero
+                  (ap (λ it. get_elem? it place) (sym known.deref.ensures.value) ∙ known.element-value.is)))
+                  ∙ ap (λ it. numbers.number (get_or sums it numbers.zero)) same ∙ before.summed c less in
+              let gap : known.sqrt.result ≡ sqrt binary64 (numbers.squared (numbers.row_of x.width x.values known.args.row) (numbers.row_of x.width x.values j)) =
+                known.sqrt.ensures.value ∙ ap (sqrt binary64) (known.float-2.ensures.value ∙ known.squared.ensures.value
+                  ∙ ap₂ numbers.squared known.row.ensures.value known.row-2.ensures.value) in
+              ap (λ it. numbers.number (get_or (set sums place known.plain-sum.result) it numbers.zero)) (sym same)
+                ∙ ap numbers.number (get_or-set_same sums place known.plain-sum.result numbers.zero inside)
+                ∙ known.plain-sum.ensures.value ∙ ap₂ (add binary64) (known.float.ensures.value ∙ old) gap
+                ∙ sym (reach-here x.width x.values ids known.args.row c j (label ∙ same))
+          | inr apart ↦
+              ap numbers.number (get_or-set-ne sums place c known.plain-sum.result numbers.zero apart) ∙ before.summed c less
+                ∙ sym (reach-past x.width x.values ids known.args.row c j (λ is. apart (sym label ∙ is)))
+          ]) ∙ ap (specs.reached x.width x.values ids known.args.row c) up;
+    }
+
+pub silhouette-reach-returns-clause-summed : goal.silhouette-reach-returns-clause-summed-goal
+silhouette-reach-returns-clause-summed known it is c less =
+    let test = known.loop-j-test.is in
+    let long = known.len.ensures.value in
+    let inside = known.loop-j.invariant.inside in
+    let paired = known.requires.paired in
+    let x = known.args.x.now in
+    let all : known.loop-j.j ≡ x.height = omega only (test, long, inside, paired) in
+    let same : known.loop-j.sums ≡ it = grind only is in
+    ap (λ list. numbers.number (get_or list c numbers.zero)) (sym same) ∙ known.loop-j.invariant.summed c less
+      ∙ ap (specs.reached x.width x.values known.args.ids.now known.args.row c) all
+
+pub silhouette-closest-loop-c-preserved : goal.silhouette-closest-loop-c-preserved-goal
+silhouette-closest-loop-c-preserved known =
+    let before = known.loop-c.invariant in
+    let next = known.c.is in
+    let c = known.loop-c.c in
+    let own = known.args.own in
+    let sums = known.args.sums.now in
+    let counts = known.args.counts.now in
+    let test = known.loop-c-test.is in
+    let long = known.len.ensures.value in
+    let f : ℕ → Float = λ c. div binary64 (numbers.number (get_or sums c numbers.zero)) (rounded (pos (get_or counts c 0))) in
+    let up : suc c ≡ known.c.result = omega only next in
+    record {
+      inside = omega only (test, long, next);
+      least = (elim known.if-c-own.branch [
+        | inl way ↦
+            let value : numbers.number way.plain.result ≡ f c =
+              way.plain.ensures.value
+                ∙ ap₂ (div binary64) (way.float.ensures.value ∙ ap numbers.number (sym (read sums c way.element-sums.value numbers.zero way.element-sums.is)))
+                    (way.count.ensures.value ∙ ap (λ n. rounded (pos n)) (sym (read counts c way.element-counts.value 0 way.element-counts.is))) in
+            ap numbers.number (way.between-is ∙ way.min-between.ensures.value) ∙ number-least known.loop-c.between way.plain.result
+              ∙ ap₂ least before.least value ∙ sym (other-take f own c way.if-c-own.is)
+        | inr way ↦ ap numbers.number way.between-is ∙ before.least ∙ sym (other-skip f own c way.if-c-own.is)
+        ]) ∙ ap (specs.nearest_other f own) up;
+    }
+
+pub silhouette-closest-returns : goal.silhouette-closest-returns-goal
+silhouette-closest-returns known =
+    let inside = known.loop-c.invariant.inside in
+    let test = known.loop-c-test.is in
+    let long = known.len.ensures.value in
+    let sums = known.args.sums.now in
+    let counts = known.args.counts.now in
+    known.loop-c.invariant.least
+      ∙ ap (specs.nearest_other (λ c. div binary64 (numbers.number (get_or sums c numbers.zero)) (rounded (pos (get_or counts c 0)))) known.args.own)
+          (let all : known.loop-c.c ≡ length sums = omega only (inside, test, long) in all)
+
+pub silhouette-silhouette_score-loop-i-preserved : goal.silhouette-silhouette_score-loop-i-preserved-goal
+silhouette-silhouette_score-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let i = known.loop-i.i in
+    let x = known.args.x.now in
+    let ids = known.encode-keys.result.1 in
+    let groups = known.len-groups.result in
+    let rows = x.height in
+    let own = known.element-value.value in
+    let at = ap (λ it. get_elem? it i) (sym known.deref-own.ensures.value) ∙ known.element-value.is in
+    let own-is : get_or ids i 0 ≡ own = read ids i own 0 at in
+    let small : own < groups =
+      silhouette-named known.encode-keys.ensures.decodes known.len-groups.ensures.value known.deref-own.ensures.value i own known.element-value.is in
+    let tall : length ids ≡ rows =
+      known.encode-keys.ensures.decodes.0
+        ∙ sym known.len.ensures.value ∙ sym (known.check_fit.ensures.same known.in_ok-check_fit.is) in
+    let sized : (c : ℕ) → c < groups → get_or known.sizes-counts.result c 0 ≡ specs.size ids c rows =
+      λ c less.
+        known.sizes-counts.ensures.counted c less
+          ∙ ap₂ (λ (list : List ℕ) (n : ℕ). specs.size list c n) known.deref.ensures.value (ap length known.deref.ensures.value ∙ tall) in
+    let count-is : known.element-value-2.value ≡ specs.size ids own rows =
+      sym (read known.sizes-counts.result own known.element-value-2.value 0
+        (ap (λ it. get_elem? it own) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is)) ∙ sized own small in
+    let old = specs.separated x.width x.values ids groups rows i in
+    let up : suc i ≡ known.i.result = omega only next in
+    let all : (total : Float) → known.if-deref-gt1.total ≡ total
+        → total ≡ cond (ltb 1 (specs.size ids own rows))
+            (specs.gain old (specs.within x.width x.values ids rows i) (specs.nearest_other (specs.apart x.width x.values ids rows i) own groups)) old
+        → known.if-deref-gt1.total ≡ specs.separated x.width x.values ids groups rows known.i.result =
+      λ total is step.
+        is ∙ step
+          ∙ ap (λ own. cond (ltb 1 (specs.size ids own rows))
+              (specs.gain old (specs.within x.width x.values ids rows i) (specs.nearest_other (specs.apart x.width x.values ids rows i) own groups)) old)
+              (sym own-is)
+          ∙ ap (specs.separated x.width x.values ids groups rows) up in
+    record {
+      inside = (let test = known.loop-i-test.is in let rows-is = known.rows-2.ensures.value in omega only (test, rows-is, next));
+      total = elim known.if-deref-gt1.branch [
+        | inl way ↦
+            let sums = way.in_ok-sums.field-0 in
+            let long = way.reach-sums.ensures.long sums way.in_ok-sums.is in
+            let summed : (c : ℕ) → c < groups → numbers.number (get_or sums c numbers.zero) ≡ specs.reached x.width x.values ids i c rows =
+              λ c less. way.reach-sums.ensures.summed sums way.in_ok-sums.is c less
+                ∙ ap (λ list. specs.reached x.width x.values list i c rows) way.deref-then-deref-gt1.ensures.value in
+            let near : numbers.number way.plain-within.result ≡ specs.within x.width x.values ids rows i =
+              way.plain-within.ensures.value
+                ∙ ap₂ (div binary64)
+                    (way.float.ensures.value
+                      ∙ ap numbers.number (sym (read sums own way.element-value-3.value numbers.zero
+                          (ap (λ it. get_elem? it own) (sym way.deref-then-deref-gt1-2.ensures.value) ∙ way.element-value-3.is)))
+                      ∙ summed own small)
+                    (way.count.ensures.value
+                      ∙ ap (λ n. rounded (pos (n - 1))) (sym (read known.sizes-counts.result own way.element-value-4.value 0
+                          (ap (λ it. get_elem? it own) (sym way.deref-then-deref-gt1-3.ensures.value) ∙ way.element-value-4.is)) ∙ sized own small))
+                ∙ ap (λ own. div binary64 (specs.reached x.width x.values ids i own rows) (rounded (pos (specs.size ids own rows - 1)))) (sym own-is) in
+            let shown = way.deref-then-deref-gt1-4.ensures.value in
+            let far : numbers.number way.closest-between.result ≡ specs.nearest_other (specs.apart x.width x.values ids rows i) own groups =
+              way.closest-between.ensures.value
+                ∙ ap (specs.nearest_other _ own) (ap length shown ∙ long)
+                ∙ other-same _ (specs.apart x.width x.values ids rows i) own groups (λ c less.
+                    ap₂ (div binary64)
+                      (ap (λ list. numbers.number (get_or list c numbers.zero)) shown ∙ summed c less)
+                      (ap (λ list. rounded (pos (get_or list c 0))) way.deref-then-deref-gt1-5.ensures.value ∙ ap (λ n. rounded (pos n)) (sized c less))) in
+            let scale : numbers.number way.max-scale.result ≡ greatest (specs.within x.width x.values ids rows i)
+                (specs.nearest_other (specs.apart x.width x.values ids rows i) own groups) =
+              ap numbers.number way.max-scale.ensures.value ∙ number-greatest way.plain-within.result way.closest-between.result ∙ ap₂ greatest near far in
+            let more : ltb 1 (specs.size ids own rows) ≡ true = let is = way.if-deref-gt1.is in grind only (is, count-is) in
+            let step : way.if-scale-gt0.total ≡ specs.gain old (specs.within x.width x.values ids rows i)
+                (specs.nearest_other (specs.apart x.width x.values ids rows i) own groups) =
+              elim way.if-scale-gt0.branch [
+                | inl up ↦
+                    up.total-is ∙ up.total.is
+                      ∙ ap₂ (λ a b. add binary64 a b) before.total
+                          (ap₂ (div binary64) (ap₂ (sub binary64) (up.float-then-scale-gt0.ensures.value ∙ far) (up.float-then-scale-gt0-2.ensures.value ∙ near))
+                            up.float-then-scale-gt0-3.ensures.value)
+                      ∙ sym (gain-takes old (specs.within x.width x.values ids rows i)
+                          (specs.nearest_other (specs.apart x.width x.values ids rows i) own groups) (numbers.number way.max-scale.result) scale (same-lt numbers.zero way.max-scale.result ∙ up.if-scale-gt0.is))
+                | inr down ↦
+                    down.total-is ∙ before.total
+                      ∙ sym (gain-keeps old (specs.within x.width x.values ids rows i)
+                          (specs.nearest_other (specs.apart x.width x.values ids rows i) own groups) (numbers.number way.max-scale.result) scale (same-lt numbers.zero way.max-scale.result ∙ down.if-scale-gt0.is))
+                ] in
+            all way.if-scale-gt0.total way.total-is
+              (step ∙ sym (ap (λ b. cond b (specs.gain old (specs.within x.width x.values ids rows i)
+                (specs.nearest_other (specs.apart x.width x.values ids rows i) own groups)) old) more))
+        | inr way ↦
+            let alone : ltb 1 (specs.size ids own rows) ≡ false = let is = way.if-deref-gt1.is in grind only (is, count-is) in
+            all known.loop-i.total way.total-is
+              (before.total ∙ sym (ap (λ b. cond b (specs.gain old (specs.within x.width x.values ids rows i)
+                (specs.nearest_other (specs.apart x.width x.values ids rows i) own groups)) old) alone))
+        ];
+    }
+
+pub silhouette-silhouette_score-returns-clause-exact : goal.silhouette-silhouette_score-returns-clause-exact-goal
+silhouette-silhouette_score-returns-clause-exact known it is =
+    let x = known.args.x.now in
+    let ids = known.encode-keys.result.1 in
+    let keys = known.encode-keys.result.0 in
+    let test = known.loop-i-test.is in
+    let inside = known.loop-i.invariant.inside in
+    let rows-is = known.rows-2.ensures.value in
+    let all : known.loop-i.i ≡ x.height = omega only (test, inside, rows-is) in
+    let same : known.plain.result ≡ it = grind only is in
+    ( keys, ids, known.encode-keys.ensures.ascending, known.encode-keys.ensures.same, known.encode-keys.ensures.decodes
+    , ap numbers.number (sym same) ∙ known.plain.ensures.value
+        ∙ ap₂ (div binary64)
+            (known.loop-i.invariant.total ∙ ap (specs.separated x.width x.values ids known.len-groups.result x.height) all
+              ∙ ap (λ n. specs.separated x.width x.values ids n x.height x.height) known.len-groups.ensures.value)
+            (known.count-2.ensures.value ∙ ap (λ n. rounded (pos n)) known.rows-3.ensures.value) )
 
 pub impl-KMeans-run-loop-iterations-preserved : goal.impl-KMeans-run-loop-iterations-preserved-goal
 impl-KMeans-run-loop-iterations-preserved known =

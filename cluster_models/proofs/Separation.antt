@@ -1,0 +1,77 @@
+-- Smallest and largest values, whatever their NaNs, and one step of each sum.
+mod Separation where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Rattle.cluster_models.specs use gain, nearest_other, reached
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.core.specs.Numbers.F64.Plain use greatest, least
+from Rattle.numeric.specs use number, row_of
+use Rattle.numeric.specs as numbers
+from RattleIeee.Arithmetic use add, div, sqrt, sub
+from RattleIeee.Compare use lt
+from RattleIeee.Float use binary64, canonicalize, fin, Float, inf, is_nan, nan
+from native.Bool use eqb
+from native.List use get_or
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List
+from std.Logic use inl, inr
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+same-nan : (x : Float) → is_nan (number x) ≡ is_nan x
+same-nan (nan _ _ _) = refl
+same-nan (inf _) = refl
+same-nan (fin _ _ _) = refl
+
+pub same-lt : (x y : Float) → lt (number x) (number y) ≡ lt x y
+same-lt (nan _ _ _) y = refl
+same-lt (inf _) (nan _ _ _) = refl
+same-lt (inf _) (inf _) = refl
+same-lt (inf _) (fin _ _ _) = refl
+same-lt (fin _ _ _) (nan _ _ _) = refl
+same-lt (fin _ _ _) (inf _) = refl
+same-lt (fin _ _ _) (fin _ _ _) = refl
+
+either : (b : Bool) (x y : Float) → number (cond b x y) ≡ cond b (number x) (number y)
+either true x y = refl
+either false x y = refl
+
+pub number-least : (x y : Float) → number (least x y) ≡ least (number x) (number y)
+number-least x y =
+    either (lt x y || is_nan y) x y
+      ∙ ap (λ b. cond b (number x) (number y)) (ap₂ (λ a b. a || b) (sym (same-lt x y)) (sym (same-nan y)))
+
+pub number-greatest : (x y : Float) → number (greatest x y) ≡ greatest (number x) (number y)
+number-greatest x y =
+    either (lt y x || is_nan y) x y
+      ∙ ap (λ b. cond b (number x) (number y)) (ap₂ (λ a b. a || b) (sym (same-lt y x)) (sym (same-nan y)))
+
+pub other-same : (f g : ℕ → Float) (own n : ℕ) → ((c : ℕ) → c < n → f c ≡ g c) → nearest_other f own n ≡ nearest_other g own n
+other-same f g own zero same = refl
+other-same f g own (suc c) same =
+    ap₂ (λ a b. cond (eqb c own) a (least a b)) (other-same f g own c (λ d less. same d (omega only less))) (same c omega)
+
+pub other-skip : (f : ℕ → Float) (own c : ℕ) → c ≡ own → nearest_other f own (suc c) ≡ nearest_other f own c
+other-skip f own c is = grind only is
+
+pub other-take : (f : ℕ → Float) (own c : ℕ) → (c ≡ own → ⊥) → nearest_other f own (suc c) ≡ least (nearest_other f own c) (f c)
+other-take f own c apart = grind only apart
+
+pub gain-takes : (total near far scale : Float) → scale ≡ greatest near far → lt numbers.zero scale ≡ true
+    → gain total near far ≡ add binary64 total (div binary64 (sub binary64 far near) scale)
+gain-takes total near far scale is above =
+    subst (λ s. cond (lt numbers.zero s) (add binary64 total (div binary64 (sub binary64 far near) s)) total
+        ≡ add binary64 total (div binary64 (sub binary64 far near) scale)) is
+      (ap (λ b. cond b (add binary64 total (div binary64 (sub binary64 far near) scale)) total) above)
+
+pub gain-keeps : (total near far scale : Float) → scale ≡ greatest near far → lt numbers.zero scale ≡ false → gain total near far ≡ total
+gain-keeps total near far scale is not_ =
+    subst (λ s. cond (lt numbers.zero s) (add binary64 total (div binary64 (sub binary64 far near) s)) total ≡ total) is
+      (ap (λ b. cond b (add binary64 total (div binary64 (sub binary64 far near) scale)) total) not_)
+
+pub reach-here : (width : ℕ) (table : List Float) (ids : List ℕ) (i c n : ℕ) → get_or ids n 0 ≡ c
+    → reached width table ids i c (suc n)
+      ≡ add binary64 (reached width table ids i c n) (sqrt binary64 (numbers.squared (row_of width table i) (row_of width table n)))
+reach-here width table ids i c n is = grind only is
+
+pub reach-past : (width : ℕ) (table : List Float) (ids : List ℕ) (i c n : ℕ) → (get_or ids n 0 ≡ c → ⊥)
+    → reached width table ids i c (suc n) ≡ reached width table ids i c n
+reach-past width table ids i c n apart = grind only apart

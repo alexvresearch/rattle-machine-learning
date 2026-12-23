@@ -1,14 +1,16 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌
 from Rattle.core.specs.Numbers.F64 use rounded
+from Rattle.core.specs.Numbers.F64.Plain use greatest, least
 from Rattle.numeric.specs use First, distance, farther, number, row_of
 use Rattle.numeric.specs as numbers
 from RattleGenerated.Prelude use Some
-from RattleIeee.Arithmetic use add, div, sub
-from RattleIeee.Float use Float, binary64
+from RattleIeee.Arithmetic use add, div, sqrt, sub
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64, inf
 from RattleIntegers.Integer use pos
-from native.Bool use eqb
+from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, length
-from std.Bool use cond
+from std.Bool use cond, false
 from std.List use List
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -77,3 +79,50 @@ pub record Trained (width : ℕ) (table : List Float) (count rows : ℕ) (center
   pub step : (before : List Float) × Step width table count rows before centers
   pub assigned : Assigned width table centers count labels
   pub total : number inertia ≡ cost width table centers labels rows
+
+-- ---- How well separated the clusters are
+
+mod _ (width : ℕ) (table : List Float) (ids : List ℕ) where
+  -- The summed distance from row i to those of the first n rows in group c.
+  abbrev pub reached : (i c : ℕ) → ℕ → Float
+  reached i c zero = numbers.zero
+  reached i c (suc n) =
+      cond (eqb (get_or ids n 0) c)
+        (add binary64 (reached i c n) (sqrt binary64 (numbers.squared (row_of width table i) (row_of width table n))))
+        (reached i c n)
+
+  -- The mean distance from row i to group c, for a row outside it.
+  abbrev pub apart : (rows i c : ℕ) → Float
+  apart rows i c = div binary64 (reached i c rows) (rounded (pos (size ids c rows)))
+
+  -- The mean distance from row i to the others in its own group.
+  abbrev pub within : (rows i : ℕ) → Float
+  within rows i = div binary64 (reached i (get_or ids i 0) rows) (rounded (pos (size ids (get_or ids i 0) rows - 1)))
+
+-- The least of these values, except the one at `own`.
+abbrev pub nearest_other : (ℕ → Float) → ℕ → ℕ → Float
+nearest_other value own zero = inf false
+nearest_other value own (suc c) =
+    cond (eqb c own) (nearest_other value own c) (least (nearest_other value own c) (value c))
+
+-- Add how much closer a row is to its own group than to the nearest other.
+abbrev pub gain : (total near far : Float) → Float
+gain total near far =
+    cond (lt numbers.zero (greatest near far))
+      (add binary64 total (div binary64 (sub binary64 far near) (greatest near far)))
+      total
+
+-- The sum over the first n rows. A row that is alone in its group adds nothing.
+abbrev pub separated : (width : ℕ) (table : List Float) (ids : List ℕ) (groups rows : ℕ) → ℕ → Float
+separated width table ids groups rows zero = numbers.zero
+separated width table ids groups rows (suc i) =
+    let own = get_or ids i 0 in
+    let total = separated width table ids groups rows i in
+    cond (ltb 1 (size ids own rows))
+      (gain total (within width table ids rows i) (nearest_other (apart width table ids rows i) own groups))
+      total
+
+-- The mean over the rows.
+abbrev pub silhouette : (width : ℕ) (table : List Float) (ids : List ℕ) (groups rows : ℕ) → Float
+silhouette width table ids groups rows =
+    div binary64 (separated width table ids groups rows rows) (rounded (pos rows))

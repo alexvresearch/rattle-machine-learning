@@ -4,14 +4,29 @@ use crate::{count, float, sizes};
 use numeric::{plain, squared};
 use tables::{Error, Matrix};
 
-ghost { from Prim.Native.Nat use ◌<◌ };
+ghost { use Rattle.counting.specs as counts };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
+ghost { from Rattle.core.specs.Numbers.F64 use rounded };
 ghost { from RattleGenerated.Prelude use Ok };
-ghost { from native.List use length };
+ghost { from RattleIeee.Arithmetic use div };
+ghost { from RattleIeee.Float use binary64 };
+ghost { from RattleIntegers.Integer use pos };
+ghost { from native.List use get_or, length };
 ghost { from std.Path use ◌≡◌ };
+ghost { from std.Logic use ◌↔◌ };
 
 /// Mean Euclidean silhouette for 2 through n-1 distinct cluster labels.
 /// A singleton cluster contributes zero. Uses O(n) temporary storage.
-pub fn silhouette_score(x: &Matrix, labels: &[usize]) -> Result<f64, Error> {
+pub fn silhouette_score(x: &Matrix, labels: &[usize]) -> Result<f64, Error>
+    // `keys` are the labels, and `ids` numbers each row's label among them.
+    ensures exact {
+        (it : _) → result ≡ Ok it
+          → (keys : _) × (ids : _) × counts.Ascending keys
+            × ((label : ℕ) → counts.Among label keys ↔ counts.Among label labels.now) × counts.Decodes keys ids labels.now
+            × (numbers.number it ≡ specs.silhouette x.now.width x.now.values ids (length keys) x.now.height)
+    }
+{
     x.check_fit(labels.len())?;
     let (keys, ids) = counting::encode(labels);
     let groups = keys.len();
@@ -39,7 +54,11 @@ fn reach(x: &Matrix, row: usize, ids: &[usize], groups: usize) -> Result<Vec<f64
     requires inside { row < x.now.height }
     requires paired { length ids.now ≡ x.now.height }
     requires named { specs.Below groups ids.now }
-    ensures { (it : _) → result ≡ Ok it → length it ≡ groups }
+    ensures long { (it : _) → result ≡ Ok it → length it ≡ groups }
+    ensures summed {
+        (it : _) → result ≡ Ok it → (c : ℕ) → c < groups
+          → numbers.number (get_or it c numbers.zero) ≡ specs.reached x.now.width x.now.values ids.now row c x.now.height
+    }
 {
     let mut sums = vec![0.0; groups];
     let mut j = 0usize;
@@ -56,6 +75,12 @@ fn reach(x: &Matrix, row: usize, ids: &[usize], groups: usize) -> Result<Vec<f64
 /// The smallest mean distance to another group.
 fn closest(sums: &[f64], counts: &[usize], own: usize) -> f64
     requires paired { length sums.now ≡ length counts.now }
+    ensures {
+        numbers.number result
+          ≡ specs.nearest_other
+              (λ c. div binary64 (numbers.number (get_or sums.now c numbers.zero)) (rounded (pos (get_or counts.now c 0))))
+              own (length sums.now)
+    }
 {
     let mut between = f64::INFINITY;
     let mut c = 0usize;
