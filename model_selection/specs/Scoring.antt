@@ -1,0 +1,120 @@
+-- What scores of fits on unseen rows mean.
+mod Scoring where
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.core.specs.Numbers.F64 use abs
+from Rattle.core.specs.Numbers.F64.Plain use greatest
+use Rattle.counting.specs as counts
+use Rattle.model_selection.specs as specs
+from Rattle.model_selection.types use folds-FoldPlan, scoring-TimeValidation, scoring-Validation, time-Window, time-TimePlan
+use Rattle.numeric.specs as numbers
+use Rattle.scores.specs as measures
+from Rattle.tables.types use Matrix
+from RattleGenerated.Prelude use Some
+from RattleIeee.Arithmetic use add, div, mul
+from RattleIeee.Compare use eq
+from RattleIeee.Float use Float, binary64
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- The rows of a table, in the order of these numbers.
+abbrev pub Copied : Matrix → List ℕ → Matrix → Type 0
+Copied from rows to =
+    (to.height ≡ length rows) × (to.width ≡ from.width) × (to.values ≡ counts.gathered from.values from.width rows)
+
+-- The output of a model that was fitted on the first rows.
+abbrev pub Through : {E M X T : Type 0} → (E → X → List T → M → Type 0) → (M → X → List T → Type 0) → E → X → List T → X → List T → Type 0
+Through {M = M} fits predicts estimator train labels test outputs = (model : M) × fits estimator train labels model × predicts model test outputs
+
+-- The share of right labels.
+abbrev pub Right : List ℕ → List ℕ → Float → Type 0
+Right actual predicted score = numbers.number score ≡ measures.ratio (counts.pairs eqb actual predicted) (length actual)
+
+-- The mean squared error.
+abbrev pub Off : List Float → List Float → Float → Type 0
+Off actual predicted score = score ≡ measures.square (measures.gaps actual predicted)
+
+-- The values at these rows.
+abbrev pub At : {T : Type 0} → List ℕ → List T → List T → Type 0
+At rows from to = (length to ≡ length rows) × specs.Taken rows from to
+
+mod _ {E X T : Type 0} (picks : X → List ℕ → X → Type 0) (judged : E → X → List T → X → List T → Type 0)
+    (scored : List T → List T → Float → Type 0) (estimator : E) (x : X) (y : List T) where
+  -- A fit on the rows in `train` alone gave these outputs for the rows in
+  -- `test`, one each, and this score.
+  abbrev pub Judged : (train test : List ℕ) (outputs : List T) (score : Float) → Type 0
+  Judged train test outputs score =
+      (seen : X) × (unseen : X) × (labels : List T) × (actual : List T)
+        × picks x train seen × picks x test unseen × At train y labels × At test y actual
+        × judged estimator seen labels unseen outputs × scored actual outputs score × (length outputs ≡ length test)
+
+  -- Each row's prediction is from the fold that tests it, which wasn't
+  -- fitted on it.
+  abbrev pub Evaluated : folds-FoldPlan → scoring-Validation T → Type 0
+  Evaluated plan it =
+      (outputs : List (List T)) × (length outputs ≡ plan.count) × (length it.scores ≡ plan.count) × (length it.predictions ≡ length y)
+        × ((fold : ℕ) (out : List T) (score : Float) → get_elem? outputs fold ≡ Some out → get_elem? it.scores fold ≡ Some score
+            → Judged (specs.trains plan.rows plan.count fold) (specs.tests plan.rows plan.count fold) out score)
+        × ((row : ℕ) (value : T) → get_elem? it.predictions row ≡ Some value
+            → (fold : ℕ) × (j : ℕ) × (out : List T) × (get_elem? outputs fold ≡ Some out)
+              × (get_elem? (specs.tests plan.rows plan.count fold) j ≡ Some row) × (get_elem? out j ≡ Some value))
+
+abbrev pub joined : {A : Type 0} → List (List A) → List A
+joined [] = []
+joined (part ∷ rest) = part ++ joined rest
+
+-- The rows that the windows test, one window after another.
+abbrev pub tested : List time-Window → List ℕ
+tested [] = []
+tested (window ∷ rest) = specs.ranged window.test.start window.test.end ++ tested rest
+
+mod _ {E X T : Type 0} (picks : X → List ℕ → X → Type 0) (judged : E → X → List T → X → List T → Type 0)
+    (scored : List T → List T → Float → Type 0) (estimator : E) (x : X) (y : List T) where
+  -- Each window's outputs in turn, beside the rows that they are for.
+  abbrev pub Backtested : time-TimePlan → scoring-TimeValidation T → Type 0
+  Backtested plan it =
+      (outputs : List (List T)) × (length outputs ≡ length plan.windows) × (length it.scores ≡ length plan.windows)
+        × (it.predictions ≡ joined outputs) × (it.indices ≡ tested plan.windows)
+        × ((i : ℕ) (window : time-Window) (out : List T) (score : Float) → get_elem? plan.windows i ≡ Some window
+            → get_elem? outputs i ≡ Some out → get_elem? it.scores i ≡ Some score
+            → Judged picks judged scored estimator x y (specs.ranged window.train.start window.train.end)
+                (specs.ranged window.test.start window.test.end) out score)
+
+-- ---- Means
+
+abbrev pub added : Float → List Float → Float
+added sum [] = sum
+added sum (score ∷ rest) = added (add binary64 sum (numbers.number score)) rest
+
+abbrev pub scaled : Float → Float → List Float → Float
+scaled _ sum [] = sum
+scaled scale sum (score ∷ rest) = scaled scale (add binary64 sum (div binary64 (numbers.number score) scale)) rest
+
+-- The mean, where scores are divided by the largest absolute one before they
+-- are added, so that the sum can't overflow.
+abbrev pub mean : List Float → Float
+mean scores =
+    let scale = measures.peak numbers.zero scores in
+    cond (eq scale numbers.zero) (added numbers.zero scores)
+      (mul binary64 (numbers.number scale)
+        (div binary64 (scaled (numbers.number scale) numbers.zero scores) (measures.float (length scores))))
+
+-- ---- Search
+
+-- Which of two scores loses, for a search that maximizes or minimizes.
+abbrev pub loses : Bool → Float → Float → Bool
+loses true = numbers.smaller
+loses false = numbers.farther
+
+-- The first of the best scores.
+abbrev pub Winner : Bool → List Float → ℕ → Type 0
+Winner maximize scores best = (best < length scores) × numbers.First (loses maximize) (numbers.item scores) (length scores) best
+
+-- Each candidate's score is the mean over its own evaluation.
+abbrev pub Ranked : {E V : Type 0} → (E → V → Type 0) → (V → List Float) → List E → List Float → Type 0
+Ranked {E} {V} Valid scores candidates means =
+    (i : ℕ) (candidate : E) (score : Float) → get_elem? candidates i ≡ Some candidate → get_elem? means i ≡ Some score
+      → (it : V) × Valid candidate it × (numbers.number score ≡ mean (scores it))

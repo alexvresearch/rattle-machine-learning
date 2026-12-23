@@ -4,11 +4,19 @@ use Rattle.model_selection.crate.needs {𝓁} as goal
 use Rattle.model_selection.contracts {𝓁} as contracts
 use Rattle.model_selection.specs as specs
 use Rattle.counting.specs as counts
+use Rattle.model_selection.specs.Scoring as meaning
+use Rattle.numeric.specs as numbers
+use Rattle.scores.specs as measures
+from Rattle.core.specs.Numbers.F64 use abs
+from Rattle.core.specs.Numbers.F64.Plain use greatest
+from RattleIeee.Arithmetic use add, div
+from RattleIeee.Float use binary64
+from Rattle.model_selection.crate.proofs.Scored use Done, done-next, Past, past-next
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total
 from Rattle.core.specs.Traits.Cmp use IsAtMost, IsTotalOrder, Less, nat_cmp
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, same_or_not
 from Rattle.core.specs.Traits.Clone use all_equal, IsEquality, same as same-number
 pub mod Blocks
 pub mod Groups
@@ -16,6 +24,7 @@ pub mod Lists
 from Rattle.model_selection.crate.proofs.Groups use
     blocks-filled, blocks-trained, counting-at, Dealt, dealt-fills, empty, Fair, fair-next, fair-start, groups-trained, kind-at,
     named, named-split, no-heavy, one-fold-each, other-heavy, Runs, size, snoc-in, snoc-out, sorted-runs, still-dealt
+pub mod Scored
 pub mod Strata
 from Rattle.model_selection.crate.proofs.Strata use arranged-climbs, balanced, below, turning, turning-long, turning-snoc
 from Rattle.model_selection.crate.proofs.Blocks use block-at, is, one-fold, one-place, positions-at, put-other, put-same, weighs, weighs-perm
@@ -31,7 +40,7 @@ from Rattle.std.specs.Collections.BinaryHeap use Takes
 from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length, length-set, Perm-length-eq, set, take
 from native.Nat use suc-mul, mul-le-mul_right
 from std.Bool use false, not, true
-from std.List use List, [], ◌∷◌, ◌++◌, Perm
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc, Perm
 use std.List.Perm
 from std.Logic use inl, inr, ◌⊎◌, ◌↔◌, ◌≢◌
 from std.Option use none, some
@@ -861,15 +870,6 @@ scoring-evaluate-score_fold-score-requires-clause-test generics known =
     (sides (known.fold-split.ensures.once known.in_ok-split.field-0 known.in_ok-split.is) known.rows.ensures.value
       (known.if-rows-len.is ∙ known.len-2.ensures.value)).0
 
-pub scoring-evaluate-in_bounds-value-3 : goal.scoring-evaluate-in_bounds-value-3-goal
-scoring-evaluate-in_bounds-value-3 generics known =
-    let small = (sides (known.fold-split.ensures.once known.in_ok-split.field-0 known.in_ok-split.is) known.rows.ensures.value
-      (known.if-rows-len.is ∙ known.len-2.ensures.value)).0 known.loop-j.j known.element-value-2.value
-      (ap (λ it. get_elem? it known.loop-j.j) (sym known.deref-then-j-len.ensures.value) ∙ known.element-value-2.is) in
-    let long = known.loop-j.invariant in
-    let same = ap length known.deref_mut.ensures.before in
-    omega only (small, long, same)
-
 -- ---- Time
 
 counting-snoc : (base rows : ℕ) → counts.counting base (rows + 1) ≡ counts.counting base rows ++ [ base + rows ]
@@ -1196,6 +1196,230 @@ time-impl-TimePlan-new-returns-clause-planned generics known it is =
         → stop - value ≡ specs.oldest most stop
     oldest-is None value stop chosen small = omega only (chosen, small)
     oldest-is (Some most) value stop chosen small = omega only chosen
+
+-- ---- Means
+
+pub scoring-score_mean-loop-i-preserved : goal.scoring-score_mean-loop-i-preserved-goal
+scoring-score_mean-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let scores = known.args.scores.now in
+    let i = known.loop-i.i in
+    let at = known.element-scores.is in
+    record {
+      inside = omega only (at_bound scores i at, next);
+      same = ap (λ top. measures.peak top (drop known.i.result scores))
+          (known.max-scale.ensures.value ∙ ap (greatest known.loop-i.scale) known.abs.ensures.value)
+        ∙ ap (measures.peak (greatest known.loop-i.scale (abs known.element-scores.value))) (ap (λ n. drop n scores) next)
+        ∙ sym (ap (measures.peak known.loop-i.scale) (drop_next scores i at)) ∙ before.same;
+    }
+
+pub scoring-score_mean-loop-i-then-scale-eq0-preserved : goal.scoring-score_mean-loop-i-then-scale-eq0-preserved-goal
+scoring-score_mean-loop-i-then-scale-eq0-preserved known =
+    let before = known.loop-i-then-scale-eq0.invariant in
+    let next = known.i.is in
+    let scores = known.args.scores.now in
+    let i = known.loop-i-then-scale-eq0.i in
+    let at = known.element-scores.is in
+    record {
+      inside = omega only (at_bound scores i at, next);
+      same = ap (λ sum. meaning.added sum (drop known.i.result scores))
+          (known.sum.is ∙ ap (add binary64 known.loop-i-then-scale-eq0.sum) known.new.ensures.value)
+        ∙ ap (meaning.added (add binary64 known.loop-i-then-scale-eq0.sum (numbers.number known.element-scores.value))) (ap (λ n. drop n scores) next)
+        ∙ sym (ap (meaning.added known.loop-i-then-scale-eq0.sum) (drop_next scores i at)) ∙ before.same;
+    }
+
+pub scoring-score_mean-loop-i-2-preserved : goal.scoring-score_mean-loop-i-2-preserved-goal
+scoring-score_mean-loop-i-2-preserved known =
+    let before = known.loop-i-2.invariant in
+    let next = known.i.is in
+    let scores = known.args.scores.now in
+    let i = known.loop-i-2.i in
+    let at = known.element-scores.is in
+    record {
+      inside = omega only (at_bound scores i at, next);
+      same = ap (λ sum. meaning.scaled known.new-scale.result sum (drop known.i.result scores))
+          (known.sum.is ∙ ap (λ it. add binary64 known.loop-i-2.sum (div binary64 it known.new-scale.result)) known.new-2.ensures.value)
+        ∙ ap (meaning.scaled known.new-scale.result (add binary64 known.loop-i-2.sum (div binary64 (numbers.number known.element-scores.value) known.new-scale.result))) (ap (λ n. drop n scores) next)
+        ∙ sym (ap (meaning.scaled known.new-scale.result known.loop-i-2.sum) (drop_next scores i at)) ∙ before.same;
+    }
+
+-- ---- Evaluations
+
+pub scoring-blank-loop-places-preserved : goal.scoring-blank-loop-places-preserved-goal
+scoring-blank-loop-places-preserved generics known =
+    let before = known.loop-places.invariant in
+    let pushed = known.push.ensures.value in
+    let longer = ap length pushed ∙ snoc-long known.loop-places.places None in
+    let test = known.loop-places-test.is in
+    let long = known.len.ensures.value in
+    record {
+      few = omega only (longer, test, long);
+      empty = λ row it at. elim (snoc-at known.loop-places.places None row it (ap (λ list. get_elem? list row) (sym pushed) ∙ at)) [
+        | inl old ↦ before.empty row it old
+        | inr last ↦ last.1
+        ];
+    }
+
+pub scoring-append-loop-i-init : goal.scoring-append-loop-i-init-goal
+scoring-append-loop-i-init generics known = (omega, sym (append-nil known.args.all.old))
+
+pub scoring-append-loop-i-preserved : goal.scoring-append-loop-i-preserved-goal
+scoring-append-loop-i-preserved generics known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let items = known.args.items.now in
+    let at = known.element-items.is in
+    ( omega only (at_bound items known.loop-i.i at, next)
+    , known.push.ensures.value ∙ ap (λ it. it ++ [ known.element-items.value ]) before.1
+        ∙ append_assoc known.args.all.old (take known.loop-i.i items) [ known.element-items.value ]
+        ∙ ap (λ it. known.args.all.old ++ it) (sym (take-next items known.loop-i.i known.i.result known.element-items.value at next)) )
+
+pub scoring-append-returns : goal.scoring-append-returns-goal
+scoring-append-returns generics known =
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    known.end-all ∙ known.loop-i.invariant.1
+      ∙ ap (λ it. known.args.all.old ++ it) (take-all known.args.items.now known.loop-i.i (omega only (test, long)))
+
+pub scoring-evaluate-in_bounds-value-3 : goal.scoring-evaluate-in_bounds-value-3-goal
+scoring-evaluate-in_bounds-value-3 generics known =
+    let small = (sides (known.fold-split.ensures.once known.in_ok-split.field-0 known.in_ok-split.is) known.rows.ensures.value
+      (known.if-rows-len.is ∙ known.len-2.ensures.value)).0 known.loop-j.j known.element-value-2.value
+      (ap (λ it. get_elem? it known.loop-j.j) (sym known.deref-then-j-len.ensures.value) ∙ known.element-value-2.is) in
+    let long = known.loop-j.invariant.long in
+    let same = ap length known.deref_mut.ensures.before in
+    omega only (small, long, same)
+
+pub scoring-evaluate-loop-j-preserved : goal.scoring-evaluate-loop-j-preserved-goal
+scoring-evaluate-loop-j-preserved generics known =
+    let before = known.loop-j.invariant in
+    let row = known.element-value-2.value in
+    let value = known.element-value.value in
+    let found = known.loop-j.found in
+    let made : known.borrow-deref_mut.new ≡ set found row (Some value) =
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it row (Some value)) known.deref_mut.ensures.before in
+    let inside : row < length found =
+      let there = at_bound known.deref_mut.result.old row known.element-value-3.is in
+      let same = ap length known.deref_mut.ensures.before in omega only (there, same) in
+    record {
+      long = ap length made ∙ length-set found row (Some value) ∙ before.long;
+      kept = λ other it at. elim (same_or_not row other) [
+        | inl same ↦
+            let now : Some (Some value) ≡ Some (Some it) =
+              sym (put-same found row (Some value) inside) ∙ ap (get_elem? (set found row (Some value))) same
+                ∙ ap (λ list. get_elem? list other) (sym made) ∙ at in
+            let is : value ≡ it = some-is (some-is now) in
+            inr ( known.loop-j.j
+                , ap (λ list. get_elem? list known.loop-j.j) (sym known.deref-then-j-len.ensures.value) ∙ known.element-value-2.is ∙ ap Some same
+                , ap (λ list. get_elem? list known.loop-j.j) (sym known.deref.ensures.value) ∙ known.element-value.is ∙ ap Some is )
+        | inr apart ↦
+            before.kept other it (sym (put-other found row other (Some value) apart) ∙ ap (λ list. get_elem? list other) (sym made) ∙ at)
+        ];
+    }
+
+pub scoring-evaluate-loop-i-preserved : goal.scoring-evaluate-loop-i-preserved-goal
+scoring-evaluate-loop-i-preserved generics known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let split = known.in_ok-split.field-0 in
+    let is = known.in_ok-split.is in
+    let plan = known.args.plan.now in
+    let there = known.fold-split.ensures.there split is in
+    record {
+      long = known.loop-j.invariant.long;
+      few = omega only (there, next);
+      done = subst (λ i. Done generics.X-Samples.picks generics.J-Judge.judged generics.J-Judge.scored known.args.estimator.now known.args.x.now
+            known.args.y.now plan i known.borrow-push.new known.loop-j.found) (sym next)
+        (subst (λ scores. Done generics.X-Samples.picks generics.J-Judge.judged generics.J-Judge.scored known.args.estimator.now known.args.x.now
+            known.args.y.now plan (known.loop-i.i + 1) scores known.loop-j.found) (sym known.push.ensures.value)
+          (done-next generics.X-Samples.picks generics.J-Judge.judged generics.J-Judge.scored known.args.estimator.now known.args.x.now
+            known.args.y.now plan known.loop-i.i known.loop-i.scores known.loop-i.found known.loop-j.found split.train split.test
+            known.in_ok-score.field-0.1 known.in_ok-score.field-0.0 before.done
+            (known.fold-split.ensures.train split is) (known.fold-split.ensures.test split is)
+            (known.score_fold-score.ensures.value known.in_ok-score.field-0 known.in_ok-score.is) known.loop-j.invariant.kept));
+    }
+
+pub scoring-evaluate-loop-i-2-preserved : goal.scoring-evaluate-loop-i-2-preserved-goal
+scoring-evaluate-loop-i-2-preserved generics known =
+    let before = known.loop-i-2.invariant in
+    let next = known.i.is in
+    let pushed = known.push-2.ensures.value in
+    let longer = ap length pushed ∙ snoc-long known.loop-i-2.predictions known.in-Some.field-0 in
+    let long = before.long in
+    let here = ap (λ it. get_elem? it known.loop-i-2.i) (sym known.deref-2.ensures.value) ∙ known.element-value.is in
+    record {
+      inside = omega only (at_bound known.loop-i.found known.loop-i-2.i here, next);
+      long = omega only (longer, long, next);
+      same = λ row value at.
+        elim (snoc-at known.loop-i-2.predictions known.in-Some.field-0 row value (ap (λ it. get_elem? it row) (sym pushed) ∙ at)) [
+          | inl old ↦ before.same row value old
+          | inr last ↦
+              ap (get_elem? known.loop-i.found) (last.0 ∙ long) ∙ here ∙ ap Some known.in-Some.is ∙ ap (λ it. Some (Some it)) (sym last.1)
+          ];
+    }
+
+pub scoring-evaluate-returns-clause-evaluated : goal.scoring-evaluate-returns-clause-evaluated-goal
+scoring-evaluate-returns-clause-evaluated generics known it is =
+    let done = known.loop-i.invariant.done in
+    let test = known.loop-i-test.is in
+    let count = known.len-5.ensures.value in
+    let few = known.loop-i.invariant.few in
+    let all : known.loop-i.i ≡ known.args.plan.now.count = omega only (test, count, few) in
+    let long = known.loop-i-2.invariant.long in
+    let test-2 = known.loop-i-2-test.is in
+    let count-2 = known.len-8.ensures.value in
+    let inside = known.loop-i-2.invariant.inside in
+    let rows = known.loop-i.invariant.long in
+    subst (meaning.Evaluated generics.X-Samples.picks generics.J-Judge.judged generics.J-Judge.scored known.args.estimator.now known.args.x.now
+        known.args.y.now known.args.plan.now) (ok-is is)
+      ( done.outputs, done.long ∙ all, done.even ∙ all, omega only (long, test-2, count-2, inside, rows), done.each
+      , λ row value at. done.from row value (known.loop-i-2.invariant.same row value at) )
+
+pub scoring-backtest-loop-i-preserved : goal.scoring-backtest-loop-i-preserved-goal
+scoring-backtest-loop-i-preserved generics known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let i = known.loop-i.i in
+    let split = known.in_ok-split.field-0 in
+    let is = known.in_ok-split.is in
+    let windows = known.args.plan.now.windows in
+    let test = known.loop-i-test.is in
+    let count = known.len-4.ensures.value in
+    let here = has_some windows i (omega only (test, count)) in
+    let window = here.0 in
+    record {
+      few = omega only (test, count, next);
+      done = subst (λ i. Past generics.X-Samples.picks generics.J-Judge.judged generics.J-Judge.scored known.args.estimator.now known.args.x.now
+            known.args.y.now windows i (take i windows) known.borrow-push.new known.borrow-append.new known.borrow-append-2.new) (sym next)
+        (subst (λ done. Past generics.X-Samples.picks generics.J-Judge.judged generics.J-Judge.scored known.args.estimator.now known.args.x.now
+            known.args.y.now windows (i + 1) done known.borrow-push.new known.borrow-append.new known.borrow-append-2.new)
+            (sym (take-next windows i (i + 1) window here.1 refl))
+          (subst (λ scores. Past generics.X-Samples.picks generics.J-Judge.judged generics.J-Judge.scored known.args.estimator.now known.args.x.now
+              known.args.y.now windows (i + 1) (take i windows ++ [ window ]) scores known.borrow-append.new known.borrow-append-2.new)
+              (sym known.push.ensures.value)
+            (past-next generics.X-Samples.picks generics.J-Judge.judged generics.J-Judge.scored known.args.estimator.now known.args.x.now
+              known.args.y.now windows (take i windows) i known.loop-i.scores known.loop-i.indices known.borrow-append.new split.train split.test
+              known.loop-i.predictions known.borrow-append-2.new known.in_ok-score.field-0.1 known.in_ok-score.field-0.0 window before.done here.1
+              (known.fold-split.ensures.train_rows split window is here.1) (known.fold-split.ensures.test_rows split window is here.1)
+              (known.score_fold-score.ensures.value known.in_ok-score.field-0 known.in_ok-score.is)
+              (known.append.ensures.value ∙ ap (λ it. known.loop-i.indices ++ it) known.deref.ensures.value)
+              (known.append-2.ensures.value ∙ ap (λ it. known.loop-i.predictions ++ it) known.deref-2.ensures.value))));
+    }
+
+pub scoring-backtest-returns-clause-tested : goal.scoring-backtest-returns-clause-tested-goal
+scoring-backtest-returns-clause-tested generics known it is =
+    let done = known.loop-i.invariant.done in
+    let windows = known.args.plan.now.windows in
+    let test = known.loop-i-test.is in
+    let count = known.len-4.ensures.value in
+    let few = known.loop-i.invariant.few in
+    let all : known.loop-i.i ≡ length windows = omega only (test, count, few) in
+    subst (meaning.Backtested generics.X-Samples.picks generics.J-Judge.judged generics.J-Judge.scored known.args.estimator.now known.args.x.now
+        known.args.y.now known.args.plan.now) (ok-is is)
+      ( done.outputs, done.long ∙ all, done.even ∙ all, done.values
+      , done.rows ∙ ap meaning.tested (take-all windows known.loop-i.i (omega only all))
+      , λ i window out score at-w at-o at-s. done.each i out score at-o at-s window at-w )
 
 law : {A : Type 0} {R : A → A → Type 0} (exact : Option (IsEquality R)) → is_some exact ≡ true → IsEquality R
 law none never = absurd (grind only never)

@@ -1,0 +1,131 @@
+-- What the evaluation loops have done so far.
+mod Scored where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+use Rattle.model_selection.specs as specs
+use Rattle.model_selection.specs.Scoring as meaning
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.model_selection.crate.proofs.Lists use snoc-at, snoc-long
+from Rattle.model_selection.types use folds-FoldPlan, time-Window
+from Rattle.numeric.specs.Rows use early-same, place-last
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Float use Float
+from native.List use get_elem?, length
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+-- Both lists are as long as each other, so the new items are at one place.
+last-two : {A B : Type 0} (P : ℕ → A → B → Type 0) (xs : List A) (ys : List B) (a : A) (b : B) (i : ℕ) → length xs ≡ i → length ys ≡ i
+    → ((j : ℕ) (x : A) (y : B) → get_elem? xs j ≡ Some x → get_elem? ys j ≡ Some y → P j x y) → P i a b
+    → (j : ℕ) (x : A) (y : B) → get_elem? (xs ++ [ a ]) j ≡ Some x → get_elem? (ys ++ [ b ]) j ≡ Some y → P j x y
+last-two P xs ys a b i long-a long-b old new j x y at-x at-y =
+    elim (snoc-at xs a j x at-x) [
+      | inl one ↦ elim (snoc-at ys b j y at-y) [
+          | inl two ↦ old j x y one two
+          | inr last ↦ let there = at_bound xs j one in let same = last.0 in absurd (omega only (there, same, long-a, long-b))
+          ]
+      | inr last ↦ elim (snoc-at ys b j y at-y) [
+          | inl two ↦ let there = at_bound ys j two in let same = last.0 in absurd (omega only (there, same, long-a, long-b))
+          | inr both ↦
+              subst (λ (n : ℕ). P n x y) (sym (last.0 ∙ long-a))
+                (subst (λ it. P i it y) (sym last.1) (subst (P i a) (sym both.1) new))
+          ]
+      ]
+
+mod _ {E X T : Type 0} (picks : X → List ℕ → X → Type 0) (judged : E → X → List T → X → List T → Type 0)
+    (scored : List T → List T → Float → Type 0) (estimator : E) (x : X) (y : List T) where
+  pub record Done (plan : folds-FoldPlan) (i : ℕ) (scores : List Float) (found : List (Option T)) : Type 0 where
+    pub outputs : List (List T)
+    pub long : length outputs ≡ i
+    pub even : length scores ≡ i
+    pub each : (fold : ℕ) (out : List T) (score : Float) → get_elem? outputs fold ≡ Some out → get_elem? scores fold ≡ Some score
+      → meaning.Judged picks judged scored estimator x y (specs.trains plan.rows plan.count fold) (specs.tests plan.rows plan.count fold) out score
+    pub from : (row : ℕ) (value : T) → get_elem? found row ≡ Some (Some value)
+      → (fold : ℕ) × (j : ℕ) × (out : List T) × (get_elem? outputs fold ≡ Some out)
+        × (get_elem? (specs.tests plan.rows plan.count fold) j ≡ Some row) × (get_elem? out j ≡ Some value)
+
+  pub done-start : (plan : folds-FoldPlan) (scores : List Float) (found : List (Option T)) → scores ≡ []
+      → ((row : ℕ) (it : Option T) → get_elem? found row ≡ Some it → it ≡ None) → Done plan 0 scores found
+  done-start plan scores found none blank = record {
+    outputs = [];
+    long = refl;
+    even = ap length none;
+    each = λ fold out score at _. absurd (grind only at);
+    from = λ row value at. let bad = blank row (Some value) at in absurd (grind only bad);
+  }
+
+  pub done-next : (plan : folds-FoldPlan) (i : ℕ) (scores : List Float) (found new : List (Option T)) (train test : List ℕ) (out : List T) (score : Float)
+      → Done plan i scores found → train ≡ specs.trains plan.rows plan.count i → test ≡ specs.tests plan.rows plan.count i
+      → meaning.Judged picks judged scored estimator x y train test out score
+      → ((row : ℕ) (value : T) → get_elem? new row ≡ Some (Some value)
+          → (get_elem? found row ≡ Some (Some value)) ⊎ ((j : ℕ) × (get_elem? test j ≡ Some row) × (get_elem? out j ≡ Some value)))
+      → Done plan (i + 1) (scores ++ [ score ]) new
+  done-next plan i scores found new train test out score before train-is test-is fresh kept = record {
+    outputs = before.outputs ++ [ out ];
+    long = snoc-long before.outputs out ∙ ap (λ n. n + 1) before.long;
+    even = snoc-long scores score ∙ ap (λ n. n + 1) before.even;
+    each = last-two
+      (λ fold out score. meaning.Judged picks judged scored estimator x y (specs.trains plan.rows plan.count fold) (specs.tests plan.rows plan.count fold) out score)
+      before.outputs scores out score i before.long before.even before.each
+      (subst (λ it. meaning.Judged picks judged scored estimator x y it (specs.tests plan.rows plan.count i) out score) train-is
+        (subst (λ it. meaning.Judged picks judged scored estimator x y train it out score) test-is fresh));
+    from = λ row value at. elim (kept row value at) [
+      | inl old ↦
+          let it = before.from row value old in
+          ( it.0, it.1, it.2
+          , early-same before.outputs [ out ] it.0 (at_bound before.outputs it.0 it.3) ∙ it.3, it.4, it.5 )
+      | inr mine ↦
+          ( i, mine.0, out, place-last before.outputs out i (sym before.long)
+          , ap (λ list. get_elem? list mine.0) (sym test-is) ∙ mine.1, mine.2 )
+      ];
+  }
+
+  -- ---- Windows
+
+  pub record Past (windows : List time-Window) (i : ℕ) (done : List time-Window) (scores : List Float) (indices : List ℕ) (predictions : List T) : Type 0 where
+    pub outputs : List (List T)
+    pub long : length outputs ≡ i
+    pub even : length scores ≡ i
+    pub values : predictions ≡ meaning.joined outputs
+    pub rows : indices ≡ meaning.tested done
+    pub each : (at : ℕ) (out : List T) (score : Float) → get_elem? outputs at ≡ Some out → get_elem? scores at ≡ Some score
+      → (window : time-Window) → get_elem? windows at ≡ Some window
+      → meaning.Judged picks judged scored estimator x y (specs.ranged window.train.start window.train.end)
+          (specs.ranged window.test.start window.test.end) out score
+
+  joined-snoc : (parts : List (List T)) (part : List T) → meaning.joined (parts ++ [ part ]) ≡ meaning.joined parts ++ part
+  joined-snoc [] part = append-nil part
+  joined-snoc (first ∷ rest) part = ap (λ it. first ++ it) (joined-snoc rest part) ∙ sym (append_assoc first (meaning.joined rest) part)
+
+  tested-snoc : (done : List time-Window) (window : time-Window)
+      → meaning.tested (done ++ [ window ]) ≡ meaning.tested done ++ specs.ranged window.test.start window.test.end
+  tested-snoc [] window = append-nil (specs.ranged window.test.start window.test.end)
+  tested-snoc (first ∷ rest) window =
+      ap (λ it. specs.ranged first.test.start first.test.end ++ it) (tested-snoc rest window)
+        ∙ sym (append_assoc (specs.ranged first.test.start first.test.end) (meaning.tested rest) (specs.ranged window.test.start window.test.end))
+
+  pub past-next : (windows done : List time-Window) (i : ℕ) (scores : List Float) (indices rows train test : List ℕ) (predictions values out : List T)
+      (score : Float) (window : time-Window) → Past windows i done scores indices predictions
+      → get_elem? windows i ≡ Some window
+      → train ≡ specs.ranged window.train.start window.train.end → test ≡ specs.ranged window.test.start window.test.end
+      → meaning.Judged picks judged scored estimator x y train test out score
+      → rows ≡ indices ++ test → values ≡ predictions ++ out
+      → Past windows (i + 1) (done ++ [ window ]) (scores ++ [ score ]) rows values
+  past-next windows done i scores indices rows train test predictions values out score window before here train-is test-is fresh rows-is values-is = record {
+    outputs = before.outputs ++ [ out ];
+    long = snoc-long before.outputs out ∙ ap (λ n. n + 1) before.long;
+    even = snoc-long scores score ∙ ap (λ n. n + 1) before.even;
+    values = values-is ∙ ap (λ it. it ++ out) before.values ∙ sym (joined-snoc before.outputs out);
+    rows = rows-is ∙ ap₂ (λ a b. a ++ b) before.rows test-is ∙ sym (tested-snoc done window);
+    each = last-two
+      (λ at out score. (window : time-Window) → get_elem? windows at ≡ Some window
+        → meaning.Judged picks judged scored estimator x y (specs.ranged window.train.start window.train.end)
+            (specs.ranged window.test.start window.test.end) out score)
+      before.outputs scores out score i before.long before.even before.each
+      (λ other at.
+        let same : window ≡ other = grind only (here, at) in
+        subst (λ it. meaning.Judged picks judged scored estimator x y (specs.ranged it.train.start it.train.end)
+            (specs.ranged it.test.start it.test.end) out score) same
+          (subst (λ it. meaning.Judged picks judged scored estimator x y it (specs.ranged window.test.start window.test.end) out score) train-is
+            (subst (λ it. meaning.Judged picks judged scored estimator x y train it out score) test-is fresh)));
+  }

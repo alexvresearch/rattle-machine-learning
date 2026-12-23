@@ -4,13 +4,18 @@ use Rattle.model_selection.crate.given {𝓁} as goal
 use Rattle.model_selection.specs as specs
 use Rattle.counting.specs as counts
 use Rattle.model_selection.types as types
+use Rattle.model_selection.specs.Scoring as meaning
+use Rattle.numeric.specs as numbers
+use Rattle.scores.specs as measures
+from Rattle.model_selection.crate.proofs.Scored use Done, Past
 from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
-from RattleGenerated.Prelude use Some, ⊤
+from RattleGenerated.Prelude use None, Option, Some, ⊤
 from Rattle.model_selection.crate.proofs.Blocks use weighs
 from Rattle.model_selection.crate.proofs.Groups use Dealt, empty, Fair, heavy, named, size
 from Rattle.model_selection.crate.proofs.Strata use below, turning
 from Rattle.core.specs.Traits.Cmp use Less
-from native.List use get_elem?, get_or, length, take
+from native.List use drop, get_elem?, get_or, length, take
+from std.List use List, ◌++◌
 from std.Logic use ◌⊎◌, ◌↔◌, ◌≢◌
 from std.Path use ◌≡◌
 
@@ -128,11 +133,63 @@ time-impl-TimePlan-new generics = record {
   };
 }
 
+abbrev pub scoring-score_mean : goal.scoring-score_mean-given {0}
+scoring-score_mean = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.scores.now;
+    same : measures.peak now.scale (drop now.i now.scores.now) ≡ measures.peak numbers.zero now.scores.now;
+  };
+  loop-i-then-scale-eq0 = λ now. record {
+    inside : now.i ≤ length now.scores.now;
+    same : meaning.added now.sum (drop now.i now.scores.now) ≡ meaning.added numbers.zero now.scores.now;
+  };
+  loop-i-2 = λ now. record {
+    inside : now.i ≤ length now.scores.now;
+    same : meaning.scaled now.scale now.sum (drop now.i now.scores.now) ≡ meaning.scaled now.scale numbers.zero now.scores.now;
+  };
+}
+
+abbrev pub scoring-blank : (generics : _) → goal.scoring-blank-given {0} generics
+scoring-blank generics = record {
+  loop-places = λ now. record {
+    few : length now.places ≤ now.rows;
+    empty : (row : ℕ) (it : Option generics.T.Value) → get_elem? now.places row ≡ Some it → it ≡ None;
+  };
+}
+
+abbrev pub scoring-append : (generics : _) → goal.scoring-append-given {0} generics
+scoring-append generics = record {
+  loop-i = λ now. (now.i ≤ length now.items.now) × (now.all.old ≡ now.args.all.old ++ take now.i now.items.now);
+}
+
 abbrev pub scoring-evaluate : (generics : _) → goal.scoring-evaluate-given {0} generics
 scoring-evaluate generics = record {
-  loop-i = λ now. length now.found ≡ length now.y.now;
-  loop-j = λ now. length now.found ≡ length now.y.now;
-  loop-i-2 = λ now. (now.i ≤ length now.found) × (length now.predictions ≡ now.i);
+  loop-i = λ now. record {
+    long : length now.found ≡ length now.y.now;
+    few : now.i ≤ now.plan.now.count;
+    done : Done generics.X-Samples.picks generics.J-Judge.judged generics.J-Judge.scored now.estimator.now now.x.now now.y.now
+      now.plan.now now.i now.scores now.found;
+  };
+  loop-j = λ now. record {
+    long : length now.found ≡ length now.y.now;
+    kept : (row : ℕ) (value : generics.T.Value) → get_elem? now.found row ≡ Some (Some value)
+      → (get_elem? now.found-initial row ≡ Some (Some value))
+        ⊎ ((j : ℕ) × (get_elem? now.split.test j ≡ Some row) × (get_elem? now.outputs j ≡ Some value));
+  };
+  loop-i-2 = λ now. record {
+    inside : now.i ≤ length now.found;
+    long : length now.predictions ≡ now.i;
+    same : (row : ℕ) (value : generics.T.Value) → get_elem? now.predictions row ≡ Some value → get_elem? now.found row ≡ Some (Some value);
+  };
+}
+
+abbrev pub scoring-backtest : (generics : _) → goal.scoring-backtest-given {0} generics
+scoring-backtest generics = record {
+  loop-i = λ now. record {
+    few : now.i ≤ length now.plan.now.windows;
+    done : Past generics.X-Samples.picks generics.J-Judge.judged generics.J-Judge.scored now.estimator.now now.x.now now.y.now
+      now.plan.now.windows now.i (take now.i now.plan.now.windows) now.scores now.indices now.predictions;
+  };
 }
 
 abbrev pub search-search_classifier : (generics : _) → goal.search-search_classifier-given {0} generics

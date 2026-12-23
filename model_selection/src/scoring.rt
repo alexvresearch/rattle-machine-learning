@@ -7,8 +7,13 @@ use std::num::MaybeNan;
 use std::num::casts::FloatCast;
 use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
 
-ghost { from native.List use length };
-ghost { from RattleGenerated.Prelude use Ok, ⊤ };
+ghost { use Rattle.model_selection.specs.Scoring as meaning };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ℕ };
+ghost { from RattleGenerated.Prelude use None, Ok, Some, ⊤ };
+ghost { from RattleIeee.Float use Float };
+ghost { from native.List use get_elem?, length };
+ghost { from std.List use List, ◌++◌ };
 
 type Float = MaybeNan<f64>;
 
@@ -30,46 +35,77 @@ pub struct TimeValidation<T> {
 
 // Scale before summing. Constant scores stay exact and even the largest
 // finite per-window error can be averaged without overflowing the sum.
-fn score_mean(scores: &[f64]) -> f64 {
+fn score_mean(scores: &[f64]) -> f64
+    ensures { numbers.number result ≡ meaning.mean scores.now }
+{
     let mut scale = 0.0f64;
-    for score in scores { scale = scale.max(score.abs()); }
+    let mut i = 0usize;
+    while i < scores.len() {
+        scale = scale.max(scores[i].abs());
+        i += 1;
+    }
     let mut sum: Float = MaybeNan::new(0.0);
+    let mut i = 0usize;
     if scale == 0.0 {
-        for score in scores { sum = sum + MaybeNan::new(*score); }
+        while i < scores.len() {
+            sum = sum + MaybeNan::new(scores[i]);
+            i += 1;
+        }
         return plain(sum);
     }
     let scale: Float = MaybeNan::new(scale);
-    for score in scores { sum = sum + MaybeNan::new(*score) / scale; }
+    while i < scores.len() {
+        sum = sum + MaybeNan::new(scores[i]) / scale;
+        i += 1;
+    }
     let count: Float = FloatCast::cast(scores.len());
     plain(scale * (sum / count))
 }
 
 impl<T> Validation<T> {
     /// Arithmetic mean of the per-fold scores, with equal weight per fold.
-    pub fn mean_score(&self) -> f64 { score_mean(&self.scores) }
+    pub fn mean_score(&self) -> f64
+        ensures { numbers.number result ≡ meaning.mean self.now.scores }
+    { score_mean(&self.scores) }
 }
 
 impl<T> TimeValidation<T> {
     /// Give each test window equal weight even when timestamps repeat.
-    pub fn mean_score(&self) -> f64 { score_mean(&self.scores) }
+    pub fn mean_score(&self) -> f64
+        ensures { numbers.number result ≡ meaning.mean self.now.scores }
+    { score_mean(&self.scores) }
 }
 
 /// Rows that can be split. Keeps fold scoring and the placing of outputs
 /// the same for dense and named data.
 pub trait Samples {
+    /// What it means that one table is these rows of another.
+    ghost picks: { Self → List ℕ → Self → Type 0 } = { λ _ _ _. ⊤ };
+
     fn row_count(&self) -> usize;
-    fn subset(&self, rows: &[usize]) -> Result<Self, Error>;
+    fn subset(&self, rows: &[usize]) -> Result<Self, Error>
+        ensures picked { (it : _) → result ≡ Ok it → picks self.now rows.now it };
 }
 
 impl Samples for Matrix {
+    ghost picks = { meaning.Copied };
+
     fn row_count(&self) -> usize { self.rows() }
     fn subset(&self, rows: &[usize]) -> Result<Self, Error> { self.select(rows) }
 }
 
 /// Fits on some rows, predicts others, and scores what it predicted.
 pub trait Judge<E, X, T> {
-    fn outputs(estimator: &E, train: &X, labels: &[T], test: &X) -> Result<Vec<T>, Error>;
-    fn score(actual: &[T], predicted: &[T]) -> Result<f64, Error>;
+    /// What the outputs for the test rows are, given the training rows and labels.
+    ghost judged: { E → X → List T → X → List T → Type 0 } = { λ _ _ _ _ _. ⊤ };
+    /// What the score of some predictions is.
+    ghost scored: { List T → List T → Float → Type 0 } = { λ _ _ _. ⊤ };
+
+    fn outputs(estimator: &E, train: &X, labels: &[T], test: &X) -> Result<Vec<T>, Error>
+        ensures judged { (it : _) → result ≡ Ok it → judged estimator.now train.now labels.now test.now it };
+    fn score(actual: &[T], predicted: &[T]) -> Result<f64, Error>
+        ensures paired { (it : _) → result ≡ Ok it → length actual.now ≡ length predicted.now }
+        ensures scored { (it : _) → result ≡ Ok it → scored actual.now predicted.now it };
 }
 
 /// The share of right labels.
@@ -79,6 +115,9 @@ pub struct Accuracy;
 pub struct SquaredError;
 
 impl<E: Classifier> Judge<E, Matrix, usize> for Accuracy {
+    ghost judged = { meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts };
+    ghost scored = { meaning.Right };
+
     fn outputs(estimator: &E, train: &Matrix, labels: &[usize], test: &Matrix) -> Result<Vec<usize>, Error> {
         estimator.fit(train, labels)?.predict(test)
     }
@@ -89,6 +128,9 @@ impl<E: Classifier> Judge<E, Matrix, usize> for Accuracy {
 }
 
 impl<E: Regressor> Judge<E, Matrix, f64> for SquaredError {
+    ghost judged = { meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts };
+    ghost scored = { meaning.Off };
+
     fn outputs(estimator: &E, train: &Matrix, labels: &[f64], test: &Matrix) -> Result<Vec<f64>, Error> {
         estimator.fit(train, labels)?.predict(test)
     }
@@ -103,6 +145,10 @@ fn score_fold<J: Judge<E, X, T>, E, X: Samples + Drop, T: Copy>(estimator: &E, x
     panics_only_if { ⊤ }
     requires train { specs.Below (length y.now) split.now.train }
     requires test { specs.Below (length y.now) split.now.test }
+    ensures {
+        (it : _) → result ≡ Ok it
+          → meaning.Judged X-Samples.picks J-Judge.judged J-Judge.scored estimator.now x.now y.now split.now.train split.now.test it.1 it.0
+    }
 {
     let labels = picked(y, &split.train);
     let train = x.subset(&split.train)?;
@@ -112,16 +158,38 @@ fn score_fold<J: Judge<E, X, T>, E, X: Samples + Drop, T: Copy>(estimator: &E, x
     Ok((J::score(&actual, &outputs)?, outputs))
 }
 
+/// A place for each row's value, all empty.
+fn blank<T>(rows: usize) -> Vec<Option<T>>
+    ensures long { length result ≡ rows }
+    ensures empty { (row : ℕ) (it : _) → get_elem? result row ≡ Some it → it ≡ None }
+{
+    let mut places = Vec::with_capacity(rows);
+    while places.len() < rows { places.push(None); }
+    places
+}
+
+/// Put the items after the ones already there.
+fn append<T: Copy>(all: &mut Vec<T>, items: &[T])
+    ensures { all.new ≡ all.old ++ items.now }
+{
+    let mut i = 0usize;
+    while i < items.len() {
+        all.push(items[i]);
+        i += 1;
+    }
+}
+
 /// Score each fold, and put each prediction at its row.
 pub fn evaluate<J: Judge<E, X, T>, E, X: Samples + Drop, T: Copy>(estimator: &E, x: &X, y: &[T], plan: &FoldPlan)
     -> Result<Validation<T>, Error>
     panics_only_if { ⊤ }
     ensures long { (it : _) → result ≡ Ok it → length it.predictions ≡ length y.now }
+    ensures evaluated { (it : _) → result ≡ Ok it → meaning.Evaluated X-Samples.picks J-Judge.judged J-Judge.scored estimator.now x.now y.now plan.now it }
 {
     if y.len() != x.row_count() { return Err(Error::LengthMismatch); }
     if plan.rows() != y.len() { return Err(Error::InvalidSplit); }
     let mut scores = Vec::with_capacity(plan.len());
-    let mut found: Vec<Option<T>> = vec![None; y.len()];
+    let mut found = blank(y.len());
     let mut i = 0usize;
     while i < plan.len() {
         let split = plan.fold(i)?;
@@ -148,6 +216,7 @@ pub fn evaluate<J: Judge<E, X, T>, E, X: Samples + Drop, T: Copy>(estimator: &E,
 pub fn backtest<J: Judge<E, X, T>, E, X: Samples + Drop, T: Copy>(estimator: &E, x: &X, y: &[T], plan: &TimePlan)
     -> Result<TimeValidation<T>, Error>
     panics_only_if { ⊤ }
+    ensures tested { (it : _) → result ≡ Ok it → meaning.Backtested X-Samples.picks J-Judge.judged J-Judge.scored estimator.now x.now y.now plan.now it }
 {
     if y.len() != x.row_count() { return Err(Error::LengthMismatch); }
     if plan.rows() != y.len() { return Err(Error::InvalidSplit); }
@@ -159,8 +228,8 @@ pub fn backtest<J: Judge<E, X, T>, E, X: Samples + Drop, T: Copy>(estimator: &E,
         let split = plan.fold(i)?;
         let (score, outputs) = score_fold::<J, _, _, _>(estimator, x, y, &split)?;
         scores.push(score);
-        indices.extend_from_slice(&split.test);
-        predictions.extend_from_slice(&outputs);
+        append(&mut indices, &split.test);
+        append(&mut predictions, &outputs);
         i += 1;
     }
     Ok(TimeValidation { scores, indices, predictions })
@@ -171,6 +240,10 @@ pub fn cross_validate_classifier<E: Classifier>(estimator: &E, x: &Matrix, y: &[
     -> Result<Validation<usize>, Error>
     panics_only_if { ⊤ }
     ensures long { (it : _) → result ≡ Ok it → length it.predictions ≡ length y.now }
+    ensures evaluated {
+        (it : _) → result ≡ Ok it
+          → meaning.Evaluated meaning.Copied (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts) meaning.Right estimator.now x.now y.now plan.now it
+    }
 {
     evaluate::<Accuracy, _, _, _>(estimator, x, y, plan)
 }
@@ -180,6 +253,10 @@ pub fn cross_validate_regressor<E: Regressor>(estimator: &E, x: &Matrix, y: &[f6
     -> Result<Validation<f64>, Error>
     panics_only_if { ⊤ }
     ensures long { (it : _) → result ≡ Ok it → length it.predictions ≡ length y.now }
+    ensures evaluated {
+        (it : _) → result ≡ Ok it
+          → meaning.Evaluated meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off estimator.now x.now y.now plan.now it
+    }
 {
     evaluate::<SquaredError, _, _, _>(estimator, x, y, plan)
 }
@@ -188,6 +265,10 @@ pub fn cross_validate_regressor<E: Regressor>(estimator: &E, x: &Matrix, y: &[f6
 pub fn backtest_classifier<E: Classifier>(estimator: &E, x: &Matrix, y: &[usize], plan: &TimePlan)
     -> Result<TimeValidation<usize>, Error>
     panics_only_if { ⊤ }
+    ensures tested {
+        (it : _) → result ≡ Ok it
+          → meaning.Backtested meaning.Copied (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts) meaning.Right estimator.now x.now y.now plan.now it
+    }
 {
     backtest::<Accuracy, _, _, _>(estimator, x, y, plan)
 }
@@ -196,6 +277,10 @@ pub fn backtest_classifier<E: Classifier>(estimator: &E, x: &Matrix, y: &[usize]
 pub fn backtest_regressor<E: Regressor>(estimator: &E, x: &Matrix, y: &[f64], plan: &TimePlan)
     -> Result<TimeValidation<f64>, Error>
     panics_only_if { ⊤ }
+    ensures tested {
+        (it : _) → result ≡ Ok it
+          → meaning.Backtested meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off estimator.now x.now y.now plan.now it
+    }
 {
     backtest::<SquaredError, _, _, _>(estimator, x, y, plan)
 }
