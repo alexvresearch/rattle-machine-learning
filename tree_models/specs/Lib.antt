@@ -1,6 +1,6 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌, ◌*◌, ◌-◌
 from Rattle.numeric.types use Leaf, Node, Split
-from Rattle.tree_models.types use Set, Visit, grow-Split, order-Orders, order-Ranks, saved-Step
+from Rattle.tree_models.types use Set, Visit, classifier-Vote, grow-Split, grow-Tree, order-Orders, order-Ranks, saved-Step
 from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Arithmetic use add, div, mul, sub
 from RattleIeee.Compare use eq, le, lt
@@ -11,9 +11,10 @@ from RattleIeee.Bits use of_bits as float_of_bits
 from native.Bool use eqb, leb, ltb
 from native.List use drop, get_elem?, get_or, length, take
 use Rattle.numeric.specs as numbers
+use Rattle.counting.specs as counting
 from Rattle.core.specs.Traits.Cmp use IsAtMost
 from std.Bool use Bool, cond, false, true
-from std.Logic use ◌⊎◌, ◌≢◌
+from std.Logic use ◌↔◌, ◌⊎◌, ◌≢◌
 from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite, least
 from std.List use List, [], ◌∷◌, ◌++◌, Perm
 from std.Path use ◌≡◌
@@ -422,3 +423,61 @@ error_drop scaled sorted i =
       (mul binary64 (sub binary64 (mean_left scaled sorted i) (mean_right scaled sorted (length sorted - i)))
         (sub binary64 (mean_left scaled sorted i) (mean_right scaled sorted (length sorted - i))))
       (div binary64 (mul binary64 (float i) (float (length sorted - i))) (float (length sorted)))
+
+abbrev pub lowest : List Float → List ℕ → ℕ → Float
+lowest targets rows zero = target_of targets rows 0
+lowest targets rows (suc i) = least (lowest targets rows i) (target_of targets rows i)
+
+abbrev pub highest : List Float → List ℕ → ℕ → Float
+highest targets rows zero = target_of targets rows 0
+highest targets rows (suc i) = greatest (highest targets rows i) (target_of targets rows i)
+
+-- The middle of the targets of these rows, and their distance from it.
+abbrev pub center : List Float → List ℕ → Float
+center targets rows = middle (lowest targets rows (length rows)) (highest targets rows (length rows))
+
+abbrev pub spread : List Float → List ℕ → Float
+spread targets rows =
+    cond (eq (lowest targets rows (length rows)) (highest targets rows (length rows))) (float 1)
+      (numbers.number (greatest
+        (numbers.number (sub binary64 (numbers.number (highest targets rows (length rows))) (center targets rows)))
+        (numbers.number (sub binary64 (center targets rows) (numbers.number (lowest targets rows (length rows)))))))
+
+-- Targets with a common shift and scale, from about -1 to 1.
+abbrev pub rescaled : List Float → List ℕ → List Float → List Float
+rescaled targets rows [] = []
+rescaled targets rows (y ∷ ys) =
+    div binary64 (sub binary64 (numbers.number y) (center targets rows)) (spread targets rows) ∷ rescaled targets rows ys
+
+-- ---- Models
+
+abbrev pub upto : ℕ → List ℕ
+upto zero = []
+upto (suc n) = upto n ++ [ n ]
+
+-- The classes are the different labels in ascending order. Each code is the
+-- place of its label.
+abbrev pub Coded : List ℕ → List ℕ → List ℕ → Type 0
+Coded classes codes labels =
+    counting.Ascending classes
+      × ((label : ℕ) → counting.Among label classes ↔ counting.Among label labels)
+      × counting.Decodes classes codes labels
+
+abbrev pub VotingTree : ℕ → List Float → ℕ → ℕ → ℕ → List ℕ → List ℕ → List ℕ → grow-Tree classifier-Vote → Type 0
+VotingTree width values max_depth least wanted classes codes rows tree =
+    Grown width values max_depth least wanted (one_class codes) (gini codes (length classes))
+      (λ rows vote. Voted codes rows vote.winner vote.probabilities) rows tree.nodes tree.depth tree.importances
+
+abbrev pub MeanTree : ℕ → List Float → ℕ → ℕ → ℕ → List Float → List ℕ → grow-Tree Float → Type 0
+MeanTree width values max_depth least wanted targets rows tree =
+    Grown width values max_depth least wanted (one_target targets) (error_drop (rescaled targets rows targets))
+      (Averaged targets) rows tree.nodes tree.depth tree.importances
+
+-- The leaf where a row ends.
+abbrev pub Reached : {L : Type 0} → List (Node L) → List Float → L → Type 0
+Reached nodes row leaf = (path : List ℕ) × numbers.Follows nodes row path 0 leaf
+
+-- Add what a leaf has for class `c`.
+abbrev pub added : List (ℕ × Float) → ℕ → Float → Float
+added [] c sum = sum
+added (it ∷ rest) c sum = added rest c (cond (eqb it.0 c) (add binary64 sum (numbers.number it.1)) sum)

@@ -9,6 +9,7 @@ use wire::{put_size, Reader};
 
 ghost { use Rattle.numeric.specs as numbers };
 ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌, ◌-◌ };
+ghost { from std.List use List };
 ghost { from Rattle.numeric.types use Leaf };
 ghost { from RattleGenerated.Prelude use Ok, Some };
 ghost { from native.List use get_elem?, get_or, length };
@@ -83,7 +84,8 @@ pub(crate) struct Labels {
 
 impl Labels {
     pub(crate) fn new(y: &[usize]) -> Self
-        ensures { length result.encoded ≡ length y.now }
+        ensures long { length result.encoded ≡ length y.now }
+        ensures coded { specs.Coded result.classes result.encoded y.now }
     {
         let (classes, encoded) = counting::encode(y);
         Labels { classes, encoded }
@@ -255,6 +257,10 @@ impl DecisionTreeClassifier {
         ensures kept { specs.Kept x.now.width x.now.values x.now.height orders.new }
         ensures wide { length result.tree.importances ≡ x.now.width }
         ensures classes { result.classes ≡ y.now.classes }
+        ensures grown {
+            specs.VotingTree x.now.width x.now.values self.now.max_depth self.now.min_leaf sample.max_features
+              y.now.classes y.now.encoded sample.rows result.tree
+        }
     {
         let mut target = Gini {
             labels: &y.encoded,
@@ -269,6 +275,12 @@ impl DecisionTreeClassifier {
 
 impl Classifier for DecisionTreeClassifier {
     type Model = ClassificationTree;
+    // A tree of all rows that may use every column at each node.
+    ghost fits = {
+        λ self x y model.
+            (codes : List ℕ) × (0 < self.min_leaf) × specs.Coded model.classes codes y
+              × specs.VotingTree x.width x.values self.max_depth self.min_leaf x.width model.classes codes (specs.upto x.height) model.tree
+    };
 
     fn fit(&self, x: &Matrix, y: &[usize]) -> Result<ClassificationTree, Error> {
         x.check_fit(y.len())?;
@@ -278,6 +290,14 @@ impl Classifier for DecisionTreeClassifier {
 }
 
 impl ClassifierModel for ClassificationTree {
+    // The class with the most training rows in the leaf that a row reaches.
+    ghost predicts = {
+        λ self x labels.
+            (i : ℕ) → i < x.height
+            → (leaf : _) × specs.Reached self.tree.nodes (numbers.row_of x.width x.values i) leaf
+              × (get_elem? self.classes leaf.winner ≡ Some (get_or labels i 0))
+    };
+
     /// Each row gets the winning class of the leaf that it reaches.
     fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
         x.check_width(self.tree.importances.len())?;
@@ -306,7 +326,13 @@ impl ClassificationTree {
     pub(crate) fn add_probabilities(&self, row: &[f64], values: &mut [f64])
         requires wide { length row.now ≡ length self.now.tree.importances }
         requires each { length values.old ≡ length self.now.classes }
-        ensures { length values.new ≡ length values.old }
+        ensures long { length values.new ≡ length values.old }
+        ensures added {
+            (leaf : _) × specs.Reached self.now.tree.nodes row.now leaf
+              × ((c : ℕ) → c < length values.old
+                  → numbers.number (numbers.item values.new c)
+                    ≡ specs.added leaf.probabilities c (numbers.number (numbers.item values.old c)))
+        }
     {
         let shares = &self.tree.lookup(row).probabilities;
         let mut i = 0usize;
@@ -321,6 +347,12 @@ impl ClassificationTree {
     pub fn predict_proba(&self, x: &Matrix) -> Result<Matrix, Error>
         ensures shape {
             (it : _) → result ≡ Ok it → (it.height ≡ x.now.height) × (it.width ≡ length self.now.classes)
+        }
+        ensures shares {
+            (it : _) → result ≡ Ok it → (i : ℕ) → i < x.now.height
+              → (leaf : _) × specs.Reached self.now.tree.nodes (numbers.row_of x.now.width x.now.values i) leaf
+                × ((c : ℕ) → c < it.width
+                    → numbers.number (numbers.item (numbers.row_of it.width it.values i) c) ≡ specs.added leaf.probabilities c numbers.zero)
         }
     {
         x.check_width(self.tree.importances.len())?;

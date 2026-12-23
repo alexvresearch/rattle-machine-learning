@@ -150,6 +150,7 @@ fn every_row(rows: usize) -> Vec<usize>
     ensures long { length result ≡ rows }
     ensures named { specs.Below rows result }
     ensures each { (i row : ℕ) → get_elem? result i ≡ Some row → row ≡ i }
+    ensures upto { result ≡ specs.upto rows }
 {
     let mut all = Vec::with_capacity(rows);
     let mut i = 0usize;
@@ -162,13 +163,17 @@ fn every_row(rows: usize) -> Vec<usize>
 
 impl Sample {
     pub(crate) fn all(x: &Matrix) -> Self
-        ensures { length result.rows ≡ x.now.height }
+        ensures long { length result.rows ≡ x.now.height }
+        ensures all { result.rows ≡ specs.upto x.now.height }
+        ensures wanted { result.max_features ≡ x.now.width }
     {
         Sample { rows: every_row(x.rows()), max_features: x.cols(), draws: Draws::new(0) }
     }
 
     pub(crate) fn new(x: &Matrix, seed: u64, index: usize, bootstrap: bool, max_features: usize) -> Self
-        ensures { length result.rows ≡ x.now.height }
+        ensures long { length result.rows ≡ x.now.height }
+        ensures all { «bootstrap» ≡ false → result.rows ≡ specs.upto x.now.height }
+        ensures wanted { result.max_features ≡ «max_features» }
     {
         // Each tree uses its own stream regardless of scheduling.
         let mut stream = Draws::new(seed ^ (index as u64).wrapping_mul(0xd1b54a32d192ed03));

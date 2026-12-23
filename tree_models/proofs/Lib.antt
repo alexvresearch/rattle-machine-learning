@@ -15,6 +15,9 @@ pub mod Buckets
 pub mod Cuts
 pub mod Votes
 pub mod Trees
+pub mod Models
+from Rattle.tree_models.crate.proofs.Models use
+    added-snoc, get-early, get-last, greatest-number, rescaled-snoc, row-early, row-last, table-long, when-false, when-true
 from Rattle.tree_models.crate.proofs.Cuts use
     below-number, between-is, number-below, offer-beaten, offer-short, offer-tied, offer-wins, sided-over, sided-under,
     searched-snoc, stretch-swap, swap-apart, swap-still, stretch-from, stretch-long, stretch-split, take-at
@@ -36,6 +39,7 @@ from Rattle.core.specs.Traits.Cmp use IsAtMost, IsTotalOrder
 from Rattle.core.specs.Lemmas.Lists use moves_to
 from RattleIeee.Arithmetic use add, div, mul, sub
 from RattleIeee.Compare use eq, le, lt
+from Rattle.core.specs.Numbers.F64.Plain use greatest, least
 pub mod Growing
 from Rattle.tree_models.crate.proofs.Lists use at-below, below-moved, codes-below, drop-next, drop-set, each-none, each-set, each-snoc, nones, read, snoc-at, snoc-long, Each, each-drop, each-take, lists-same, sorted-under
 from Rattle.tree_models.crate.proofs.Growing use
@@ -873,7 +877,8 @@ grow-every_row-loop-i-preserved known =
     , λ i row at. elim (joined-at known.loop-i.all [ known.loop-i.i ] i row (ap (λ it. get_elem? it i) (sym pushed) ∙ at)) [
       | inl near ↦ before.3 i row near
       | inr far ↦ last-number i row far.0 far.1 far.2
-      ] )
+      ]
+    , pushed ∙ ap (λ it. it ++ [ known.loop-i.i ]) before.4 ∙ ap specs.upto (sym (next ∙ suc-next known.loop-i.i)) )
   where
     last-number : (i row j : ℕ) → i ≡ length known.loop-i.all + j → get_elem? [ known.loop-i.i ] j ≡ Some row → row ≡ i
     last-number i row (suc j) place at = absurd (grind only at)
@@ -1260,6 +1265,10 @@ classifier-impl-Answer-for-Vote-read-loop-probabilities-preserved known =
     }
 
 -- ---- Leaves
+
+itself-same : {A : Type 0} → IsEquality (or_itself (Equal {A = A}))
+itself-same a b (inl same) = same
+itself-same a b (inr same) = same-number a b same
 
 -- The label of a row, as the specification reads it.
 label-of : (labels rows : List ℕ) (i row label : ℕ) → get_elem? rows i ≡ Some row → get_elem? labels row ≡ Some label
@@ -2025,10 +2034,6 @@ regressor-impl-Target-for-SquaredError-a-score-loop-i-2-preserved known =
         ∙ ap (specs.offered known.args.search.old.min_leaf known.args.feature sorted (specs.error_drop scaled sorted) known.args.search.old.best) (sym up);
     }
 
-itself-same : {A : Type 0} → IsEquality (or_itself (Equal {A = A}))
-itself-same a b (inl same) = same
-itself-same a b (inr same) = same-number a b same
-
 pub classifier-impl-DecisionTreeClassifier-fit_sample-invariant_of-target :
     goal.classifier-impl-DecisionTreeClassifier-fit_sample-invariant_of-target-goal
 classifier-impl-DecisionTreeClassifier-fit_sample-invariant_of-target known =
@@ -2092,6 +2097,221 @@ classifier-impl-ClassificationTree-add_probabilities-in_bounds-values known =
     let long = known.loop-i.values-keeps_length in
     let each = known.requires.each in
     omega only (small, long, each)
+
+-- ---- What fitted trees answer
+
+pub grow-every_row-returns-clause-upto : goal.grow-every_row-returns-clause-upto-goal
+grow-every_row-returns-clause-upto known =
+    let inside = known.loop-i.invariant.0 in
+    let end = known.loop-i-test.is in
+    let whole : known.loop-i.i ≡ known.args.rows = omega only (inside, end) in
+    known.loop-i.invariant.4 ∙ ap specs.upto whole
+
+pub regressor-impl-SquaredError-a-new-loop-i-init : goal.regressor-impl-SquaredError-a-new-loop-i-init-goal
+regressor-impl-SquaredError-a-new-loop-i-init known =
+    let first = target-is known.args.targets.now known.args.rows.now 0 _ _ known.element-rows.is known.element-targets.is in
+    (omega, sym first, sym first)
+
+pub regressor-impl-SquaredError-a-new-loop-i-preserved : goal.regressor-impl-SquaredError-a-new-loop-i-preserved-goal
+regressor-impl-SquaredError-a-new-loop-i-preserved known =
+    let targets = known.args.targets.now in
+    let rows = known.args.rows.now in
+    let i = known.loop-i.i in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let place = known.i.is ∙ suc-next i in
+    let value = sym (target-is targets rows i _ _ known.element-rows-2.is known.element-targets-2.is) in
+    ( omega only (test, long, place)
+    , known.min-low.ensures.value ∙ ap₂ least known.loop-i.invariant.1 value ∙ ap (specs.lowest targets rows) (sym place)
+    , known.max-high.ensures.value ∙ ap₂ greatest known.loop-i.invariant.2 value ∙ ap (specs.highest targets rows) (sym place) )
+
+pub regressor-impl-SquaredError-a-new-loop-i-2-preserved : goal.regressor-impl-SquaredError-a-new-loop-i-2-preserved-goal
+regressor-impl-SquaredError-a-new-loop-i-2-preserved known =
+    let targets = known.args.targets.now in
+    let rows = known.args.rows.now in
+    let i = known.loop-i-2.i in
+    let before = known.loop-i-2.invariant in
+    let test = known.loop-i-2-test.is in
+    let size = known.len-3.ensures.value in
+    let next = known.i.is in
+    let inside = known.loop-i.invariant.0 in
+    let end = known.loop-i-test.is in
+    let rows-long = known.len.ensures.value in
+    let all : known.loop-i.i ≡ length rows = omega only (inside, end, rows-long) in
+    let low = known.loop-i.invariant.1 ∙ ap (specs.lowest targets rows) all in
+    let high = known.loop-i.invariant.2 ∙ ap (specs.highest targets rows) all in
+    let center : known.float-center.result ≡ specs.center targets rows =
+      known.float-center.ensures.value ∙ known.midpoint.ensures.value ∙ ap₂ specs.middle low high in
+    let scale : known.if-low-high.scale ≡ specs.spread targets rows = elim known.if-low-high.branch [
+        | inl way ↦ way.scale-is ∙ way.float-scale.ensures.value ∙ one-is
+            ∙ sym (when-true (ap₂ eq (sym low) (sym high) ∙ way.if-low-high.is))
+        | inr way ↦ way.scale-is ∙ way.float-scale-else-low-high.ensures.value ∙ ap numbers.number way.max.ensures.value
+            ∙ greatest-number way.plain.result way.plain-else-low-high.result
+            ∙ ap₂ (λ a b. numbers.number (greatest a b))
+                (sym (number-twice way.plain.result) ∙ ap numbers.number (way.plain.ensures.value
+                  ∙ ap₂ (sub binary64) (way.float.ensures.value ∙ ap numbers.number high) center))
+                (sym (number-twice way.plain-else-low-high.result) ∙ ap numbers.number (way.plain-else-low-high.ensures.value
+                  ∙ ap₂ (sub binary64) center (way.float-else-low-high.ensures.value ∙ ap numbers.number low)))
+            ∙ sym (when-false (ap₂ eq (sym low) (sym high) ∙ way.if-low-high.is))
+        ] in
+    ( omega only (next, test, size)
+    , ap length known.push.ensures.value ∙ snoc-long known.loop-i-2.scaled _ ∙ ap (λ it. it + 1) before.1 ∙ sym next
+    , known.push.ensures.value
+        ∙ ap₂ (λ list last. list ++ [ last ]) before.2 (ap₂ (div binary64) (ap₂ (sub binary64) known.float-2.ensures.value center) scale)
+        ∙ sym (rescaled-snoc targets rows (take i targets) known.element-targets-2.value)
+        ∙ ap (specs.rescaled targets rows) (sym (take_at targets i known.element-targets-2.is) ∙ ap (λ it. take it targets) (sym (next ∙ suc-next i))) )
+
+pub regressor-impl-SquaredError-a-new-returns-clause-scaled : goal.regressor-impl-SquaredError-a-new-returns-clause-scaled-goal
+regressor-impl-SquaredError-a-new-returns-clause-scaled known =
+    let targets = known.args.targets.now in
+    let end = known.loop-i-2-test.is in
+    let size = known.len-3.ensures.value in
+    known.loop-i-2.invariant.2
+      ∙ ap (specs.rescaled targets known.args.rows.now) (take-all known.loop-i-2.i targets (omega only (end, size)))
+
+pub classifier-impl-ClassifierModel-for-ClassificationTree-predict-loop-i-preserved :
+    goal.classifier-impl-ClassifierModel-for-ClassificationTree-predict-loop-i-preserved-goal
+classifier-impl-ClassifierModel-for-ClassificationTree-predict-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let pushed = known.push.ensures.value in
+    let labels = known.loop-i.labels in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let height = known.rows-2.ensures.value in
+    ( omega only (next, test, height)
+    , ap length pushed ∙ snoc-long labels _ ∙ ap (λ it. it + 1) before.1 ∙ sym next
+    , λ i less. elim (last-or i known.loop-i.i (subst (λ it. i < it) next less)) [
+        | inl old ↦
+            let it = before.2 i old in
+            let long = before.1 in
+            (it.0, it.1, it.2 ∙ ap (λ it. Some it) (sym (ap (λ it. get_or it i 0) pushed ∙ get-early labels _ i 0 (omega only (old, long)))))
+        | inr here ↦
+            ( known.lookup.result.now
+            , subst (λ row. specs.Reached known.args.self.now.tree.nodes row known.lookup.result.now)
+                (known.row.ensures.value ∙ ap (numbers.row_of known.args.x.now.width known.args.x.now.values) (sym here)) known.lookup.ensures.reached
+            , ap (λ it. get_elem? it known.lookup.result.now.winner) (sym known.deref.ensures.value) ∙ known.element-value.is
+                ∙ ap (λ it. Some it) (sym (ap (λ it. get_or it i 0) pushed ∙ get-last labels _ i 0 (here ∙ sym before.1))) )
+        ] )
+
+pub regressor-impl-RegressorModel-for-RegressionTree-predict-loop-i-preserved :
+    goal.regressor-impl-RegressorModel-for-RegressionTree-predict-loop-i-preserved-goal
+regressor-impl-RegressorModel-for-RegressionTree-predict-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let pushed = known.push.ensures.value in
+    let values = known.loop-i.values in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let height = known.rows-2.ensures.value in
+    let nodes = known.args.self.now.tree.nodes in
+    let rows = numbers.row_of known.args.x.now.width known.args.x.now.values in
+    ( omega only (next, test, height)
+    , ap length pushed ∙ snoc-long values _ ∙ ap (λ it. it + 1) before.1 ∙ sym next
+    , λ i less. elim (last-or i known.loop-i.i (subst (λ it. i < it) next less)) [
+        | inl old ↦
+            let long = before.1 in
+            subst (specs.Reached nodes (rows i))
+              (sym (ap (λ it. get_or it i numbers.zero) pushed ∙ get-early values _ i numbers.zero (omega only (old, long)))) (before.2 i old)
+        | inr here ↦
+            subst (specs.Reached nodes (rows i))
+              (sym (ap (λ it. get_or it i numbers.zero) pushed ∙ get-last values _ i numbers.zero (here ∙ sym before.1)))
+              (subst (λ row. specs.Reached nodes row known.value.result) (known.row.ensures.value ∙ ap rows (sym here)) known.value.ensures.value)
+        ] )
+
+pub classifier-impl-ClassificationTree-add_probabilities-loop-i-preserved :
+    goal.classifier-impl-ClassificationTree-add_probabilities-loop-i-preserved-goal
+classifier-impl-ClassificationTree-add_probabilities-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let shares = known.lookup-shares.result.now.probabilities in
+    let i = known.loop-i.i in
+    let label = known.element-value.value.0 in
+    let share = known.element-value.value.1 in
+    let old = known.loop-i.values in
+    let new = known.plain-values.result in
+    let start = known.args.values.old in
+    let place = known.i.is ∙ suc-next i in
+    let at : get_elem? shares i ≡ Some (label, share) =
+      ap (λ it. get_elem? it i) (sym known.deref-label.ensures.value) ∙ known.element-value.is in
+    let more : (c : ℕ) → specs.added (take known.i.result shares) c (numbers.number (numbers.item start c))
+        ≡ cond (eqb label c) (add binary64 (specs.added (take i shares) c (numbers.number (numbers.item start c))) (numbers.number share))
+            (specs.added (take i shares) c (numbers.number (numbers.item start c))) = λ c.
+      ap (λ it. specs.added it c (numbers.number (numbers.item start c))) (ap (λ it. take it shares) place ∙ take_at shares i at)
+        ∙ added-snoc (take i shares) (label, share) c (numbers.number (numbers.item start c)) in
+    ( length-set old label new ∙ before.0
+    , λ c small. elim (bump label c) [
+        | inl same ↦
+            ap (λ it. numbers.number (get_or (set old label new) it numbers.zero)) (sym same.0)
+              ∙ ap numbers.number (get_or-set_same old label new numbers.zero (at_bound old label known.element-values.is))
+              ∙ known.plain-values.ensures.value
+              ∙ ap₂ (add binary64)
+                  (known.float.ensures.value ∙ ap numbers.number (sym (read old label _ numbers.zero known.element-values.is))
+                    ∙ ap (λ it. numbers.number (get_or old it numbers.zero)) same.0 ∙ before.1 c small)
+                  known.float-2.ensures.value
+              ∙ sym (more c ∙ when-true ((eqb-eq-true_iff label c).1 same.0))
+        | inr apart ↦
+            ap numbers.number (get_or-set-ne old label c new numbers.zero apart.0) ∙ before.1 c small
+              ∙ sym (more c ∙ when-false ((eqb-eq-false_iff label c).1 apart.0))
+        ] )
+
+pub classifier-impl-ClassificationTree-add_probabilities-returns-clause-added :
+    goal.classifier-impl-ClassificationTree-add_probabilities-returns-clause-added-goal
+classifier-impl-ClassificationTree-add_probabilities-returns-clause-added known =
+    let end = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    ( known.lookup-shares.result.now, known.lookup-shares.ensures.reached
+    , λ c small. ap (λ it. numbers.number (numbers.item it c)) known.end-values ∙ known.loop-i.invariant.1 c small
+        ∙ ap (λ it. specs.added it c (numbers.number (numbers.item known.args.values.old c)))
+            (take-all known.loop-i.i known.lookup-shares.result.now.probabilities (omega only (end, long))) )
+
+pub classifier-impl-ClassificationTree-predict_proba-loop-i-preserved :
+    goal.classifier-impl-ClassificationTree-predict_proba-loop-i-preserved-goal
+classifier-impl-ClassificationTree-predict_proba-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let width = length known.args.self.now.classes in
+    let cells = known.loop-i.data in
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    let votes = known.borrow-deref_mut-2.new in
+    let rows = numbers.row_of known.args.x.now.width known.args.x.now.values in
+    let clean : known.deref_mut-2.result.old ≡ replicate (length known.deref_mut.result.old) numbers.zero =
+      known.deref_mut-2.ensures.before ∙ sym known.deref_mut.ensures.after ∙ all_equal itself-same _ _ known.fill.ensures.value in
+    let long : length votes ≡ width =
+      sym (ap length known.deref_mut-2.ensures.after) ∙ known.add_probabilities.ensures.long ∙ ap length known.deref_mut-2.ensures.before
+        ∙ sym (ap length known.deref_mut.ensures.after) ∙ known.deref_mut.range-last_length ∙ ap length known.deref_mut.ensures.before ∙ before.0 in
+    let copied = known.extend_from_slice.ensures.value in
+    let table : known.borrow-extend_from_slice.new ≡ cells ++ votes =
+      copied.2 ∙ ap (λ it. cells ++ it) (all_equal same-number _ _ copied.1 ∙ known.deref.ensures.value) in
+    let added = known.add_probabilities.ensures.added in
+    ( long
+    , ap length table ∙ length-append cells votes ∙ table-long width i known.i.result cells votes before.1 long next
+    , λ k less. elim (last-or k i (subst (λ it. k < it) next less)) [
+        | inl old ↦
+            let it = before.2 k old in
+            ( it.0, it.1
+            , λ c small. ap (λ it. numbers.number (numbers.item it c))
+                (ap (λ it. numbers.row_of width it k) table ∙ row-early width i k cells votes before.1 old) ∙ it.2 c small )
+        | inr here ↦
+            ( added.0
+            , subst (λ row. specs.Reached known.args.self.now.tree.nodes row added.0) (known.row.ensures.value ∙ ap rows (sym here)) added.1
+            , λ c small.
+                ap (λ it. numbers.number (numbers.item it c))
+                    (ap (λ it. numbers.row_of width it k) table ∙ row-last width i k cells votes before.1 here long ∙ sym known.deref_mut-2.ensures.after)
+                  ∙ added.2 c (let size = sym (ap length known.deref_mut-2.ensures.after) ∙ known.add_probabilities.ensures.long in
+                      let whole = long in subst (λ it. c < it) (sym (ap length known.deref_mut-2.ensures.after ∙ long) ∙ known.add_probabilities.ensures.long) small)
+                  ∙ ap (specs.added added.0.probabilities c)
+                      (ap (λ it. numbers.number (numbers.item it c)) clean ∙ ap numbers.number (level (length known.deref_mut.result.old) numbers.zero c)) )
+        ] )
+
+pub classifier-impl-ClassificationTree-predict_proba-returns-clause-shares :
+    goal.classifier-impl-ClassificationTree-predict_proba-returns-clause-shares-goal
+classifier-impl-ClassificationTree-predict_proba-returns-clause-shares known it is i less =
+    let made = known.new.ensures.kept it is in
+    let end = known.loop-i-test.is in
+    let height = known.rows-2.ensures.value in
+    let row = known.loop-i.invariant.2 i (omega only (less, end, height)) in
+    let wide = made.1 ∙ known.len-width.ensures.value in
+    ( row.0, row.1
+    , λ c small. ap₂ (λ width values. numbers.number (numbers.item (numbers.row_of width values i) c)) wide made.2
+        ∙ row.2 c (subst (λ it. c < it) wide small) )
 
 -- A copy equals its original, by what `Clone` says of each part.
 law : {A : Type 0} {R : A → A → Type 0} (exact : Option (IsEquality R)) → is_some exact ≡ true → IsEquality R

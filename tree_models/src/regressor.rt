@@ -8,7 +8,7 @@ use tables::{Error, Matrix, Regressor, RegressorModel};
 use wire::Reader;
 
 ghost { use Rattle.numeric.specs as numbers };
-ghost { from Prim.Native.Nat use ◌<◌ };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
 ghost { from RattleGenerated.Prelude use Ok, ⊤ };
 ghost { from native.List use length };
 ghost { from std.Path use ◌≡◌ };
@@ -42,7 +42,8 @@ impl<'a> SquaredError<'a> {
     fn new(targets: &'a [f64], rows: &[usize]) -> Self
         requires some { 0 < length rows.now }
         requires named { specs.Below (length targets.now) rows.now }
-        ensures { result.targets ≡ targets }
+        ensures targets { result.targets ≡ targets }
+        ensures scaled { result.scaled ≡ specs.rescaled targets.now rows.now targets.now }
     {
         let mut low = targets[rows[0]];
         let mut high = targets[rows[0]];
@@ -164,6 +165,10 @@ impl DecisionTreeRegressor {
         requires kept { specs.Kept x.now.width x.now.values x.now.height orders.old }
         ensures kept { specs.Kept x.now.width x.now.values x.now.height orders.new }
         ensures wide { length result.tree.importances ≡ x.now.width }
+        ensures grown {
+            specs.MeanTree x.now.width x.now.values self.now.max_depth self.now.min_leaf sample.max_features
+              y.now sample.rows result.tree
+        }
     {
         let mut target = SquaredError::new(y, &sample.rows);
         let tree = grow(x, self.max_depth, self.min_leaf, sample, &mut target, orders);
@@ -173,6 +178,12 @@ impl DecisionTreeRegressor {
 
 impl Regressor for DecisionTreeRegressor {
     type Model = RegressionTree;
+    // A tree of all rows that may use every column at each node.
+    ghost fits = {
+        λ self x y model.
+            (0 < self.min_leaf)
+              × specs.MeanTree x.width x.values self.max_depth self.min_leaf x.width y (specs.upto x.height) model.tree
+    };
 
     fn fit(&self, x: &Matrix, y: &[f64]) -> Result<RegressionTree, Error> {
         x.check_fit(y.len())?;
@@ -183,6 +194,13 @@ impl Regressor for DecisionTreeRegressor {
 }
 
 impl RegressorModel for RegressionTree {
+    // The mean target of the leaf that a row reaches.
+    ghost predicts = {
+        λ self x values.
+            (i : ℕ) → i < x.height
+            → specs.Reached self.tree.nodes (numbers.row_of x.width x.values i) (numbers.item values i)
+    };
+
     fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
         x.check_width(self.tree.importances.len())?;
         let mut values = Vec::with_capacity(x.rows());
@@ -198,6 +216,7 @@ impl RegressorModel for RegressionTree {
 impl RegressionTree {
     pub(crate) fn value(&self, row: &[f64]) -> f64
         requires { length row.now ≡ length self.now.tree.importances }
+        ensures { specs.Reached self.now.tree.nodes row.now result }
     {
         *self.tree.lookup(row)
     }

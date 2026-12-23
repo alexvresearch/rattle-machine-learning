@@ -130,19 +130,31 @@ classifier-two = record {
 abbrev pub classifier-impl-ClassifierModel-for-ClassificationTree-predict :
     goal.classifier-impl-ClassifierModel-for-ClassificationTree-predict-given {0}
 classifier-impl-ClassifierModel-for-ClassificationTree-predict = record {
-  loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.labels ≡ now.i);
+  loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.labels ≡ now.i)
+    × ((i : ℕ) → i < now.i
+        → (leaf : types.classifier-Vote)
+          × specs.Reached now.self.now.tree.nodes (numbers.row_of now.x.now.width now.x.now.values i) leaf
+          × (get_elem? now.self.now.classes leaf.winner ≡ Some (get_or now.labels i 0)));
 }
 
 abbrev pub classifier-impl-ClassificationTree-add_probabilities :
     goal.classifier-impl-ClassificationTree-add_probabilities-given {0}
 classifier-impl-ClassificationTree-add_probabilities = record {
-  loop-i = λ now. length now.values.old ≡ length now.args.values.old;
+  loop-i = λ now. (length now.values.old ≡ length now.args.values.old)
+    × ((c : ℕ) → c < length now.args.values.old → numbers.number (numbers.item now.values.old c)
+        ≡ specs.added (take now.i now.shares.now) c (numbers.number (numbers.item now.args.values.old c)));
 }
 
 abbrev pub classifier-impl-ClassificationTree-predict_proba :
     goal.classifier-impl-ClassificationTree-predict_proba-given {0}
 classifier-impl-ClassificationTree-predict_proba = record {
-  loop-i = λ now. length now.votes ≡ length now.self.now.classes;
+  loop-i = λ now. (length now.votes ≡ length now.self.now.classes) × (length now.data ≡ now.i * length now.self.now.classes)
+    × ((i : ℕ) → i < now.i
+        → (leaf : types.classifier-Vote)
+          × specs.Reached now.self.now.tree.nodes (numbers.row_of now.x.now.width now.x.now.values i) leaf
+          × ((c : ℕ) → c < length now.self.now.classes
+              → numbers.number (numbers.item (numbers.row_of (length now.self.now.classes) now.data i) c)
+                ≡ specs.added leaf.probabilities c numbers.zero));
 }
 
 -- The forests
@@ -204,7 +216,7 @@ forest-impl-Regressor-for-RandomForestRegressor-fit = record {
 abbrev pub grow-every_row : goal.grow-every_row-given {0}
 grow-every_row = record {
   loop-i = λ now. (now.i ≤ now.rows) × (length now.all ≡ now.i) × specs.Below now.rows now.all
-    × ((i row : ℕ) → get_elem? now.all i ≡ Some row → row ≡ i);
+    × ((i row : ℕ) → get_elem? now.all i ≡ Some row → row ≡ i) × (now.all ≡ specs.upto now.i);
 }
 
 abbrev pub grow-impl-Sample-new : goal.grow-impl-Sample-new-given {0}
@@ -371,8 +383,10 @@ order-pairs = record {
 
 abbrev pub regressor-impl-SquaredError-a-new : goal.regressor-impl-SquaredError-a-new-given {0}
 regressor-impl-SquaredError-a-new = record {
-  loop-i = λ _. ⊤;
-  loop-i-2 = λ now. (now.i ≤ length now.targets.now) × (length now.scaled ≡ now.i);
+  loop-i = λ now. (now.i ≤ length now.rows.now) × (now.low ≡ specs.lowest now.targets.now now.rows.now now.i)
+    × (now.high ≡ specs.highest now.targets.now now.rows.now now.i);
+  loop-i-2 = λ now. (now.i ≤ length now.targets.now) × (length now.scaled ≡ now.i)
+    × (now.scaled ≡ specs.rescaled now.targets.now now.rows.now (take now.i now.targets.now));
 }
 
 abbrev pub regressor-impl-Target-for-SquaredError-a-pure : goal.regressor-impl-Target-for-SquaredError-a-pure-given {0}
@@ -411,7 +425,9 @@ regressor-impl-Target-for-SquaredError-a-score = record {
 abbrev pub regressor-impl-RegressorModel-for-RegressionTree-predict :
     goal.regressor-impl-RegressorModel-for-RegressionTree-predict-given {0}
 regressor-impl-RegressorModel-for-RegressionTree-predict = record {
-  loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.values ≡ now.i);
+  loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.values ≡ now.i)
+    × ((i : ℕ) → i < now.i
+        → specs.Reached now.self.now.tree.nodes (numbers.row_of now.x.now.width now.x.now.values i) (numbers.item now.values i));
 }
 
 -- Saved forms

@@ -1,0 +1,144 @@
+-- What fitted models answer, row by row.
+mod Models where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.tree_models.crate.proofs.Buckets use take-all
+from Rattle.tree_models.crate.proofs.Cuts use number-below
+from Rattle.tree_models.crate.proofs.Trees use early-same, place-last
+from Rattle.tree_models.crate.proofs.Votes use number-twice
+from Rattle.tree_models.specs use added, center, rescaled, spread
+use Rattle.numeric.specs as numbers
+from Rattle.core.specs.Numbers.F64.Plain use greatest
+from RattleGenerated.Prelude use Option, Some
+from RattleIeee.Arithmetic use add, div, sub
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64, fin, inf, is_nan, nan
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_or, length, take
+from native.Nat use mul-le-mul_right
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+-- ---- Choices
+
+pub when-true : {A : Type 0} {test : Bool} {yes-value no-value : A} → test ≡ true → cond test yes-value no-value ≡ yes-value
+when-true {yes-value = a} {no-value = b} is = ap (λ it. cond it a b) is
+
+pub when-false : {A : Type 0} {test : Bool} {yes-value no-value : A} → test ≡ false → cond test yes-value no-value ≡ no-value
+when-false {yes-value = a} {no-value = b} is = ap (λ it. cond it a b) is
+
+-- ---- Reading a longer list
+
+some-or : {A : Type 0} (list : List A) (i : ℕ) (default : A) → i < length list → get_elem? list i ≡ Some (get_or list i default)
+some-or [] i default less = absurd (omega only less)
+some-or (first ∷ rest) zero default less = refl
+some-or (first ∷ rest) (suc i) default less = some-or rest i default (omega only less)
+
+read-or : {A : Type 0} (list : List A) (i : ℕ) (x default : A) → get_elem? list i ≡ Some x → get_or list i default ≡ x
+read-or (first ∷ rest) zero x default at = grind only at
+read-or (first ∷ rest) (suc i) x default at = read-or rest i x default at
+read-or [] i x default at = absurd (grind only at)
+
+pub get-early : {A : Type 0} (one two : List A) (i : ℕ) (default : A) → i < length one → get_or (one ++ two) i default ≡ get_or one i default
+get-early one two i default less = read-or (one ++ two) i _ default (early-same one two i less ∙ some-or one i default less)
+
+pub get-last : {A : Type 0} (one : List A) (last : A) (i : ℕ) (default : A) → i ≡ length one → get_or (one ++ [ last ]) i default ≡ last
+get-last one last i default is = read-or (one ++ [ last ]) i last default (place-last one last i is)
+
+-- ---- Rows of a table that grows by a row
+
+drop-front : {A : Type 0} (n : ℕ) (one two : List A) → n ≤ length one → drop n (one ++ two) ≡ drop n one ++ two
+drop-front zero one two most = refl
+drop-front (suc n) [] two most = absurd (omega only most)
+drop-front (suc n) (first ∷ rest) two most = drop-front n rest two (omega only most)
+
+take-front : {A : Type 0} (n : ℕ) (one two : List A) → n ≤ length one → take n (one ++ two) ≡ take n one
+take-front zero one two most = refl
+take-front (suc n) [] two most = absurd (omega only most)
+take-front (suc n) (first ∷ rest) two most = ap (λ it. first ∷ it) (take-front n rest two (omega only most))
+
+drop-size : {A : Type 0} (n : ℕ) (list : List A) → length (drop n list) ≡ length list - n
+drop-size zero list = omega
+drop-size (suc n) [] = omega
+drop-size (suc n) (first ∷ rest) = let later = drop-size n rest in omega only later
+
+drop-whole : {A : Type 0} (list : List A) → drop (length list) list ≡ []
+drop-whole [] = refl
+drop-whole (first ∷ rest) = drop-whole rest
+
+pub row-early : (width count i : ℕ) (table row : List Float) → length table ≡ count * width → i < count
+    → numbers.row_of width (table ++ row) i ≡ numbers.row_of width table i
+row-early width count i table row long less =
+    ap (take width) (drop-front (i * width) table row (omega only (room, long, step)))
+      ∙ take-front width (drop (i * width) table) row (let size = drop-size (i * width) table in omega only (size, room, long, step))
+  where
+    room : suc i * width ≤ count * width
+    room = mul-le-mul_right width (omega only less)
+    step : suc i * width ≡ i * width + width
+    step = grind
+
+pub row-last : (width count i : ℕ) (table row : List Float) → length table ≡ count * width → i ≡ count → length row ≡ width
+    → numbers.row_of width (table ++ row) i ≡ row
+row-last width count i table row long is size =
+    ap (λ it. take width (drop it (table ++ row))) (ap (λ it. it * width) is ∙ sym long)
+      ∙ ap (take width) (drop-front (length table) table row (omega) ∙ ap (λ it. it ++ row) (drop-whole table))
+      ∙ take-all width row (omega only size)
+
+pub table-long : (width count next : ℕ) (table row : List Float) → length table ≡ count * width → length row ≡ width → next ≡ count + 1
+    → length table + length row ≡ next * width
+table-long width count next table row long size is = long-step ∙ ap (λ it. it * width) (sym is)
+  where
+    step : (count + 1) * width ≡ count * width + width
+    step = grind
+    long-step : length table + length row ≡ (count + 1) * width
+    long-step = omega only (long, size, step)
+
+-- ---- Sums over the shares of a leaf
+
+pub added-snoc : (shares : List (ℕ × Float)) (last : ℕ × Float) (c : ℕ) (sum : Float)
+    → added (shares ++ [ last ]) c sum
+      ≡ cond (eqb last.0 c) (add binary64 (added shares c sum) (numbers.number last.1)) (added shares c sum)
+added-snoc [] last c sum = refl
+added-snoc (first ∷ rest) last c sum =
+    added-snoc rest last c (cond (eqb first.0 c) (add binary64 sum (numbers.number first.1)) sum)
+
+-- ---- Rescaled targets
+
+pub rescaled-snoc : (targets : List Float) (rows : List ℕ) (list : List Float) (last : Float)
+    → rescaled targets rows (list ++ [ last ])
+      ≡ rescaled targets rows list
+        ++ [ div binary64 (sub binary64 (numbers.number last) (center targets rows)) (spread targets rows) ]
+rescaled-snoc targets rows [] last = refl
+rescaled-snoc targets rows (first ∷ rest) last =
+    ap (λ it. div binary64 (sub binary64 (numbers.number first) (center targets rows)) (spread targets rows) ∷ it)
+      (rescaled-snoc targets rows rest last)
+
+nan-number : (x : Float) → is_nan (numbers.number x) ≡ is_nan x
+nan-number (fin _ _ _) = refl
+nan-number (inf _) = refl
+nan-number (nan _ _ _) = refl
+
+pub below-both : (x y : Float) → lt (numbers.number x) (numbers.number y) ≡ lt x y
+below-both x y = number-below (numbers.number x) y ∙ first x y
+  where
+    first : (x y : Float) → lt (numbers.number x) y ≡ lt x y
+    first (fin _ _ _) y = refl
+    first (inf _) y = refl
+    first (nan _ _ _) (fin _ _ _) = refl
+    first (nan _ _ _) (inf _) = refl
+    first (nan _ _ _) (nan _ _ _) = refl
+
+-- The greater of two numbers, whichever way a NaN is written.
+pub greatest-number : (x y : Float) → numbers.number (greatest x y) ≡ numbers.number (greatest (numbers.number x) (numbers.number y))
+greatest-number x y = split (lt y x || is_nan y) refl
+  where
+    test : (lt (numbers.number y) (numbers.number x) || is_nan (numbers.number y)) ≡ (lt y x || is_nan y)
+    test = ap₂ (λ a b. a || b) (below-both y x) (nan-number y)
+    split : (it : Bool) → (lt y x || is_nan y) ≡ it
+        → numbers.number (greatest x y) ≡ numbers.number (greatest (numbers.number x) (numbers.number y))
+    split true is =
+      ap (λ it. numbers.number (cond it x y)) is ∙ sym (number-twice x)
+        ∙ sym (ap (λ it. numbers.number (cond it (numbers.number x) (numbers.number y))) (test ∙ is))
+    split false is =
+      ap (λ it. numbers.number (cond it x y)) is ∙ sym (number-twice y)
+        ∙ sym (ap (λ it. numbers.number (cond it (numbers.number x) (numbers.number y))) (test ∙ is))
