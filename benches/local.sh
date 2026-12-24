@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 export COPYFILE_DISABLE=1
 image=python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
 . ./crates.sh
-rattle=$(sed -n 's/^image=//p' run)
+rattle=$(sed -n 's/^image=//p' toolchain.sh)
 deps=rattle-machine-learning-py312-$(cksum < benches/requirements.txt | awk '{print $1}')
 rev=$(git rev-parse --verify HEAD 2>/dev/null || echo unversioned)
 if test -n "$(git status --porcelain -- src $sources crates.sh run benches 2>/dev/null)"; then

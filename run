@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
+. "$(dirname "$0")/toolchain.sh"
 cd "$(dirname "$0")"
-image=ghcr.io/rattle-tools/rattle@sha256:63a26ab8cb51849f2247d9e47f4b2af3a6fcb786e558e908f761bcdba9cdddc8
 . ./crates.sh
 
 compile() {
@@ -13,20 +13,20 @@ compile() {
     test -f "$1" || { echo "missing file $1" >&2; exit 2; }
     echo "Compiling $1" >&2
     COPYFILE_DISABLE=1 tar -cf - crates.sh src $sources "$1" |
-        docker run --rm -i --network none --cap-drop ALL --platform linux/amd64 "$image" sh -ec '
+        with_rattle sh -ec '
             tar --no-same-owner --warning=no-unknown-keyword -xf -
             . ./crates.sh
             main=$1
             mode=$2
-            set -- build --unproved --crate-name app --output /tmp/app \
+            set -- build --unproved --crate-name app --output "$PWD/app" \
                 --library-crates core,os,access,heap,global,alloc,std
             if test "$mode" = release; then set -- "$@" -O3; fi
             for dep in core os access heap global alloc std; do
                 set -- "$@" "$dep=$RATTLE_HOME/lib/std/$dep/$dep.rti"
             done
             rattle "$@" $(links) "app=$PWD/$main,core,os,std,learning,$all" >&2
-            if test "$mode" = release; then exec cat /tmp/app; fi
-            exec timeout -k 3s 120s /tmp/app
+            if test "$mode" = release; then exec cat "$PWD/app"; fi
+            exec timeout -k 3s 120s "$PWD/app"
         ' sh "$1" "$2"
 }
 
@@ -50,8 +50,13 @@ case "${1-example}" in
         mv "$binary" ".work/bench/$name"
         ;;
     prove)
+        if [ -n "${RATTLE_SOURCE-}" ]; then
+            prove_from_source \
+                    $(for name in $names; do echo "//$name:$name"; done) //:learning
+            exit
+        fi
         COPYFILE_DISABLE=1 tar -cf - MODULE.bazel BUILD.bazel crates.sh src $names |
-            docker run --rm -i --network none --cap-drop ALL --platform linux/amd64 "$image" sh -ec '
+            with_rattle sh -ec '
                 work=$(mktemp -d)
                 cd "$work"
                 tar --no-same-owner --warning=no-unknown-keyword -xf -

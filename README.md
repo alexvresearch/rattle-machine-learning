@@ -29,6 +29,8 @@ on new data without Python.
 or try the example with Docker. The pinned toolchain runs on Linux x86-64
 with AVX2, under translation on Apple silicon. The library declares that
 target, so it doesn't support the community macOS port.
+You can also [use a compiler that you built](docs/install.md#use-a-compiler-that-you-built)
+from Anthropic's source, without Docker.
 
 ```sh
 git clone --branch v0.3.0 https://github.com/alexvresearch/rattle-machine-learning.git

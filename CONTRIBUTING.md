@@ -4,6 +4,9 @@ Build with a Docker engine that supports Linux x86-64 with AVX2.
 The [runner](run) streams sources to a pinned compiler container and
 does not require a shared host directory.
 
+To check with your own build of the compiler instead of the pinned image,
+set [`RATTLE_SOURCE`](docs/install.md#use-a-compiler-that-you-built).
+
 | Command | Check |
 | --- | --- |
 | `./run tests/validation.rt` | Run a single suite |
