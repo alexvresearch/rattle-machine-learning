@@ -19,21 +19,23 @@ and separately fitted models.
 
 ## Next
 
-1. Add sparse feature storage and support high-cardinality one-hot inputs
+1. Add principal component analysis, multiclass linear classification, class
+   weights and metrics for class imbalance.
+2. Add gradient boosting on the existing trees.
+3. Add sparse feature storage and support high-cardinality one-hot inputs
    without allocating a dense matrix for every training fold.
-2. Extend candidate search to named tables and caller-provided scores.
+4. Extend candidate search to named tables and caller-provided scores.
    Support combining group boundaries with chronological windows.
-3. Add multiclass linear classification and metrics for class imbalance.
-4. Measure forest fitting and batch prediction on native x86-64 hardware
+5. Measure forest fitting and batch prediction on native x86-64 hardware
    and real datasets. Compare parallel fits under matched CPU budgets.
    The [serial comparison](benches/forests.md) uses synthetic data and
    translated Linux x86-64.
 
 ## Later
 
-- Probability calibration, class weights and out-of-bag estimates for forests.
-- Dimensionality reduction, indexed neighbor search and incremental training.
-- Prove more of what still has [runtime tests only](CONTRIBUTING.md#proof-coverage),
-  starting with files from fitted models that load again.
+- Probability calibration and out-of-bag estimates for forests.
+- Indexed neighbor search and incremental training.
+- Prove that files from fitted models load again. That has
+  [runtime tests only](CONTRIBUTING.md#proof-coverage).
 
 See [project history](docs/history.md) for completed work.
