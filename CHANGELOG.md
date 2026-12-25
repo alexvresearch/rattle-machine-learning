@@ -2,6 +2,13 @@
 
 [Installation](docs/install.md) · [User guide](docs/README.md) · [Roadmap](ROADMAP.md) · [Project history](docs/history.md)
 
+## 0.5.1
+
+- `Pca::fit` is about 4 times faster with 200 columns and 3 times with 50. The
+  last digits can differ from 0.5.0, and so can the sign of a component.
+- Use linear algebra 0.2.0. Projects that import the library need
+  [that version](docs/install.md#add-the-library-to-a-rattle-project) too.
+
 ## 0.5.0
 
 - Add `Pca`, principal component analysis with variances, ratios, `transform`

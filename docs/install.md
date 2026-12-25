@@ -6,7 +6,7 @@ Use Git, tar and Docker with Linux x86-64 and AVX2 support. On Apple silicon
 the Linux container runs under translation. The community macOS port is untested.
 
 ```sh
-git clone --branch v0.5.0 https://github.com/alexvresearch/rattle-machine-learning.git
+git clone --branch v0.5.1 https://github.com/alexvresearch/rattle-machine-learning.git
 cd rattle-machine-learning
 ./run
 ```
@@ -57,10 +57,10 @@ Use a [working Rattle Bazel toolchain](https://github.com/anthropics/rattle/blob
 The tested compiler revision is [3237c14](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56).
 Keep your application, this checkout and a checkout of the
 [linear algebra library](https://github.com/alexvresearch/rattle-linear-algebra)
-in sibling directories. This version is tested with linear algebra 0.1.0.
+in sibling directories. This version is tested with linear algebra 0.2.0.
 
 ```sh
-git clone --branch v0.1.0 https://github.com/alexvresearch/rattle-linear-algebra.git
+git clone --branch v0.2.0 https://github.com/alexvresearch/rattle-linear-algebra.git
 ```
 
 In your application's `MODULE.bazel`, declare both modules.
@@ -69,7 +69,7 @@ In your application's `MODULE.bazel`, declare both modules.
 module(name = "sample")
 
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattle_machine_learning", version = "0.5.0")
+bazel_dep(name = "rattle_machine_learning", version = "0.5.1")
 local_path_override(
     module_name = "rattle_machine_learning",
     path = "../rattle-machine-learning",

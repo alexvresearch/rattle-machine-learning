@@ -24,7 +24,8 @@ all=$(echo $names | tr ' ' ,)
 links() {
     echo "matrices=$PWD/linear-algebra/matrices/src/lib.rt,core,os,std"
     echo "squares=$PWD/linear-algebra/squares/src/lib.rt,core,os,std,matrices"
-    echo "spectra=$PWD/linear-algebra/spectra/src/lib.rt,core,os,std,matrices"
+    echo "rotations=$PWD/linear-algebra/rotations/src/lib.rt,core,os,std,matrices"
+    echo "spectra=$PWD/linear-algebra/spectra/src/lib.rt,core,os,std,matrices,rotations"
     echo "$crates" | while read -r name uses; do
         echo "$name=$PWD/$name/src/lib.rt,core,os,std${uses:+,$uses}"
     done
