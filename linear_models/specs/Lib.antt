@@ -6,7 +6,7 @@ from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite
 from Rattle.tables.specs use finite_fault, fit_fault, or_next, tabled, width_fault
 from Rattle.tables.types use Error, Matrix
 from Rattle.tables.types.Error use InvalidLabel, InvalidModel, InvalidParameter, NonFinite, Shape, Singular
-from Rattle.linear_models.types use LogisticModel, Ridge, RidgeModel
+from Rattle.linear_models.types use LogisticModel, LogisticRegression, Ridge, RidgeModel
 from Rattle.numeric.specs use item, linear, number, row_of
 from Rattle.numeric.specs use zero as nought
 from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
@@ -15,8 +15,9 @@ from RattleIeee.Bits use of_bits
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64, neg
 from RattleIntegers.Integer use pos
+from Prim.Native.Nat use min
 from native.Bool use eqb, ltb
-from RattleGenerated.Prelude use None, Option, Some
+from RattleGenerated.Prelude use None, Option, Some, ⊤
 from native.List use drop, get_elem?, get_or, length, take
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌, ◌++◌
@@ -261,6 +262,167 @@ ridge_refuses self x y =
     After (ridge_checks self x y)
       (Solving (x.width + 1) x.height
         (gathered self.alpha (row_of x.width x.values) (λ _. float 1) (λ i. number (item y i)) (length y)))
+
+-- ---- Logistic regression, step by step
+
+abbrev pub half : Float
+half = of_bits binary64 4602678819172646912
+
+abbrev pub two : Float
+two = of_bits binary64 4611686018427387904
+
+-- What one row adds to the loss, from its score.
+abbrev pub margin_cost : Float → Float
+margin_cost margin =
+    add binary64 (number (greatest (neg margin) nought)) (core.log_model.ln_1p (core.exp_model.exp64 (neg (abs margin))))
+
+abbrev pub cost : Bool → Float → Float
+cost hit z = margin_cost (cond hit z (neg z))
+
+abbrev pub ridge_cost : Float → List Float → ℕ → Float
+ridge_cost alpha params zero = nought
+ridge_cost alpha params (suc j) =
+    add binary64 (ridge_cost alpha params j)
+      (mul binary64 (mul binary64 (mul binary64 (number half) (number alpha)) (number (item params (suc j)))) (number (item params (suc j))))
+
+-- The penalized loss after the first `rows` rows.
+abbrev pub loss : Float → ℕ → ℕ → List Float → List ℕ → List Float → ℕ → Float
+loss alpha high width table labels params zero = ridge_cost alpha params (length params - 1)
+loss alpha high width table labels params (suc n) =
+    add binary64 (loss alpha high width table labels params n)
+      (cost (eqb (get_or labels n 0) high) (score_of params width table n))
+
+-- The weight of a row in the next fit. A saturated probability counts as 2^-52.
+abbrev pub weight : Float → Float
+weight z = sqrt binary64 (greatest (mul binary64 (sigmoid z) (sigmoid (neg z))) (number epsilon))
+
+abbrev pub response : ℕ → ℕ → Float → Float
+response high label z = add binary64 (mul binary64 (number z) (weight z)) (div binary64 (residual high label z) (weight z))
+
+-- The least-squares fit that one Newton step solves.
+abbrev pub newton_grid : Float → ℕ → ℕ → List Float → List ℕ → List Float → ℕ → Grid
+newton_grid alpha high width table labels params =
+    gathered alpha (row_of width table) (λ i. weight (score_of params width table i))
+      (λ i. response high (get_or labels i 0) (score_of params width table i))
+
+abbrev pub step_fault : Float → ℕ → ℕ → List Float → List ℕ → List Float → Option Error
+step_fault alpha high width table labels params =
+    or_next (triangle_fault (length params) alpha)
+      (or_next (finite_fault (tabled (score_of params width table) 0 (length labels)))
+        (finite_fault (tabled (gradient alpha high width table labels params (length labels)) 0 (length params))))
+
+-- Some component of the gradient is beyond the tolerance.
+abbrev pub Unsettled : Float → Float → ℕ → ℕ → List Float → List ℕ → List Float → Type 0
+Unsettled alpha tolerance high width table labels params =
+    (j : ℕ) × (j < length params) × (le (abs (gradient alpha high width table labels params (length labels) j)) tolerance ≡ false)
+
+abbrev pub accepted : Float → Float → Bool
+accepted next bound = is_finite next && le next bound
+
+-- Each parameter is halfway between the old one and the last candidate.
+abbrev pub Halfway : List Float → List Float → List Float → Type 0
+Halfway params before after =
+    (length after ≡ length before)
+      × ((j : ℕ) → j < length params
+          → number (item after j) ≡ add binary64 (mul binary64 (number half) (number (item params j))) (mul binary64 (number half) (number (item before j))))
+
+-- `tries` halvings, each because the candidate before it was no improvement.
+abbrev pub Halvings : (List Float → Float) → Float → List Float → List Float → ℕ → List Float → Type 0
+Halvings cost bound params candidate zero after = after ≡ candidate
+Halvings cost bound params candidate (suc tries) after =
+    (before : List Float) × Halvings cost bound params candidate tries before
+      × (accepted (cost before) bound ≡ false) × Halfway params before after
+
+-- The search stops at the first improvement, or after 40 halvings.
+abbrev pub Searched : (List Float → Float) → Float → List Float → List Float → List Float → Type 0
+Searched cost bound params candidate after =
+    (tries : ℕ) × (tries ≤ 40) × Halvings cost bound params candidate tries after
+      × ((tries ≡ 40) ⊎ (accepted (cost after) bound ≡ true))
+
+-- The largest loss that still counts as an improvement.
+abbrev pub allowed : ℕ → Float → Float
+allowed terms objective =
+    add binary64 objective (mul binary64 (mul binary64 (mul binary64 (number two) (number epsilon)) (float terms)) objective)
+
+abbrev pub terms_of : ℕ → ℕ → ℕ
+terms_of rows size = min (rows + size) (2 ^ 64 - 1)
+
+mod _ (alpha tolerance : Float) (high width : ℕ) (table : List Float) (labels : List ℕ) (most : ℕ) where
+  abbrev pub total_loss : List Float → Float
+  total_loss params = loss alpha high width table labels params (length labels)
+
+  abbrev pub Unfinished : List Float → Type 0
+  Unfinished params =
+      (step_fault alpha high width table labels params ≡ None) × Unsettled alpha tolerance high width table labels params
+
+  -- One Newton step: solve the weighted fit, then search between it and the old parameters.
+  abbrev pub Proposed : List Float → List Float → Type 0
+  Proposed params after =
+      Unfinished params
+        × ((candidate : List Float)
+            × Solves (length params) (newton_grid alpha high width table labels params (length labels)) candidate
+            × Searched total_loss (allowed (terms_of (length labels) (length params)) (total_loss params)) params candidate after)
+
+  abbrev pub improves : List Float → List Float → Bool
+  improves params after = accepted (total_loss after) (allowed (terms_of (length labels) (length params)) (total_loss params))
+
+  -- The parameters after some accepted steps from zero.
+  abbrev pub Reached : ℕ → List Float → Type 0
+  Reached zero params = (length params ≡ width + 1) × ((j : ℕ) → j < width + 1 → item params j ≡ nought)
+  Reached (suc rounds) params =
+      (length params ≡ width + 1)
+        × ((before : List Float) × Reached rounds before × Proposed before params × (improves before params ≡ true))
+
+  -- Why the solver stopped with these parameters.
+  abbrev pub Finished : ℕ → Bool → List Float → Type 0
+  Finished rounds converged params =
+      Reached rounds params
+        × (((converged ≡ true) × (step_fault alpha high width table labels params ≡ None))
+          ⊎ ((converged ≡ false) × Unfinished params
+              × ((rounds ≡ most)
+                ⊎ ((rounds < most) × ((after : List Float) × Proposed params after × (is_finite (total_loss after) ≡ true)
+                    × (improves params after ≡ false))))))
+
+  -- The step that failed, and why.
+  abbrev pub Failed : Error → Type 0
+  Failed error =
+      (rounds : ℕ) × (params : List Float) × (rounds ≤ most) × Reached rounds params
+        × ((step_fault alpha high width table labels params ≡ Some error)
+          ⊎ ((rounds < most) × Unfinished params
+              × (Stuck (length params) (length labels) (newton_grid alpha high width table labels params (length labels)) error
+                ⊎ ((error ≡ NonFinite) × ((after : List Float) × Proposed params after × (is_finite (total_loss after) ≡ false))))))
+
+abbrev pub settings_fine : Float → ℕ → Float → Bool
+settings_fine alpha most tolerance = penalty_fine alpha && not (eqb most 0) && is_finite tolerance && not (le tolerance nought)
+
+abbrev pub logistic_checks : LogisticRegression → Matrix → List ℕ → Option Error
+logistic_checks self x y =
+    or_next (fit_fault (length y) x)
+      (needs (settings_fine self.alpha self.max_iter self.tolerance) InvalidParameter)
+
+abbrev pub logistic_labelled : LogisticRegression → Matrix → List ℕ → Option Error → Type 0
+logistic_labelled self x y fault =
+    ((fault ≡ Some InvalidLabel) × ((low high : ℕ) → TwoLabels y low high → ⊥))
+      ⊎ ((low : ℕ) × (high : ℕ) × TwoLabels y low high
+          × After (needs (ltb (x.width + 1) (2 ^ 64)) Shape)
+              (λ fault. elim fault [
+                | None ↦ ⊤
+                | Some error ↦ Failed self.alpha self.tolerance high x.width x.values y self.max_iter error
+                ]) fault)
+
+-- The two labels, the number of steps, how the solver stopped, and what it means to converge.
+abbrev pub logistic_fits : LogisticRegression → Matrix → List ℕ → LogisticModel → Type 0
+logistic_fits self x y model =
+    (low : ℕ) × (high : ℕ) × (rounds : ℕ) × (converged : Bool)
+      × (model.classes ≡ low ∷ high ∷ [])
+      × TwoLabels y low high
+      × (model.training ≡ Some (rounds, converged))
+      × (rounds ≤ self.max_iter)
+      × Finished self.alpha self.tolerance high x.width x.values y self.max_iter rounds converged (model.linear.intercept ∷ model.linear.coefficients)
+      × (converged ≡ true → Settled self.alpha self.tolerance high x.width x.values y (model.linear.intercept ∷ model.linear.coefficients))
+
+abbrev pub logistic_refuses : LogisticRegression → Matrix → List ℕ → Option Error → Type 0
+logistic_refuses self x y = After (logistic_checks self x y) (logistic_labelled self x y)
 
 -- ---- Saved models
 

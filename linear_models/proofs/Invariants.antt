@@ -11,7 +11,7 @@ from RattleIeee.Compare use le
 from RattleIeee.Float use binary64
 from RattleGenerated.Prelude use Some
 from Rattle.core.specs.Numbers.F64 use abs
-from std.Bool use false, true
+from std.Bool use Bool, false, true
 from native.List use drop, get_elem?, get_or, length
 from std.Logic use ◌⊎◌, ◌≢◌
 from std.Path use ◌≡◌
@@ -142,6 +142,7 @@ two_labels = record {
     low : (at : ℕ) × (get_elem? now.y.now at ≡ Some now.lo);
     high : (at : ℕ) × (get_elem? now.y.now at ≡ Some now.hi);
     order : now.lo ≤ now.hi;
+    within : (k label : ℕ) → k < now.i → get_elem? now.y.now k ≡ Some label → (now.lo ≤ label) × (label ≤ now.hi);
   };
   loop-i-2 = λ now. record {
     inside : now.i ≤ length now.y.now;
@@ -163,6 +164,8 @@ step = record {
     inside : now.i ≤ length now.y.now;
     done : (k : ℕ) → k < now.size → numbers.item now.grad k
       ≡ specs.gradient now.alpha now.positive now.x.now.width now.x.now.values now.y.now now.params.now now.i k;
+    clean : (k : ℕ) → k < now.i → is_finite (specs.score_of now.params.now now.x.now.width now.x.now.values k) ≡ true;
+    grid : specs.Agrees now.size (specs.newton_grid now.alpha now.positive now.x.now.width now.x.now.values now.y.now now.params.now now.i) now.upper;
   };
   loop-j-2 = λ now. record {
     long : length now.grad ≡ now.size;
@@ -176,6 +179,8 @@ step = record {
     inside : now.j ≤ now.size;
     small : now.settled ≡ true → (k : ℕ) → k < now.j
       → le (abs (numbers.item now.grad k)) now.tolerance ≡ true;
+    fine : (k : ℕ) → k < now.j → is_finite (numbers.item now.grad k) ≡ true;
+    large : now.settled ≡ false → (k : ℕ) × (k < now.j) × (le (abs (numbers.item now.grad k)) now.tolerance ≡ false);
   };
 }
 
@@ -184,6 +189,42 @@ impl-Classifier-for-LogisticRegression-fit = record {
   loop-x = λ now. record {
     long : length now.params ≡ now.size;
     few : now.rounds ≤ now.self.now.max_iter;
+    objective : now.objective ≡ specs.total_loss now.self.now.alpha now.self.now.tolerance now.hi now.x.now.width now.x.now.values now.y.now now.self.now.max_iter now.params;
+    reached : specs.Reached now.self.now.alpha now.self.now.tolerance now.hi now.x.now.width now.x.now.values now.y.now now.self.now.max_iter now.rounds now.params;
   };
-  loop-tries = λ now. length now.candidate ≡ now.size;
+}
+
+abbrev pub loss : goal.loss-given {0}
+loss = record {
+  loop-j = λ now. record {
+    past : 0 < now.j;
+    done : now.total ≡ specs.ridge_cost now.alpha now.params.now (now.j - 1);
+    inside : now.j ≤ length now.params.now;
+  };
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.y.now;
+    done : now.total ≡ specs.loss now.alpha now.positive now.x.now.width now.x.now.values now.y.now now.params.now now.i;
+  };
+}
+
+abbrev pub halfway : goal.halfway-given {0}
+halfway = record {
+  loop-j = λ now. record {
+    long : length now.candidate.old ≡ length now.args.candidate.old;
+    inside : now.j ≤ length now.params.now;
+    done : (k : ℕ) → k < now.j → numbers.number (numbers.item now.candidate.old k)
+      ≡ add binary64 (mul binary64 (numbers.number specs.half) (numbers.number (numbers.item now.params.now k)))
+          (mul binary64 (numbers.number specs.half) (numbers.number (numbers.item now.args.candidate.old k)));
+    later : (k : ℕ) → now.j ≤ k → numbers.item now.candidate.old k ≡ numbers.item now.args.candidate.old k;
+  };
+}
+
+abbrev pub search : goal.search-given {0}
+search = record {
+  loop-tries = λ now. record {
+    long : length now.candidate ≡ length now.params.now;
+    few : now.tries ≤ 40;
+    loss : now.next ≡ specs.total_loss now.alpha now.alpha now.positive now.x.now.width now.x.now.values now.y.now 0 now.candidate;
+    halved : specs.Halvings (specs.total_loss now.alpha now.alpha now.positive now.x.now.width now.x.now.values now.y.now 0) now.bound now.params.now now.args.first now.tries now.candidate;
+  };
 }

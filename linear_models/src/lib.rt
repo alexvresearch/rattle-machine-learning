@@ -430,9 +430,20 @@ fn sigmoid(z: f64) -> Float
     if z < 0.0 { tail / (one + tail) } else { one / (one + tail) }
 }
 
+/// What one row adds to the loss, from its score.
+#[inline(always)]
+fn cost(z: f64, hit: bool) -> Float
+    ensures { result ≡ specs.cost hit (numbers.number z) }
+{
+    let margin = if hit { z } else { -z };
+    let tail = (-margin.abs()).exp();
+    float((-margin).max(0.0)) + float(tail.ln_1p())
+}
+
 fn loss(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64) -> Float
     requires rows { length y.now ≤ x.now.height }
     requires wide { length params.now ≡ x.now.width + 1 }
+    ensures { result ≡ specs.loss alpha positive x.now.width x.now.values y.now params.now (length y.now) }
 {
     let mut total = float(0.0);
     let mut j = 1usize;
@@ -444,9 +455,7 @@ fn loss(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64) ->
     let mut i = 0usize;
     while i < y.len() {
         let z = linear(params[0], &params[1..], x.row(i));
-        let margin = if y[i] == positive { z } else { -z };
-        let tail = (-margin.abs()).exp();
-        total = total + (float((-margin).max(0.0)) + float(tail.ln_1p()));
+        total = total + cost(z, y[i] == positive);
         i += 1;
     }
     total
@@ -454,7 +463,8 @@ fn loss(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64) ->
 
 /// The two labels in ascending order, or `None` unless there are exactly two.
 fn two_labels(y: &[usize]) -> Option<(usize, usize)>
-    ensures { (it : _) → result ≡ Some it → specs.TwoLabels y.now it.0 it.1 }
+    ensures both { (it : _) → result ≡ Some it → specs.TwoLabels y.now it.0 it.1 }
+    ensures none { result ≡ None → (low high : ℕ) → specs.TwoLabels y.now low high → ⊥ }
 {
     if y.is_empty() {
         return None;
@@ -482,12 +492,41 @@ fn two_labels(y: &[usize]) -> Option<(usize, usize)>
 
 fn halfway(candidate: &mut [f64], params: &[f64])
     requires paired { length candidate.old ≡ length params.now }
+    ensures { specs.Halfway params.now candidate.old candidate.new }
 {
     let mut j = 0usize;
     while j < params.len() {
         candidate[j] = plain(float(0.5) * float(params[j]) + float(0.5) * float(candidate[j]));
         j += 1;
     }
+}
+
+#[inline(always)]
+fn accepted(next: Float, bound: Float) -> bool
+    ensures { result ≡ specs.accepted next bound }
+{ plain(next).is_finite() && next <= bound }
+
+/// Halve the way back to the old parameters until the loss is within the
+/// bound, at most 40 times.
+fn search(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64, first: Vec<f64>, bound: Float) -> (Vec<f64>, Float)
+    requires rows { length y.now ≤ x.now.height }
+    requires wide { length params.now ≡ x.now.width + 1 }
+    requires paired { length first ≡ length params.now }
+    ensures long { length result.0 ≡ length params.now }
+    ensures loss { result.1 ≡ specs.total_loss alpha alpha positive x.now.width x.now.values y.now 0 result.0 }
+    ensures searched {
+        specs.Searched (specs.total_loss alpha alpha positive x.now.width x.now.values y.now 0) bound params.now first result.0
+    }
+{
+    let mut candidate = first;
+    let mut next = loss(x, y, positive, &candidate, alpha);
+    let mut tries = 0usize;
+    while tries < 40 && !accepted(next, bound) {
+        halfway(&mut candidate, params);
+        next = loss(x, y, positive, &candidate, alpha);
+        tries += 1;
+    }
+    (candidate, next)
 }
 
 /// One Newton step is a penalized weighted least-squares fit. `None` means
@@ -499,6 +538,17 @@ fn step(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64, to
     ensures settled {
         result ≡ Ok None → length y.now ≡ x.now.height
         → specs.Settled alpha tolerance positive x.now.width x.now.values y.now params.now
+    }
+    ensures told {
+        elim result [
+          | Err error ↦ specs.step_fault alpha positive x.now.width x.now.values y.now params.now ≡ Some error
+          | Ok _ ↦ specs.step_fault alpha positive x.now.width x.now.values y.now params.now ≡ None
+          ]
+    }
+    ensures onward {
+        (it : _) → result ≡ Ok (Some it)
+        → specs.Unsettled alpha tolerance positive x.now.width x.now.values y.now params.now
+          × specs.Agrees (length params.now) (specs.newton_grid alpha positive x.now.width x.now.values y.now params.now (length y.now)) it
     }
 {
     let size = params.len();
@@ -546,25 +596,20 @@ fn step(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64, to
     Ok(if settled { None } else { Some(upper) })
 }
 
+fn settings_fine(alpha: f64, max_iter: usize, tolerance: f64) -> bool
+    ensures { result ≡ specs.settings_fine alpha max_iter tolerance }
+{
+    alpha.is_finite() && !(alpha < 0.0) && max_iter != 0 && tolerance.is_finite() && !(tolerance <= 0.0)
+}
+
 impl Classifier for LogisticRegression {
     type Model = LogisticModel;
-    // The two labels, the number of steps, and what it means to converge.
-    ghost fits = {
-        λ self x y model.
-            (low : ℕ) × (high : ℕ) × (rounds : ℕ) × (converged : Bool)
-              × (model.classes ≡ low ∷ high ∷ [])
-              × specs.TwoLabels y low high
-              × (model.training ≡ Some (rounds, converged))
-              × (rounds ≤ self.max_iter)
-              × (converged ≡ true
-                  → specs.Settled self.alpha self.tolerance high x.width x.values y (model.linear.intercept ∷ model.linear.coefficients))
-    };
+    ghost fits = { specs.logistic_fits };
+    ghost refuses = { specs.logistic_refuses };
 
     fn fit(&self, x: &Matrix, y: &[usize]) -> Result<LogisticModel, Error> {
         x.check_fit(y.len())?;
-        if !self.alpha.is_finite() || self.alpha < 0.0 || self.max_iter == 0
-            || !self.tolerance.is_finite() || self.tolerance <= 0.0
-        {
+        if !settings_fine(self.alpha, self.max_iter, self.tolerance) {
             return Err(Error::InvalidParameter);
         }
         let Some((lo, hi)) = two_labels(y) else {
@@ -585,22 +630,16 @@ impl Classifier for LogisticRegression {
             if rounds == self.max_iter {
                 break;
             }
-            let mut candidate = solve(&upper, size, x.rows())?;
-            let mut next = loss(x, y, hi, &candidate, self.alpha);
+            let first = solve(&upper, size, x.rows())?;
             // Summing one term per row can hide a tiny improvement at the
             // optimum. Leave room for rounding, then check the gradient again.
             let terms = count(x.rows().saturating_add(size));
             let bound = objective + float(2.0) * float(f64::EPSILON) * terms * objective;
-            let mut tries = 0usize;
-            while tries < 40 && !(plain(next).is_finite() && next <= bound) {
-                halfway(&mut candidate, &params);
-                next = loss(x, y, hi, &candidate, self.alpha);
-                tries += 1;
-            }
+            let (candidate, next) = search(x, y, hi, &params, self.alpha, first, bound);
             if !plain(next).is_finite() {
                 return Err(Error::NonFinite);
             }
-            if next > bound {
+            if !accepted(next, bound) {
                 break;
             }
             params = candidate;
