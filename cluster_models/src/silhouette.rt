@@ -6,9 +6,10 @@ use tables::{Error, Matrix};
 
 ghost { use Rattle.counting.specs as counts };
 ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.tables.specs as faults };
 ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
 ghost { from Rattle.core.specs.Numbers.F64 use rounded };
-ghost { from RattleGenerated.Prelude use Ok };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from RattleIeee.Arithmetic use div };
 ghost { from RattleIeee.Float use binary64 };
 ghost { from RattleIntegers.Integer use pos };
@@ -25,6 +26,15 @@ pub fn silhouette_score(x: &Matrix, labels: &[usize]) -> Result<f64, Error>
           → (keys : _) × (ids : _) × counts.Ascending keys
             × ((label : ℕ) → counts.Among label keys ↔ counts.Among label labels.now) × counts.Decodes keys ids labels.now
             × (numbers.number it ≡ specs.silhouette x.now.width x.now.values ids (length keys) x.now.height)
+    }
+    ensures told {
+        specs.Checked (faults.fit_fault (length labels.now) x.now)
+          (λ rest. (keys : _) × (ids : _) × counts.Ascending keys
+            × ((label : ℕ) → counts.Among label keys ↔ counts.Among label labels.now) × counts.Decodes keys ids labels.now
+            × elim rest [
+              | Err error ↦ specs.silhouette_fault x.now.width x.now.values ids (length keys) x.now.height ≡ Some error
+              | Ok _ ↦ specs.silhouette_fault x.now.width x.now.values ids (length keys) x.now.height ≡ None
+              ]) result
     }
 {
     x.check_fit(labels.len())?;
@@ -58,6 +68,12 @@ fn reach(x: &Matrix, row: usize, ids: &[usize], groups: usize) -> Result<Vec<f64
     ensures summed {
         (it : _) → result ≡ Ok it → (c : ℕ) → c < groups
           → numbers.number (get_or it c numbers.zero) ≡ specs.reached x.now.width x.now.values ids.now row c x.now.height
+    }
+    ensures told {
+        elim result [
+          | Err error ↦ specs.reach_fault x.now.width x.now.values ids.now x.now.height row ≡ Some error
+          | Ok _ ↦ specs.reach_fault x.now.width x.now.values ids.now x.now.height row ≡ None
+          ]
     }
 {
     let mut sums = vec![0.0; groups];

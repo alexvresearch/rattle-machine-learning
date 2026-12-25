@@ -5,7 +5,7 @@ from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from Rattle.counting.specs use gathered
 from Rattle.tables.specs use finite_fault, first_fault, needs, new_fault, or_next, select_fault, width_fault
 from Rattle.tables.types use Error, Matrix
-from Rattle.tables.types.Error use Empty, InvalidModel, InvalidParameter, NonFinite
+from Rattle.tables.types.Error use Empty, InvalidLabel, InvalidModel, InvalidParameter, NonFinite
 from Rattle.core.specs.Numbers.Elementary.Models.Log use ln64
 from RattleIeee.Bits use of_bits
 from Rattle.draws.specs use Settled, drawn, moved
@@ -351,6 +351,21 @@ mod _ (width : ℕ) (table : List Float) (ids : List ℕ) where
   -- The mean distance from row i to the others in its own group.
   abbrev pub within : (rows i : ℕ) → Float
   within rows i = div binary64 (reached i (get_or ids i 0) rows) (rounded (pos (size ids (get_or ids i 0) rows - 1)))
+
+-- A summed distance from row i must stay finite as each row is added.
+abbrev pub reach_step : (width : ℕ) (table : List Float) (ids : List ℕ) (i n : ℕ) → Option Error
+reach_step width table ids i n = needs (is_finite (reached width table ids i (get_or ids n 0) (suc n))) NonFinite
+
+abbrev pub reach_fault : (width : ℕ) (table : List Float) (ids : List ℕ) (rows i : ℕ) → Option Error
+reach_fault width table ids rows i = first_fault (reach_step width table ids i) 0 rows
+
+-- Only a row with others in its group needs the distances.
+abbrev pub score_step : (width : ℕ) (table : List Float) (ids : List ℕ) (rows i : ℕ) → Option Error
+score_step width table ids rows i = cond (ltb 1 (size ids (get_or ids i 0) rows)) (reach_fault width table ids rows i) None
+
+abbrev pub silhouette_fault : (width : ℕ) (table : List Float) (ids : List ℕ) (groups rows : ℕ) → Option Error
+silhouette_fault width table ids groups rows =
+    or_next (needs (not (ltb groups 2) && not (eqb groups rows)) InvalidLabel) (first_fault (score_step width table ids rows) 0 rows)
 
 -- The least of these values, except the one at `own`.
 abbrev pub nearest_other : (ℕ → Float) → ℕ → ℕ → Float

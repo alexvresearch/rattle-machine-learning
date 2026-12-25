@@ -26,10 +26,11 @@ from Rattle.cluster_models.crate.proofs.Lists use below-set, below-snoc, codes-b
 from Rattle.cluster_models.crate.proofs.Means use counted-next, means-next, room, size-none
 use Rattle.numeric.specs as numbers
 use Rattle.draws.specs as draws
+use Rattle.counting.specs as counts
 from Rattle.numeric.specs.Rows use below-both
 use Rattle.tables.specs as faults
 from Rattle.tables.types use Error, Matrix
-from Rattle.tables.types.Error use InvalidParameter, NonFinite
+from Rattle.tables.types.Error use InvalidLabel, InvalidParameter, NonFinite
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from RattleIeee.Compare use le, lt
 use Rattle.wire.specs as wire
@@ -45,7 +46,7 @@ from native.Nat use mul-le-mul_right
 from RattleGenerated.Prelude use Err, None, Ok, Option, Some
 from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-drop, length-set, length-take_of_le, set, take
 from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
 from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
 pub ruleset default_tactic = (auto)
@@ -568,10 +569,29 @@ silhouette-reach-loop-j-init known =
       summed = λ c _.
         ap (λ it. numbers.number (get_or it c numbers.zero)) known.vec!from_zero-sums.ensures.elements
           ∙ ap numbers.number (zeros known.args.groups c);
+      clean = λ n less. absurd (omega only less);
     }
 
 pub silhouette-reach-loop-j-preserved : goal.silhouette-reach-loop-j-preserved-goal
 silhouette-reach-loop-j-preserved known =
+    let x = known.args.x.now in
+    let ids = known.args.ids.now in
+    let j = known.loop-j.j in
+    let place = known.element-ids.value in
+    let sums = known.loop-j.sums in
+    let label = read ids j place 0 known.element-ids.is in
+    let small-sum = known.requires.named j place known.element-ids.is in
+    let old : numbers.number known.element-value.value ≡ specs.reached x.width x.values ids known.args.row place j =
+      ap numbers.number (sym (read sums place known.element-value.value numbers.zero
+        (ap (λ it. get_elem? it place) (sym known.deref.ensures.value) ∙ known.element-value.is))) ∙ known.loop-j.invariant.summed place small-sum in
+    let gap : known.sqrt.result ≡ sqrt binary64 (numbers.squared (numbers.row_of x.width x.values known.args.row) (numbers.row_of x.width x.values j)) =
+      known.sqrt.ensures.value ∙ ap (sqrt binary64) (known.float-2.ensures.value ∙ known.squared.ensures.value
+        ∙ ap₂ numbers.squared known.row.ensures.value known.row-2.ensures.value) in
+    let sum : is_finite known.plain-sum.result ≡ is_finite (specs.reached x.width x.values ids known.args.row (get_or ids j 0) (suc j)) =
+      sym (number-finite known.plain-sum.result)
+        ∙ ap is_finite (known.plain-sum.ensures.value ∙ ap₂ (add binary64) (known.float.ensures.value ∙ old) gap
+          ∙ sym (reach-here x.width x.values ids known.args.row place j label)
+          ∙ ap (λ c. specs.reached x.width x.values ids known.args.row c (suc j)) (sym label)) in
     let before = known.loop-j.invariant in
     let next = known.j.is in
     let j = known.loop-j.j in
@@ -606,6 +626,8 @@ silhouette-reach-loop-j-preserved known =
               ap numbers.number (get_or-set-ne sums place c known.plain-sum.result numbers.zero apart) ∙ before.summed c less
                 ∙ sym (reach-past x.width x.values ids known.args.row c j (λ is. apart (sym label ∙ is)))
           ]) ∙ ap (specs.reached x.width x.values ids known.args.row c) up;
+      clean = clean-next (specs.reach_step x.width x.values ids known.args.row) j known.j.result next before.clean
+        (ap (λ it. faults.needs it NonFinite) (sym sum ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is));
     }
 
 pub silhouette-reach-returns-clause-summed : goal.silhouette-reach-returns-clause-summed-goal
@@ -695,6 +717,19 @@ silhouette-silhouette_score-loop-i-preserved known =
           ∙ ap (specs.separated x.width x.values ids groups rows) up in
     record {
       inside = (let test = known.loop-i-test.is in let rows-is = known.rows-2.ensures.value in omega only (test, rows-is, next));
+      clean = clean-next (specs.score_step x.width x.values ids rows) i known.i.result next before.clean
+        (elim known.if-deref-gt1.branch [
+          | inl way ↦
+              ap (λ b. cond b (specs.reach_fault x.width x.values ids rows i) None)
+                  (let is = way.if-deref-gt1.is in
+                    let more : ltb 1 (specs.size ids (get_or ids i 0) rows) ≡ true = grind only (is, count-is, own-is) in more)
+                ∙ ap (λ list. specs.reach_fault x.width x.values list rows i) (sym way.deref-then-deref-gt1.ensures.value)
+                ∙ told-ok _ way.reach-sums.result way.in_ok-sums.field-0 way.in_ok-sums.is way.reach-sums.ensures.told
+          | inr way ↦
+              ap (λ b. cond b (specs.reach_fault x.width x.values ids rows i) None)
+                (let is = way.if-deref-gt1.is in
+                  let none : ltb 1 (specs.size ids (get_or ids i 0) rows) ≡ false = grind only (is, count-is, own-is) in none)
+          ]);
       total = elim known.if-deref-gt1.branch [
         | inl way ↦
             let sums = way.in_ok-sums.field-0 in
@@ -1430,3 +1465,99 @@ seeding-plus_plus-loop-seeds-preserved known =
                 (numbers.number known.loop-t.lowest.0, numbers.number known.loop-t.lowest.1)) before.near tries.tried)
         , pushed ) );
     }
+
+-- ---- When a silhouette is refused
+
+pub silhouette-reach-returns-then-not-is_finite-clause-told : goal.silhouette-reach-returns-then-not-is_finite-clause-told-goal
+silhouette-reach-returns-then-not-is_finite-clause-told known =
+    let x = known.args.x.now in
+    let ids = known.args.ids.now in
+    let j = known.loop-j.j in
+    let place = known.element-ids.value in
+    let sums = known.loop-j.sums in
+    let label = read ids j place 0 known.element-ids.is in
+    let small = known.requires.named j place known.element-ids.is in
+    let old : numbers.number known.element-value.value ≡ specs.reached x.width x.values ids known.args.row place j =
+      ap numbers.number (sym (read sums place known.element-value.value numbers.zero
+        (ap (λ it. get_elem? it place) (sym known.deref.ensures.value) ∙ known.element-value.is))) ∙ known.loop-j.invariant.summed place small in
+    let gap : known.sqrt.result ≡ sqrt binary64 (numbers.squared (numbers.row_of x.width x.values known.args.row) (numbers.row_of x.width x.values j)) =
+      known.sqrt.ensures.value ∙ ap (sqrt binary64) (known.float-2.ensures.value ∙ known.squared.ensures.value
+        ∙ ap₂ numbers.squared known.row.ensures.value known.row-2.ensures.value) in
+    let sum : is_finite known.plain-sum.result ≡ is_finite (specs.reached x.width x.values ids known.args.row (get_or ids j 0) (suc j)) =
+      sym (number-finite known.plain-sum.result)
+        ∙ ap is_finite (known.plain-sum.ensures.value ∙ ap₂ (add binary64) (known.float.ensures.value ∙ old) gap
+          ∙ sym (reach-here x.width x.values ids known.args.row place j label)
+          ∙ ap (λ c. specs.reached x.width x.values ids known.args.row c (suc j)) (sym label)) in
+    one-broken (specs.reach_step x.width x.values ids known.args.row) NonFinite x.height j
+      (let test = known.loop-j-test.is in let long = known.len.ensures.value in let paired = known.requires.paired in omega only (test, long, paired))
+      known.loop-j.invariant.clean
+      (ap (λ it. faults.needs it NonFinite) (sym sum ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is))
+
+pub silhouette-reach-returns-clause-told : goal.silhouette-reach-returns-clause-told-goal
+silhouette-reach-returns-clause-told known =
+    let x = known.args.x.now in
+    all-clean (specs.reach_step x.width x.values known.args.ids.now known.args.row) x.height known.loop-j.j
+      (let test = known.loop-j-test.is in let long = known.len.ensures.value in let paired = known.requires.paired in omega only (test, long, paired))
+      known.loop-j.invariant.clean
+
+pub silhouette-silhouette_score-returns-in_err-sums-clause-told : goal.silhouette-silhouette_score-returns-in_err-sums-clause-told-goal
+silhouette-silhouette_score-returns-in_err-sums-clause-told known =
+    let x = known.args.x.now in
+    let ids = known.encode-keys.result.1 in
+    let groups = known.len-groups.result in
+    let fits : faults.fit_fault (length known.args.labels.now) x ≡ None =
+      ap (λ n. faults.fit_fault n x) (sym known.len.ensures.value)
+        ∙ told-ok _ known.check_fit.result known.in_ok-check_fit.field-0 known.in_ok-check_fit.is known.check_fit.ensures.told in
+    let enough : faults.needs (not (ltb (length known.encode-keys.result.0) 2) && not (eqb (length known.encode-keys.result.0) x.height)) InvalidLabel ≡ None =
+      let some = known.if-groups-lt2.is in let apart = known.if-groups-rows.is in
+      let long = known.len-groups.ensures.value in let tall = known.rows.ensures.value in
+      grind only (some, apart, long, tall) in
+    let i = known.loop-i.i in
+    let own = known.element-value.value in
+    let at = ap (λ it. get_elem? it i) (sym known.deref-own.ensures.value) ∙ known.element-value.is in
+    let small : own < groups =
+      silhouette-named known.encode-keys.ensures.decodes known.len-groups.ensures.value known.deref-own.ensures.value i own known.element-value.is in
+    let tall : length ids ≡ x.height =
+      known.encode-keys.ensures.decodes.0 ∙ sym known.len.ensures.value ∙ sym (known.check_fit.ensures.same known.in_ok-check_fit.is) in
+    let size : known.element-value-2.value ≡ specs.size ids (get_or ids i 0) x.height =
+      sym (read known.sizes-counts.result own known.element-value-2.value 0
+        (ap (λ it. get_elem? it own) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is)) ∙ known.sizes-counts.ensures.counted own small
+        ∙ ap₂ (λ (list : List ℕ) (n : ℕ). specs.size list own n) known.deref.ensures.value (ap length known.deref.ensures.value ∙ tall)
+        ∙ ap (λ own. specs.size ids own x.height) (sym (read ids i own 0 at)) in
+    let more : ltb 1 (specs.size ids (get_or ids i 0) x.height) ≡ true = let is = known.if-deref-gt1.is in grind only (is, size) in
+    let bad = one-broken (specs.score_step x.width x.values ids x.height) known.in_err-sums.field-0 x.height i
+      (let test = known.loop-i-test.is in let rows = known.rows-2.ensures.value in omega only (test, rows)) known.loop-i.invariant.clean
+      (ap (λ b. cond b (specs.reach_fault x.width x.values ids x.height i) None) more
+        ∙ ap (λ list. specs.reach_fault x.width x.values list x.height i) (sym known.deref-then-deref-gt1.ensures.value)
+        ∙ told-err _ known.reach-sums.result known.in_err-sums.field-0 known.in_err-sums.is known.reach-sums.ensures.told) in
+    subst (λ it. specs.Checked {A = Float} it (λ rest. (keys : List ℕ) × (ids : List ℕ) × counts.Ascending keys
+        × ((label : ℕ) → counts.Among label keys ↔ counts.Among label known.args.labels.now) × counts.Decodes keys ids known.args.labels.now
+        × elim rest [
+          | Err error ↦ specs.silhouette_fault x.width x.values ids (length keys) x.height ≡ Some error
+          | Ok _ ↦ specs.silhouette_fault x.width x.values ids (length keys) x.height ≡ None
+          ]) (Err known.in_err-sums.field-0)) (sym fits)
+      ( known.encode-keys.result.0, ids, known.encode-keys.ensures.ascending, known.encode-keys.ensures.same, known.encode-keys.ensures.decodes
+      , ap (λ it. faults.or_next it (faults.first_fault (specs.score_step x.width x.values ids x.height) 0 x.height)) enough ∙ bad )
+
+pub silhouette-silhouette_score-returns-clause-told : goal.silhouette-silhouette_score-returns-clause-told-goal
+silhouette-silhouette_score-returns-clause-told known =
+    let x = known.args.x.now in
+    let ids = known.encode-keys.result.1 in
+    let groups = known.len-groups.result in
+    let fits : faults.fit_fault (length known.args.labels.now) x ≡ None =
+      ap (λ n. faults.fit_fault n x) (sym known.len.ensures.value)
+        ∙ told-ok _ known.check_fit.result known.in_ok-check_fit.field-0 known.in_ok-check_fit.is known.check_fit.ensures.told in
+    let enough : faults.needs (not (ltb (length known.encode-keys.result.0) 2) && not (eqb (length known.encode-keys.result.0) x.height)) InvalidLabel ≡ None =
+      let some = known.if-groups-lt2.is in let apart = known.if-groups-rows.is in
+      let long = known.len-groups.ensures.value in let tall = known.rows.ensures.value in
+      grind only (some, apart, long, tall) in
+    let good = all-clean (specs.score_step x.width x.values ids x.height) x.height known.loop-i.i
+      (let test = known.loop-i-test.is in let rows = known.rows-2.ensures.value in omega only (test, rows)) known.loop-i.invariant.clean in
+    subst (λ it. specs.Checked {A = Float} it (λ rest. (keys : List ℕ) × (ids : List ℕ) × counts.Ascending keys
+        × ((label : ℕ) → counts.Among label keys ↔ counts.Among label known.args.labels.now) × counts.Decodes keys ids known.args.labels.now
+        × elim rest [
+          | Err error ↦ specs.silhouette_fault x.width x.values ids (length keys) x.height ≡ Some error
+          | Ok _ ↦ specs.silhouette_fault x.width x.values ids (length keys) x.height ≡ None
+          ]) (Ok known.plain.result)) (sym fits)
+      ( known.encode-keys.result.0, ids, known.encode-keys.ensures.ascending, known.encode-keys.ensures.same, known.encode-keys.ensures.decodes
+      , ap (λ it. faults.or_next it (faults.first_fault (specs.score_step x.width x.values ids x.height) 0 x.height)) enough ∙ good )
