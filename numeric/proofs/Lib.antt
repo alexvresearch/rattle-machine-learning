@@ -3,7 +3,7 @@ mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 pub mod Choices
 use Rattle.numeric.crate.needs {𝓁} as goal
 use Rattle.numeric.specs as specs
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
 from Rattle.numeric.crate.proofs.Choices use
@@ -14,7 +14,7 @@ from RattleIeee.Compare use le, lt
 from RattleIeee.Float use Float, binary64, canonicalize, is_nan
 from native.List use
     drop, drop-take, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, length, take
-from std.Bool use cond, false, true
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌, ◌++◌, append_assoc
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
@@ -57,6 +57,22 @@ lookup-loop-nodes-preserved generics known =
         (feature, threshold, left, at, chosen, more);
     }
 
+pick-next : (beats : Float → Float → Bool) (value : ℕ → Float) (i next best best' : ℕ) (b : Bool) → next ≡ i + 1
+    → best ≡ specs.pick beats value i → beats (value best) (value i) ≡ b → best' ≡ cond b i best
+    → best' ≡ specs.pick beats value next
+pick-next beats value i next best best' b step held test is =
+    let up : suc i ≡ next = omega only step in
+    is ∙ ap (cond b i) held
+      ∙ ap (λ it. cond it i (specs.pick beats value i)) (sym (ap (λ it. beats (value it) (value i)) (sym held) ∙ test))
+      ∙ ap (specs.pick beats value) up
+
+pick-one : (beats : Float → Float → Bool) (value : ℕ → Float) → 0 ≡ specs.pick beats value 1
+pick-one beats value = same (beats (value 0) (value 0))
+  where
+    same : (b : Bool) → ◌≡◌ {A = ℕ} 0 (cond b 0 0)
+    same true = refl
+    same false = refl
+
 pub largest-loop-i-preserved : goal.largest-loop-i-preserved-goal
 largest-loop-i-preserved known =
     let before = known.loop-i.invariant in
@@ -84,6 +100,10 @@ largest-loop-i-preserved known =
               (first-kept smaller-strict (specs.item values) known.loop-i.i known.loop-i.best before.first
                 (test false way.if-values-values.is))
           ]);
+      exact = elim known.if-values-values.branch [
+        | inl way ↦ pick-next specs.smaller (specs.item values) known.loop-i.i known.i.result known.loop-i.best _ true next before.exact (test true way.if-values-values.is) way.best-is
+        | inr way ↦ pick-next specs.smaller (specs.item values) known.loop-i.i known.i.result known.loop-i.best _ false next before.exact (test false way.if-values-values.is) way.best-is
+        ];
     }
 
 pub largest-returns-clause-first : goal.largest-returns-clause-first-goal
@@ -135,6 +155,10 @@ nearest-loop-c-preserved known =
           | inr way ↦ subst (λ it. specs.First specs.farther away (c + 1) it) (sym way.best-is)
               (first-kept farther-strict away c known.loop-c.best before.first (test false way.if-d-distance.is))
           ]);
+      exact = elim known.if-d-distance.branch [
+        | inl way ↦ pick-next specs.farther away known.loop-c.c known.c.result known.loop-c.best _ true next before.exact (test true way.if-d-distance.is) way.best-is
+        | inr way ↦ pick-next specs.farther away known.loop-c.c known.c.result known.loop-c.best _ false next before.exact (test false way.if-d-distance.is) way.best-is
+        ];
     }
 
 pub fill-loop-i-preserved : goal.fill-loop-i-preserved-goal
