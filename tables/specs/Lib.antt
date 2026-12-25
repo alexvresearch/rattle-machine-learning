@@ -1,3 +1,4 @@
+pub mod Faults
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌^◌
 from Rattle.core.specs.Numbers.F64.Plain use is_finite, is_infinite
 from Rattle.tables.types use Error, Matrix
@@ -19,6 +20,11 @@ beside width left other right (suc row) =
     beside width left other right row ++ (line width left row ++ line other right row)
 
 -- Why each table method refuses its input. The first check that fails counts.
+
+-- One check after another.
+abbrev pub or_next : Option Error → Option Error → Option Error
+or_next None next = next
+or_next (Some error) _ = Some error
 
 -- The first cell that is missing or infinite.
 abbrev pub finite_fault : List Float → Option Error
@@ -55,3 +61,8 @@ hstack_fault left right =
       (cond (ltb ((left.width + right.width) * left.height) (2 ^ 64) && ltb (left.width + right.width) (2 ^ 64))
         (infinite_fault (beside left.width left.values right.width right.values left.height)) (Some Shape))
       (Some LengthMismatch)
+
+-- What a table of cells becomes, each cell by its place and value.
+abbrev pub mapped : (ℕ → Float → Float) → ℕ → List Float → List Float
+mapped gives from [] = []
+mapped gives from (cell ∷ rest) = gives from cell ∷ mapped gives (suc from) rest

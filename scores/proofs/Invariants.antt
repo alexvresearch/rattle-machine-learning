@@ -4,6 +4,7 @@ use Rattle.scores.crate.given {𝓁} as goal
 use Rattle.scores.specs as specs
 use Rattle.counting.specs as counts
 use Rattle.numeric.specs as numbers
+use Rattle.tables.specs as faults
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use Some
 from native.List use drop, get_elem?, length, take
@@ -44,6 +45,7 @@ abbrev pub decisions : goal.decisions-given {0}
 decisions = record {
   loop-i = λ now. record {
     inside : now.i ≤ length now.scores.now;
+    clean : faults.finite_fault (drop now.i now.scores.now) ≡ faults.finite_fault now.scores.now;
     checked : (j : ℕ) (x : _) → j < now.i → get_elem? now.scores.now j ≡ Some x → is_finite x ≡ true;
   };
 }
@@ -76,6 +78,7 @@ abbrev pub log_loss : goal.log_loss-given {0}
 log_loss = record {
   loop-i = λ now. record {
     inside : now.i ≤ length now.probabilities.now;
+    clean : specs.chance_fault (drop now.i now.probabilities.now) ≡ specs.chance_fault now.probabilities.now;
     same : specs.surprises now.positive now.loss (drop now.i now.actual.now) (drop now.i now.probabilities.now)
       ≡ specs.surprises now.positive numbers.zero now.actual.now now.probabilities.now;
   };
@@ -85,6 +88,8 @@ abbrev pub errors : goal.errors-given {0}
 errors = record {
   loop-i = λ now. record {
     inside : now.i ≤ length now.actual.now;
+    clean : faults.finite_fault (specs.gaps (drop now.i now.actual.now) (drop now.i now.predicted.now))
+      ≡ faults.finite_fault (specs.gaps now.actual.now now.predicted.now);
     same : specs.peak now.scale (specs.gaps (drop now.i now.actual.now) (drop now.i now.predicted.now))
       ≡ specs.peak numbers.zero (specs.gaps now.actual.now now.predicted.now);
   };
@@ -100,6 +105,8 @@ abbrev pub spread : goal.spread-given {0}
 spread = record {
   loop-i = λ now. record {
     inside : now.i ≤ length now.values.now;
+    clean : faults.finite_fault (specs.away now.origin now.offset (drop now.i now.values.now))
+      ≡ faults.finite_fault (specs.away now.origin now.offset now.values.now);
     same : specs.peak now.scale (specs.away now.origin now.offset (drop now.i now.values.now))
       ≡ specs.peak numbers.zero (specs.away now.origin now.offset now.values.now);
   };

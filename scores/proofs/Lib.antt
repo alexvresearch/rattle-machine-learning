@@ -6,6 +6,7 @@ use Rattle.scores.crate.needs {𝓁} as goal
 use Rattle.scores.specs as specs
 use Rattle.counting.specs as counts
 use Rattle.numeric.specs as numbers
+use Rattle.tables.specs as faults
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌*◌, ◌^◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
@@ -16,7 +17,7 @@ use Rattle.numeric.specs.Order as order
 from Rattle.core.specs.Lemmas.Lists use moves_to
 from Rattle.scores.crate.proofs.Rows use
     averaged, away-length, gaps-length, labels-snoc, read, snoc-at, take-next, total-snoc
-from RattleGenerated.Prelude use Some
+from RattleGenerated.Prelude use Err, None, Ok, Some
 from RattleIeee.Arithmetic use add, div, mul
 from RattleIeee.Float use Float, binary64, fin, inf, is_nan, nan
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
@@ -409,3 +410,18 @@ roc_auc_score-returns-clause-ranked known it is =
         (sym (ap numbers.number (sym same) ∙ known.plain.ensures.value
           ∙ ap₂ (λ a b. div binary64 known.loop-i-2.wins (mul binary64 a b)) known.count-4.ensures.value known.count-5.ensures.value))
         area )
+
+pub decisions-returns-clause-told : goal.decisions-returns-clause-told-goal
+decisions-returns-clause-told known =
+    let scores = known.args.scores.now in
+    let actual = known.args.actual.now in
+    let test = known.loop-i-test.is in
+    let long = known.len-3.ensures.value in
+    let over : drop known.loop-i.i scores ≡ [] = drop_of_length-le scores (omega only (test, long)) in
+    let clean : faults.finite_fault scores ≡ None = grind (known.loop-i.invariant.clean, over) in
+    let checked : specs.scored_fault actual scores ≡ None = grind (known.paired.ensures.told, clean) in
+    elim known.match-positive_label.branch [
+      | inl way ↦ subst (λ it. elim it [ Err error ↦ specs.Undecided actual scores error | Ok _ ↦ specs.scored_fault actual scores ≡ None ]) (sym way.value-is) checked
+      | inr way ↦ subst (λ it. elim it [ Err error ↦ specs.Undecided actual scores error | Ok _ ↦ specs.scored_fault actual scores ≡ None ]) (sym way.value-is)
+          (inr (checked, refl, known.positive_label.ensures.none way.in-None.is))
+    ]

@@ -1,0 +1,67 @@
+-- Facts about refused tables for the crates that make new ones.
+mod Faults where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌
+from Rattle.core.specs.Numbers.F64.Plain use is_finite, is_infinite
+from Rattle.tables.specs use finite_fault, infinite_fault, mapped, new_fault
+from Rattle.tables.types use Error
+from Rattle.tables.types.Error use NonFinite
+from RattleGenerated.Prelude use None, Some
+from RattleIeee.Float use Float, canonicalize, fin, inf, nan
+from native.List use get_or, length
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, sym
+
+number-finite : (x : Float) → is_finite (canonicalize x) ≡ is_finite x
+number-finite (fin _ _ _) = refl
+number-finite (inf _) = refl
+number-finite (nan _ _ _) = refl
+
+-- An infinite number isn't finite.
+pub infinite-refused : (cells : List Float) (error : Error) → infinite_fault cells ≡ Some error → finite_fault cells ≡ Some error
+infinite-refused [] error is = is
+infinite-refused (fin s m e ∷ rest) error is = infinite-refused rest error is
+infinite-refused (inf s ∷ rest) error is = is
+infinite-refused (nan s m e ∷ rest) error is = first rest error is
+  where
+    first : (cells : List Float) (error : Error) → infinite_fault cells ≡ Some error → Some NonFinite ≡ Some error
+    first [] error is = absurd (grind only is)
+    first (fin _ _ _ ∷ rest) error is = first rest error is
+    first (inf _ ∷ rest) error is = is
+    first (nan _ _ _ ∷ rest) error is = first rest error is
+
+pub finite-kept : (cells : List Float) → finite_fault cells ≡ None → infinite_fault cells ≡ None
+finite-kept [] is = refl
+finite-kept (fin s m e ∷ rest) is = finite-kept rest is
+finite-kept (inf s ∷ rest) is = absurd (grind only is)
+finite-kept (nan s m e ∷ rest) is = absurd (grind only is)
+
+-- Cells that are what `gives` says, up to which NaN it is, are refused like those.
+pub cells-finite : (gives : ℕ → Float → Float) (z : Float) (from : ℕ) (outputs inputs : List Float) → length outputs ≡ length inputs
+    → ((i : ℕ) → i < length inputs → canonicalize (get_or outputs i z) ≡ gives (from + i) (get_or inputs i z))
+    → finite_fault outputs ≡ finite_fault (mapped gives from inputs)
+cells-finite gives z from [] [] long each = refl
+cells-finite gives z from [] (_ ∷ _) long each = absurd (omega only long)
+cells-finite gives z from (_ ∷ _) [] long each = absurd (omega only long)
+cells-finite gives z from (out ∷ outputs) (cell ∷ inputs) long each =
+    let first : is_finite out ≡ is_finite (gives from cell) =
+      sym (number-finite out) ∙ ap is_finite (each 0 (omega)) ∙ ap (λ it. is_finite (gives it cell)) (let same : from + 0 ≡ from = omega in same) in
+    let rest = cells-finite gives z (suc from) outputs inputs (omega only long)
+      (λ i below. each (suc i) (omega only below) ∙ ap (λ it. gives it (get_or inputs i z)) (let same : from + suc i ≡ suc from + i = omega in same)) in
+    grind only (first, rest)
+
+pub cells-infinite : (gives : ℕ → Float → Float) (z : Float) (from : ℕ) (outputs inputs : List Float) → length outputs ≡ length inputs
+    → ((i : ℕ) → i < length inputs → get_or outputs i z ≡ gives (from + i) (get_or inputs i z))
+    → infinite_fault outputs ≡ infinite_fault (mapped gives from inputs)
+cells-infinite gives z from [] [] long each = refl
+cells-infinite gives z from [] (_ ∷ _) long each = absurd (omega only long)
+cells-infinite gives z from (_ ∷ _) [] long each = absurd (omega only long)
+cells-infinite gives z from (out ∷ outputs) (cell ∷ inputs) long each =
+    let first : is_infinite out ≡ is_infinite (gives from cell) =
+      ap is_infinite (each 0 (omega)) ∙ ap (λ it. is_infinite (gives it cell)) (let same : from + 0 ≡ from = omega in same) in
+    let rest = cells-infinite gives z (suc from) outputs inputs (omega only long)
+      (λ i below. each (suc i) (omega only below) ∙ ap (λ it. gives it (get_or inputs i z)) (let same : from + suc i ≡ suc from + i = omega in same)) in
+    grind only (first, rest)
+
+-- A table of the right size is only refused for an infinite cell.
+pub new-sized : (rows cols : ℕ) (cells : List Float) → 0 < cols → rows * cols ≡ length cells → new_fault rows cols cells ≡ infinite_fault cells
+new-sized rows cols cells wide size = grind

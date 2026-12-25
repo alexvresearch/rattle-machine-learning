@@ -6,15 +6,18 @@ from Rattle.counting.specs use Among, both, count, pairs
 from Rattle.numeric.specs use item, number
 from Rattle.numeric.specs use zero as nought
 from Rattle.scores.types use ClassificationReport, ClassScores
-from RattleGenerated.Prelude use Some
+from RattleGenerated.Prelude use None, Option, Some
+from Rattle.tables.specs use finite_fault, or_next
+from Rattle.tables.types use Error
+from Rattle.tables.types.Error use Empty, InvalidLabel, InvalidParameter, LengthMismatch
 from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
 from RattleIeee.Compare use eq, lt
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64, fin, neg
 from RattleIntegers.Integer use negsuc, pos
-from native.Bool use eqb
+from native.Bool use eqb, ltb
 from native.List use get_elem?, length, take
-from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -219,3 +222,46 @@ surprises _ total [] _ = total
 surprises _ total (_ ∷ _) [] = total
 surprises high total (label ∷ rest) (value ∷ more) =
     surprises high (sub binary64 total (surprise high label value)) rest more
+
+-- Why a score is refused. The first check that fails counts.
+abbrev pub paired_fault : ℕ → ℕ → Option Error
+paired_fault n m = cond (eqb n m) (cond (eqb n 0) (Some Empty) None) (Some LengthMismatch)
+
+abbrev pub scored_fault : List ℕ → List Float → Option Error
+scored_fault actual scores = or_next (paired_fault (length actual) (length scores)) (finite_fault scores)
+
+-- Good scores, but the labels aren't two different ones.
+abbrev pub Unbinary : List ℕ → List Float → Error → Type 0
+Unbinary actual scores error =
+    (scored_fault actual scores ≡ None) × (error ≡ InvalidLabel) × ((high : ℕ) → Binary actual high → ⊥)
+
+abbrev pub Undecided : List ℕ → List Float → Error → Type 0
+Undecided actual scores error = (scored_fault actual scores ≡ Some error) ⊎ Unbinary actual scores error
+
+-- The first number below zero or above one.
+abbrev pub chance_fault : List Float → Option Error
+chance_fault [] = None
+chance_fault (value ∷ rest) = cond (lt value nought || lt (float 1) value) (Some InvalidParameter) (chance_fault rest)
+
+abbrev pub LossRefused : List ℕ → List Float → Error → Type 0
+LossRefused actual values error =
+    Undecided actual values error
+      ⊎ ((scored_fault actual values ≡ None) × ((high : ℕ) × Binary actual high) × (chance_fault values ≡ Some error))
+
+abbrev pub gaps_fault : List Float → List Float → Option Error
+gaps_fault actual predicted =
+    or_next (paired_fault (length actual) (length predicted)) (finite_fault (gaps actual predicted))
+
+abbrev pub square_fault : List Float → List Float → Option Error
+square_fault actual predicted = or_next (gaps_fault actual predicted) (finite_fault [ square (gaps actual predicted) ])
+
+abbrev pub distances : List Float → List Float
+distances actual = away (origin actual) (shares (origin actual) (length actual) nought actual) actual
+
+abbrev pub determination_fault : List Float → List Float → Option Error
+determination_fault actual predicted =
+    or_next (paired_fault (length actual) (length predicted))
+      (or_next (cond (ltb (length actual) 2) (Some InvalidParameter) None)
+        (or_next (finite_fault (gaps actual predicted))
+          (cond (eq (peak nought (gaps actual predicted)) nought) None
+            (or_next (finite_fault (distances actual)) (finite_fault [ determination actual predicted ])))))

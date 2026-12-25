@@ -11,13 +11,14 @@ use tables::Error;
 ghost { use Rattle.counting.specs as counts };
 ghost { use Rattle.numeric.specs as numbers };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
-ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { use Rattle.tables.specs as faults };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from RattleIeee.Arithmetic use div };
 ghost { from RattleIeee.Float use binary64, is_nan };
 ghost { from std.Bool use false };
 ghost { from native.Bool use eqb };
 ghost { from native.List use get_elem?, get_or, length };
-ghost { from std.List use ◌++◌ };
+ghost { from std.List use [], ◌∷◌, ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
 type Float = MaybeNan<f64>;
@@ -34,6 +35,7 @@ fn count(value: usize) -> Float
 
 fn paired(n: usize, m: usize) -> Result<(), Error>
     ensures same { (it : _) → result ≡ Ok it → (n ≡ m) × (0 < n) }
+    ensures told { elim result [ Err error ↦ specs.paired_fault n m ≡ Some error | Ok _ ↦ specs.paired_fault n m ≡ None ] }
 {
     if n != m { return Err(Error::LengthMismatch); }
     if n == 0 { return Err(Error::Empty); }
@@ -47,6 +49,7 @@ pub fn accuracy(actual: &[usize], predicted: &[usize]) -> Result<f64, Error>
         (it : _) → result ≡ Ok it
         → numbers.number it ≡ specs.ratio (counts.pairs eqb actual.now predicted.now) (length actual.now)
     }
+    ensures told { elim result [ Err error ↦ specs.paired_fault (length actual.now) (length predicted.now) ≡ Some error | Ok _ ↦ specs.paired_fault (length actual.now) (length predicted.now) ≡ None ] }
 {
     paired(actual.len(), predicted.len())?;
     let hits = counting::agreements(actual, predicted);
@@ -70,6 +73,7 @@ pub fn confusion_matrix(actual: &[usize], predicted: &[usize]) -> Result<Confusi
     }
     ensures square { (it : _) → result ≡ Ok it → counts.Square it.counts × (length it.counts ≡ length it.labels) }
     ensures counted { (it : _) → result ≡ Ok it → counts.Tabulates it.labels it.counts actual.now predicted.now }
+    ensures told { elim result [ Err error ↦ specs.paired_fault (length actual.now) (length predicted.now) ≡ Some error | Ok _ ↦ specs.paired_fault (length actual.now) (length predicted.now) ≡ None ] }
 {
     paired(actual.len(), predicted.len())?;
     let (labels, counts) = counting::confusion(actual, predicted);
@@ -113,6 +117,7 @@ fn class_scores(label: usize, support: usize, claimed: usize, hits: usize) -> Cl
 
 fn positive_scores(actual: &[usize], predicted: &[usize], label: usize) -> Result<ClassScores, Error>
     ensures { (it : _) → result ≡ Ok it → specs.Scored actual.now predicted.now label it }
+    ensures told { elim result [ Err error ↦ specs.paired_fault (length actual.now) (length predicted.now) ≡ Some error | Ok _ ↦ specs.paired_fault (length actual.now) (length predicted.now) ≡ None ] }
 {
     paired(actual.len(), predicted.len())?;
     let (support, claimed, hits) = counting::class_counts(actual, predicted, label);
@@ -125,6 +130,7 @@ pub fn precision(actual: &[usize], predicted: &[usize], label: usize) -> Result<
         (it : _) → result ≡ Ok it
         → numbers.number it ≡ specs.share (specs.hits actual.now predicted.now label) (counts.count label predicted.now)
     }
+    ensures told { elim result [ Err error ↦ specs.paired_fault (length actual.now) (length predicted.now) ≡ Some error | Ok _ ↦ specs.paired_fault (length actual.now) (length predicted.now) ≡ None ] }
 {
     Ok(positive_scores(actual, predicted, label)?.precision)
 }
@@ -135,6 +141,7 @@ pub fn recall(actual: &[usize], predicted: &[usize], label: usize) -> Result<f64
         (it : _) → result ≡ Ok it
         → numbers.number it ≡ specs.share (specs.hits actual.now predicted.now label) (counts.count label actual.now)
     }
+    ensures told { elim result [ Err error ↦ specs.paired_fault (length actual.now) (length predicted.now) ≡ Some error | Ok _ ↦ specs.paired_fault (length actual.now) (length predicted.now) ≡ None ] }
 {
     Ok(positive_scores(actual, predicted, label)?.recall)
 }
@@ -146,6 +153,7 @@ pub fn f1_score(actual: &[usize], predicted: &[usize], label: usize) -> Result<f
         → numbers.number it
           ≡ specs.balance (specs.hits actual.now predicted.now label) (counts.count label actual.now) (counts.count label predicted.now)
     }
+    ensures told { elim result [ Err error ↦ specs.paired_fault (length actual.now) (length predicted.now) ≡ Some error | Ok _ ↦ specs.paired_fault (length actual.now) (length predicted.now) ≡ None ] }
 {
     Ok(positive_scores(actual, predicted, label)?.f1)
 }
@@ -163,6 +171,7 @@ pub fn classification_report(actual: &[usize], predicted: &[usize]) -> Result<Cl
         → (i : ℕ) (row : _) → get_elem? it.classes i ≡ Some row → specs.Scored actual.now predicted.now row.label row
     }
     ensures averaged { (it : _) → result ≡ Ok it → specs.Averaged it }
+    ensures told { elim result [ Err error ↦ specs.paired_fault (length actual.now) (length predicted.now) ≡ Some error | Ok _ ↦ specs.paired_fault (length actual.now) (length predicted.now) ≡ None ] }
 {
     paired(actual.len(), predicted.len())?;
     let found = counting::tallies(actual, predicted);
@@ -191,6 +200,7 @@ pub fn classification_report(actual: &[usize], predicted: &[usize]) -> Result<Cl
 /// The larger of exactly two labels.
 fn positive_label(actual: &[usize]) -> Option<usize>
     ensures { (it : _) → result ≡ Some it → specs.Binary actual.now it }
+    ensures none { result ≡ None → (high : ℕ) → specs.Binary actual.now high → ⊥ }
 {
     if actual.is_empty() { return None; }
     let first = actual[0];
@@ -212,6 +222,7 @@ fn decisions(actual: &[usize], scores: &[f64]) -> Result<usize, Error>
     ensures same { (it : _) → result ≡ Ok it → length actual.now ≡ length scores.now }
     ensures binary { (it : _) → result ≡ Ok it → specs.Binary actual.now it }
     ensures finite { (it : _) → result ≡ Ok it → specs.Finite scores.now }
+    ensures told { elim result [ Err error ↦ specs.Undecided actual.now scores.now error | Ok _ ↦ specs.scored_fault actual.now scores.now ≡ None ] }
 {
     paired(actual.len(), scores.len())?;
     let mut i = 0usize;
@@ -232,6 +243,7 @@ pub fn roc_auc_score(actual: &[usize], scores: &[f64]) -> Result<f64, Error>
         (it : _) → result ≡ Ok it
         → (high : ℕ) × specs.Binary actual.now high × specs.Area (specs.marked high actual.now scores.now) (numbers.number it)
     }
+    ensures told { elim result [ Err error ↦ specs.Undecided actual.now scores.now error | Ok _ ↦ specs.scored_fault actual.now scores.now ≡ None ] }
 {
     let positive = decisions(actual, scores)?;
     let mut order = Vec::with_capacity(scores.len());
@@ -275,6 +287,11 @@ pub fn log_loss(actual: &[usize], probabilities: &[f64]) -> Result<f64, Error>
           × (numbers.number it
               ≡ div binary64 (specs.surprises high numbers.zero actual.now probabilities.now) (specs.float (length actual.now)))
     }
+    ensures told {
+        elim result [
+            Err error ↦ specs.LossRefused actual.now probabilities.now error
+          | Ok _ ↦ (specs.scored_fault actual.now probabilities.now ≡ None) × (specs.chance_fault probabilities.now ≡ None) ]
+    }
 {
     let positive = decisions(actual, probabilities)?;
     let mut loss = float(0.0);
@@ -292,6 +309,7 @@ pub fn log_loss(actual: &[usize], probabilities: &[f64]) -> Result<f64, Error>
 #[inline(always)]
 fn finite(value: Float) -> Result<f64, Error>
     ensures { (it : _) → result ≡ Ok it → it ≡ value }
+    ensures told { elim result [ Err error ↦ faults.finite_fault (value ∷ []) ≡ Some error | Ok _ ↦ faults.finite_fault (value ∷ []) ≡ None ] }
 {
     let value = plain(value);
     if !value.is_finite() { return Err(Error::NonFinite); }
@@ -310,6 +328,7 @@ fn errors(actual: &[f64], predicted: &[f64], squared: bool) -> Result<(f64, f64)
         → (it.0 ≡ specs.peak numbers.zero (specs.gaps actual.now predicted.now))
           × (numbers.number it.1 ≡ specs.mean squared (specs.gaps actual.now predicted.now))
     }
+    ensures told { elim result [ Err error ↦ faults.finite_fault (specs.gaps actual.now predicted.now) ≡ Some error | Ok _ ↦ faults.finite_fault (specs.gaps actual.now predicted.now) ≡ None ] }
 {
     let mut scale = 0.0f64;
     let mut i = 0usize;
@@ -337,6 +356,7 @@ fn spread(values: &[f64], origin: Float, offset: Float) -> Result<(f64, f64), Er
         → (it.0 ≡ specs.peak numbers.zero (specs.away origin offset values.now))
           × (numbers.number it.1 ≡ specs.mean true (specs.away origin offset values.now))
     }
+    ensures told { elim result [ Err error ↦ faults.finite_fault (specs.away origin offset values.now) ≡ Some error | Ok _ ↦ faults.finite_fault (specs.away origin offset values.now) ≡ None ] }
 {
     let mut scale = 0.0f64;
     let mut i = 0usize;
@@ -358,6 +378,7 @@ fn spread(values: &[f64], origin: Float, offset: Float) -> Result<(f64, f64), Er
 
 pub fn mean_absolute_error(actual: &[f64], predicted: &[f64]) -> Result<f64, Error>
     ensures exact { (it : _) → result ≡ Ok it → numbers.number it ≡ specs.absolute (specs.gaps actual.now predicted.now) }
+    ensures told { elim result [ Err error ↦ specs.gaps_fault actual.now predicted.now ≡ Some error | Ok _ ↦ specs.gaps_fault actual.now predicted.now ≡ None ] }
 {
     paired(actual.len(), predicted.len())?;
     let (scale, mean) = errors(actual, predicted, false)?;
@@ -367,6 +388,7 @@ pub fn mean_absolute_error(actual: &[f64], predicted: &[f64]) -> Result<f64, Err
 pub fn mean_squared_error(actual: &[f64], predicted: &[f64]) -> Result<f64, Error>
     ensures paired { (it : _) → result ≡ Ok it → length actual.now ≡ length predicted.now }
     ensures exact { (it : _) → result ≡ Ok it → it ≡ specs.square (specs.gaps actual.now predicted.now) }
+    ensures told { elim result [ Err error ↦ specs.square_fault actual.now predicted.now ≡ Some error | Ok _ ↦ specs.square_fault actual.now predicted.now ≡ None ] }
 {
     paired(actual.len(), predicted.len())?;
     let (scale, mean) = errors(actual, predicted, true)?;
@@ -375,6 +397,7 @@ pub fn mean_squared_error(actual: &[f64], predicted: &[f64]) -> Result<f64, Erro
 
 pub fn root_mean_squared_error(actual: &[f64], predicted: &[f64]) -> Result<f64, Error>
     ensures exact { (it : _) → result ≡ Ok it → numbers.number it ≡ specs.root (specs.gaps actual.now predicted.now) }
+    ensures told { elim result [ Err error ↦ specs.gaps_fault actual.now predicted.now ≡ Some error | Ok _ ↦ specs.gaps_fault actual.now predicted.now ≡ None ] }
 {
     paired(actual.len(), predicted.len())?;
     let (scale, mean) = errors(actual, predicted, true)?;
@@ -385,6 +408,7 @@ pub fn root_mean_squared_error(actual: &[f64], predicted: &[f64]) -> Result<f64,
 /// targets score one for perfect predictions and zero otherwise.
 pub fn r2_score(actual: &[f64], predicted: &[f64]) -> Result<f64, Error>
     ensures exact { (it : _) → result ≡ Ok it → it ≡ specs.determination actual.now predicted.now }
+    ensures told { elim result [ Err error ↦ specs.determination_fault actual.now predicted.now ≡ Some error | Ok _ ↦ specs.determination_fault actual.now predicted.now ≡ None ] }
 {
     paired(actual.len(), predicted.len())?;
     let n = actual.len();
