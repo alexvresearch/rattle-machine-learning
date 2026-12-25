@@ -187,6 +187,7 @@ impl Sample {
         ensures long { length result.rows ≡ x.now.height }
         ensures all { result.rows ≡ specs.upto x.now.height }
         ensures wanted { result.max_features ≡ x.now.width }
+        ensures fresh { result.draws.field-0 ≡ 0 }
     {
         Sample { rows: every_row(x.rows()), max_features: x.cols(), draws: Draws::new(0) }
     }
@@ -195,6 +196,9 @@ impl Sample {
         ensures long { length result.rows ≡ x.now.height }
         ensures all { «bootstrap» ≡ false → result.rows ≡ specs.upto x.now.height }
         ensures wanted { result.max_features ≡ «max_features» }
+        ensures drawn {
+            specs.Drawn «bootstrap» x.now.height (specs.tree_state «seed» «index») result.rows result.draws.field-0
+        }
     {
         // Each tree uses its own stream regardless of scheduling.
         let mut stream = Draws::new(seed ^ (index as u64).wrapping_mul(0xd1b54a32d192ed03));
@@ -231,6 +235,9 @@ impl Columns {
         ensures moved { Perm self.new.order self.old.order }
         ensures before { take j self.new.order ≡ take j self.old.order }
         ensures picked { get_elem? self.new.order j ≡ Some result }
+        ensures drawn {
+            specs.Picks self.old.wanted j (self.old.order, self.old.draws.field-0) (self.new.order, self.new.draws.field-0)
+        }
     {
         if self.wanted < self.order.len() {
             let other = j + self.draws.index(self.order.len() - j);
@@ -266,6 +273,10 @@ fn find<T: Target>(
         specs.Found x.now.width x.now.values min_leaf columns.old.wanted (T-Target.gain target.old) rows.now result
     }
     ensures legal { (it : _) → result ≡ Some it → it.feature < x.now.width }
+    ensures sought {
+        specs.Sought x.now.width x.now.values min_leaf (T-Target.gain target.old) columns.old.wanted rows.now
+          (columns.old.order, columns.old.draws.field-0) result (columns.new.order, columns.new.draws.field-0)
+    }
 {
     let mut search = Search { width: x.cols(), min_leaf, best: None };
     let mut j = 0usize;
@@ -299,6 +310,10 @@ fn part(x: &Matrix, rows: &mut [usize], start: usize, stop: usize, feature: usiz
     }
     ensures named { specs.Below x.now.height rows.new }
     ensures still { (result ≡ start) ⊎ (result ≡ stop) → rows.new ≡ rows.old }
+    ensures dealt {
+        specs.dealt (specs.under x.now.width x.now.values feature threshold) [] [] (specs.stretch start stop rows.old)
+          ≡ (specs.stretch start result rows.new, specs.stretch result stop rows.new)
+    }
 {
     let mut cut = start;
     let mut i = start;
@@ -329,7 +344,8 @@ pub(crate) fn grow<T: Target>(
     }
     ensures grown {
         specs.Grown x.now.width x.now.values max_depth min_leaf sample.max_features (T-Target.alike target.old)
-          (T-Target.gain target.old) (T-Target.sums_up target.old) sample.rows result.nodes result.depth result.importances
+          (T-Target.gain target.old) (T-Target.sums_up target.old) sample.rows sample.draws.field-0
+          result.nodes result.depth result.importances
     }
 {
     let Sample { rows, max_features, draws } = sample;

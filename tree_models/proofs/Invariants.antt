@@ -304,7 +304,7 @@ forest-impl-Classifier-for-RandomForestClassifier-fit = record {
     × ((t : ℕ) (tree : types.classifier-ClassificationTree) → get_elem? now.trees t ≡ Some tree
         → (tree.classes ≡ now.labels.classes)
           × specs.VotingMember now.self.now.options now.x.now.width now.x.now.values now.x.now.height
-              now.labels.classes now.labels.encoded tree.tree)
+              now.labels.classes now.labels.encoded t tree.tree)
     × (0 < length now.trees → specs.member_fault now.self.now.options now.x.now.width 0 ≡ None);
 }
 
@@ -314,7 +314,7 @@ forest-impl-Regressor-for-RandomForestRegressor-fit = record {
   loop-trees = λ now. specs.Kept now.x.now.width now.x.now.values now.x.now.height now.orders
     × (length now.trees ≤ now.self.now.options.n)
     × ((t : ℕ) (tree : types.regressor-RegressionTree) → get_elem? now.trees t ≡ Some tree
-        → specs.MeanMember now.self.now.options now.x.now.width now.x.now.values now.x.now.height now.y.now tree.tree)
+        → specs.MeanMember now.self.now.options now.x.now.width now.x.now.values now.x.now.height now.y.now t tree.tree)
     × (0 < length now.trees → specs.member_fault now.self.now.options now.x.now.width 0 ≡ None);
 }
 
@@ -333,7 +333,8 @@ grow-every_row = record {
 
 abbrev pub grow-impl-Sample-new : goal.grow-impl-Sample-new-given {0}
 grow-impl-Sample-new = record {
-  loop-rows = λ now. (length now.rows ≤ now.x.now.height) × specs.Below now.x.now.height now.rows;
+  loop-rows = λ now. (length now.rows ≤ now.x.now.height) × specs.Below now.x.now.height now.rows
+    × specs.Drew now.x.now.height now.draws-initial.field-0 now.rows now.draws.field-0;
 }
 
 abbrev pub grow-find : (generics : _) → goal.grow-find-given {0} generics
@@ -357,7 +358,11 @@ grow-find generics = record {
           → (it.0 < now.x.now.width) × Perm it.1 (specs.valued now.x.now.width now.x.now.values it.0 now.rows.now) × specs.Ascending it.1)
       × ((i : ℕ) (it : ℕ × List (Float × ℕ)) → get_elem? tried i ≡ Some it → get_elem? now.columns.old.order i ≡ Some it.0)
       × specs.Ordered (λ a b. a.0 ≢ b.0) tried
-      × (now.search.best ≡ specs.searched now.min_leaf (generics.T-Target.gain now.args.target.old) tried None);
+      × (now.search.best ≡ specs.searched now.min_leaf (generics.T-Target.gain now.args.target.old) tried None)
+      × specs.Visits now.x.now.width now.x.now.values now.rows.now now.args.columns.old.wanted 0
+          (now.args.columns.old.order, now.args.columns.old.draws.field-0) tried (now.columns.old.order, now.columns.old.draws.field-0)
+      × ((k : ℕ) → k < length tried → (k < now.args.columns.old.wanted)
+          ⊎ (specs.searched now.min_leaf (generics.T-Target.gain now.args.target.old) (take k tried) None ≡ None));
   };
 }
 
@@ -376,6 +381,10 @@ grow-part = record {
     high : (k row : ℕ) → now.cut ≤ k → k < now.i → get_elem? now.rows.old k ≡ Some row
       → specs.under now.x.now.width now.x.now.values now.feature now.threshold row ≡ false;
     still : (now.cut ≡ now.start) ⊎ (now.cut ≡ now.i) → now.rows.old ≡ now.args.rows.old;
+    later : (k : ℕ) → now.i ≤ k → get_elem? now.rows.old k ≡ get_elem? now.args.rows.old k;
+    dealt : specs.dealt (specs.under now.x.now.width now.x.now.values now.feature now.threshold) [] []
+        (specs.stretch now.start now.i now.args.rows.old)
+      ≡ (specs.stretch now.start now.cut now.rows.old, specs.stretch now.cut now.i now.rows.old);
   };
 }
 
@@ -414,7 +423,13 @@ grow-grow generics = record {
           → get_elem? queue k ≡ Some (specs.stretch start stop now.rows, level))
       × specs.Deepest queue (length now.nodes) now.depth
       × ((feature : ℕ) → feature < now.x.now.width
-          → numbers.number (numbers.item now.importances feature) ≡ specs.earned now.nodes cuts feature (length now.nodes));
+          → numbers.number (numbers.item now.importances feature) ≡ specs.earned now.nodes cuts feature (length now.nodes))
+      × (turns : List (List ℕ × ℕ)) × (length turns ≡ suc (length now.nodes))
+      × (get_elem? turns 0 ≡ Some (specs.upto now.x.now.width, now.args.sample.draws.field-0))
+      × (get_elem? turns (length now.nodes) ≡ Some (now.columns.order, now.columns.draws.field-0))
+      × specs.Turned now.x.now.width now.x.now.values now.max_depth now.min_leaf now.args.sample.max_features
+          (generics.T-Target.alike now.args.target.old) (generics.T-Target.gain now.args.target.old)
+          (generics.T-Target.sums_up now.args.target.old) queue cuts turns (length now.nodes);
   };
 }
 

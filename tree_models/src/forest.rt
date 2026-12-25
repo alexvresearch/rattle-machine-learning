@@ -42,7 +42,7 @@ impl Options {
         requires few { (0 < default_features) × (default_features ≤ x.now.width) }
         ensures long { (it : _) → result ≡ Ok it → length it.rows ≡ x.now.height }
         ensures set { (it : _) → result ≡ Ok it → (0 < self.now.leaf) × (index < self.now.n) }
-        ensures drawn { (it : _) → result ≡ Ok it → specs.Drawn self.now.bootstrap x.now.height it.rows }
+        ensures drawn { (it : _) → result ≡ Ok it → specs.Drawn self.now.bootstrap x.now.height (specs.tree_state self.now.seed index) it.rows it.draws.field-0 }
         ensures tried {
             (it : _) → result ≡ Ok it → specs.Tries (λ n. n ≡ default_features) self.now.features it.max_features
         }
@@ -143,7 +143,7 @@ impl RandomForestClassifier {
         ensures classes { (it : _) → result ≡ Ok it → it.classes ≡ y.now.classes }
         ensures grown {
             (it : _) → result ≡ Ok it
-              → specs.VotingMember self.now.options x.now.width x.now.values x.now.height y.now.classes y.now.encoded it.tree
+              → specs.VotingMember self.now.options x.now.width x.now.values x.now.height y.now.classes y.now.encoded index it.tree
         }
         ensures inside { (it : _) → result ≡ Ok it → index < self.now.options.n }
         ensures told { elim result [ Err error ↦ specs.member_fault self.now.options x.now.width index ≡ Some error | Ok _ ↦ specs.member_fault self.now.options x.now.width index ≡ None ] }
@@ -205,7 +205,7 @@ impl RandomForestClassifier {
         ensures grown {
             (it : _) → result ≡ Ok it
               → (codes : List ℕ) × specs.Coded it.tree.classes codes y.now
-                × specs.VotingMember self.now.options x.now.width x.now.values x.now.height it.tree.classes codes it.tree.tree
+                × specs.VotingMember self.now.options x.now.width x.now.values x.now.height it.tree.classes codes index it.tree.tree
         }
         ensures told { elim result [ Err error ↦ faults.or_next (faults.fit_fault (length y.now) x.now) (specs.member_fault self.now.options x.now.width index) ≡ Some error | Ok _ ↦ faults.or_next (faults.fit_fault (length y.now) x.now) (specs.member_fault self.now.options x.now.width index) ≡ None ] }
     {
@@ -250,7 +250,7 @@ impl Classifier for RandomForestClassifier {
         λ self x y model.
             (codes : List ℕ) × (0 < self.options.n) × specs.Coded model.classes codes y × (length model.trees ≡ self.options.n)
               × ((t : ℕ) (tree : _) → get_elem? model.trees t ≡ Some tree
-                  → specs.VotingMember self.options x.width x.values x.height model.classes codes tree.tree)
+                  → specs.VotingMember self.options x.width x.values x.height model.classes codes t tree.tree)
               × specs.Pooled (λ tree. tree.tree.importances) model.trees model.importances
     };
     ghost refuses = { λ self x y. specs.voting_refuses self.options x y };
@@ -409,7 +409,7 @@ impl RandomForestRegressor {
         ensures kept { specs.Kept x.now.width x.now.values x.now.height orders.new }
         ensures grown {
             (it : _) → result ≡ Ok it
-              → specs.MeanMember self.now.options x.now.width x.now.values x.now.height y.now it.tree
+              → specs.MeanMember self.now.options x.now.width x.now.values x.now.height y.now index it.tree
         }
         ensures inside { (it : _) → result ≡ Ok it → index < self.now.options.n }
         ensures told { elim result [ Err error ↦ specs.member_fault self.now.options x.now.width index ≡ Some error | Ok _ ↦ specs.member_fault self.now.options x.now.width index ≡ None ] }
@@ -470,7 +470,7 @@ impl RandomForestRegressor {
         ensures placed { (it : _) → result ≡ Ok it → (it.options ≡ self.now.options) × (it.index ≡ index) × (index < self.now.options.n) }
         ensures grown {
             (it : _) → result ≡ Ok it
-              → specs.MeanMember self.now.options x.now.width x.now.values x.now.height y.now it.tree.tree
+              → specs.MeanMember self.now.options x.now.width x.now.values x.now.height y.now index it.tree.tree
         }
         ensures told {
             elim result [
@@ -510,7 +510,7 @@ impl Regressor for RandomForestRegressor {
         λ self x y model.
             (0 < self.options.n) × (length model.trees ≡ self.options.n)
               × ((t : ℕ) (tree : _) → get_elem? model.trees t ≡ Some tree
-                  → specs.MeanMember self.options x.width x.values x.height y tree.tree)
+                  → specs.MeanMember self.options x.width x.values x.height y t tree.tree)
               × specs.Pooled (λ tree. tree.tree.importances) model.trees model.importances
     };
     ghost refuses = { λ self x y. specs.mean_refuses self.options x y };

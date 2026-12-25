@@ -32,7 +32,7 @@ use Rattle.tables.specs as faults
 from Rattle.tables.types use Error
 from Rattle.tables.types.Error use InvalidModel, InvalidParameter, NonFinite
 from Rattle.numeric.specs.Rows use
-    early-same, first-number, get-early, get-last, number-twice, place-or, row-early, row-last, table-long, take-all
+    place-last, early-same, first-number, get-early, get-last, number-twice, place-or, row-early, row-last, table-long, take-all
 from Rattle.tree_models.crate.proofs.Forests use
     answers-none, answers-snoc, leaves-leaf, leaves-most, leaves-split, look-all, look-at, mean-same, mean-step, piled-next, polled-snoc, rewritten-next, root-over, root-under
 from Rattle.tree_models.crate.proofs.Models use
@@ -43,9 +43,12 @@ from Rattle.tree_models.crate.proofs.Votes use
     ahead-found, ahead-most, apart-snoc, bump, hit, lead-step, level, offered-next, one-is, past-first, put-any, two-is, uniform-all, uniform-not, votes-found, votes-most, votes-next, zero-is
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.tree_models.crate.proofs.Dealing use
+    deal-in, deal-out, drew-snoc, stretch-none, stretch-snoc, traded, turned-more, visits-snoc
 from Rattle.tree_models.crate.proofs.Buckets use
     Keeps, equal-values, one-pass-keeps, shared-step, two-passes-keep, valued-steady, back-at, front-at, ordered-none, gathered-found, gathered-long, gathered-perm, joined-at, kept-put, level-step, lists-equal, next-step, numbered-apart, one-pass, ordered-moved, picked-tally, placed-step, put-other, rows-ascend, two-passes, valued-moved, valued-perm, valued-snoc
 use Rattle.numeric.specs as numbers
+use Rattle.draws.specs as specs-draws
 use Rattle.numeric.types as numbers-types
 from Rattle.tree_models.types use Set, Visit
 from Rattle.numeric.types use Leaf, Split
@@ -59,8 +62,9 @@ from Rattle.core.specs.Lemmas.Lists use moves_to
 from RattleIeee.Arithmetic use add, div, mul, sub
 from RattleIeee.Compare use eq, le, lt
 from Rattle.core.specs.Numbers.F64.Plain use greatest, least
+pub mod Dealing
 pub mod Growing
-from Rattle.tree_models.crate.proofs.Lists use at-below, below-moved, codes-below, drop-next, drop-set, each-none, each-set, each-snoc, nones, read, snoc-at, snoc-long, Each, each-drop, each-take, lists-same, sorted-under
+from Rattle.tree_models.crate.proofs.Lists use snoc-place, at-below, below-moved, codes-below, drop-next, drop-set, each-none, each-set, each-snoc, nones, read, snoc-at, snoc-long, Each, each-drop, each-take, lists-same, sorted-under
 from Rattle.tree_models.crate.proofs.Growing use
     between-below, leaf-leaves, leaf-splits, no-leaves, no-splits, reached, split-leaves, split-splits
 from Rattle.tree_models.crate.proofs.Tallies use
@@ -1108,7 +1112,13 @@ grow-impl-Sample-new-loop-rows-preserved known =
     ( omega only (long, test, one, height)
     , subst (specs.Below known.args.x.now.height) (sym pushed)
         (each-snoc {P = λ it. it < known.args.x.now.height} known.loop-rows.rows known.index.result
-          (omega only (small, bound)) before.1) )
+          (omega only (small, bound)) before.1)
+    , subst (λ it. specs.Drew known.args.x.now.height known.new-draws.result.field-0 it known.borrow-index.new.field-0)
+        (ap (λ it. known.loop-rows.rows ++ [ it ])
+          (ap (λ it. specs-draws.drawn known.borrow-index.new.field-0 % it) (sym bound) ∙ sym known.index.ensures.drawn) ∙ sym pushed)
+        (drew-snoc known.args.x.now.height known.new-draws.result.field-0 known.loop-rows.rows known.loop-rows.draws.field-0
+          known.borrow-index.new.field-0 before.2
+          (subst (λ it. specs-draws.Settled it known.loop-rows.draws.field-0 known.borrow-index.new.field-0) bound known.index.ensures.settled)) )
 
 -- Swapping two places keeps every item under the bound.
 swapped : {limit : ℕ} (old new : List ℕ) (one other x y : ℕ) → get_elem? old one ≡ Some x → get_elem? old other ≡ Some y
@@ -1180,10 +1190,24 @@ grow-part-loop-i-init known = record {
     low = λ k row from less _. absurd (omega only (from, less));
     high = λ k row from less _. absurd (omega only (from, less));
     still = λ _. refl;
+    later = λ _ _. refl;
+    dealt =
+      let none = stretch-none known.args.start known.args.start known.args.rows.old (omega) in
+      ap (specs.dealt (specs.under known.args.x.now.width known.args.x.now.values known.args.feature known.args.threshold) [] []) none
+        ∙ ap₂ (λ a b. (a, b)) (sym none) (sym none);
   }
+
+take-front : {A : Type 0} (k : ℕ) (list more : List A) → k ≤ length list → take k (list ++ more) ≡ take k list
+take-front zero list more most = refl
+take-front (suc k) [] more most = absurd (omega only most)
+take-front (suc k) (first ∷ rest) more most = ap (λ it. first ∷ it) (take-front k rest more (omega only most))
 
 front-same : (one two : List ℕ) (j i : ℕ) → i < j → take j one ≡ take j two → get_elem? one i ≡ get_elem? two i
 front-same one two j i less same = sym (take-at j i one less) ∙ ap (λ it. get_elem? it i) same ∙ take-at j i two less
+
+is-none : (it : Option types.grow-Split) → elim it [ Some _ ↦ false | None ↦ true ] ≡ true → it ≡ None
+is-none None is = refl
+is-none (Some it) is = absurd (grind only is)
 
 pub grow-find-loop-j-preserved : goal.grow-find-loop-j-preserved-goal
 grow-find-loop-j-preserved generics known =
@@ -1243,9 +1267,36 @@ grow-find-loop-j-preserved generics known =
             ∙ ap₂ (λ gain it. specs.offered known.args.min_leaf feature it (gain it)
                 (specs.searched known.args.min_leaf (generics.T-Target.gain known.args.target.old) list None) (length it - 1)) before.gain from
             ∙ sym (searched-snoc known.args.min_leaf (generics.T-Target.gain known.args.target.old) list feature sorted None)
+        , visits-snoc known.args.x.now.width known.args.x.now.values known.args.rows.now known.args.columns.old.wanted 0
+            (known.args.columns.old.order, known.args.columns.old.draws.field-0)
+            (known.loop-j.columns.order, known.loop-j.columns.draws.field-0) (known.borrow-pick.new.order, known.borrow-pick.new.draws.field-0)
+            list feature sorted tried.6
+            (subst (λ it. specs.Picks known.args.columns.old.wanted it (known.loop-j.columns.order, known.loop-j.columns.draws.field-0)
+                (known.borrow-pick.new.order, known.borrow-pick.new.draws.field-0)) (here-j j (length list) tried.1)
+              (subst (λ it. specs.Picks it j (known.loop-j.columns.order, known.loop-j.columns.draws.field-0)
+                (known.borrow-pick.new.order, known.borrow-pick.new.draws.field-0)) before.wanted picked.drawn))
+            (ap (get_elem? known.borrow-pick.new.order) (sym (here-j j (length list) tried.1)) ∙ picked.picked)
+            known.sort.ensures.permutes known.sort.ensures.ascending known.sort.ensures.steady
+        , λ k less. elim (last-or-j k (length list) (let long = snoc-long list (feature, sorted) in omega only (less, long))) [
+              | inl old ↦ elim (tried.7 k old) [
+                  | inl few ↦ inl few
+                  | inr none-yet ↦ inr (ap (λ it. specs.searched known.args.min_leaf (generics.T-Target.gain known.args.target.old) it None)
+                      (take-front k list [ (feature, sorted) ] (omega only old)) ∙ none-yet)
+                  ]
+              | inr new ↦ elim known.after-if-j-wanted.branch [
+                  | inl way ↦ let few = way.if-j-wanted.is in let wanted = before.wanted in let long = tried.1 in inl (omega only (new, few, wanted, long))
+                  | inr way ↦ inr (ap (λ it. specs.searched known.args.min_leaf (generics.T-Target.gain known.args.target.old) it None)
+                        (take-front k list [ (feature, sorted) ] (omega only new) ∙ take-all k list (omega only new))
+                      ∙ sym tried.5 ∙ is-none known.loop-j.search.best (sym way.is_none.ensures.value ∙ way.if-is_none.is))
+                  ]
+              ]
         );
     }
   where
+    here-j : (j n : ℕ) → n ≡ j → j ≡ 0 + n
+    here-j j n is = omega only is
+    last-or-j : (k n : ℕ) → k < n + 1 → (k < n) ⊎ (k ≡ n)
+    last-or-j k n less = omega only less
     at-end : (i : ℕ) (it : ℕ × List (Float × ℕ)) (k : ℕ) → i ≡ length known.loop-j.invariant.tried.0 + k
         → get_elem? [ (known.pick-feature.result, known.borrow-sort.new) ] k ≡ Some it → get_elem? known.borrow-pick.new.order i ≡ Some it.0
     at-end i it (suc k) is at = absurd (grind only at)
@@ -1269,6 +1320,11 @@ grow-part-loop-i-preserved known =
     let held : specs.cell known.args.x.now.width known.args.x.now.values known.args.feature row ≡ known.element-value.value =
       ap (λ it. get_or it known.args.feature numbers.zero) (sym known.row.ensures.value)
         ∙ read known.row.result.now known.args.feature known.element-value.value numbers.zero known.element-value.is in
+    let start = known.args.start in
+    let original = known.args.rows.old in
+    let more : specs.stretch start known.i.result original ≡ specs.stretch start i original ++ [ row ] =
+      ap (λ it. specs.stretch start it original) (next ∙ suc-next i)
+        ∙ stretch-snoc start i original row (omega only (ahead, behind)) (sym (before.later i (omega)) ∙ known.element-rows.is) in
     elim known.if-row-threshold.branch [
       | inl way ↦
           let swap = way.swap.ensures.value in
@@ -1280,7 +1336,19 @@ grow-part-loop-i-preserved known =
             ahead behind swap.2 swap.3 swap.4
             (subst (λ it. test-row it ≡ true) first (ap (λ it. le it known.args.threshold) held ∙ way.if-row-threshold.is))
             before.low before.high in
+          let sides-now = traded start known.loop-i.cut i swap.0 swap.1 known.loop-i.rows way.borrow-swap.new ahead behind swap.2 swap.3 swap.4 in
           record {
+            later = λ k beyond. ap (λ it. get_elem? it k) (way.rows-is ∙ swap.4)
+              ∙ put-other (set known.loop-i.rows i swap.1) known.loop-i.cut k swap.0 (λ same. absurd (omega only (same, beyond, next, behind)))
+              ∙ put-other known.loop-i.rows i k swap.1 (λ same. absurd (omega only (same, beyond, next)))
+              ∙ before.later k (omega only (beyond, next));
+            dealt = ap (specs.dealt test-row [] []) more
+              ∙ deal-in test-row (specs.stretch start i original) _ _ row before.dealt (ap (λ it. le it known.args.threshold) held ∙ way.if-row-threshold.is)
+              ∙ ap₂ (λ a b. (a, b))
+                  (ap (λ it. specs.stretch start known.loop-i.cut known.loop-i.rows ++ [ it ]) first ∙ sym sides-now.0
+                    ∙ ap₂ (specs.stretch start) (sym (up ∙ suc-next known.loop-i.cut)) (sym way.rows-is))
+                  (sym sides-now.1 ∙ ap₂ (λ a b. specs.stretch a b way.borrow-swap.new) (sym (up ∙ suc-next known.loop-i.cut)) (sym (next ∙ suc-next i))
+                    ∙ ap (specs.stretch known.if-row-threshold.cut known.i.result) (sym way.rows-is));
             ahead = omega only (up, ahead);
             behind = omega only (up, behind, next);
             inside = omega only (test, next);
@@ -1310,6 +1378,14 @@ grow-part-loop-i-preserved known =
       | inr way ↦
           let is = way.cut-is in
           record {
+            later = λ k beyond. ap (λ it. get_elem? it k) way.rows-is ∙ before.later k (omega only (beyond, next));
+            dealt = ap (specs.dealt test-row [] []) more
+              ∙ deal-out test-row (specs.stretch start i original) _ _ row before.dealt (ap (λ it. le it known.args.threshold) held ∙ way.if-row-threshold.is)
+              ∙ ap₂ (λ a b. (a, b))
+                  (ap₂ (specs.stretch start) (sym is) (sym way.rows-is))
+                  (sym (stretch-snoc known.loop-i.cut i known.loop-i.rows row behind known.element-rows.is)
+                    ∙ ap₂ (λ a b. specs.stretch a b known.loop-i.rows) (sym is) (sym (next ∙ suc-next i))
+                    ∙ ap (specs.stretch known.if-row-threshold.cut known.i.result) (sym way.rows-is));
             ahead = omega only (is, ahead);
             behind = omega only (is, behind, next);
             inside = omega only (test, next);
@@ -1329,6 +1405,31 @@ grow-part-loop-i-preserved known =
                 (subst (λ it. it ≤ k) is from) (subst (λ it. k < it) next less) (ap (λ it. get_elem? it k) (sym way.rows-is) ∙ at);
           }
       ]
+
+pub grow-impl-Columns-pick-returns-clause-drawn : goal.grow-impl-Columns-pick-returns-clause-drawn-goal
+grow-impl-Columns-pick-returns-clause-drawn known =
+    let j = known.args.j in
+    let old = known.args.self.old.order in
+    let start = known.args.self.old.draws.field-0 in
+    subst (λ (it : types.grow-Columns). specs.Picks known.args.self.old.wanted j (old, start) (it.order, it.draws.field-0)) (sym known.end-self)
+      (elim known.if-wanted-len.branch [
+        | inl way ↦
+            let swap = way.swap.ensures.value in
+            let draws = way.borrow-index.new.field-0 in
+            let list = way.deref_mut.result.old in
+            let size = way.len-then-wanted-len.ensures.value in
+            let place : way.other.result ≡ j + specs-draws.drawn draws % (length old - j) =
+              way.other.is ∙ ap (λ it. j + it) (way.index.ensures.drawn ∙ ap (λ it. specs-draws.drawn draws % (it - j)) size) in
+            let order = way.self-order-is ∙ sym way.deref_mut.ensures.after ∙ swap.4
+              ∙ ap₂ (λ a b. set (set list j a) way.other.result b) (sym (read list way.other.result swap.1 0 swap.3)) (sym (read list j swap.0 0 swap.2))
+              ∙ ap₂ (λ list place. specs.swapped list j place) way.deref_mut.ensures.before place in
+            subst (λ it. specs.Picks known.args.self.old.wanted j (old, start) (known.if-wanted-len.self-order, it)) (ap (λ it. it.field-0) (sym way.self-draws-is))
+              (inl ( subst (λ it. known.args.self.old.wanted < it) known.len.ensures.value way.if-wanted-len.is
+                   , subst (λ it. specs-draws.Settled (it - j) start draws) size way.index.ensures.settled, order ))
+        | inr way ↦ inr
+            ( subst (λ it. it ≤ known.args.self.old.wanted) known.len.ensures.value way.if-wanted-len.is
+            , ap₂ (λ a b. (a, b)) way.self-order-is (ap (λ it. it.field-0) way.self-draws-is) )
+        ])
 
 pub grow-impl-Columns-pick-returns-clause-moved : goal.grow-impl-Columns-pick-returns-clause-moved-goal
 grow-impl-Columns-pick-returns-clause-moved known =
@@ -3245,13 +3346,13 @@ forest-impl-RandomForestClassifier-member-returns-clause-grown known it is =
     let there = known.in_ok-sample.is in
     let facts = known.sample-sample.ensures in
     let set = known.with_min_samples_leaf.ensures.value in
-    let grown = subst (λ depth. specs.VotingTree x.width x.values depth known.with_min_samples_leaf.result.min_leaf sample.max_features y.classes y.encoded sample.rows known.fit_sample.result.tree)
+    let grown = subst (λ depth. specs.VotingTree x.width x.values depth known.with_min_samples_leaf.result.min_leaf sample.max_features y.classes y.encoded sample.rows sample.draws.field-0 known.fit_sample.result.tree)
       (set.0 ∙ known.new.ensures.value.0) known.fit_sample.ensures.grown in
     let same : known.fit_sample.result ≡ it = grind only is in
-    subst (λ (it : types.classifier-ClassificationTree). specs.VotingMember self x.width x.values x.height y.classes y.encoded it.tree) same
-      ( sample.rows, sample.max_features, (facts.set sample there).0, facts.drawn sample there
+    subst (λ (it : types.classifier-ClassificationTree). specs.VotingMember self x.width x.values x.height y.classes y.encoded known.args.index it.tree) same
+      ( sample.rows, sample.max_features, sample.draws.field-0, (facts.set sample there).0, facts.drawn sample there
       , tried-root self.features x.width known.cols.result known.root.result sample.max_features known.cols.ensures.value known.root.ensures.value (facts.tried sample there)
-      , subst (λ least. specs.VotingTree x.width x.values self.depth least sample.max_features y.classes y.encoded sample.rows known.fit_sample.result.tree) set.1 grown )
+      , subst (λ least. specs.VotingTree x.width x.values self.depth least sample.max_features y.classes y.encoded sample.rows sample.draws.field-0 known.fit_sample.result.tree) set.1 grown )
 
 pub forest-impl-Classifier-for-RandomForestClassifier-fit-loop-trees-preserved :
     goal.forest-impl-Classifier-for-RandomForestClassifier-fit-loop-trees-preserved-goal
@@ -3265,12 +3366,13 @@ forest-impl-Classifier-for-RandomForestClassifier-fit-loop-trees-preserved known
     let count = known.len-2.ensures.value in
     ( known.member.ensures.kept
     , omega only (grown, test, count)
-    , λ t it at. elim (snoc-at known.loop-trees.trees tree t it (ap (λ all. get_elem? all t) (sym pushed) ∙ at)) [
+    , λ t it at. elim (snoc-place known.loop-trees.trees tree t it (ap (λ all. get_elem? all t) (sym pushed) ∙ at)) [
         | inl old ↦ before.2 t it old
-        | inr new ↦ subst (λ (it : types.classifier-ClassificationTree). (it.classes ≡ known.new-labels.result.classes)
+        | inr last ↦ subst (λ (it : types.classifier-ClassificationTree). (it.classes ≡ known.new-labels.result.classes)
               × specs.VotingMember known.args.self.now.options known.args.x.now.width known.args.x.now.values known.args.x.now.height
-                  known.new-labels.result.classes known.new-labels.result.encoded it.tree) (sym new)
-            (known.member.ensures.classes tree made, known.member.ensures.grown tree made)
+                  known.new-labels.result.classes known.new-labels.result.encoded t it.tree) (sym last.1)
+            (known.member.ensures.classes tree made, subst (λ at. specs.VotingMember known.args.self.now.options known.args.x.now.width known.args.x.now.values known.args.x.now.height
+                  known.new-labels.result.classes known.new-labels.result.encoded at tree.tree) (known.len-3.ensures.value ∙ sym last.0) (known.member.ensures.grown tree made))
         ]
     , λ _.
         let told = told-ok (specs.member_fault known.args.self.now.options known.args.x.now.width known.len-3.result) known.member.result tree made known.member.ensures.told in
@@ -3310,7 +3412,7 @@ forest-impl-Classifier-for-RandomForestClassifier-fit-returns known = record {
     , ap length trees ∙ all
     , λ t tree at.
         subst (λ it. specs.VotingMember known.args.self.now.options known.args.x.now.width known.args.x.now.values known.args.x.now.height
-            it labels.encoded tree.tree) (sym classes)
+            it labels.encoded t tree.tree) (sym classes)
           (end.2 t tree (ap (λ it. get_elem? it t) (sym trees) ∙ at)).1
     , subst (λ it. specs.Pooled (λ tree. tree.tree.importances) it model.importances) (sym trees) (known.from_trees.ensures.pooled model is) );
   told =
@@ -3325,7 +3427,7 @@ forest-impl-Classifier-for-RandomForestClassifier-fit-returns known = record {
       {rest = λ fault. (classes : List ℕ) × (codes : List ℕ) × (trees : List types.classifier-ClassificationTree) × specs.Coded classes codes known.args.y.now
         × (length trees ≡ known.args.self.now.options.n)
         × ((t : ℕ) (tree : types.classifier-ClassificationTree) → get_elem? trees t ≡ Some tree
-            → (tree.classes ≡ classes) × specs.VotingMember known.args.self.now.options known.args.x.now.width known.args.x.now.values known.args.x.now.height classes codes tree.tree)
+            → (tree.classes ≡ classes) × specs.VotingMember known.args.self.now.options known.args.x.now.width known.args.x.now.values known.args.x.now.height classes codes t tree.tree)
         × specs.Unless (specs.VotingPools trees) InvalidModel fault}
       _ fault checks (known.new-labels.result.classes, known.new-labels.result.encoded, known.loop-trees.trees, known.new-labels.ensures.coded, all, end.2, is));
 }
@@ -3342,12 +3444,13 @@ forest-impl-Regressor-for-RandomForestRegressor-fit-loop-trees-preserved known =
     let count = known.len-2.ensures.value in
     ( known.member.ensures.kept
     , omega only (grown, test, count)
-    , λ t it at. elim (snoc-at known.loop-trees.trees tree t it (ap (λ all. get_elem? all t) (sym pushed) ∙ at)) [
+    , λ t it at. elim (snoc-place known.loop-trees.trees tree t it (ap (λ all. get_elem? all t) (sym pushed) ∙ at)) [
         | inl old ↦ before.2 t it old
-        | inr new ↦ subst (λ (it : types.regressor-RegressionTree).
+        | inr last ↦ subst (λ (it : types.regressor-RegressionTree).
               specs.MeanMember known.args.self.now.options known.args.x.now.width known.args.x.now.values known.args.x.now.height
-                  known.args.y.now it.tree) (sym new)
-            (known.member.ensures.grown tree made)
+                  known.args.y.now t it.tree) (sym last.1)
+            (subst (λ at. specs.MeanMember known.args.self.now.options known.args.x.now.width known.args.x.now.values known.args.x.now.height
+                  known.args.y.now at tree.tree) (known.len-3.ensures.value ∙ sym last.0) (known.member.ensures.grown tree made))
         ]
     , λ _.
         let told = told-ok (specs.member_fault known.args.self.now.options known.args.x.now.width known.len-3.result) known.member.result tree made known.member.ensures.told in
@@ -3393,7 +3496,7 @@ forest-impl-Regressor-for-RandomForestRegressor-fit-returns known = record {
     carried known.from_trees.result known.from_trees.ensures.told (λ fault is. after-clean
       {rest = λ fault. (trees : List types.regressor-RegressionTree) × (length trees ≡ known.args.self.now.options.n)
         × ((t : ℕ) (tree : types.regressor-RegressionTree) → get_elem? trees t ≡ Some tree
-            → specs.MeanMember known.args.self.now.options known.args.x.now.width known.args.x.now.values known.args.x.now.height known.args.y.now tree.tree)
+            → specs.MeanMember known.args.self.now.options known.args.x.now.width known.args.x.now.values known.args.x.now.height known.args.y.now t tree.tree)
         × specs.Unless (specs.MeanPools trees) InvalidModel fault}
       _ fault checks (known.loop-trees.trees, all, end.2, is));
 }
@@ -3826,6 +3929,16 @@ chosen-is width values max_depth least wanted alike gain sums_up rows level cut 
         true-false : true ≡ false → ⊥
         true-false same = grind only same
 
+never-divides : {L : Type 0} (width : ℕ) (values : List Float) (max_depth least wanted : ℕ) (alike : List ℕ → Bool)
+    (gain : List (Float × ℕ) → ℕ → Float) (sums_up : List ℕ → L → Type 0) (rows : List ℕ) (level : ℕ)
+    → (max_depth ≤ level) ⊎ ((length rows / 2 < least) ⊎ (alike rows ≡ true))
+    → specs.Divides width values max_depth least wanted alike gain sums_up rows level → ⊥
+never-divides width values max_depth least wanted alike gain sums_up rows level way divides = elim way [
+    | inl deep ↦ let less = divides.0 in omega only (deep, less)
+    | inr (inl few) ↦ let most = divides.1 in omega only (few, most)
+    | inr (inr same) ↦ opposite same divides.2
+    ]
+
 split-one : {it other : types.grow-Split} → ◌≡◌ {A = Option types.grow-Split} (Some it) (Some other) → it ≡ other
 split-one same = grind only same
 
@@ -3879,7 +3992,12 @@ grow-grow-loop-nodes-init generics known =
             ap (λ it. numbers.number (get_or it feature numbers.zero))
               (known.vec!from_zero-importances.ensures.elements)
               ∙ ap numbers.number (level known.vec!cols.result numbers.zero feature)
-              ∙ ap (specs.earned known.new-nodes.result [] feature) (sym none-yet) );
+              ∙ ap (specs.earned known.new-nodes.result [] feature) (sym none-yet)
+        , [ (known.every_row.result, known.args.sample.draws.field-0) ]
+        , ap suc (sym none-yet)
+        , ap (λ it. Some (it, known.args.sample.draws.field-0)) (known.every_row.ensures.upto ∙ ap specs.upto known.cols.ensures.value)
+        , ap (get_elem? [ (known.every_row.result, known.args.sample.draws.field-0) ]) none-yet
+        , λ i level rows cut before after less _ _ _ _. absurd (omega only (less, none-yet)) );
     }
   where
     first-only : (i : ℕ) (only it : ℕ × ℕ × ℕ) → get_elem? [ only ] i ≡ Some it → (i ≡ 0) × (only ≡ it)
@@ -3993,7 +4111,9 @@ grow-grow-loop-nodes-preserved generics known =
           part.low (start + i) row (omega) it.0 (ap (λ it. get_elem? it (start + i)) rows-new ∙ it.1)
       , λ i row there.
           let it = stretch-from cut end i new row there in
-          part.high (cut + i) row (omega) it.0 (ap (λ it. get_elem? it (cut + i)) rows-new ∙ it.1) ) in
+          part.high (cut + i) row (omega) it.0 (ap (λ it. get_elem? it (cut + i)) rows-new ∙ it.1)
+      , ap (λ it. specs.dealt (specs.under width values split.feature split.threshold) [] [] (specs.stretch start end it)) (sym rows-old)
+          ∙ part.dealt ∙ ap (λ it. (specs.stretch start cut it, specs.stretch cut end it)) rows-new ) in
     let sums = known.loop-nodes.importances in
     let sums-new : known.borrow-deref_mut-then-cut-stop.new ≡ set sums split.feature known.plain-deref_mut.result =
       sym known.deref_mut-then-cut-stop.ensures.after ∙ known.end-value
@@ -4026,6 +4146,25 @@ grow-grow-loop-nodes-preserved generics known =
         ] in
     let after : length known.borrow-push.new ≡ suc n = longer ∙ suc-next n in
     let pending-new : length known.loop-nodes.pending ≡ known.len-then-cut-stop.result = sym queued in
+    let state : types.grow-Columns → List ℕ × ℕ = λ it. (it.order, it.draws.field-0) in
+    let first = state known.loop-nodes.columns in
+    let last = state known.after-if-level-max_depth.columns in
+    let took : specs.Took width values args.max_depth args.min_leaf wanted alike gain sums_up (specs.stretch start end old) level first (Some split) last =
+      subst (λ it. specs.Took width values args.max_depth args.min_leaf wanted alike gain sums_up it level first (Some split) last) here-is
+        (elim known.after-if-level-max_depth.branch [
+          | inl way ↦ inl
+              ( ( way.if-level-max_depth.is
+                , subst (λ it. args.min_leaf ≤ it / 2) way.len-then-level-max_depth.ensures.value way.if-len-min_leaf.is
+                , ap (λ it. it known.index-here.result.now) (sym before.alike) ∙ sym way.pure.ensures.alike ∙ way.if-not-pure.is )
+              , subst (λ it. specs.Sought width values args.min_leaf gain wanted known.index-here.result.now first it last) (sym way.best-is ∙ known.in-Some.is)
+                  (subst (λ it. specs.Sought width values args.min_leaf gain it known.index-here.result.now first way.find-best.result last) before.wanted
+                    (subst (λ it. specs.Sought width values args.min_leaf it known.loop-nodes.columns.wanted known.index-here.result.now first way.find-best.result last) before.gain
+                      (subst (λ it. specs.Sought width values args.min_leaf (generics.T-Target.gain known.loop-nodes.target) known.loop-nodes.columns.wanted
+                          known.index-here.result.now first way.find-best.result (state it)) (sym way.columns-is) way.find-best.ensures.sought))) )
+          | inr way ↦ absurd (none-some (sym way.best-is ∙ known.in-Some.is))
+          ]) in
+    let turns = grown.9 in
+    let turns-long = grown.10 in
     record {
       order = let old = before.order in omega only (more, longer, old);
       some = omega only more;
@@ -4104,7 +4243,14 @@ grow-grow-loop-nodes-preserved generics known =
                         ((eqb-eq-false_iff split.feature feature).1 far.0))
               ]
               ∙ sym (earned-more nodes cuts (Split split.feature split.threshold known.len-then-cut-stop.result) (Some split) feature grown.3)
-              ∙ ap (λ it. specs.earned it (cuts ++ [ Some split ]) feature (length it)) (sym node) );
+              ∙ ap (λ it. specs.earned it (cuts ++ [ Some split ]) feature (length it)) (sym node)
+        , turns ++ [ last ]
+        , (let size = snoc-long turns last in omega only (size, turns-long, after))
+        , early-same turns [ last ] 0 (omega only turns-long) ∙ grown.11
+        , place-last turns last (length known.borrow-push.new) (after ∙ sym turns-long)
+        , subst (specs.Turned width values args.max_depth args.min_leaf wanted alike gain sums_up (queue ++ more-queue) (cuts ++ [ Some split ]) (turns ++ [ last ])) (sym after)
+            (turned-more width values args.max_depth args.min_leaf wanted alike gain sums_up queue more-queue cuts turns n (specs.stretch start end old) level (Some split)
+              first last grown.13 few grown.3 turns-long rows-at grown.12 took) );
     }
 
 pub grow-grow-loop-nodes-preserved-2 : goal.grow-grow-loop-nodes-preserved-2-goal
@@ -4244,6 +4390,32 @@ grow-grow-loop-nodes-preserved-2 generics known =
     let after : length known.borrow-push-2.new ≡ suc n = longer ∙ suc-next n in
     let all = append-nil queue in
     let fits = generics.T-Leaf-Answer.fits (generics.T-Target.groups known.args.target.old) in
+    let state : types.grow-Columns → List ℕ × ℕ = λ it. (it.order, it.draws.field-0) in
+    let first = state known.loop-nodes.columns in
+    let last = state known.after-if-level-max_depth.columns in
+    let took : specs.Took width values args.max_depth args.min_leaf wanted alike gain sums_up (specs.stretch start end old) level first (best) last =
+      subst (λ it. specs.Took width values args.max_depth args.min_leaf wanted alike gain sums_up it level first (best) last) here-is
+        (elim known.after-if-level-max_depth.branch [
+          | inl way ↦ inl
+              ( ( way.if-level-max_depth.is
+                , subst (λ it. args.min_leaf ≤ it / 2) way.len-then-level-max_depth.ensures.value way.if-len-min_leaf.is
+                , ap (λ it. it known.index-here.result.now) (sym before.alike) ∙ sym way.pure.ensures.alike ∙ way.if-not-pure.is )
+              , subst (λ it. specs.Sought width values args.min_leaf gain wanted known.index-here.result.now first it last) (sym way.best-is)
+                  (subst (λ it. specs.Sought width values args.min_leaf gain it known.index-here.result.now first way.find-best.result last) before.wanted
+                    (subst (λ it. specs.Sought width values args.min_leaf it known.loop-nodes.columns.wanted known.index-here.result.now first way.find-best.result last) before.gain
+                      (subst (λ it. specs.Sought width values args.min_leaf (generics.T-Target.gain known.loop-nodes.target) known.loop-nodes.columns.wanted
+                          known.index-here.result.now first way.find-best.result (state it)) (sym way.columns-is) way.find-best.ensures.sought))) )
+          | inr way ↦ inr
+              ( never-divides width values args.max_depth args.min_leaf wanted alike gain sums_up known.index-here.result.now level
+                  (elim way.not-then-level-max_depth.branch [
+                    | inl way ↦ inl way.if-level-max_depth.is
+                    | inr (inl way) ↦ inr (inl (subst (λ it. it / 2 < args.min_leaf) way.len-then-level-max_depth.ensures.value way.if-len-min_leaf.is))
+                    | inr (inr way) ↦ inr (inr (ap (λ it. it known.index-here.result.now) (sym before.alike) ∙ sym way.pure.ensures.alike ∙ way.if-not-pure.is))
+                    ])
+              , way.best-is, ap (λ (it : types.grow-Columns). (it.order, it.draws.field-0)) way.columns-is )
+          ]) in
+    let turns = grown.9 in
+    let turns-long = grown.10 in
     record {
       order = omega only (longer, count, count-2, test);
       some = before.some;
@@ -4286,7 +4458,14 @@ grow-grow-loop-nodes-preserved-2 generics known =
               (deepest-more queue [] n known.loop-nodes.depth level (specs.stretch start end old) (omega only few) rows-at grown.7))
         , λ feature less. grown.8 feature less
             ∙ sym (earned-more nodes cuts (Leaf known.leaf.result) best feature grown.3)
-            ∙ ap (λ it. specs.earned it (cuts ++ [ best ]) feature (length it)) (sym node) );
+            ∙ ap (λ it. specs.earned it (cuts ++ [ best ]) feature (length it)) (sym node)
+        , turns ++ [ last ]
+        , (let size = snoc-long turns last in omega only (size, turns-long, after))
+        , early-same turns [ last ] 0 (omega only turns-long) ∙ grown.11
+        , place-last turns last (length known.borrow-push-2.new) (after ∙ sym turns-long)
+        , subst (specs.Turned width values args.max_depth args.min_leaf wanted alike gain sums_up (queue ++ []) (cuts ++ [ best ]) (turns ++ [ last ])) (sym after)
+            (turned-more width values args.max_depth args.min_leaf wanted alike gain sums_up queue [] cuts turns n (specs.stretch start end old) level (best)
+              first last grown.13 few grown.3 turns-long rows-at grown.12 took) );
     }
 
 pub saved-decode-returns-in_err-byte-clause-told : goal.saved-decode-returns-in_err-byte-clause-told-goal

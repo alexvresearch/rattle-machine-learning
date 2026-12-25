@@ -1,4 +1,4 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌, ◌*◌, ◌-◌
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌+◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌, ◌*◌, ◌-◌
 from Rattle.numeric.types use Leaf, Node, Split
 from Rattle.tables.specs use After, finite_fault, fit_fault, needs, new_fault, or_next, width_fault
 from Rattle.tables.types use Error, Matrix
@@ -16,6 +16,7 @@ from native.List use drop, get_elem?, get_or, length, replicate, set, take
 use Rattle.numeric.specs as numbers
 use Rattle.counting.specs as counting
 use Rattle.wire.specs as wire
+from Rattle.draws.specs use Settled, drawn, moved
 from Rattle.core.specs.Numbers.F64 use abs, to_bits
 from Rattle.core.specs.Traits.Cmp use IsAtMost
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -194,6 +195,50 @@ Found width values least wanted gain rows result =
       × (width ≤ wanted → (i : ℕ) (it : ℕ × List (Float × ℕ)) → get_elem? tried i ≡ Some it → it.0 ≡ i)
       × (result ≡ searched least gain tried None)
 
+-- ---- Random draws
+
+-- Where a tree's draws start. It depends on the seed and the tree's index only.
+abbrev pub tree_state : ℕ → ℕ → ℕ
+tree_state seed index = drawn (moved (bit_xor seed (index * 0xd1b54a32d192ed03 % 2 ^ 64)))
+
+-- Rows drawn one after another below a bound, from one state to the next.
+abbrev pub Drew : ℕ → ℕ → List ℕ → ℕ → Type 0
+Drew bound old [] new = new ≡ old
+Drew bound old (row ∷ rest) new =
+    (next : ℕ) × Settled bound old next × (row ≡ drawn next % bound) × Drew bound next rest new
+
+-- Two items trade places.
+abbrev pub swapped : List ℕ → ℕ → ℕ → List ℕ
+swapped list i j = set (set list i (get_or list j 0)) j (get_or list i 0)
+
+-- The column order and the draws go from one state to the next as a node
+-- picks its column at place `j`. If not all are wanted, it draws one from
+-- place `j` on and puts it there.
+abbrev pub Picks : ℕ → ℕ → List ℕ × ℕ → List ℕ × ℕ → Type 0
+Picks wanted j before after =
+    ((wanted < length before.0) × Settled (length before.0 - j) before.1 after.1
+        × (after.0 ≡ swapped before.0 j (j + drawn after.1 % (length before.0 - j))))
+      ⊎ ((length before.0 ≤ wanted) × (after ≡ before))
+
+-- The columns that a node tries from place `j` on. The rows of each are in
+-- ascending order, and tied rows keep their order.
+abbrev pub Visits : ℕ → List Float → List ℕ → ℕ → ℕ → List ℕ × ℕ → List (ℕ × List (Float × ℕ)) → List ℕ × ℕ → Type 0
+Visits width values rows wanted j before [] after = after ≡ before
+Visits width values rows wanted j before (it ∷ rest) after =
+    (next : List ℕ × ℕ) × Picks wanted j before next × (get_elem? next.0 j ≡ Some it.0)
+      × Perm it.1 (valued width values it.0 rows) × Ascending it.1 × Steady (valued width values it.0 rows) it.1
+      × Visits width values rows wanted (suc j) next rest after
+
+-- The search for the best cut of these rows, with each column and draw. It
+-- goes past the wanted columns only while it has no cut.
+abbrev pub Sought : ℕ → List Float → ℕ → (List (Float × ℕ) → ℕ → Float) → ℕ → List ℕ → List ℕ × ℕ → Option grow-Split → List ℕ × ℕ → Type 0
+Sought width values least gain wanted rows before result after =
+    (tried : List (ℕ × List (Float × ℕ)))
+      × Visits width values rows wanted 0 before tried after
+      × ((k : ℕ) → k < length tried → (k < wanted) ⊎ (searched least gain (take k tried) None ≡ None))
+      × ((length tried ≡ width) ⊎ ((wanted ≤ length tried) × (best : grow-Split) × (result ≡ Some best)))
+      × (result ≡ searched least gain tried None)
+
 -- ---- Totals
 
 abbrev pub total : List Float → ℕ → Float
@@ -216,6 +261,22 @@ stretch start stop rows = drop start (take stop rows)
 -- Which side of the threshold a row is on.
 abbrev pub under : ℕ → List Float → ℕ → Float → ℕ → Bool
 under width values feature threshold row = le (cell width values feature row) threshold
+
+-- Take the first item to the end.
+abbrev pub turned : List ℕ → List ℕ
+turned [] = []
+turned (first ∷ rest) = rest ++ [ first ]
+
+-- Deal rows out in their order. One that passes takes the place of the first
+-- that didn't, which then goes last.
+abbrev pub dealt : (ℕ → Bool) → List ℕ → List ℕ → List ℕ → List ℕ × List ℕ
+dealt test low high [] = (low, high)
+dealt test low high (row ∷ rest) =
+    cond (test row) (dealt test (low ++ [ row ]) (turned high) rest) (dealt test low (high ++ [ row ]) rest)
+
+abbrev pub upto : ℕ → List ℕ
+upto zero = []
+upto (suc n) = upto n ++ [ n ]
 
 -- ---- Trees
 
@@ -269,6 +330,7 @@ mod _ {L : Type 0} (width : ℕ) (values : List Float) (max_depth least wanted :
         × (0 < length low) × (0 < length high) × Perm (low ++ high) rows
         × ((i row : ℕ) → get_elem? low i ≡ Some row → under width values feature threshold row ≡ true)
         × ((i row : ℕ) → get_elem? high i ≡ Some row → under width values feature threshold row ≡ false)
+        × (dealt (under width values feature threshold) [] [] rows ≡ (low, high))
 
   -- Each node is right for its rows, its level and its cut.
   abbrev pub Ruled : List (List ℕ × ℕ) → List (Option grow-Split) → List (Node L) → Type 0
@@ -278,10 +340,25 @@ mod _ {L : Type 0} (width : ℕ) (values : List Float) (max_depth least wanted :
           × (get_elem? queue i ≡ Some (rows, level)) × (get_elem? cuts i ≡ Some cut)
           × Chosen rows level cut × Rule queue rows level cut node
 
+  -- What a node does to the column order and the draws: a search moves them
+  -- on, and a node that may not be divided leaves them.
+  abbrev pub Took : List ℕ → ℕ → List ℕ × ℕ → Option grow-Split → List ℕ × ℕ → Type 0
+  Took rows level before cut after =
+      (Divides rows level × Sought width values least gain wanted rows before cut after)
+        ⊎ ((Divides rows level → ⊥) × (cut ≡ None) × (after ≡ before))
+
+  -- The nodes take their turns in order.
+  abbrev pub Turned : List (List ℕ × ℕ) → List (Option grow-Split) → List (List ℕ × ℕ) → ℕ → Type 0
+  Turned queue cuts turns count =
+      (i level : ℕ) (rows : List ℕ) (cut : Option grow-Split) (before after : List ℕ × ℕ) → i < count
+        → get_elem? queue i ≡ Some (rows, level) → get_elem? cuts i ≡ Some cut
+        → get_elem? turns i ≡ Some before → get_elem? turns (suc i) ≡ Some after → Took rows level before cut after
+
   -- A whole tree: the root has all the rows at level zero, and the
   -- importances are the shares of what the splits on each feature earned.
-  abbrev pub Grown : List ℕ → List (Node L) → ℕ → List Float → Type 0
-  Grown all nodes depth importances =
+  -- The first node starts with the columns in order and the draws at `start`.
+  abbrev pub Grown : List ℕ → ℕ → List (Node L) → ℕ → List Float → Type 0
+  Grown all start nodes depth importances =
       (queue : List (List ℕ × ℕ)) × (cuts : List (Option grow-Split))
         × (length queue ≡ length nodes) × (length cuts ≡ length nodes)
         × (get_elem? queue 0 ≡ Some (all, 0))
@@ -291,6 +368,8 @@ mod _ {L : Type 0} (width : ℕ) (values : List Float) (max_depth least wanted :
         × ((feature : ℕ) → feature < width
             → numbers.number (numbers.item sums feature) ≡ earned nodes cuts feature (length nodes))
         × Shares sums importances
+        × (turns : List (List ℕ × ℕ)) × (length turns ≡ suc (length nodes)) × (get_elem? turns 0 ≡ Some (upto width, start))
+        × Turned queue cuts turns (length nodes)
 
 -- ---- Classes
 
@@ -471,10 +550,6 @@ rescaled targets rows (y ∷ ys) =
 
 -- ---- Models
 
-abbrev pub upto : ℕ → List ℕ
-upto zero = []
-upto (suc n) = upto n ++ [ n ]
-
 -- The classes are the different labels in ascending order. Each code is the
 -- place of its label.
 abbrev pub Coded : List ℕ → List ℕ → List ℕ → Type 0
@@ -483,15 +558,15 @@ Coded classes codes labels =
       × ((label : ℕ) → counting.Among label classes ↔ counting.Among label labels)
       × counting.Decodes classes codes labels
 
-abbrev pub VotingTree : ℕ → List Float → ℕ → ℕ → ℕ → List ℕ → List ℕ → List ℕ → grow-Tree classifier-Vote → Type 0
-VotingTree width values max_depth least wanted classes codes rows tree =
+abbrev pub VotingTree : ℕ → List Float → ℕ → ℕ → ℕ → List ℕ → List ℕ → List ℕ → ℕ → grow-Tree classifier-Vote → Type 0
+VotingTree width values max_depth least wanted classes codes rows start tree =
     Grown width values max_depth least wanted (one_class codes) (gini codes (length classes))
-      (λ rows vote. Voted codes rows vote.winner vote.probabilities) rows tree.nodes tree.depth tree.importances
+      (λ rows vote. Voted codes rows vote.winner vote.probabilities) rows start tree.nodes tree.depth tree.importances
 
-abbrev pub MeanTree : ℕ → List Float → ℕ → ℕ → ℕ → List Float → List ℕ → grow-Tree Float → Type 0
-MeanTree width values max_depth least wanted targets rows tree =
+abbrev pub MeanTree : ℕ → List Float → ℕ → ℕ → ℕ → List Float → List ℕ → ℕ → grow-Tree Float → Type 0
+MeanTree width values max_depth least wanted targets rows start tree =
     Grown width values max_depth least wanted (one_target targets) (error_drop (rescaled targets rows targets))
-      (Averaged targets) rows tree.nodes tree.depth tree.importances
+      (Averaged targets) rows start tree.nodes tree.depth tree.importances
 
 -- The leaf where a row ends.
 abbrev pub Reached : {L : Type 0} → List (Node L) → List Float → L → Type 0
@@ -550,25 +625,30 @@ abbrev pub mean_share : List classifier-Vote → ℕ → Float
 mean_share found c = div binary64 (polled found c numbers.zero) (float (length found))
 
 -- A bootstrap sample may repeat rows. Without one, a tree gets each row once.
-abbrev pub Drawn : Bool → ℕ → List ℕ → Type 0
-Drawn bootstrap height rows = (length rows ≡ height) × Below height rows × (bootstrap ≡ false → rows ≡ upto height)
+-- The draws go on from there to `new`.
+abbrev pub Drawn : Bool → ℕ → ℕ → List ℕ → ℕ → Type 0
+Drawn bootstrap height old rows new =
+    (length rows ≡ height) × Below height rows × (bootstrap ≡ false → (rows ≡ upto height) × (new ≡ old))
+      × (bootstrap ≡ true → Drew height old rows new)
 
 -- How many columns a node tries: the setting, or the default.
 abbrev pub Tries : (ℕ → Type 0) → Option ℕ → ℕ → Type 0
 Tries usual (Some wanted) tried = tried ≡ wanted
 Tries usual None tried = usual tried
 
-abbrev pub VotingMember : forest-Options → ℕ → List Float → ℕ → List ℕ → List ℕ → grow-Tree classifier-Vote → Type 0
-VotingMember options width values height classes codes tree =
-    (rows : List ℕ) × (tried : ℕ) × (0 < options.leaf) × Drawn options.bootstrap height rows
+abbrev pub VotingMember : forest-Options → ℕ → List Float → ℕ → List ℕ → List ℕ → ℕ → grow-Tree classifier-Vote → Type 0
+VotingMember options width values height classes codes index tree =
+    (rows : List ℕ) × (tried : ℕ) × (state : ℕ) × (0 < options.leaf)
+      × Drawn options.bootstrap height (tree_state options.seed index) rows state
       × Tries (IsRoot width) options.features tried
-      × VotingTree width values options.depth options.leaf tried classes codes rows tree
+      × VotingTree width values options.depth options.leaf tried classes codes rows state tree
 
-abbrev pub MeanMember : forest-Options → ℕ → List Float → ℕ → List Float → grow-Tree Float → Type 0
-MeanMember options width values height targets tree =
-    (rows : List ℕ) × (tried : ℕ) × (0 < options.leaf) × Drawn options.bootstrap height rows
+abbrev pub MeanMember : forest-Options → ℕ → List Float → ℕ → List Float → ℕ → grow-Tree Float → Type 0
+MeanMember options width values height targets index tree =
+    (rows : List ℕ) × (tried : ℕ) × (state : ℕ) × (0 < options.leaf)
+      × Drawn options.bootstrap height (tree_state options.seed index) rows state
       × Tries (λ tried. tried ≡ width) options.features tried
-      × MeanTree width values options.depth options.leaf tried targets rows tree
+      × MeanTree width values options.depth options.leaf tried targets rows state tree
 
 -- ---- When a fit or a prediction is refused
 
@@ -616,7 +696,7 @@ voting_refuses options x y =
       (λ fault. (classes : List ℕ) × (codes : List ℕ) × (trees : List classifier-ClassificationTree) × Coded classes codes y
         × (length trees ≡ options.n)
         × ((t : ℕ) (tree : classifier-ClassificationTree) → get_elem? trees t ≡ Some tree
-            → (tree.classes ≡ classes) × VotingMember options x.width x.values x.height classes codes tree.tree)
+            → (tree.classes ≡ classes) × VotingMember options x.width x.values x.height classes codes t tree.tree)
         × Unless (VotingPools trees) InvalidModel fault)
 
 abbrev pub mean_refuses : forest-Options → Matrix → List Float → Option Error → Type 0
@@ -626,7 +706,7 @@ mean_refuses options x y =
         (or_next (fit_fault (length y) x) (or_next (finite_fault y) (member_fault options x.width 0))))
       (λ fault. (trees : List regressor-RegressionTree) × (length trees ≡ options.n)
         × ((t : ℕ) (tree : regressor-RegressionTree) → get_elem? trees t ≡ Some tree
-            → MeanMember options x.width x.values x.height y tree.tree)
+            → MeanMember options x.width x.values x.height y t tree.tree)
         × Unless (MeanPools trees) InvalidModel fault)
 
 -- The first job that failed.

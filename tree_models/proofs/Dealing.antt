@@ -1,0 +1,171 @@
+-- The same draws, column picks and row moves each time.
+mod Dealing where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.draws.specs use Settled, drawn
+from Rattle.numeric.specs.Rows use early-same, place-last
+from Rattle.tree_models.crate.proofs.Buckets use put-other, put-same
+from Rattle.tree_models.crate.proofs.Cuts use stretch-same, stretch-split
+from Rattle.tree_models.specs use Ascending, Drew, Picks, Steady, Took, Turned, Visits, dealt, stretch, turned, valued
+from Rattle.tree_models.types use grow-Split
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from RattleGenerated.Prelude use Option, Some
+from RattleIeee.Float use Float
+from native.List use drop, get_elem?, length, length-set, set, take
+from std.Bool use Bool, cond, false, true
+from std.List use append-nil, List, [], ◌∷◌, ◌++◌, Perm
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+plus-none : (j : ℕ) → j ≡ j + 0
+plus-none j = omega
+
+plus-suc : (j n : ℕ) → suc j + n ≡ j + suc n
+plus-suc j n = omega
+
+pub drew-snoc : (bound old : ℕ) (rows : List ℕ) (mid new : ℕ) → Drew bound old rows mid → Settled bound mid new
+    → Drew bound old (rows ++ [ drawn new % bound ]) new
+drew-snoc bound old [] mid new before settled = (new, subst (λ it. Settled bound it new) before settled, refl, refl)
+drew-snoc bound old (row ∷ rest) mid new (next, first, is, before) settled =
+    (next, first, is, drew-snoc bound next rest mid new before settled)
+
+pub visits-snoc : (width : ℕ) (values : List Float) (rows : List ℕ) (wanted j : ℕ) (before mid after : List ℕ × ℕ)
+    (tried : List (ℕ × List (Float × ℕ))) (feature : ℕ) (sorted : List (Float × ℕ))
+    → Visits width values rows wanted j before tried mid → Picks wanted (j + length tried) mid after
+    → get_elem? after.0 (j + length tried) ≡ Some feature → Perm sorted (valued width values feature rows) → Ascending sorted
+    → Steady (valued width values feature rows) sorted
+    → Visits width values rows wanted j before (tried ++ [ (feature, sorted) ]) after
+visits-snoc width values rows wanted j before mid after [] feature sorted so-far pick at same up steady =
+    ( after
+    , subst (λ it. Picks wanted it before after) (sym (plus-none j)) (subst (λ it. Picks wanted (j + 0) it after) so-far pick)
+    , ap (get_elem? after.0) (plus-none j) ∙ at, same, up, steady, refl )
+visits-snoc width values rows wanted j before mid after (it ∷ rest) feature sorted (next, one, two, three, four, five, so-far) pick at same up steady =
+    ( next, one, two, three, four, five
+    , visits-snoc width values rows wanted (suc j) next mid after rest feature sorted so-far
+        (subst (λ it. Picks wanted it mid after) (sym (plus-suc j (length rest))) pick)
+        (ap (get_elem? after.0) (plus-suc j (length rest)) ∙ at) same up steady )
+
+-- ---- Dealing one more row
+
+step : (ℕ → Bool) → List ℕ × List ℕ → ℕ → List ℕ × List ℕ
+step test sides x = cond (test x) (sides.0 ++ [ x ], turned sides.1) (sides.0, sides.1 ++ [ x ])
+
+pub dealt-snoc : (test : ℕ → Bool) (low high rows : List ℕ) (x : ℕ)
+    → dealt test low high (rows ++ [ x ])
+      ≡ cond (test x) ((dealt test low high rows).0 ++ [ x ], turned (dealt test low high rows).1)
+          ((dealt test low high rows).0, (dealt test low high rows).1 ++ [ x ])
+dealt-snoc test low high [] x = refl
+dealt-snoc test low high (row ∷ rest) x =
+    way (test row) (dealt-snoc test (low ++ [ row ]) (turned high) rest x) (dealt-snoc test low (high ++ [ row ]) rest x)
+  where
+    way : (b : Bool) {one two one-more two-more : List ℕ × List ℕ}
+        → one-more ≡ cond (test x) (one.0 ++ [ x ], turned one.1) (one.0, one.1 ++ [ x ])
+        → two-more ≡ cond (test x) (two.0 ++ [ x ], turned two.1) (two.0, two.1 ++ [ x ])
+        → cond b one-more two-more
+          ≡ cond (test x) ((cond b one two).0 ++ [ x ], turned (cond b one two).1) ((cond b one two).0, (cond b one two).1 ++ [ x ])
+    way true one two = one
+    way false one two = two
+
+choose : {A : Type 0} (b c : Bool) {one two : A} → b ≡ c → cond b one two ≡ cond c one two
+choose b c {one} {two} is = ap (λ it. cond it one two) is
+
+pub deal-in : (test : ℕ → Bool) (rows low high : List ℕ) (x : ℕ) → dealt test [] [] rows ≡ (low, high) → test x ≡ true
+    → dealt test [] [] (rows ++ [ x ]) ≡ (low ++ [ x ], turned high)
+deal-in test rows low high x is passes =
+    dealt-snoc test [] [] rows x ∙ choose (test x) true passes
+      ∙ ap (λ (it : List ℕ × List ℕ). (it.0 ++ [ x ], turned it.1)) is
+
+pub deal-out : (test : ℕ → Bool) (rows low high : List ℕ) (x : ℕ) → dealt test [] [] rows ≡ (low, high) → test x ≡ false
+    → dealt test [] [] (rows ++ [ x ]) ≡ (low, high ++ [ x ])
+deal-out test rows low high x is fails =
+    dealt-snoc test [] [] rows x ∙ choose (test x) false fails
+      ∙ ap (λ (it : List ℕ × List ℕ). (it.0, it.1 ++ [ x ])) is
+
+-- ---- Stretches that grow
+
+pub stretch-one : (i : ℕ) (list : List ℕ) (x : ℕ) → get_elem? list i ≡ Some x → stretch i (suc i) list ≡ [ x ]
+stretch-one i [] x at = absurd (grind only at)
+stretch-one zero (first ∷ rest) x at = let is : first ≡ x = grind only at in ap (λ it. [ it ]) is
+stretch-one (suc i) (first ∷ rest) x at = stretch-one i rest x at
+
+pub stretch-none : (start stop : ℕ) (list : List ℕ) → stop ≤ start → stretch start stop list ≡ []
+stretch-none zero zero list most = refl
+stretch-none zero (suc stop) list most = absurd (omega only most)
+stretch-none (suc start) zero list most = refl
+stretch-none (suc start) (suc stop) [] most = refl
+stretch-none (suc start) (suc stop) (first ∷ rest) most = stretch-none start stop rest (omega only most)
+
+pub stretch-snoc : (start i : ℕ) (list : List ℕ) (x : ℕ) → start ≤ i → get_elem? list i ≡ Some x
+    → stretch start (suc i) list ≡ stretch start i list ++ [ x ]
+stretch-snoc start i list x low at =
+    sym (stretch-split start i (suc i) list low (omega)) ∙ ap (λ it. stretch start i list ++ it) (stretch-one i list x at)
+
+stretch-first : (cut i : ℕ) (list : List ℕ) (y : ℕ) → cut < i → get_elem? list cut ≡ Some y
+    → stretch cut i list ≡ y ∷ stretch (suc cut) i list
+stretch-first cut i list y less at =
+    sym (stretch-split cut (suc cut) i list (omega) less) ∙ ap (λ it. it ++ stretch (suc cut) i list) (stretch-one cut list y at)
+
+-- The rows on both sides once the row at `i` traded places with the one at the cut.
+pub traded : (start cut i x y : ℕ) (old new : List ℕ) → start ≤ cut → cut ≤ i → get_elem? old i ≡ Some x → get_elem? old cut ≡ Some y
+    → new ≡ set (set old i y) cut x
+    → (stretch start (suc cut) new ≡ stretch start cut old ++ [ x ]) × (stretch (suc cut) (suc i) new ≡ turned (stretch cut i old))
+traded start cut i x y old new ahead behind at at-cut is =
+    ( stretch-snoc start cut new x ahead here
+        ∙ ap (λ it. it ++ [ x ]) (stretch-same start cut new old long (omega only within)
+            (λ k low high. apart k (λ same. absurd (omega only (same, high, behind))) (λ same. absurd (omega only (same, high)))))
+    , elim (same_or_not cut i) [
+        | inl same ↦ stretch-none (suc cut) (suc i) new (omega only same) ∙ ap turned (sym (stretch-none cut i old (omega only same)))
+        | inr other ↦
+            let less : cut < i = omega only (behind, other) in
+            stretch-snoc (suc cut) i new y less (ap (λ it. get_elem? it i) is ∙ put-other (set old i y) cut i x other ∙ put-same old i y inside)
+              ∙ ap (λ it. it ++ [ y ]) (stretch-same (suc cut) i new old long (omega only inside)
+                  (λ k low high. apart k (λ same. absurd (omega only (same, high))) (λ same. absurd (omega only (same, low)))))
+              ∙ ap turned (sym (stretch-first cut i old y less at-cut))
+        ] )
+  where
+    inside : i < length old
+    inside = at_bound old i at
+    within : cut < length old
+    within = at_bound old cut at-cut
+    long : length new ≡ length old
+    long = ap length is ∙ length-set (set old i y) cut x ∙ length-set old i y
+    here : get_elem? new cut ≡ Some x
+    here = ap (λ it. get_elem? it cut) is ∙ put-same (set old i y) cut x (let same = length-set old i y in omega only (within, same))
+    apart : (k : ℕ) → (i ≡ k → ⊥) → (cut ≡ k → ⊥) → get_elem? new k ≡ get_elem? old k
+    apart k one two = ap (λ it. get_elem? it k) is ∙ put-other (set old i y) cut k x two ∙ put-other old i k y one
+
+-- ---- One more node
+
+mod _ {L : Type 0} (width : ℕ) (values : List Float) (max_depth least wanted : ℕ)
+    (alike : List ℕ → Bool) (gain : List (Float × ℕ) → ℕ → Float) (sums_up : List ℕ → L → Type 0) where
+  pub turned-more : (queue more : List (List ℕ × ℕ)) (cuts : List (Option grow-Split)) (turns : List (List ℕ × ℕ)) (n : ℕ)
+      (rows : List ℕ) (level : ℕ) (cut : Option grow-Split) (before after : List ℕ × ℕ)
+      → Turned width values max_depth least wanted alike gain sums_up queue cuts turns n
+      → n < length queue → length cuts ≡ n → length turns ≡ suc n
+      → get_elem? (queue ++ more) n ≡ Some (rows, level) → get_elem? turns n ≡ Some before
+      → Took width values max_depth least wanted alike gain sums_up rows level before cut after
+      → Turned width values max_depth least wanted alike gain sums_up (queue ++ more) (cuts ++ [ cut ]) (turns ++ [ after ]) (suc n)
+  turned-more queue more cuts turns n rows level cut before after so-far room cuts-n turns-n at-row at-turn took
+      i level-i rows-i cut-i before-i after-i less one two three four =
+      elim (last-or i n less) [
+        | inl old ↦
+            so-far i level-i rows-i cut-i before-i after-i old
+              (sym (early-same queue more i (omega only (old, room))) ∙ one)
+              (sym (early-same cuts [ cut ] i (omega only (old, cuts-n))) ∙ two)
+              (sym (early-same turns [ after ] i (omega only (old, turns-n))) ∙ three)
+              (sym (early-same turns [ after ] (suc i) (omega only (old, turns-n))) ∙ four)
+        | inr same ↦
+            let row-is : (rows, level) ≡ (rows-i, level-i) = some-same (sym at-row ∙ ap (get_elem? (queue ++ more)) (sym same) ∙ one) in
+            let cut-is : cut ≡ cut-i = some-same (sym (place-last cuts cut i (same ∙ sym cuts-n)) ∙ two) in
+            let before-is : before ≡ before-i =
+              some-same (sym at-turn ∙ ap (get_elem? turns) (sym same) ∙ sym (early-same turns [ after ] i (omega only (same, turns-n))) ∙ three) in
+            let after-is : after ≡ after-i = some-same (sym (place-last turns after (suc i) (ap suc same ∙ sym turns-n)) ∙ four) in
+            subst (λ (it : List ℕ × ℕ). Took width values max_depth least wanted alike gain sums_up it.0 it.1 before-i cut-i after-i) row-is
+              (subst (λ it. Took width values max_depth least wanted alike gain sums_up rows level it cut-i after-i) before-is
+                (subst (λ it. Took width values max_depth least wanted alike gain sums_up rows level before it after-i) cut-is
+                  (subst (Took width values max_depth least wanted alike gain sums_up rows level before cut) after-is took)))
+        ]
+    where
+      last-or : (k i : ℕ) → k < suc i → (k < i) ⊎ (k ≡ i)
+      last-or k i less = omega only less
+      some-same : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
+      some-same same = grind only same

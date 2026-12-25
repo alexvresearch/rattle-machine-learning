@@ -132,3 +132,13 @@ lists-same law (_ ∷ _) [] same = absurd (grind only same)
 lists-same {eq = eq} law (a ∷ one) (b ∷ other) same =
     let both : (eq a b ≡ true) × (list_eq eq one other ≡ true) = grind only same in
     ap (λ it. it ∷ one) (law a b both.0) ∙ ap (λ it. b ∷ it) (lists-same law one other both.1)
+
+pub snoc-place : {A : Type 0} (list : List A) (last : A) (i : ℕ) (x : A)
+    → get_elem? (list ++ [ last ]) i ≡ Some x → (get_elem? list i ≡ Some x) ⊎ ((i ≡ length list) × (x ≡ last))
+snoc-place [] last zero x at = inr (refl, grind only at)
+snoc-place [] last (suc i) x at = absurd (grind only at)
+snoc-place (first ∷ rest) last zero x at = inl at
+snoc-place (first ∷ rest) last (suc i) x at = elim (snoc-place rest last i x at) [
+    | inl old ↦ inl old
+    | inr new ↦ inr (ap suc new.0, new.1)
+    ]
