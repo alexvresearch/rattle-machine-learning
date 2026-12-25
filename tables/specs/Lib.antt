@@ -1,7 +1,13 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌^◌
+from Rattle.core.specs.Numbers.F64.Plain use is_finite, is_infinite
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use Empty, FeatureMismatch, InvalidSplit, LengthMismatch, NonFinite, Shape
+from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Float use Float
-from native.List use drop, take
-from std.List use List, [], ◌++◌
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use cond, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
 
 abbrev pub line : ℕ → List Float → ℕ → List Float
 line width table row = take width (drop (row * width) table)
@@ -11,3 +17,41 @@ abbrev pub beside : ℕ → List Float → ℕ → List Float → ℕ → List F
 beside width left other right zero = []
 beside width left other right (suc row) =
     beside width left other right row ++ (line width left row ++ line other right row)
+
+-- Why each table method refuses its input. The first check that fails counts.
+
+-- The first cell that is missing or infinite.
+abbrev pub finite_fault : List Float → Option Error
+finite_fault [] = None
+finite_fault (cell ∷ rest) = cond (is_finite cell) (finite_fault rest) (Some NonFinite)
+
+-- A new table may miss cells, but none can be infinite.
+abbrev pub infinite_fault : List Float → Option Error
+infinite_fault [] = None
+infinite_fault (cell ∷ rest) = cond (is_infinite cell) (Some NonFinite) (infinite_fault rest)
+
+abbrev pub new_fault : ℕ → ℕ → List Float → Option Error
+new_fault rows cols cells =
+    cond (eqb cols 0) (Some Shape) (cond (eqb (rows * cols) (length cells)) (infinite_fault cells) (Some Shape))
+
+-- A row that the table doesn't have.
+abbrev pub outside_fault : ℕ → List ℕ → Option Error
+outside_fault height [] = None
+outside_fault height (row ∷ rest) = cond (ltb row height) (outside_fault height rest) (Some InvalidSplit)
+
+abbrev pub select_fault : ℕ → ℕ → List ℕ → Option Error
+select_fault height width rows = cond (ltb (length rows * width) (2 ^ 64)) (outside_fault height rows) (Some Shape)
+
+abbrev pub width_fault : ℕ → Matrix → Option Error
+width_fault width table = cond (eqb table.width width) (finite_fault table.values) (Some FeatureMismatch)
+
+abbrev pub fit_fault : ℕ → Matrix → Option Error
+fit_fault len table =
+    cond (eqb table.height 0) (Some Empty) (cond (eqb table.height len) (finite_fault table.values) (Some LengthMismatch))
+
+abbrev pub hstack_fault : Matrix → Matrix → Option Error
+hstack_fault left right =
+    cond (eqb left.height right.height)
+      (cond (ltb ((left.width + right.width) * left.height) (2 ^ 64) && ltb (left.width + right.width) (2 ^ 64))
+        (infinite_fault (beside left.width left.values right.width right.values left.height)) (Some Shape))
+      (Some LengthMismatch)

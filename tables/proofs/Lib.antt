@@ -2,16 +2,18 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.tables.crate.needs {𝓁} as goal
 use Rattle.tables.specs as specs
+use native.Nat as Nat
+from RattleIeee.Float use Float
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
 from Rattle.counting.specs use Among, gathered
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
-from native.List use drop, drop-take, get_elem?, length, length-append, length-drop, length-take_of_le, take
+from native.List use drop, drop-take, drop_of_length-le, get_elem?, length, length-append, length-drop, length-take_of_le, take
 from std.List use List, [], ◌∷◌, ◌++◌, append_assoc
 from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
 
-pub ruleset default_tactic = (auto)
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le)
 
 pub impl-Matrix-row-returns : goal.impl-Matrix-row-returns-goal
 impl-Matrix-row-returns known =
@@ -85,3 +87,35 @@ impl-Matrix-hstack-loop-i-preserved known =
         ∙ append_assoc (specs.beside self.width self.values other.width other.values row) (specs.line self.width self.values row) (specs.line other.width other.values row)
         ∙ ap (specs.beside self.width self.values other.width other.values) (sym up);
     }
+
+line-length : (width : ℕ) (table : List Float) (row height : ℕ) → row < height → height * width ≤ length table
+    → length (specs.line width table row) ≡ width
+line-length width table row height below fits =
+    let more : (row + 1) * width ≤ height * width = Nat.mul-le-mul_right width (omega only below) in
+    let split : (row + 1) * width ≡ row * width + width = grind in
+    length-take_of_le width (drop (row * width) table) (omega only (more, split, fits, length-drop (row * width) table))
+
+beside-length : (width : ℕ) (left : List Float) (other : ℕ) (right : List Float) (height rows : ℕ) → rows ≤ height
+    → height * width ≤ length left → height * other ≤ length right
+    → length (specs.beside width left other right rows) ≡ rows * (width + other)
+beside-length width left other right height zero _ _ _ = omega
+beside-length width left other right height (suc row) inside one two =
+    let before = beside-length width left other right height row (omega only inside) one two in
+    let a = line-length width left row height (omega only inside) one in
+    let b = line-length other right row height (omega only inside) two in
+    let joined = length-append (specs.beside width left other right row) (specs.line width left row ++ specs.line other right row) in
+    let pair = length-append (specs.line width left row) (specs.line other right row) in
+    let next : suc row * (width + other) ≡ row * (width + other) + (width + other) = grind in
+    omega only (before, a, b, joined, pair, next)
+
+pub impl-Matrix-hstack-returns-clause-told : goal.impl-Matrix-hstack-returns-clause-told-goal
+impl-Matrix-hstack-returns-clause-told known =
+    let self = known.args.self.now in
+    let other = known.args.other.now in
+    let test = known.loop-i-test.is in
+    let old = known.loop-i.invariant in
+    let last : known.loop-i.i ≡ self.height = omega only (test, old.inside) in
+    let cells : known.loop-i.joined ≡ specs.beside self.width self.values other.width other.values self.height =
+      old.cells ∙ ap (specs.beside self.width self.values other.width other.values) last in
+    let long = beside-length self.width self.values other.width other.values self.height self.height (omega) (omega only known.ranges.self-invariant.shape) (grind (known.ranges.other-invariant.shape, known.if-height-height.is)) in
+    grind (known.new.ensures.told, cells, long)

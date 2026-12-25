@@ -5,7 +5,7 @@
 
 ghost { use Rattle.counting.specs as counting_specs };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌ };
-ghost { from RattleGenerated.Prelude use Err, Ok, Some };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
 ghost { from RattleIeee.Float use Float };
 ghost { from native.List use drop, get_elem?, length, take };
@@ -42,6 +42,7 @@ pub struct Matrix {
 impl Matrix {
     pub fn new(rows: usize, cols: usize, data: Vec<f64>) -> Result<Self, Error>
         ensures kept { (it : _) → result ≡ Ok it → (it.height ≡ rows) × (it.width ≡ cols) × (it.values ≡ «data») }
+        ensures told { elim result [ Err error ↦ specs.new_fault rows cols «data» ≡ Some error | Ok _ ↦ specs.new_fault rows cols «data» ≡ None ] }
     {
         if cols == 0 {
             return Err(Error::Shape);
@@ -90,6 +91,7 @@ impl Matrix {
             (it : _) → result ≡ Ok it → (it.height ≡ length indices.now) × (it.width ≡ self.now.width)
               × (it.values ≡ counting_specs.gathered self.now.values self.now.width indices.now)
         }
+        ensures told { elim result [ Err error ↦ specs.select_fault self.now.height self.now.width indices.now ≡ Some error | Ok _ ↦ specs.select_fault self.now.height self.now.width indices.now ≡ None ] }
     {
         if indices.len().checked_mul(self.width).is_none() {
             return Err(Error::Shape);
@@ -109,6 +111,7 @@ impl Matrix {
     pub fn validate(&self) -> Result<(), Error>
         ensures finite { result ≡ Ok tt → (i : ℕ) (cell : _) → get_elem? self.now.values i ≡ Some cell → is_finite cell ≡ true }
         ensures refused { (error : _) → result ≡ Err error → (i : ℕ) × (cell : _) × (get_elem? self.now.values i ≡ Some cell) × (is_finite cell ≡ false) }
+        ensures told { elim result [ Err error ↦ specs.finite_fault self.now.values ≡ Some error | Ok _ ↦ specs.finite_fault self.now.values ≡ None ] }
     {
         let values = self.data();
         let mut i = 0usize;
@@ -123,6 +126,7 @@ impl Matrix {
 
     pub fn check_width(&self, expected: usize) -> Result<(), Error>
         ensures same { result ≡ Ok tt → self.now.width ≡ expected }
+        ensures told { elim result [ Err error ↦ specs.width_fault expected self.now ≡ Some error | Ok _ ↦ specs.width_fault expected self.now ≡ None ] }
     {
         if self.width != expected { return Err(Error::FeatureMismatch); }
         self.validate()
@@ -131,6 +135,7 @@ impl Matrix {
     pub fn check_fit(&self, len: usize) -> Result<(), Error>
         ensures same { result ≡ Ok tt → self.now.height ≡ len }
         ensures some { result ≡ Ok tt → 0 < len }
+        ensures told { elim result [ Err error ↦ specs.fit_fault len self.now ≡ Some error | Ok _ ↦ specs.fit_fault len self.now ≡ None ] }
     {
         if self.height == 0 { return Err(Error::Empty); }
         if self.height != len { return Err(Error::LengthMismatch); }
@@ -144,6 +149,7 @@ impl Matrix {
             (it : _) → result ≡ Ok it
               → it.values ≡ specs.beside self.now.width self.now.values other.now.width other.now.values self.now.height
         }
+        ensures told { elim result [ Err error ↦ specs.hstack_fault self.now other.now ≡ Some error | Ok _ ↦ specs.hstack_fault self.now other.now ≡ None ] }
     {
         if self.height != other.height { return Err(Error::LengthMismatch); }
         let Some(cols) = self.width.checked_add(other.width) else {
