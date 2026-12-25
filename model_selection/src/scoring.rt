@@ -9,8 +9,9 @@ use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorMod
 
 ghost { use Rattle.model_selection.specs.Scoring as meaning };
 ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.tables.types as tables_types };
 ghost { from Prim.Native.Nat use ℕ };
-ghost { from RattleGenerated.Prelude use None, Ok, Some, ⊤ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Option, Some, ⊤ };
 ghost { from RattleIeee.Float use Float };
 ghost { from native.List use get_elem?, length };
 ghost { from std.List use List, ◌++◌ };
@@ -81,14 +82,22 @@ impl<T> TimeValidation<T> {
 pub trait Samples {
     /// What it means that one table is these rows of another.
     ghost picks: { Self → List ℕ → Self → Type 0 } = { λ _ _ _. ⊤ };
+    /// Which error these rows of a table give, or none when they make one.
+    ghost misses: { Self → List ℕ → Option tables_types.Error → Type 0 } = { λ _ _ _. ⊤ };
+    /// How many rows a table has.
+    ghost counted: { Self → ℕ → Type 0 } = { λ _ _. ⊤ };
 
-    fn row_count(&self) -> usize;
+    fn row_count(&self) -> usize
+        ensures { counted self.now result };
     fn subset(&self, rows: &[usize]) -> Result<Self, Error>
-        ensures picked { (it : _) → result ≡ Ok it → picks self.now rows.now it };
+        ensures picked { (it : _) → result ≡ Ok it → picks self.now rows.now it }
+        ensures told { elim result [ Err error ↦ misses self.now rows.now (Some error) | Ok _ ↦ misses self.now rows.now None ] };
 }
 
 impl Samples for Matrix {
     ghost picks = { meaning.Copied };
+    ghost misses = { meaning.NotCopied };
+    ghost counted = { meaning.Height };
 
     fn row_count(&self) -> usize { self.rows() }
     fn subset(&self, rows: &[usize]) -> Result<Self, Error> { self.select(rows) }
@@ -100,12 +109,23 @@ pub trait Judge<E, X, T> {
     ghost judged: { E → X → List T → X → List T → Type 0 } = { λ _ _ _ _ _. ⊤ };
     /// What the score of some predictions is.
     ghost scored: { List T → List T → Float → Type 0 } = { λ _ _ _. ⊤ };
+    /// Which error the training rows and test rows give, or none when there are outputs.
+    ghost fails: { E → X → List T → X → Option tables_types.Error → Type 0 } = { λ _ _ _ _ _. ⊤ };
+    /// Which error a score gives, or none when there is one.
+    ghost unscored: { List T → List T → Option tables_types.Error → Type 0 } = { λ _ _ _. ⊤ };
 
     fn outputs(estimator: &E, train: &X, labels: &[T], test: &X) -> Result<Vec<T>, Error>
-        ensures judged { (it : _) → result ≡ Ok it → judged estimator.now train.now labels.now test.now it };
+        ensures judged { (it : _) → result ≡ Ok it → judged estimator.now train.now labels.now test.now it }
+        ensures told {
+            elim result [
+              | Err error ↦ fails estimator.now train.now labels.now test.now (Some error)
+              | Ok _ ↦ fails estimator.now train.now labels.now test.now None
+              ]
+        };
     fn score(actual: &[T], predicted: &[T]) -> Result<f64, Error>
         ensures paired { (it : _) → result ≡ Ok it → length actual.now ≡ length predicted.now }
-        ensures scored { (it : _) → result ≡ Ok it → scored actual.now predicted.now it };
+        ensures scored { (it : _) → result ≡ Ok it → scored actual.now predicted.now it }
+        ensures told { elim result [ Err error ↦ unscored actual.now predicted.now (Some error) | Ok _ ↦ unscored actual.now predicted.now None ] };
 }
 
 /// The share of right labels.
@@ -117,6 +137,8 @@ pub struct SquaredError;
 impl<E: Classifier> Judge<E, Matrix, usize> for Accuracy {
     ghost judged = { meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts };
     ghost scored = { meaning.Right };
+    ghost fails = { meaning.Thwarted E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses };
+    ghost unscored = { meaning.NoShare };
 
     fn outputs(estimator: &E, train: &Matrix, labels: &[usize], test: &Matrix) -> Result<Vec<usize>, Error> {
         estimator.fit(train, labels)?.predict(test)
@@ -130,6 +152,8 @@ impl<E: Classifier> Judge<E, Matrix, usize> for Accuracy {
 impl<E: Regressor> Judge<E, Matrix, f64> for SquaredError {
     ghost judged = { meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts };
     ghost scored = { meaning.Off };
+    ghost fails = { meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses };
+    ghost unscored = { meaning.NoError };
 
     fn outputs(estimator: &E, train: &Matrix, labels: &[f64], test: &Matrix) -> Result<Vec<f64>, Error> {
         estimator.fit(train, labels)?.predict(test)
@@ -148,6 +172,12 @@ fn score_fold<J: Judge<E, X, T>, E, X: Samples + Drop, T: Copy>(estimator: &E, x
     ensures {
         (it : _) → result ≡ Ok it
           → meaning.Judged X-Samples.picks J-Judge.judged J-Judge.scored estimator.now x.now y.now split.now.train split.now.test it.1 it.0
+    }
+    ensures told {
+        elim result [
+          | Err error ↦ (meaning.Unjudged X-Samples.counted X-Samples.picks X-Samples.misses J-Judge.judged J-Judge.fails J-Judge.unscored estimator.now x.now y.now split.now.train split.now.test) (Some error)
+          | Ok _ ↦ (meaning.Unjudged X-Samples.counted X-Samples.picks X-Samples.misses J-Judge.judged J-Judge.fails J-Judge.unscored estimator.now x.now y.now split.now.train split.now.test) None
+          ]
     }
 {
     let labels = picked(y, &split.train);
@@ -185,6 +215,12 @@ pub fn evaluate<J: Judge<E, X, T>, E, X: Samples + Drop, T: Copy>(estimator: &E,
     panics_only_if { ⊤ }
     ensures long { (it : _) → result ≡ Ok it → length it.predictions ≡ length y.now }
     ensures evaluated { (it : _) → result ≡ Ok it → meaning.Evaluated X-Samples.picks J-Judge.judged J-Judge.scored estimator.now x.now y.now plan.now it }
+    ensures told {
+        elim result [
+          | Err error ↦ (meaning.Unevaluated X-Samples.counted X-Samples.picks X-Samples.misses J-Judge.judged J-Judge.fails J-Judge.unscored estimator.now x.now y.now plan.now) (Some error)
+          | Ok _ ↦ (meaning.Unevaluated X-Samples.counted X-Samples.picks X-Samples.misses J-Judge.judged J-Judge.fails J-Judge.unscored estimator.now x.now y.now plan.now) None
+          ]
+    }
 {
     if y.len() != x.row_count() { return Err(Error::LengthMismatch); }
     if plan.rows() != y.len() { return Err(Error::InvalidSplit); }
@@ -217,6 +253,12 @@ pub fn backtest<J: Judge<E, X, T>, E, X: Samples + Drop, T: Copy>(estimator: &E,
     -> Result<TimeValidation<T>, Error>
     panics_only_if { ⊤ }
     ensures tested { (it : _) → result ≡ Ok it → meaning.Backtested X-Samples.picks J-Judge.judged J-Judge.scored estimator.now x.now y.now plan.now it }
+    ensures told {
+        elim result [
+          | Err error ↦ (meaning.Untested X-Samples.counted X-Samples.picks X-Samples.misses J-Judge.judged J-Judge.fails J-Judge.unscored estimator.now x.now y.now plan.now) (Some error)
+          | Ok _ ↦ (meaning.Untested X-Samples.counted X-Samples.picks X-Samples.misses J-Judge.judged J-Judge.fails J-Judge.unscored estimator.now x.now y.now plan.now) None
+          ]
+    }
 {
     if y.len() != x.row_count() { return Err(Error::LengthMismatch); }
     if plan.rows() != y.len() { return Err(Error::InvalidSplit); }
@@ -244,6 +286,16 @@ pub fn cross_validate_classifier<E: Classifier>(estimator: &E, x: &Matrix, y: &[
         (it : _) → result ≡ Ok it
           → meaning.Evaluated meaning.Copied (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts) meaning.Right estimator.now x.now y.now plan.now it
     }
+    ensures told {
+        elim result [
+          | Err error ↦ (meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
+              (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts)
+              (meaning.Thwarted E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare estimator.now x.now y.now plan.now) (Some error)
+          | Ok _ ↦ (meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
+              (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts)
+              (meaning.Thwarted E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare estimator.now x.now y.now plan.now) None
+          ]
+    }
 {
     evaluate::<Accuracy, _, _, _>(estimator, x, y, plan)
 }
@@ -257,6 +309,16 @@ pub fn cross_validate_regressor<E: Regressor>(estimator: &E, x: &Matrix, y: &[f6
         (it : _) → result ≡ Ok it
           → meaning.Evaluated meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off estimator.now x.now y.now plan.now it
     }
+    ensures told {
+        elim result [
+          | Err error ↦ (meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
+              (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
+              (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError estimator.now x.now y.now plan.now) (Some error)
+          | Ok _ ↦ (meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
+              (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
+              (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError estimator.now x.now y.now plan.now) None
+          ]
+    }
 {
     evaluate::<SquaredError, _, _, _>(estimator, x, y, plan)
 }
@@ -269,6 +331,16 @@ pub fn backtest_classifier<E: Classifier>(estimator: &E, x: &Matrix, y: &[usize]
         (it : _) → result ≡ Ok it
           → meaning.Backtested meaning.Copied (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts) meaning.Right estimator.now x.now y.now plan.now it
     }
+    ensures told {
+        elim result [
+          | Err error ↦ (meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
+              (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts)
+              (meaning.Thwarted E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare estimator.now x.now y.now plan.now) (Some error)
+          | Ok _ ↦ (meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
+              (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts)
+              (meaning.Thwarted E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare estimator.now x.now y.now plan.now) None
+          ]
+    }
 {
     backtest::<Accuracy, _, _, _>(estimator, x, y, plan)
 }
@@ -280,6 +352,16 @@ pub fn backtest_regressor<E: Regressor>(estimator: &E, x: &Matrix, y: &[f64], pl
     ensures tested {
         (it : _) → result ≡ Ok it
           → meaning.Backtested meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off estimator.now x.now y.now plan.now it
+    }
+    ensures told {
+        elim result [
+          | Err error ↦ (meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
+              (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
+              (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError estimator.now x.now y.now plan.now) (Some error)
+          | Ok _ ↦ (meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
+              (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
+              (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError estimator.now x.now y.now plan.now) None
+          ]
     }
 {
     backtest::<SquaredError, _, _, _>(estimator, x, y, plan)

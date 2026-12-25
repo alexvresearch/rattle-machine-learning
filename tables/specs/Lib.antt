@@ -1,5 +1,5 @@
 pub mod Faults
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌^◌, ◌<◌
 from Rattle.core.specs.Numbers.F64.Plain use is_finite, is_infinite
 from Rattle.tables.types use Error, Matrix
 from Rattle.tables.types.Error use Empty, FeatureMismatch, InvalidSplit, LengthMismatch, NonFinite, Shape
@@ -8,6 +8,7 @@ from RattleIeee.Float use Float
 from native.Bool use eqb, ltb
 from native.List use drop, length, take
 from std.Bool use Bool, cond, ◌&&◌
+from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 from std.List use List, [], ◌∷◌, ◌++◌
 
@@ -81,6 +82,16 @@ first_fault each from (suc more) = or_next (each from) (first_fault each (suc fr
 abbrev pub After : Option Error → (Option Error → Type 0) → Option Error → Type 0
 After None rest fault = rest fault
 After (Some error) rest fault = fault ≡ Some error
+
+-- A step fails, or it gives a value and the rest decides.
+abbrev pub Next : {A : Type 0} → (Option Error → Type 0) → (A → Type 0) → (A → Option Error → Type 0) → Option Error → Type 0
+Next fails gives rest fault =
+    ((error : Error) × fails (Some error) × (fault ≡ Some error)) ⊎ ((value : _) × fails None × gives value × rest value fault)
+
+-- The first of these steps to fail decides.
+abbrev pub InTurn : (ℕ → Option Error → Type 0) → ℕ → Option Error → Type 0
+InTurn fails count None = (i : ℕ) → i < count → fails i None
+InTurn fails count (Some error) = (i : ℕ) × (i < count) × ((j : ℕ) → j < i → fails j None) × fails i (Some error)
 
 abbrev pub needs : Bool → Error → Option Error
 needs fine error = cond fine None (Some error)

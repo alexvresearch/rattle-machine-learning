@@ -8,6 +8,9 @@ from Rattle.model_selection.crate.proofs.Lists use snoc-at, snoc-long
 from Rattle.model_selection.types use folds-FoldPlan, time-Window
 from Rattle.numeric.specs.Rows use early-same, place-last
 from RattleGenerated.Prelude use None, Option, Some
+from Rattle.tables.specs use After, needs, Next
+from Rattle.tables.types use Error, InvalidSplit, LengthMismatch
+from native.Bool use eqb
 from RattleIeee.Float use Float
 from native.List use get_elem?, length
 from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
@@ -129,3 +132,24 @@ mod _ {E X T : Type 0} (picks : X → List ℕ → X → Type 0) (judged : E →
           (subst (λ it. meaning.Judged picks judged scored estimator x y it (specs.ranged window.test.start window.test.end) out score) train-is
             (subst (λ it. meaning.Judged picks judged scored estimator x y train it out score) test-is fresh)));
   }
+
+mod _ {E X T : Type 0} (counted : X → ℕ → Type 0) (picks : X → List ℕ → X → Type 0) (misses : X → List ℕ → Option Error → Type 0)
+    (judged : E → X → List T → X → List T → Type 0) (fails : E → X → List T → X → Option Error → Type 0)
+    (unscored : List T → List T → Option Error → Type 0) (estimator : E) (x : X) (y : List T) where
+  -- With both tables made, the outputs and the score decide.
+  pub both-made : (train test : List ℕ) (seen unseen : X) (labels : List T) (fault : Option Error) → misses x train None → picks x train seen
+      → misses x test None → picks x test unseen → meaning.At train y labels
+      → Next (fails estimator seen labels unseen) (judged estimator seen labels unseen)
+          (λ outputs fault. (actual : List T) × meaning.At test y actual × unscored actual outputs fault) fault
+      → meaning.Unjudged counted picks misses judged fails unscored estimator x y train test fault
+  both-made train test seen unseen labels fault one is-seen two is-unseen at rest =
+      inr (seen, one, is-seen, inr (unseen, two, is-unseen, (labels, at, rest)))
+
+  pub fitting : (rows all : ℕ) (rest : Option Error → Type 0) (fault : Option Error) → counted x all → length y ≡ all → rows ≡ length y → rest fault
+      → meaning.Fitting counted picks misses judged fails unscored estimator x y rows rest fault
+  fitting rows all rest fault is-all one two given =
+      let first : needs (eqb (length y) all) LengthMismatch ≡ None = grind only one in
+      let second : needs (eqb rows (length y)) InvalidSplit ≡ None = grind only two in
+      ( all, is-all
+      , subst (λ checks. After checks (After (needs (eqb rows (length y)) InvalidSplit) rest) fault) (sym first)
+          (subst (λ checks. After checks rest fault) (sym second) given) )

@@ -11,7 +11,7 @@ from Rattle.core.specs.Numbers.F64 use abs
 from Rattle.core.specs.Numbers.F64.Plain use greatest
 from RattleIeee.Arithmetic use add, div
 from RattleIeee.Float use binary64
-from Rattle.model_selection.crate.proofs.Scored use Done, done-next, Past, past-next
+from Rattle.model_selection.crate.proofs.Scored use both-made, Done, done-next, fitting, Past, past-next
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total
 from Rattle.core.specs.Traits.Cmp use Equal, IsAtMost, IsTotalOrder, Less, nat_cmp
@@ -19,9 +19,11 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, same_or_not
 from Rattle.core.specs.Traits.Clone use all_equal, IsEquality, same as same-number
 pub mod Blocks
+pub mod Covers
+from Rattle.model_selection.crate.proofs.Covers use every-row
 pub mod Dealing
 from Rattle.model_selection.crate.proofs.Dealing use
-    apart-snoc, Greedy, greedy-next, greedy-start, few-rows, names-of, names-long, spread, total-snoc, total-perm, total-room, unsorted-names
+    all-within, apart-snoc, Greedy, greedy-next, greedy-start, few-rows, names-of, names-long, spread, total-snoc, total-perm, total-room, unsorted-names
 pub mod Groups
 pub mod Lists
 from Rattle.model_selection.crate.proofs.Groups use
@@ -35,8 +37,8 @@ pub mod Strata
 from Rattle.model_selection.crate.proofs.Strata use arranged-climbs, balanced, below, Climbs, turning-long, turning-snoc
 from Rattle.model_selection.specs use turning
 from Rattle.core.specs.Sequences.Sort use IsStable
-from Rattle.tables.specs.Faults use told-err, told-ok
-from Rattle.tables.specs use After, needs
+from Rattle.tables.specs.Faults use says-err, says-ok, told-err, told-ok
+from Rattle.tables.specs use After, InTurn, needs
 from Rattle.tables.types use Error, InvalidSplit
 from Rattle.model_selection.crate.proofs.Blocks use block-at, is, one-fold, one-place, positions-at, put-other, put-same, weighs, weighs-perm
 from Rattle.model_selection.crate.proofs.Lists use
@@ -463,6 +465,7 @@ planned rows order once = subst (λ it. Perm order (counts.counting 0 it)) (sym 
 
 pub folds-impl-FoldPlan-k_fold-invariant_of-result : goal.folds-impl-FoldPlan-k_fold-invariant_of-result-goal
 folds-impl-FoldPlan-k_fold-invariant_of-result known = record {
+    within = tt;
     once = planned known.args.rows known.in_ok-order.field-0
       (known.row_order-order.ensures.once known.in_ok-order.field-0 known.in_ok-order.is);
     enough =
@@ -485,6 +488,7 @@ folds-impl-FoldPlan-k_fold-returns-clause-rows known =
 
 pub folds-impl-FoldPlan-shuffled-invariant_of-result : goal.folds-impl-FoldPlan-shuffled-invariant_of-result-goal
 folds-impl-FoldPlan-shuffled-invariant_of-result known = record {
+    within = tt;
     once = planned known.args.rows known.in_ok-order.field-0
       (known.row_order-order.ensures.once known.in_ok-order.field-0 known.in_ok-order.is);
     enough =
@@ -522,6 +526,7 @@ twice once is one is-2 two =
 
 pub folds-impl-FoldPlan-stratified-invariant_of-result : goal.folds-impl-FoldPlan-stratified-invariant_of-result-goal
 folds-impl-FoldPlan-stratified-invariant_of-result known = record {
+    within = tt;
     once = planned known.len.result known.arranged-order-2.result
       (twice (known.row_order-order.ensures.once known.in_ok-order.field-0 known.in_ok-order.is) known.deref.ensures.value
         known.arranged-order.ensures.same known.deref-4.ensures.value known.arranged-order-2.ensures.same);
@@ -751,8 +756,13 @@ folds-impl-FoldPlan-grouped-invariant_of-result known =
       let five = known.len-3.ensures.value in
       let test = known.loop-r-test.is in
       omega only (enough, one, two, three, four, five, test) in
+    let once = grouped-once (known.row_order-order.ensures.once known.in_ok-order.field-0 known.in_ok-order.is)
+      known.deref.ensures.value known.arranged-order.ensures.same in
     record {
       once = tt;
+      within = all-within known.args.groups.now known.arranged-order.result ids k known.loop-r.r runs known.loop-r.loads facts
+        (subst (λ n. Perm known.arranged-order.result (counts.counting 0 n)) known.len.ensures.value once) last.long
+        (let count = known.len-3.ensures.value in let test = known.loop-r-test.is in omega only (count, test)) last.greedy;
       enough = (some.0, (let long = last.long in let all = known.len.ensures.value in omega only (some, long, all)));
       filled = λ fold less.
         let split = named-split fold known.loop-r.loads in
@@ -1598,6 +1608,13 @@ scoring-evaluate-loop-j-preserved generics known =
     let inside : row < length found =
       let there = at_bound known.deref_mut.result.old row known.element-value-3.is in
       let same = ap length known.deref_mut.ensures.before in omega only (there, same) in
+    let again : (other : ℕ) → (it : generics.T.Value) × (get_elem? found other ≡ Some (Some it))
+        → (it : generics.T.Value) × (get_elem? known.borrow-deref_mut.new other ≡ Some (Some it)) =
+      λ other was. elim (same_or_not row other) [
+        | inl same ↦
+            (value, ap (λ list. get_elem? list other) made ∙ ap (get_elem? (set found row (Some value))) (sym same) ∙ put-same found row (Some value) inside)
+        | inr apart ↦ (was.0, ap (λ list. get_elem? list other) made ∙ put-other found row other (Some value) apart ∙ was.1)
+        ] in
     record {
       long = ap length made ∙ length-set found row (Some value) ∙ before.long;
       kept = λ other it at. elim (same_or_not row other) [
@@ -1612,6 +1629,16 @@ scoring-evaluate-loop-j-preserved generics known =
         | inr apart ↦
             before.kept other it (sym (put-other found row other (Some value) apart) ∙ ap (λ list. get_elem? list other) (sym made) ∙ at)
         ];
+      still = λ other was. again other (before.still other was);
+      put = λ k other less at.
+        let cases : (k < known.loop-j.j) ⊎ (k ≡ known.loop-j.j) = let next = known.j.is in omega only (less, next) in
+        elim cases [
+          | inl old ↦ again other (before.put k other old at)
+          | inr now ↦
+              let same : row ≡ other = grind only
+                (ap (λ list. get_elem? list known.loop-j.j) (sym known.deref-then-j-len.ensures.value) ∙ known.element-value-2.is, at, now) in
+              (value, ap (λ list. get_elem? list other) made ∙ ap (get_elem? (set found row (Some value))) (sym same) ∙ put-same found row (Some value) inside)
+          ];
     }
 
 pub scoring-evaluate-loop-i-preserved : goal.scoring-evaluate-loop-i-preserved-goal
@@ -1625,6 +1652,39 @@ scoring-evaluate-loop-i-preserved generics known =
     record {
       long = known.loop-j.invariant.long;
       few = omega only (there, next);
+      clean = λ fold less.
+        let cases : (fold < known.loop-i.i) ⊎ (fold ≡ known.loop-i.i) = omega only (less, next) in
+        elim cases [
+          | inl old ↦ before.clean fold old
+          | inr now ↦
+              subst (λ fold. meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now
+                  (specs.trains plan.rows plan.count fold) (specs.tests plan.rows plan.count fold) None) (sym now)
+                (subst (λ rows. meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now rows (specs.tests plan.rows plan.count known.loop-i.i) None) (known.fold-split.ensures.train split is)
+          (subst (λ rows. meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now split.train rows None) (known.fold-split.ensures.test split is)
+            (says-ok (meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now split.train split.test) known.score_fold-score.result known.in_ok-score.field-0 known.in_ok-score.is known.score_fold-score.ensures.told)))
+          ];
+      covered = λ fold row less among.
+        let cases : (fold < known.loop-i.i) ⊎ (fold ≡ known.loop-i.i) = omega only (less, next) in
+        elim cases [
+          | inl old ↦ known.loop-j.invariant.still row (before.covered fold row old among)
+          | inr now ↦
+              let at : get_elem? split.test among.0 ≡ Some row =
+                ap (λ list. get_elem? list among.0) (known.fold-split.ensures.test split is ∙ ap (specs.tests plan.rows plan.count) (sym now)) ∙ among.1 in
+              let small = at_bound split.test among.0 at in
+              let judged = known.score_fold-score.ensures.value known.in_ok-score.field-0 known.in_ok-score.is in
+              known.loop-j.invariant.put among.0 row
+                (elim known.not-then-j-len.branch [
+                  | inl way ↦ let over = way.if-j-len.is in let long = known.len-6.ensures.value in omega only (over, long, small)
+                  | inr way ↦
+                      let over = way.if-j-len-then-j-len.is in
+                      let long = way.len-then-j-len.ensures.value in
+                      let same = judged.10 in omega only (over, long, same, small)
+                  ]) at
+          ];
       done = subst (λ i. Done generics.X-Samples.picks generics.J-Judge.judged generics.J-Judge.scored known.args.estimator.now known.args.x.now
             known.args.y.now plan i known.borrow-push.new known.loop-j.found) (sym next)
         (subst (λ scores. Done generics.X-Samples.picks generics.J-Judge.judged generics.J-Judge.scored known.args.estimator.now known.args.x.now
@@ -1686,6 +1746,18 @@ scoring-backtest-loop-i-preserved generics known =
     let window = here.0 in
     record {
       few = omega only (test, count, next);
+      clean = λ j less.
+        let cases : (j < i) ⊎ (j ≡ i) = omega only (less, next) in
+        elim cases [
+          | inl old ↦ before.clean j old
+          | inr now ↦ ( window, ap (get_elem? windows) now ∙ here.1, subst (λ rows. meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now rows (specs.ranged window.test.start window.test.end) None)
+            (known.fold-split.ensures.train_rows split window is here.1)
+            (subst (λ rows. meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now split.train rows None) (known.fold-split.ensures.test_rows split window is here.1)
+              (says-ok (meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now split.train split.test) known.score_fold-score.result known.in_ok-score.field-0 known.in_ok-score.is known.score_fold-score.ensures.told)) )
+          ];
       done = subst (λ i. Past generics.X-Samples.picks generics.J-Judge.judged generics.J-Judge.scored known.args.estimator.now known.args.x.now
             known.args.y.now windows i (take i windows) known.borrow-push.new known.borrow-append.new known.borrow-append-2.new) (sym next)
         (subst (λ done. Past generics.X-Samples.picks generics.J-Judge.judged generics.J-Judge.scored known.args.estimator.now known.args.x.now
@@ -1716,6 +1788,207 @@ scoring-backtest-returns-clause-tested generics known it is =
       ( done.outputs, done.long ∙ all, done.even ∙ all, done.values
       , done.rows ∙ ap meaning.tested (take-all windows known.loop-i.i (omega only all))
       , λ i window out score at-w at-o at-s. done.each i out score at-o at-s window at-w )
+
+pub scoring-score_fold-returns-in_err-outputs-clause-told : goal.scoring-score_fold-returns-in_err-outputs-clause-told-goal
+scoring-score_fold-returns-in_err-outputs-clause-told generics known =
+    let train = known.args.split.now.train in
+    let test = known.args.split.now.test in
+    let x = known.args.x.now in
+    let seen = known.in_ok-train.field-0 in
+    let unseen = known.in_ok-test.field-0 in
+    let shown-1 = known.deref-2.ensures.value in
+    let shown-2 = known.deref-3.ensures.value in
+    let one = subst (λ rows. generics.X-Samples.misses x rows None) shown-1
+      (says-ok (generics.X-Samples.misses x known.deref-2.result.now) known.subset-train.result seen known.in_ok-train.is known.subset-train.ensures.told) in
+    let two = subst (λ rows. generics.X-Samples.misses x rows None) shown-2
+      (says-ok (generics.X-Samples.misses x known.deref-3.result.now) known.subset-test.result unseen known.in_ok-test.is known.subset-test.ensures.told) in
+    let labels = known.deref-4.result.now in
+    let shown = known.deref-4.ensures.value in
+    let fails = generics.J-Judge.fails known.args.estimator.now seen labels unseen in
+    both-made generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now
+      train test seen unseen labels (Some known.in_err-outputs.field-0) one
+      (subst (λ rows. generics.X-Samples.picks x rows seen) shown-1 (known.subset-train.ensures.picked seen known.in_ok-train.is)) two
+      (subst (λ rows. generics.X-Samples.picks x rows unseen) shown-2 (known.subset-test.ensures.picked unseen known.in_ok-test.is))
+      (subst (meaning.At train known.args.y.now) (sym shown)
+        ( known.picked-labels.ensures.long ∙ ap length known.deref.ensures.value
+        , subst (λ rows. specs.Taken rows known.args.y.now known.picked-labels.result) known.deref.ensures.value known.picked-labels.ensures.taken ))
+      (inl (known.in_err-outputs.field-0, says-err fails known.outputs-outputs.result known.in_err-outputs.field-0 known.in_err-outputs.is known.outputs-outputs.ensures.told, refl))
+
+pub scoring-score_fold-returns-in_err-score-clause-told : goal.scoring-score_fold-returns-in_err-score-clause-told-goal
+scoring-score_fold-returns-in_err-score-clause-told generics known =
+    let train = known.args.split.now.train in
+    let test = known.args.split.now.test in
+    let x = known.args.x.now in
+    let seen = known.in_ok-train.field-0 in
+    let unseen = known.in_ok-test.field-0 in
+    let shown-1 = known.deref-2.ensures.value in
+    let shown-2 = known.deref-3.ensures.value in
+    let one = subst (λ rows. generics.X-Samples.misses x rows None) shown-1
+      (says-ok (generics.X-Samples.misses x known.deref-2.result.now) known.subset-train.result seen known.in_ok-train.is known.subset-train.ensures.told) in
+    let two = subst (λ rows. generics.X-Samples.misses x rows None) shown-2
+      (says-ok (generics.X-Samples.misses x known.deref-3.result.now) known.subset-test.result unseen known.in_ok-test.is known.subset-test.ensures.told) in
+    let labels = known.deref-4.result.now in
+    let shown = known.deref-4.ensures.value in
+    let fails = generics.J-Judge.fails known.args.estimator.now seen labels unseen in
+    both-made generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now
+      train test seen unseen labels (Some known.in_err-score.field-0) one
+      (subst (λ rows. generics.X-Samples.picks x rows seen) shown-1 (known.subset-train.ensures.picked seen known.in_ok-train.is)) two
+      (subst (λ rows. generics.X-Samples.picks x rows unseen) shown-2 (known.subset-test.ensures.picked unseen known.in_ok-test.is))
+      (subst (meaning.At train known.args.y.now) (sym shown)
+        ( known.picked-labels.ensures.long ∙ ap length known.deref.ensures.value
+        , subst (λ rows. specs.Taken rows known.args.y.now known.picked-labels.result) known.deref.ensures.value known.picked-labels.ensures.taken ))
+      (inr ( known.in_ok-outputs.field-0
+        , says-ok fails known.outputs-outputs.result known.in_ok-outputs.field-0 known.in_ok-outputs.is known.outputs-outputs.ensures.told
+        , known.outputs-outputs.ensures.judged known.in_ok-outputs.field-0 known.in_ok-outputs.is
+        , ( known.picked-actual.result
+          , ( known.picked-actual.ensures.long ∙ ap length known.deref-5.ensures.value
+            , subst (λ rows. specs.Taken rows known.args.y.now known.picked-actual.result) known.deref-5.ensures.value known.picked-actual.ensures.taken )
+          , subst (λ outputs. generics.J-Judge.unscored known.picked-actual.result outputs (Some known.in_err-score.field-0)) known.deref-7.ensures.value
+              (subst (λ actual. generics.J-Judge.unscored actual known.deref-7.result.now (Some known.in_err-score.field-0)) known.deref-6.ensures.value
+                (says-err (generics.J-Judge.unscored known.deref-6.result.now known.deref-7.result.now) known.score.result known.in_err-score.field-0 known.in_err-score.is known.score.ensures.told)) ) ))
+
+pub scoring-score_fold-returns-clause-told : goal.scoring-score_fold-returns-clause-told-goal
+scoring-score_fold-returns-clause-told generics known =
+    let train = known.args.split.now.train in
+    let test = known.args.split.now.test in
+    let x = known.args.x.now in
+    let seen = known.in_ok-train.field-0 in
+    let unseen = known.in_ok-test.field-0 in
+    let shown-1 = known.deref-2.ensures.value in
+    let shown-2 = known.deref-3.ensures.value in
+    let one = subst (λ rows. generics.X-Samples.misses x rows None) shown-1
+      (says-ok (generics.X-Samples.misses x known.deref-2.result.now) known.subset-train.result seen known.in_ok-train.is known.subset-train.ensures.told) in
+    let two = subst (λ rows. generics.X-Samples.misses x rows None) shown-2
+      (says-ok (generics.X-Samples.misses x known.deref-3.result.now) known.subset-test.result unseen known.in_ok-test.is known.subset-test.ensures.told) in
+    let labels = known.deref-4.result.now in
+    let shown = known.deref-4.ensures.value in
+    let fails = generics.J-Judge.fails known.args.estimator.now seen labels unseen in
+    both-made generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now
+      train test seen unseen labels None one
+      (subst (λ rows. generics.X-Samples.picks x rows seen) shown-1 (known.subset-train.ensures.picked seen known.in_ok-train.is)) two
+      (subst (λ rows. generics.X-Samples.picks x rows unseen) shown-2 (known.subset-test.ensures.picked unseen known.in_ok-test.is))
+      (subst (meaning.At train known.args.y.now) (sym shown)
+        ( known.picked-labels.ensures.long ∙ ap length known.deref.ensures.value
+        , subst (λ rows. specs.Taken rows known.args.y.now known.picked-labels.result) known.deref.ensures.value known.picked-labels.ensures.taken ))
+      (inr ( known.in_ok-outputs.field-0
+        , says-ok fails known.outputs-outputs.result known.in_ok-outputs.field-0 known.in_ok-outputs.is known.outputs-outputs.ensures.told
+        , known.outputs-outputs.ensures.judged known.in_ok-outputs.field-0 known.in_ok-outputs.is
+        , ( known.picked-actual.result
+          , ( known.picked-actual.ensures.long ∙ ap length known.deref-5.ensures.value
+            , subst (λ rows. specs.Taken rows known.args.y.now known.picked-actual.result) known.deref-5.ensures.value known.picked-actual.ensures.taken )
+          , subst (λ outputs. generics.J-Judge.unscored known.picked-actual.result outputs None) known.deref-7.ensures.value
+              (subst (λ actual. generics.J-Judge.unscored actual known.deref-7.result.now None) known.deref-6.ensures.value
+                (says-ok (generics.J-Judge.unscored known.deref-6.result.now known.deref-7.result.now) known.score.result known.in_ok-score.field-0 known.in_ok-score.is known.score.ensures.told)) ) ))
+
+pub scoring-evaluate-returns-in_err-score-clause-told : goal.scoring-evaluate-returns-in_err-score-clause-told-goal
+scoring-evaluate-returns-in_err-score-clause-told generics known =
+    let plan = known.args.plan.now in
+    let split = known.in_ok-split.field-0 in
+    let is = known.in_ok-split.is in
+    fitting generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now
+      (specs.size plan.rows) known.row_count.result
+      (InTurn (λ fold. meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now
+        (specs.trains plan.rows plan.count fold) (specs.tests plan.rows plan.count fold)) plan.count)
+      (Some known.in_err-score.field-0) known.row_count.ensures.value (sym known.len.ensures.value ∙ known.if-len-row_count.is)
+      (sym known.rows.ensures.value ∙ known.if-rows-len.is ∙ known.len-2.ensures.value)
+      ( known.loop-i.i, known.fold-split.ensures.there split is, known.loop-i.invariant.clean
+        , subst (λ rows. meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now rows (specs.tests plan.rows plan.count known.loop-i.i) (Some known.in_err-score.field-0)) (known.fold-split.ensures.train split is)
+          (subst (λ rows. meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now split.train rows (Some known.in_err-score.field-0)) (known.fold-split.ensures.test split is)
+            (says-err (meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now split.train split.test) known.score_fold-score.result known.in_err-score.field-0 known.in_err-score.is known.score_fold-score.ensures.told)))
+
+pub scoring-evaluate-returns-else-deref-clause-told : goal.scoring-evaluate-returns-else-deref-clause-told-goal
+scoring-evaluate-returns-else-deref-clause-told generics known =
+    let plan = known.args.plan.now in
+    let i = known.loop-i-2.i in
+    let here : get_elem? known.loop-i.found i ≡ Some known.element-value.value =
+      ap (λ it. get_elem? it i) (sym known.deref-2.ensures.value) ∙ known.element-value.is in
+    let bare : get_elem? known.loop-i.found i ≡ Some None = here ∙ ap Some known.in-None.is in
+    let there = at_bound known.loop-i.found i here in
+    let long = known.loop-i.invariant.long in
+    let facts = known.ranges.plan-invariant in
+    let sized = known.rows.ensures.value in
+    let same = known.if-rows-len.is in
+    let all = known.len-2.ensures.value in
+    let mine = every-row plan.rows plan.count facts.once facts.enough facts.within i (omega only (there, long, sized, same, all)) in
+    let less = mine.1 in
+    let test = known.loop-i-test.is in
+    let count = known.len-5.ensures.value in
+    let held = known.loop-i.invariant.covered mine.0 i (omega only (less, test, count)) mine.2 in
+    fitting generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now
+      (specs.size plan.rows) known.row_count.result
+      (InTurn (λ fold. meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now
+        (specs.trains plan.rows plan.count fold) (specs.tests plan.rows plan.count fold)) plan.count)
+      (Some InvalidSplit) known.row_count.ensures.value (sym known.len.ensures.value ∙ known.if-len-row_count.is)
+      (sym known.rows.ensures.value ∙ known.if-rows-len.is ∙ known.len-2.ensures.value)
+      (absurd (grind only (bare, held.1)))
+
+pub scoring-evaluate-returns-clause-told : goal.scoring-evaluate-returns-clause-told-goal
+scoring-evaluate-returns-clause-told generics known =
+    let plan = known.args.plan.now in
+    let test = known.loop-i-test.is in
+    let count = known.len-5.ensures.value in
+    fitting generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now
+      (specs.size plan.rows) known.row_count.result
+      (InTurn (λ fold. meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now
+        (specs.trains plan.rows plan.count fold) (specs.tests plan.rows plan.count fold)) plan.count)
+      None known.row_count.ensures.value (sym known.len.ensures.value ∙ known.if-len-row_count.is)
+      (sym known.rows.ensures.value ∙ known.if-rows-len.is ∙ known.len-2.ensures.value)
+      (λ fold less. known.loop-i.invariant.clean fold (omega only (less, test, count)))
+
+pub scoring-backtest-returns-in_err-score-clause-told : goal.scoring-backtest-returns-in_err-score-clause-told-goal
+scoring-backtest-returns-in_err-score-clause-told generics known =
+    let plan = known.args.plan.now in
+    let test = known.loop-i-test.is in
+    let count = known.len-4.ensures.value in
+    let split = known.in_ok-split.field-0 in
+    let is = known.in_ok-split.is in
+    let here = has_some plan.windows known.loop-i.i (omega only (test, count)) in
+    let window = here.0 in
+    fitting generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now
+      plan.rows known.row_count.result
+      (InTurn (λ i fault. (window : contracts.time-Window-Value) × (get_elem? plan.windows i ≡ Some window)
+            × meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now
+              (specs.ranged window.train.start window.train.end) (specs.ranged window.test.start window.test.end) fault) (length plan.windows))
+      (Some known.in_err-score.field-0) known.row_count.ensures.value (sym known.len.ensures.value ∙ known.if-len-row_count.is)
+      (sym known.rows.ensures.value ∙ known.if-rows-len.is ∙ known.len-2.ensures.value)
+      (( known.loop-i.i, omega only (test, count), known.loop-i.invariant.clean
+        , ( window, here.1, subst (λ rows. meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now rows (specs.ranged window.test.start window.test.end) (Some known.in_err-score.field-0))
+            (known.fold-split.ensures.train_rows split window is here.1)
+            (subst (λ rows. meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now split.train rows (Some known.in_err-score.field-0)) (known.fold-split.ensures.test_rows split window is here.1)
+              (says-err (meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now split.train split.test) known.score_fold-score.result known.in_err-score.field-0 known.in_err-score.is known.score_fold-score.ensures.told)) ) ))
+
+pub scoring-backtest-returns-clause-told : goal.scoring-backtest-returns-clause-told-goal
+scoring-backtest-returns-clause-told generics known =
+    let plan = known.args.plan.now in
+    let test = known.loop-i-test.is in
+    let count = known.len-4.ensures.value in
+    fitting generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now
+      plan.rows known.row_count.result
+      (InTurn (λ i fault. (window : contracts.time-Window-Value) × (get_elem? plan.windows i ≡ Some window)
+            × meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored known.args.estimator.now known.args.x.now known.args.y.now
+              (specs.ranged window.train.start window.train.end) (specs.ranged window.test.start window.test.end) fault) (length plan.windows))
+      None known.row_count.ensures.value (sym known.len.ensures.value ∙ known.if-len-row_count.is)
+      (sym known.rows.ensures.value ∙ known.if-rows-len.is ∙ known.len-2.ensures.value)
+      (λ i less. known.loop-i.invariant.clean i (omega only (less, test, count)))
 
 -- ---- Search
 

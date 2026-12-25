@@ -11,7 +11,7 @@ from native.List use get_or, length
 from std.Bool use false, true
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, sym
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, sym, subst
 
 pub number-finite : (x : Float) → is_finite (canonicalize x) ≡ is_finite x
 number-finite (fin _ _ _) = refl
@@ -154,3 +154,14 @@ told-ok {A = A} fault result it is told = grind only (is, told)
 pub told-err : {A : Type 0} (fault : Option Error) (result : Result A Error) (error : Error) → result ≡ Err error
     → elim result [ Err error ↦ fault ≡ Some error | Ok _ ↦ fault ≡ None ] → fault ≡ Some error
 told-err {A = A} fault result error is told = grind only (is, told)
+
+-- The same for faults that are not computed.
+pub says-ok : {A : Type 0} (Fault : Option Error → Type 0) (result : Result A Error) (it : A) → result ≡ Ok it
+    → elim result [ Err error ↦ Fault (Some error) | Ok _ ↦ Fault None ] → Fault None
+says-ok {A = A} Fault result it is told =
+    subst (λ (r : Result A Error). elim r [ Err error ↦ Fault (Some error) | Ok _ ↦ Fault None ]) is told
+
+pub says-err : {A : Type 0} (Fault : Option Error → Type 0) (result : Result A Error) (error : Error) → result ≡ Err error
+    → elim result [ Err error ↦ Fault (Some error) | Ok _ ↦ Fault None ] → Fault (Some error)
+says-err {A = A} Fault result error is told =
+    subst (λ (r : Result A Error). elim r [ Err error ↦ Fault (Some error) | Ok _ ↦ Fault None ]) is told

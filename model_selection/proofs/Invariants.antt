@@ -176,11 +176,19 @@ scoring-evaluate generics = record {
   loop-i = λ now. record {
     long : length now.found ≡ length now.y.now;
     few : now.i ≤ now.plan.now.count;
+    clean : (fold : ℕ) → fold < now.i → meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored now.estimator.now now.x.now now.y.now
+      (specs.trains now.plan.now.rows now.plan.now.count fold) (specs.tests now.plan.now.rows now.plan.now.count fold) None;
+    covered : (fold row : ℕ) → fold < now.i → counts.Among row (specs.tests now.plan.now.rows now.plan.now.count fold)
+      → (value : generics.T.Value) × (get_elem? now.found row ≡ Some (Some value));
     done : Done generics.X-Samples.picks generics.J-Judge.judged generics.J-Judge.scored now.estimator.now now.x.now now.y.now
       now.plan.now now.i now.scores now.found;
   };
   loop-j = λ now. record {
     long : length now.found ≡ length now.y.now;
+    still : (row : ℕ) → (value : generics.T.Value) × (get_elem? now.found-initial row ≡ Some (Some value))
+      → (value : generics.T.Value) × (get_elem? now.found row ≡ Some (Some value));
+    put : (k row : ℕ) → k < now.j → get_elem? now.split.test k ≡ Some row → (value : generics.T.Value) × (get_elem? now.found row ≡ Some (Some value));
     kept : (row : ℕ) (value : generics.T.Value) → get_elem? now.found row ≡ Some (Some value)
       → (get_elem? now.found-initial row ≡ Some (Some value))
         ⊎ ((j : ℕ) × (get_elem? now.split.test j ≡ Some row) × (get_elem? now.outputs j ≡ Some value));
@@ -196,6 +204,10 @@ abbrev pub scoring-backtest : (generics : _) → goal.scoring-backtest-given {0}
 scoring-backtest generics = record {
   loop-i = λ now. record {
     few : now.i ≤ length now.plan.now.windows;
+    clean : (j : ℕ) → j < now.i → (window : types.time-Window) × (get_elem? now.plan.now.windows j ≡ Some window)
+      × meaning.Unjudged generics.X-Samples.counted generics.X-Samples.picks generics.X-Samples.misses generics.J-Judge.judged generics.J-Judge.fails
+      generics.J-Judge.unscored now.estimator.now now.x.now now.y.now
+          (specs.ranged window.train.start window.train.end) (specs.ranged window.test.start window.test.end) None;
     done : Past generics.X-Samples.picks generics.J-Judge.judged generics.J-Judge.scored now.estimator.now now.x.now now.y.now
       now.plan.now.windows now.i (take now.i now.plan.now.windows) now.scores now.indices now.predictions;
   };

@@ -1,0 +1,80 @@
+-- Each row is tested in some fold.
+mod Covers where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+use Rattle.counting.specs as counts
+from Rattle.model_selection.crate.proofs.Blocks use start-end, start-zero
+from Rattle.model_selection.crate.proofs.Groups use place-of
+from Rattle.model_selection.specs use Below, Once, size, start, tests, Within
+from Rattle.model_selection.types use folds-FoldRows, Grouped, Ordered
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+-- The block that a place is in.
+block-of : (rows count place n : ℕ) → place < start rows count n → (fold : ℕ) × (fold < n) × (start rows count fold ≤ place) × (place < start rows count (fold + 1))
+block-of rows count place zero less = let none = start-zero rows count in absurd (omega only (less, none))
+block-of rows count place (suc n) less =
+    let cases : (place < start rows count n) ⊎ (start rows count n ≤ place) = omega in
+    elim cases [
+      | inl early ↦ let found = block-of rows count place n early in (found.0, (let small = found.1 in omega only small), found.2, found.3)
+      | inr here ↦ (n, omega, here, (let same = ap (start rows count) (let it : suc n ≡ n + 1 = omega in it) in omega only (less, same)))
+      ]
+
+take-has : {A : Type 0} (stop : ℕ) (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → i < stop → get_elem? (take stop list) i ≡ Some x
+take-has zero list i x at less = absurd (omega only less)
+take-has (suc stop) [] i x at less = absurd (grind only at)
+take-has (suc stop) (first ∷ rest) zero x at less = at
+take-has (suc stop) (first ∷ rest) (suc i) x at less = take-has stop rest i x at (omega only less)
+
+drop-has : {A : Type 0} (begin : ℕ) (list : List A) (i : ℕ) (x : A) → get_elem? list (begin + i) ≡ Some x → get_elem? (drop begin list) i ≡ Some x
+drop-has zero list i x at = ap (get_elem? list) (let same : i ≡ 0 + i = omega in same) ∙ at
+drop-has (suc begin) [] i x at = absurd (grind only at)
+drop-has (suc begin) (first ∷ rest) i x at =
+    drop-has begin rest i x (ap (get_elem? (first ∷ rest)) (let same : suc (begin + i) ≡ suc begin + i = omega in same) ∙ at)
+
+positions-in : (test : ℕ → Bool) (base : ℕ) (ids : List ℕ) (i x row : ℕ) → get_elem? ids i ≡ Some x → test x ≡ true → row ≡ base + i
+    → counts.Among row (counts.positions test base ids)
+positions-in test base [] i x row at passed is = absurd (grind only at)
+positions-in test base (first ∷ rest) zero x row at passed is =
+    let same : first ≡ x = grind only at in
+    let good : test first ≡ true = ap test same ∙ passed in
+    subst (λ b. counts.Among row (cond b [ base ] [] ++ counts.positions test (base + 1) rest)) (sym good) (0, ap Some (let it : base ≡ row = omega only is in it))
+positions-in test base (first ∷ rest) (suc i) x row at passed is =
+    past (test first) (positions-in test (base + 1) rest i x row at passed (omega only is))
+  where
+    past : (b : Bool) → counts.Among row (counts.positions test (base + 1) rest)
+        → counts.Among row (cond b [ base ] [] ++ counts.positions test (base + 1) rest)
+    past true (j, there) = (suc j, there)
+    past false found = found
+
+pub every-row : (rows : folds-FoldRows) (count : ℕ) → Once rows → (2 ≤ count) × (count ≤ size rows) → Within rows count → (row : ℕ) → row < size rows
+    → (fold : ℕ) × (fold < count) × counts.Among row (tests rows count fold)
+every-row (Ordered order) count once enough within row less =
+    let n = length order in
+    let place = place-of n order once row less in
+    let p = place.0 in
+    let inside = at_bound order p place.1 in
+    let end = start-end n count (omega only enough) in
+    let found = block-of n count p count (omega only (inside, end)) in
+    let begin = start n count found.0 in
+    let stop = start n count (found.0 + 1) in
+    let low = found.2 in
+    ( found.0, found.1
+    , ( p - begin
+      , drop-has begin (take stop order) (p - begin) row
+          (take-has stop order (begin + (p - begin)) row (ap (get_elem? order) (let it : begin + (p - begin) ≡ p = omega only low in it) ∙ place.1)
+            (let high = found.3 in omega only (low, high))) ) )
+every-row (Grouped ids) count once enough within row less =
+    let at = value ids row less in
+    ( at.0, within row at.0 at.1
+    , positions-in (λ it. eqb it at.0) 0 ids row at.0 row at.1 (let same : eqb at.0 at.0 ≡ true = grind in same) omega )
+  where
+    value : (list : List ℕ) (i : ℕ) → i < length list → (x : ℕ) × (get_elem? list i ≡ Some x)
+    value [] i inside = absurd (omega only inside)
+    value (first ∷ rest) zero inside = (first, refl)
+    value (first ∷ rest) (suc i) inside = value rest i (omega only inside)

@@ -8,8 +8,9 @@ use Rattle.model_selection.specs as specs
 from Rattle.model_selection.types use folds-FoldPlan, scoring-TimeValidation, scoring-Validation, time-Window, time-TimePlan
 use Rattle.numeric.specs as numbers
 use Rattle.scores.specs as measures
-from Rattle.tables.types use Matrix
-from RattleGenerated.Prelude use Some
+from Rattle.tables.specs use After, InTurn, needs, Next, select_fault
+from Rattle.tables.types use Error, InvalidSplit, LengthMismatch, Matrix
+from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Arithmetic use add, div, mul
 from RattleIeee.Compare use eq
 from RattleIeee.Float use Float, binary64, is_nan
@@ -28,6 +29,23 @@ Copied from rows to =
 -- The output of a model that was fitted on the first rows.
 abbrev pub Through : {E M X T : Type 0} → (E → X → List T → M → Type 0) → (M → X → List T → Type 0) → E → X → List T → X → List T → Type 0
 Through {M = M} fits predicts estimator train labels test outputs = (model : M) × fits estimator train labels model × predicts model test outputs
+
+-- Why a model that was fitted on the first rows gives no output.
+abbrev pub Thwarted : {E M X T : Type 0} → (E → X → List T → M → Type 0) → (E → X → List T → Option Error → Type 0)
+    → (M → X → Option Error → Type 0) → E → X → List T → X → Option Error → Type 0
+Thwarted {M = M} fits refuses stops estimator train labels test =
+    Next {A = M} (refuses estimator train labels) (fits estimator train labels) (λ model. stops model test)
+
+abbrev pub NotCopied : Matrix → List ℕ → Option Error → Type 0
+NotCopied from rows fault = select_fault from.height from.width rows ≡ fault
+
+-- Why there is no share of right labels.
+abbrev pub NoShare : List ℕ → List ℕ → Option Error → Type 0
+NoShare actual predicted fault = measures.paired_fault (length actual) (length predicted) ≡ fault
+
+-- Why there is no mean squared error.
+abbrev pub NoError : List Float → List Float → Option Error → Type 0
+NoError actual predicted fault = measures.square_fault actual predicted ≡ fault
 
 -- The share of right labels.
 abbrev pub Right : List ℕ → List ℕ → Float → Type 0
@@ -61,6 +79,41 @@ mod _ {E X T : Type 0} (picks : X → List ℕ → X → Type 0) (judged : E →
         × ((row : ℕ) (value : T) → get_elem? it.predictions row ≡ Some value
             → (fold : ℕ) × (j : ℕ) × (out : List T) × (get_elem? outputs fold ≡ Some out)
               × (get_elem? (specs.tests plan.rows plan.count fold) j ≡ Some row) × (get_elem? out j ≡ Some value))
+
+mod _ {E X T : Type 0} (counted : X → ℕ → Type 0) (picks : X → List ℕ → X → Type 0) (misses : X → List ℕ → Option Error → Type 0)
+    (judged : E → X → List T → X → List T → Type 0) (fails : E → X → List T → X → Option Error → Type 0)
+    (unscored : List T → List T → Option Error → Type 0) (estimator : E) (x : X) (y : List T) where
+  -- Why the rows in `test` have no score from a fit on the rows in `train`.
+  abbrev pub Unjudged : (train test : List ℕ) → Option Error → Type 0
+  Unjudged train test =
+      Next (misses x train) (picks x train) (λ seen.
+        Next (misses x test) (picks x test) (λ unseen fault.
+          (labels : List T) × At train y labels
+            × Next (fails estimator seen labels unseen) (judged estimator seen labels unseen)
+                (λ outputs fault. (actual : List T) × At test y actual × unscored actual outputs fault) fault))
+
+  -- There is a target for each row, and the plan is for as many rows.
+  abbrev pub Fitting : (rows : ℕ) (rest : Option Error → Type 0) → Option Error → Type 0
+  Fitting rows rest fault =
+      (all : ℕ) × counted x all
+        × After (needs (eqb (length y) all) LengthMismatch) (After (needs (eqb rows (length y)) InvalidSplit) rest) fault
+
+  -- Why a plan can't be scored. The folds go in turn.
+  abbrev pub Unevaluated : folds-FoldPlan → Option Error → Type 0
+  Unevaluated plan =
+      Fitting (specs.size plan.rows)
+        (InTurn (λ fold. Unjudged (specs.trains plan.rows plan.count fold) (specs.tests plan.rows plan.count fold)) plan.count)
+
+  abbrev pub Untested : time-TimePlan → Option Error → Type 0
+  Untested plan =
+      Fitting plan.rows
+        (InTurn
+          (λ i fault. (window : time-Window) × (get_elem? plan.windows i ≡ Some window)
+            × Unjudged (specs.ranged window.train.start window.train.end) (specs.ranged window.test.start window.test.end) fault)
+          (length plan.windows))
+
+abbrev pub Height : Matrix → ℕ → Type 0
+Height x rows = rows ≡ x.height
 
 abbrev pub joined : {A : Type 0} → List (List A) → List A
 joined [] = []
