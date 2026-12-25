@@ -6,39 +6,50 @@ use Rattle.core.contracts {𝓁} as core-copies
 use Rattle.alloc.contracts {𝓁} as list-copies
 use Rattle.std.contracts {𝓁} as text-copies
 use Rattle.mixed_tables.specs as specs
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.core.specs.Traits.Clone use all_equal, IsEquality
 pub mod Layout
 pub mod Sums
 pub mod Names
 pub mod Checks
+pub mod Schemas
+from Rattle.mixed_tables.crate.proofs.Schemas use
+    absent, calm-get, calm-set, calm-zeros, finite-all, kind, kinds-apart, kinds-at, kinds-head, kinds-learned, kinds-long, lone, names-itself,
+    after-bad, after-clean, plain-next, prepared, says-so, unfinite, with-bad, with-none, with-some
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+use Rattle.pipelines.specs as pipelines
+from Rattle.scaling.types use MeanImputer, StandardScaler
+from RattleOwnership.References use RefValue
 from Rattle.mixed_tables.crate.proofs.Names use Climbing, names-good, names-repeat
 from Rattle.mixed_tables.crate.proofs.Checks use
     calm-all, calm-each, calm-snoc, column-good, column-short, column-wild, outside-none, outside-some, tame-chosen, top, unmade, wild
-from Rattle.tables.specs use infinite_fault
-from Rattle.tables.specs.Faults use new-sized, told-err
-from Rattle.tables.types use InvalidParameter, LengthMismatch, NonFinite
-from Rattle.core.specs.Numbers.F64.Plain use is_infinite
+from Rattle.tables.specs use After, finite_fault, infinite_fault, needs, new_fault, Next
+from Rattle.tables.specs.Faults use finite-kept, new-sized, says-err, says-ok, told-err, told-ok
+from Rattle.tables.types use Error, InvalidParameter, LengthMismatch, Matrix, NonFinite, Shape
+from Rattle.core.specs.Numbers.F64.Plain use is_finite, is_infinite
 from Rattle.core.specs.Lemmas.Traits.Hash use same_text
-from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.core.specs.Traits.Cmp use list_eq, text_eq
 from Rattle.counting.specs.Names use same-name
 from Rattle.mixed_tables.crate.proofs.Sums use
     cell, clones-long, Each, each-snoc, height-is, numerics-few, numerics-next, row-long, snoc-long, spread-next, take-all
 from Rattle.mixed_tables.crate.proofs.Layout use
     all-zero, Blank, blank-found, cells-apart, laid-kept, Put, put-found, put-missing, in-order, row-cell, some-same, tabulate-next, same-names, spread-before
-from Rattle.mixed_tables.types use Categorical, Numeric, table-Column
+from Rattle.mixed_tables.types use Categorical, Numeric, schema-MixedSchema, table-Column, table-Table
+from Rattle.pipelines.types use steps-Steps
 use Rattle.counting.specs as texts
 use Rattle.numeric.specs as numbers
 from Rattle.numeric.specs.Rows use early-same, place-last
 use Rattle.scaling.specs as scaling
 use Rattle.wire.specs as wire
-from RattleGenerated.Prelude use None, Ok, Option, Result, Some
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
 from RattleLanguage.Options use is_some
 from native.List use drop, drop_of_length-le, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, set, take
-from std.Bool use Bool, false, true
+from std.Bool use Bool, beq, cond, false, true, ◌&&◌
+from native.Bool use ltb
+from RattleIeee.Float use Float
 from std.List use append-nil, append_assoc, List, [], ◌∷◌, ◌++◌, Permᴰ
 from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
 from std.Option use none, some
@@ -58,6 +69,13 @@ law (some it) _ = it
 
 -- ---- Schemas
 
+-- What a yes or a no says.
+no : {A B : Type 0} (result : Bool) → result ≡ false → elim result [ true ↦ A | false ↦ B ] → B
+no {A} {B} result is = subst (λ (it : Bool). elim it [ true ↦ A | false ↦ B ]) is
+
+yes : {A B : Type 0} (result : Bool) → result ≡ true → elim result [ true ↦ A | false ↦ B ] → A
+yes {A} {B} result is = subst (λ (it : Bool). elim it [ true ↦ A | false ↦ B ]) is
+
 pub schema-MixedSchema-impl-Clone-clone-invariant_of-result : goal.schema-MixedSchema-impl-Clone-clone-invariant_of-result-goal
 schema-MixedSchema-impl-Clone-clone-invariant_of-result known =
     let before = known.ranges.self-invariant in
@@ -71,6 +89,7 @@ schema-MixedSchema-impl-Clone-clone-invariant_of-result known =
         ∙ ap length (sym words);
       total = known.clone-5.ensures.value ∙ before.total ∙ ap specs.spread (sym words);
       ordered = subst specs.Ordered (sym words) before.ordered;
+      wide = subst (λ it. 0 < it) (sym known.clone-5.ensures.value) before.wide;
     }
 
 pub schema-impl-MixedSchema-from_parts-loop-c-preserved : goal.schema-impl-MixedSchema-from_parts-loop-c-preserved-goal
@@ -92,6 +111,39 @@ schema-impl-MixedSchema-from_parts-loop-c-preserved known =
         | inl way ↦ let is = way.numeric-is in omega only (is, few, next)
         | inr way ↦ let is = way.numeric-is ∙ way.numeric.is in omega only (is, few, next)
         ];
+      some =
+        let one : 1 ≤ known.match-deref.size = elim known.match-deref.branch [
+          | inl way ↦
+              let full = (yes way.rising.result way.if-not-rising.is way.rising.ensures.value).0 in
+              let long = way.len-size.ensures.value in
+              let shown = ap length way.deref-in-Some.ensures.value in
+              let is = way.size-is in omega only (full, long, shown, is)
+          | inr way ↦ let is = way.size-is in omega only is
+          ] in
+        let old = before.some in omega only (old, one, wider, next);
+      plain =
+        let step = plain-next all known.loop-c.c known.element-value.value at in
+        let old = before.plain in
+        let one : known.match-deref.numeric ≡ known.loop-c.numeric + lone known.element-value.value = elim known.match-deref.branch [
+          | inl way ↦ let is = way.numeric-is in let none = ap lone way.in-Some.is in omega only (is, none)
+          | inr way ↦ let is = way.numeric-is ∙ way.numeric.is in let one = ap lone way.in-None.is in omega only (is, one)
+          ] in
+        (omega only (one, old, step)) ∙ ap (λ it. specs.plain (take it all)) (sym (next-is _ known.loop-c.c next));
+      small = let is = known.checked_add-wider.ensures.value in let some = known.in-Some-checked_add.is in grind (default_tactic, is, some);
+      filled = λ d labels less at-d.
+        let cases : (d < known.loop-c.c) ⊎ (d ≡ known.loop-c.c) = omega only (less, next) in
+        elim cases [
+          | inl old ↦ before.filled d labels old at-d
+          | inr now ↦
+              let same : known.element-value.value ≡ Some labels = grind only (at, at-d, now) in
+              elim known.match-deref.branch [
+                | inl way ↦
+                    let words : way.in-Some.field-0 ≡ labels = some-same (sym way.in-Some.is ∙ same) in
+                    subst (λ it. 0 < length it) (way.deref-in-Some.ensures.value ∙ words)
+                      (yes way.rising.result way.if-not-rising.is way.rising.ensures.value).0
+                | inr way ↦ absurd (grind only (sym way.in-None.is ∙ same))
+                ]
+          ];
       width =
         let step = (spread-next all known.loop-c.c known.element-value.value at).0 in
         let width = before.width in
@@ -108,7 +160,7 @@ schema-impl-MixedSchema-from_parts-loop-c-preserved known =
                 | inl way ↦
                     let words : way.in-Some.field-0 ≡ labels = some-same (sym way.in-Some.is ∙ same) in
                     subst texts.Alphabetical (way.deref-in-Some.ensures.value ∙ words)
-                      (way.rising.ensures.value way.if-not-rising.is)
+                      (yes way.rising.result way.if-not-rising.is way.rising.ensures.value).1
                 | inr way ↦ absurd (grind only (sym way.in-None.is ∙ same))
                 ]
           ];
@@ -125,7 +177,215 @@ schema-impl-MixedSchema-from_parts-invariant_of-result known =
       ordered = λ d labels at-d.
         let less = at_bound known.args.vocabularies d at-d in
         known.loop-c.invariant.ordered d labels (omega only (less, test, count)) at-d;
+      wide =
+        let some = (yes known.valid_names.result known.if-not-valid_names.is known.valid_names.ensures.value).0 in
+        let shown = ap length known.deref.ensures.value in
+        let same = sym known.len.ensures.value ∙ known.if-len-len.is ∙ known.len-2.ensures.value in
+        let old = known.loop-c.invariant.some in
+        omega only (some, shown, same, test, count, old);
     }
+
+-- What a borrowed step holds.
+abbrev held : {A : Type 0} → Option (RefValue A) → Option A
+held result = elim result [ Some value ↦ Some value.now | None ↦ None ]
+
+fill-usable : (step : Option MeanImputer) (shown : Option (RefValue MeanImputer)) (one : RefValue MeanImputer) (means : List Float) (n : ℕ)
+    → step ≡ held shown → shown ≡ Some one → means ≡ one.now.means
+    → specs.fill_usable (pipelines.fill_numbers step) n ≡ specs.usable means n
+fill-usable step shown one means n is found same =
+    ap (λ it. specs.fill_usable (pipelines.fill_numbers it) n) (is ∙ ap held found) ∙ ap (λ it. specs.usable it n) (sym same)
+
+scale-usable : (step : Option StandardScaler) (shown : Option (RefValue StandardScaler)) (one : RefValue StandardScaler) (n : ℕ)
+    → step ≡ held shown → shown ≡ Some one
+    → specs.scale_usable (pipelines.scale_numbers step) n ≡ (specs.usable one.now.means n && specs.usable one.now.scales n)
+scale-usable step shown one n is found = ap (λ it. specs.scale_usable (pipelines.scale_numbers it) n) (is ∙ ap held found)
+
+all-plain : (words : List (Option (List texts.Text))) (numeric c count : ℕ) → numeric ≡ specs.plain (take c words) → count ≡ length words → count ≤ c
+    → specs.plain words ≡ numeric
+all-plain words numeric c count is long test = sym (is ∙ ap specs.plain (take-all words c (omega only (long, test))))
+
+pub schema-impl-MixedSchema-from_parts-returns-then-not-rising-clause-told :
+    goal.schema-impl-MixedSchema-from_parts-returns-then-not-rising-clause-told-goal
+schema-impl-MixedSchema-from_parts-returns-then-not-rising-clause-told known =
+    let at = ap (λ it. get_elem? it known.loop-c.c) (sym known.deref-2.ensures.value) ∙ known.element-value.is ∙ ap (λ it. Some it) known.in-Some.is in
+    let shown = known.deref-in-Some.ensures.value in
+    ( (λ sound. no known.rising.result known.if-not-rising.is known.rising.ensures.value
+        (subst (λ it. 0 < length it) (sym shown) (sound.2 known.loop-c.c known.in-Some.field-0 at))
+        (subst texts.Alphabetical (sym shown) (sound.3 known.loop-c.c known.in-Some.field-0 at)))
+    , refl )
+
+pub schema-impl-MixedSchema-from_parts-returns-else-checked_add-clause-told :
+    goal.schema-impl-MixedSchema-from_parts-returns-else-checked_add-clause-told-goal
+schema-impl-MixedSchema-from_parts-returns-else-checked_add-clause-told known =
+    let all = known.args.vocabularies in
+    let at = ap (λ it. get_elem? it known.loop-c.c) (sym known.deref-2.ensures.value) ∙ known.element-value.is in
+    let size : known.match-deref.size ≡ specs.block known.element-value.value = elim known.match-deref.branch [
+      | inl way ↦ way.size-is ∙ way.len-size.ensures.value ∙ ap specs.block (sym way.in-Some.is)
+      | inr way ↦ way.size-is ∙ ap specs.block (sym way.in-None.is)
+      ] in
+    let room = (spread-next all known.loop-c.c known.element-value.value at).1 in
+    let width = known.loop-c.invariant.width in
+    ( (λ sound.
+        let small = sound.4 in
+        let fits : known.loop-c.width + known.match-deref.size < 2 ^ 64 = omega only (small, room, size, width) in
+        let none = known.checked_add-wider.ensures.value in
+        let is = known.in-None-checked_add.is in
+        absurd (grind (default_tactic, none, is, fits)))
+    , refl )
+
+pub schema-impl-MixedSchema-from_parts-returns-then-not-usable-clause-told :
+    goal.schema-impl-MixedSchema-from_parts-returns-then-not-usable-clause-told-goal
+schema-impl-MixedSchema-from_parts-returns-then-not-usable-clause-told known =
+    let n = all-plain known.args.vocabularies known.loop-c.numeric known.loop-c.c known.len-3.result known.loop-c.invariant.plain
+      known.len-3.ensures.value known.loop-c-test.is in
+    let bad = ap (specs.fill_usable (pipelines.fill_numbers known.args.steps.imputer)) n
+      ∙ fill-usable known.args.steps.imputer known.imputer.result known.in-Some-imputer.field-0 known.means.result.now known.loop-c.numeric
+          known.imputer.ensures.value known.in-Some-imputer.is known.means.ensures.value
+      ∙ sym known.usable.ensures.value ∙ known.if-not-usable.is in
+    ((λ sound. let good = sound.5 in absurd (grind only (good, bad))), refl)
+
+pub schema-impl-MixedSchema-from_parts-returns-then-not-usable-2-clause-told :
+    goal.schema-impl-MixedSchema-from_parts-returns-then-not-usable-2-clause-told-goal
+schema-impl-MixedSchema-from_parts-returns-then-not-usable-2-clause-told known =
+    let step = known.in-Some-scaler.field-0 in
+    let n = all-plain known.args.vocabularies known.loop-c.numeric known.loop-c.c known.len-3.result known.loop-c.invariant.plain
+      known.len-3.ensures.value known.loop-c-test.is in
+    let means : known.usable-in-Some.result ≡ specs.usable step.now.means known.loop-c.numeric =
+      known.usable-in-Some.ensures.value ∙ ap (λ it. specs.usable it known.loop-c.numeric) known.means-in-Some.ensures.value in
+    let bad : (specs.usable step.now.means known.loop-c.numeric && specs.usable step.now.scales known.loop-c.numeric) ≡ false =
+      elim known.after-if-not-usable-in-Some.branch [
+        | inl way ↦ let is = way.if-not-usable-in-Some.is in let first = sym means ∙ is in grind only first
+        | inr way ↦
+            let first = sym means ∙ way.if-not-usable-in-Some.is in
+            let second = ap (λ it. specs.usable it known.loop-c.numeric) (sym way.scales.ensures.value)
+              ∙ sym way.usable-else-not-usable.ensures.value ∙ way.if-not-usable-else-not-usable.is in
+            grind only (first, second)
+        ] in
+    let whole = ap (specs.scale_usable (pipelines.scale_numbers known.args.steps.scaler)) n
+      ∙ scale-usable known.args.steps.scaler known.scaler.result step known.loop-c.numeric known.scaler.ensures.value known.in-Some-scaler.is ∙ bad in
+    ((λ sound. let good = sound.6 in absurd (grind only (good, whole))), refl)
+
+pub schema-impl-MixedSchema-from_parts-returns-clause-told : goal.schema-impl-MixedSchema-from_parts-returns-clause-told-goal
+schema-impl-MixedSchema-from_parts-returns-clause-told known =
+    let words = known.args.vocabularies in
+    let steps = known.args.steps in
+    let before = known.loop-c.invariant in
+    let test = known.loop-c-test.is in
+    let count = known.len-3.ensures.value in
+    let n = all-plain words known.loop-c.numeric known.loop-c.c known.len-3.result before.plain count test in
+    let width = before.width ∙ ap specs.spread (take-all words known.loop-c.c (omega only (test, count))) in
+    let fill : specs.fill_usable (pipelines.fill_numbers steps.imputer) known.loop-c.numeric ≡ true = elim known.after-match-imputer.branch [
+      | inl way ↦ fill-usable steps.imputer known.imputer.result way.in-Some-imputer.field-0 way.means.result.now known.loop-c.numeric
+            known.imputer.ensures.value way.in-Some-imputer.is way.means.ensures.value ∙ sym way.usable.ensures.value ∙ way.if-not-usable.is
+      | inr way ↦ ap (λ it. specs.fill_usable (pipelines.fill_numbers it) known.loop-c.numeric) (known.imputer.ensures.value ∙ ap held way.in-None-imputer.is)
+      ] in
+    let scale : specs.scale_usable (pipelines.scale_numbers steps.scaler) known.loop-c.numeric ≡ true = elim known.after-match-scaler.branch [
+      | inl way ↦
+          let step = way.in-Some-scaler.field-0 in
+          let first : specs.usable step.now.means known.loop-c.numeric ≡ true =
+            ap (λ it. specs.usable it known.loop-c.numeric) (sym way.means-in-Some.ensures.value) ∙ sym way.usable-in-Some.ensures.value
+              ∙ way.if-not-usable-in-Some.is in
+          let second : specs.usable step.now.scales known.loop-c.numeric ≡ true =
+            ap (λ it. specs.usable it known.loop-c.numeric) (sym way.scales.ensures.value) ∙ sym way.usable-else-not-usable.ensures.value
+              ∙ way.if-not-usable-else-not-usable.is in
+          scale-usable steps.scaler known.scaler.result step known.loop-c.numeric known.scaler.ensures.value way.in-Some-scaler.is
+            ∙ ap₂ (λ a b. a && b) first second
+      | inr way ↦ ap (λ it. specs.scale_usable (pipelines.scale_numbers it) known.loop-c.numeric) (known.scaler.ensures.value ∙ ap held way.in-None-scaler.is)
+      ] in
+    ( sym known.len.ensures.value ∙ known.if-len-len.is ∙ known.len-2.ensures.value
+    , subst specs.Named known.deref.ensures.value (yes known.valid_names.result known.if-not-valid_names.is known.valid_names.ensures.value)
+    , (λ d labels at. let less = at_bound words d at in before.filled d labels (omega only (less, test, count)) at)
+    , (λ d labels at. let less = at_bound words d at in before.ordered d labels (omega only (less, test, count)) at)
+    , (let small = before.small in omega only (small, width))
+    , ap (specs.fill_usable (pipelines.fill_numbers steps.imputer)) n ∙ fill
+    , ap (specs.scale_usable (pipelines.scale_numbers steps.scaler)) n ∙ scale )
+
+-- ---- Usable numbers and matching kinds
+
+pub schema-usable-loop-i-preserved : goal.schema-usable-loop-i-preserved-goal
+schema-usable-loop-i-preserved known j x less at =
+    let next = known.i.is in
+    let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega only (less, next) in
+    elim cases [
+      | inl old ↦ known.loop-i.invariant j x old at
+      | inr now ↦
+          let same : known.element-values.value ≡ x = some-same (sym known.element-values.is ∙ ap (get_elem? known.args.values.now) (sym now) ∙ at) in
+          ap is_finite (sym same) ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is
+      ]
+
+pub schema-usable-returns-then-not-is_finite : goal.schema-usable-returns-then-not-is_finite-goal
+schema-usable-returns-then-not-is_finite known =
+    let bad = unfinite known.args.values.now known.loop-i.i known.element-values.value known.element-values.is
+      (sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is) in
+    grind (default_tactic, bad)
+
+pub schema-usable-returns : goal.schema-usable-returns-goal
+schema-usable-returns known =
+    let clean = finite-all known.args.values.now λ i x at.
+      let less = at_bound known.args.values.now i at in
+      let test = known.loop-i-test.is in
+      let count = known.len-2.ensures.value in
+      known.loop-i.invariant i x (omega only (less, test, count)) at in
+    let some = known.if-numeric-eq0.is in
+    let long = sym known.len.ensures.value ∙ known.if-len-numeric.is in
+    grind (default_tactic, clean, some, long)
+
+pub schema-impl-MixedSchema-fits-returns-then-len-len : goal.schema-impl-MixedSchema-fits-returns-then-len-len-goal
+schema-impl-MixedSchema-fits-returns-then-len-len known =
+    sym (kinds-apart known.args.x.now.columns known.args.self.now.vocabularies
+      (λ same. known.if-len-len.is (known.len.ensures.value ∙ same ∙ sym known.len-2.ensures.value)))
+
+-- What the two first kinds say about the rest.
+rest-kinds : (columns : List table-Column) (words : List (Option (List texts.Text))) (c : ℕ) (column : table-Column) (word : Option (List texts.Text))
+    → get_elem? columns c ≡ Some column → get_elem? words c ≡ Some word
+    → specs.same_kinds (drop c columns) (drop c words)
+      ≡ cond (beq (kind column) (absent word)) (specs.same_kinds (drop (c + 1) columns) (drop (c + 1) words)) false
+rest-kinds columns words c column word at-c at-w =
+    ap₂ specs.same_kinds (drop_next columns c at-c) (drop_next words c at-w) ∙ kinds-head column word (drop (c + 1) columns) (drop (c + 1) words)
+
+pub schema-impl-MixedSchema-fits-loop-c-preserved : goal.schema-impl-MixedSchema-fits-loop-c-preserved-goal
+schema-impl-MixedSchema-fits-loop-c-preserved known =
+    let columns = known.args.x.now.columns in
+    let words = known.args.self.now.vocabularies in
+    let c = known.loop-c.c in
+    let at-1 = ap (λ it. get_elem? it c) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let at-2 = ap (λ it. get_elem? it c) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
+    let mine : known.match-deref.numeric ≡ kind known.element-value.value = elim known.match-deref.branch [
+      | inl way ↦ way.numeric-is ∙ ap kind (sym way.in-Numeric.is)
+      | inr way ↦ way.numeric-is ∙ ap kind (sym way.in-Categorical.is)
+      ] in
+    let other : known.is_none.result ≡ absent known.element-value-2.value = known.is_none.ensures.value in
+    let agree = ap₂ beq (sym mine) (sym other) ∙ known.if-numeric-is_none.is in
+    known.loop-c.invariant ∙ rest-kinds columns words c known.element-value.value known.element-value-2.value at-1 at-2
+      ∙ ap (λ it. cond it (specs.same_kinds (drop (c + 1) columns) (drop (c + 1) words)) false) agree
+      ∙ ap (λ it. specs.same_kinds (drop it columns) (drop it words)) (sym known.c.is)
+
+pub schema-impl-MixedSchema-fits-returns-then-numeric-is_none : goal.schema-impl-MixedSchema-fits-returns-then-numeric-is_none-goal
+schema-impl-MixedSchema-fits-returns-then-numeric-is_none known =
+    let columns = known.args.x.now.columns in
+    let words = known.args.self.now.vocabularies in
+    let c = known.loop-c.c in
+    let at-1 = ap (λ it. get_elem? it c) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let at-2 = ap (λ it. get_elem? it c) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
+    let mine : known.match-deref.numeric ≡ kind known.element-value.value = elim known.match-deref.branch [
+      | inl way ↦ way.numeric-is ∙ ap kind (sym way.in-Numeric.is)
+      | inr way ↦ way.numeric-is ∙ ap kind (sym way.in-Categorical.is)
+      ] in
+    let other : known.is_none.result ≡ absent known.element-value-2.value = known.is_none.ensures.value in
+    let agree = ap₂ beq (sym mine) (sym other) ∙ known.if-numeric-is_none.is in
+    sym (known.loop-c.invariant ∙ rest-kinds columns words c known.element-value.value known.element-value-2.value at-1 at-2
+      ∙ ap (λ it. cond it (specs.same_kinds (drop (c + 1) columns) (drop (c + 1) words)) false) agree)
+
+pub schema-impl-MixedSchema-fits-returns : goal.schema-impl-MixedSchema-fits-returns-goal
+schema-impl-MixedSchema-fits-returns known =
+    let columns = known.args.x.now.columns in
+    let words = known.args.self.now.vocabularies in
+    let test = known.loop-c-test.is in
+    let count = known.len-3.ensures.value in
+    let long = sym known.len.ensures.value ∙ known.if-len-len.is ∙ known.len-2.ensures.value in
+    let none-1 : drop known.loop-c.c columns ≡ [] = drop_of_length-le columns (omega only (test, count)) in
+    let none-2 : drop known.loop-c.c words ≡ [] = drop_of_length-le words (omega only (test, count, long)) in
+    sym (known.loop-c.invariant ∙ ap₂ specs.same_kinds none-1 none-2)
 
 -- ---- Laying out rows
 
@@ -166,6 +426,7 @@ schema-impl-MixedSchema-encode-loop-c-init known =
     record {
       inside = omega;
       cells = refl;
+      tame = ap infinite_fault known.vec!from_zero-values.ensures.elements ∙ calm-zeros known.in-Some.field-0;
       offset = refl;
       place = refl;
       laid = λ d column word less _ _. absurd (omega only less);
@@ -298,6 +559,11 @@ schema-impl-MixedSchema-encode-loop-c-preserved known =
     record {
       inside = inside;
       cells = long ∙ before.cells;
+      tame = elim known.after-match.branch [
+        | inl way ↦ ap infinite_fault way.values-is
+            ∙ way.put_numbers.ensures.tame (known.requires.tame way.in-Some-numeric.field-0 way.in-Some-numeric.is) before.tame
+        | inr way ↦ ap infinite_fault way.values-is ∙ way.put_labels.ensures.tame before.tame
+        ];
       offset = (omega only (offset-is, wider, offset)) ∙ up-2;
       place = (omega only (place-is, count, place)) ∙ up-1;
       laid = λ d column word less at-d at-e.
@@ -368,6 +634,236 @@ pub schema-impl-MixedSchema-transform-returns-clause-names : goal.schema-impl-Mi
 schema-impl-MixedSchema-transform-returns-clause-names known it is =
     sym (same-names known.args.self.now.names known.args.x.now.names (sym known.eq.ensures.value ∙ known.if-not-eq.is))
 
+pub schema-impl-MixedSchema-encode-returns-else-numeric-clause-told : goal.schema-impl-MixedSchema-encode-returns-else-numeric-clause-told-goal
+schema-impl-MixedSchema-encode-returns-else-numeric-clause-told known =
+    let at = ap (λ it. get_elem? it known.loop-c.c) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let room = (numerics-next known.args.x.now.columns known.loop-c.c known.element-value.value at).1 in
+    let one = ap specs.is-numeric known.in-Numeric.is in
+    let none = known.requires.given known.in-None-numeric.is in
+    absurd (omega only (room, one, none))
+
+pub schema-impl-MixedSchema-encode-returns-clause-told : goal.schema-impl-MixedSchema-encode-returns-clause-told-goal
+schema-impl-MixedSchema-encode-returns-clause-told known =
+    let at-1 = ap (λ it. get_elem? it known.loop-c.c) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let at-2 = ap (λ it. get_elem? it known.loop-c.c) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
+    let same = kinds-at known.args.x.now.columns known.args.self.now.vocabularies known.loop-c.c known.element-value.value known.element-value-2.value
+      known.requires.kinds at-1 at-2 in
+    absurd (elim known.match.branch [
+      | inl way ↦ let bad = sym (ap kind way.in-Numeric.is) ∙ same ∙ ap absent way.in-Some-2.is in grind only bad
+      | inr way ↦ let bad = sym (ap kind way.in-Categorical.is) ∙ same ∙ ap absent way.in-None-3.is in grind only bad
+      ])
+
+pub schema-impl-MixedSchema-encode-returns-2-clause-told : goal.schema-impl-MixedSchema-encode-returns-2-clause-told-goal
+schema-impl-MixedSchema-encode-returns-2-clause-told known =
+    let columns = known.args.x.now.columns in
+    let words = known.args.self.now.vocabularies in
+    let ignore = known.args.self.now.ignore_unknown in
+    let rows = known.rows-rows.result in
+    let width = known.args.self.now.width in
+    let before = known.loop-c.invariant in
+    let some = known.checked_mul-cells.ensures.value in
+    let is = known.in-Some.is in
+    let size : specs.height columns * specs.spread words ≡ rows * width =
+      ap₂ (λ a b. a * b) (sym known.rows-rows.ensures.value) (sym known.ranges.self-invariant.total) in
+    let whole : known.in-Some.field-0 ≡ rows * width = grind (default_tactic, some, is) in
+    let long : rows * width ≡ length known.loop-c.values =
+      sym whole ∙ sym known.vec!from_zero-values.ensures.len ∙ sym before.cells in
+    let clean = new-sized rows width known.loop-c.values known.ranges.self-invariant.wide long ∙ before.tame in
+    let small : needs (ltb (specs.height columns * specs.spread words) (2 ^ 64)) Shape ≡ None = grind (default_tactic, size, some, is) in
+    let good : specs.Unlaid ignore columns words None =
+      subst (λ checks. After checks (specs.Unknown ignore columns words) None) (sym small) λ strict c column word at-c at-w.
+        let less = at_bound columns c at-c in
+        let test = known.loop-c-test.is in
+        let count = known.len.ensures.value in
+        before.known strict c column word (omega only (less, test, count)) at-c at-w in
+    says-so (λ fault. new_fault rows width known.loop-c.values ≡ fault) (specs.Unlaid ignore columns words) known.new.result
+      (λ fault told. subst (specs.Unlaid ignore columns words) (sym clean ∙ told) good) known.new.ensures.told
+
+pub schema-impl-MixedSchema-transform-returns-then-not-fits-clause-told :
+    goal.schema-impl-MixedSchema-transform-returns-then-not-fits-clause-told-goal
+schema-impl-MixedSchema-transform-returns-then-not-fits-clause-told known =
+    let schema = known.args.self.now in
+    let table = known.args.x.now in
+    inl ( (λ names kinds. elim known.after-if-not-eq-2.branch [
+        | inl way ↦
+            let same = ap (list_eq text_eq schema.names) names ∙ names-itself schema.names in
+            let other = sym known.eq.ensures.value ∙ way.if-not-eq.is in
+            absurd (grind only (same, other))
+        | inr way ↦ let other = sym way.fits.ensures.value ∙ way.if-not-fits.is in absurd (grind only (kinds, other))
+        ]), refl )
+
+pub schema-impl-MixedSchema-transform-returns-in_err-numeric-clause-told :
+    goal.schema-impl-MixedSchema-transform-returns-in_err-numeric-clause-told-goal
+schema-impl-MixedSchema-transform-returns-in_err-numeric-clause-told known =
+    let schema = known.args.self.now in
+    let table = known.args.x.now in
+    let columns = table.columns in
+    let words = schema.vocabularies in
+    let ignore = schema.ignore_unknown in
+    let names = sym (same-names schema.names table.names (sym known.eq.ensures.value ∙ known.if-not-eq.is)) in
+    let kinds = sym known.fits.ensures.value ∙ known.if-not-fits.is in
+    inr (names, kinds, with-bad columns _ _ known.in_err-numeric.field-0
+      (told-err (specs.numbers_fault columns) known.numeric.result known.in_err-numeric.field-0 known.in_err-numeric.is known.numeric.ensures.told))
+
+pub schema-impl-MixedSchema-transform-encode-requires-clause-paired :
+    goal.schema-impl-MixedSchema-transform-encode-requires-clause-paired-goal
+schema-impl-MixedSchema-transform-encode-requires-clause-paired known =
+    kinds-long known.args.x.now.columns known.args.self.now.vocabularies (sym known.fits.ensures.value ∙ known.if-not-fits.is)
+
+pub schema-impl-MixedSchema-transform-encode-in-Some-requires-clause-paired :
+    goal.schema-impl-MixedSchema-transform-encode-in-Some-requires-clause-paired-goal
+schema-impl-MixedSchema-transform-encode-in-Some-requires-clause-paired known =
+    kinds-long known.args.x.now.columns known.args.self.now.vocabularies (sym known.fits.ensures.value ∙ known.if-not-fits.is)
+
+pub schema-impl-MixedSchema-transform-encode-in-None-requires-clause-paired :
+    goal.schema-impl-MixedSchema-transform-encode-in-None-requires-clause-paired-goal
+schema-impl-MixedSchema-transform-encode-in-None-requires-clause-paired known =
+    kinds-long known.args.x.now.columns known.args.self.now.vocabularies (sym known.fits.ensures.value ∙ known.if-not-fits.is)
+
+pub schema-impl-MixedSchema-transform-returns-else-numeric-clause-told :
+    goal.schema-impl-MixedSchema-transform-returns-else-numeric-clause-told-goal
+schema-impl-MixedSchema-transform-returns-else-numeric-clause-told known =
+    let schema = known.args.self.now in
+    let table = known.args.x.now in
+    let columns = table.columns in
+    let words = schema.vocabularies in
+    let ignore = schema.ignore_unknown in
+    let names = sym (same-names schema.names table.names (sym known.eq.ensures.value ∙ known.if-not-eq.is)) in
+    let kinds = sym known.fits.ensures.value ∙ known.if-not-fits.is in
+    let clean = told-ok (specs.numbers_fault columns) known.numeric.result known.in_ok-numeric.field-0 known.in_ok-numeric.is known.numeric.ensures.told in
+    let none = known.numeric.ensures.none (known.in_ok-numeric.is ∙ ap (λ (it : Option Matrix). Ok it) known.in-None.is) in
+    says-so (specs.Unlaid ignore columns words) (specs.Untransformed schema table) known.encode.result
+      (λ fault given. inr (names, kinds, with-none columns _ _ fault clean none given)) known.encode.ensures.told
+
+pub schema-impl-MixedSchema-transform-returns-in_err-apply-clause-told :
+    goal.schema-impl-MixedSchema-transform-returns-in_err-apply-clause-told-goal
+schema-impl-MixedSchema-transform-returns-in_err-apply-clause-told known =
+    let schema = known.args.self.now in
+    let table = known.args.x.now in
+    let columns = table.columns in
+    let words = schema.vocabularies in
+    let ignore = schema.ignore_unknown in
+    let names = sym (same-names schema.names table.names (sym known.eq.ensures.value ∙ known.if-not-eq.is)) in
+    let kinds = sym known.fits.ensures.value ∙ known.if-not-fits.is in
+    let clean = told-ok (specs.numbers_fault columns) known.numeric.result known.in_ok-numeric.field-0 known.in_ok-numeric.is known.numeric.ensures.told in
+    let raw = known.in-Some.field-0 in
+    let gave = known.in_ok-numeric.is ∙ ap (λ (it : Option Matrix). Ok it) known.in-Some.is in
+    let size = known.numeric.ensures.size known.in_ok-numeric.field-0 raw known.in_ok-numeric.is known.in-Some.is in
+    let numbers : specs.Numbers columns raw =
+      (known.numeric.ensures.gathered known.in_ok-numeric.field-0 raw known.in_ok-numeric.is known.in-Some.is, size.0, size.1) in
+    let many = known.numeric.ensures.some raw gave in
+    let error = known.in_err-apply.field-0 in
+    inr (names, kinds, with-some columns _ _ (Some error) clean many raw numbers
+      (inl (error, says-err (pipelines.Unapplied schema.steps raw) known.apply.result error known.in_err-apply.is known.apply.ensures.told, refl)))
+
+pub schema-impl-MixedSchema-transform-returns-in_err-validate-clause-told :
+    goal.schema-impl-MixedSchema-transform-returns-in_err-validate-clause-told-goal
+schema-impl-MixedSchema-transform-returns-in_err-validate-clause-told known =
+    let schema = known.args.self.now in
+    let table = known.args.x.now in
+    let columns = table.columns in
+    let words = schema.vocabularies in
+    let ignore = schema.ignore_unknown in
+    let names = sym (same-names schema.names table.names (sym known.eq.ensures.value ∙ known.if-not-eq.is)) in
+    let kinds = sym known.fits.ensures.value ∙ known.if-not-fits.is in
+    let clean = told-ok (specs.numbers_fault columns) known.numeric.result known.in_ok-numeric.field-0 known.in_ok-numeric.is known.numeric.ensures.told in
+    let raw = known.in-Some.field-0 in
+    let gave = known.in_ok-numeric.is ∙ ap (λ (it : Option Matrix). Ok it) known.in-Some.is in
+    let size = known.numeric.ensures.size known.in_ok-numeric.field-0 raw known.in_ok-numeric.is known.in-Some.is in
+    let numbers : specs.Numbers columns raw =
+      (known.numeric.ensures.gathered known.in_ok-numeric.field-0 raw known.in_ok-numeric.is known.in-Some.is, size.0, size.1) in
+    let many = known.numeric.ensures.some raw gave in
+    let applied = says-ok (pipelines.Unapplied schema.steps raw) known.apply.result known.in_ok-apply.field-0 known.in_ok-apply.is known.apply.ensures.told in
+    let made = known.apply.ensures.applied known.in_ok-apply.field-0 known.in_ok-apply.is in
+    let out = known.in-Some-apply.field-0 in
+    let used : pipelines.Applied schema.steps raw out = subst (pipelines.Applied schema.steps raw) (ap (pipelines.changed raw) known.in-Some-apply.is) made in
+    let error = known.in_err-validate.field-0 in
+    inr (names, kinds, with-some columns _ _ (Some error) clean many raw numbers
+      (inr (out, applied, used, after-bad (finite_fault out.values) (specs.Unlaid ignore columns words) error
+        (told-err (finite_fault out.values) known.validate.result error known.in_err-validate.is known.validate.ensures.told))))
+
+pub schema-impl-MixedSchema-transform-returns-in_err-validate-2-clause-told :
+    goal.schema-impl-MixedSchema-transform-returns-in_err-validate-2-clause-told-goal
+schema-impl-MixedSchema-transform-returns-in_err-validate-2-clause-told known =
+    let schema = known.args.self.now in
+    let table = known.args.x.now in
+    let columns = table.columns in
+    let words = schema.vocabularies in
+    let ignore = schema.ignore_unknown in
+    let names = sym (same-names schema.names table.names (sym known.eq.ensures.value ∙ known.if-not-eq.is)) in
+    let kinds = sym known.fits.ensures.value ∙ known.if-not-fits.is in
+    let clean = told-ok (specs.numbers_fault columns) known.numeric.result known.in_ok-numeric.field-0 known.in_ok-numeric.is known.numeric.ensures.told in
+    let raw = known.in-Some.field-0 in
+    let gave = known.in_ok-numeric.is ∙ ap (λ (it : Option Matrix). Ok it) known.in-Some.is in
+    let size = known.numeric.ensures.size known.in_ok-numeric.field-0 raw known.in_ok-numeric.is known.in-Some.is in
+    let numbers : specs.Numbers columns raw =
+      (known.numeric.ensures.gathered known.in_ok-numeric.field-0 raw known.in_ok-numeric.is known.in-Some.is, size.0, size.1) in
+    let many = known.numeric.ensures.some raw gave in
+    let applied = says-ok (pipelines.Unapplied schema.steps raw) known.apply.result known.in_ok-apply.field-0 known.in_ok-apply.is known.apply.ensures.told in
+    let made = known.apply.ensures.applied known.in_ok-apply.field-0 known.in_ok-apply.is in
+    let out = raw in
+    let used : pipelines.Applied schema.steps raw out = subst (pipelines.Applied schema.steps raw) (ap (pipelines.changed raw) known.in-None-apply.is) made in
+    let error = known.in_err-validate-2.field-0 in
+    inr (names, kinds, with-some columns _ _ (Some error) clean many raw numbers
+      (inr (out, applied, used, after-bad (finite_fault out.values) (specs.Unlaid ignore columns words) error
+        (told-err (finite_fault out.values) known.validate-in-None.result error known.in_err-validate-2.is known.validate-in-None.ensures.told))))
+
+pub schema-impl-MixedSchema-transform-encode-in-Some-requires-clause-tame :
+    goal.schema-impl-MixedSchema-transform-encode-in-Some-requires-clause-tame-goal
+schema-impl-MixedSchema-transform-encode-in-Some-requires-clause-tame known values is =
+    let out = known.in-Some-apply.field-0 in
+    subst (λ it. infinite_fault it.now.values ≡ None) (some-same is)
+      (finite-kept out.values (told-ok (finite_fault out.values) known.validate.result known.in_ok-validate.field-0 known.in_ok-validate.is known.validate.ensures.told))
+
+pub schema-impl-MixedSchema-transform-encode-in-None-requires-clause-tame :
+    goal.schema-impl-MixedSchema-transform-encode-in-None-requires-clause-tame-goal
+schema-impl-MixedSchema-transform-encode-in-None-requires-clause-tame known values is =
+    let out = known.in-Some.field-0 in
+    subst (λ it. infinite_fault it.now.values ≡ None) (some-same is)
+      (finite-kept out.values (told-ok (finite_fault out.values) known.validate-in-None.result known.in_ok-validate-2.field-0 known.in_ok-validate-2.is known.validate-in-None.ensures.told))
+
+pub schema-impl-MixedSchema-transform-returns-clause-told :
+    goal.schema-impl-MixedSchema-transform-returns-clause-told-goal
+schema-impl-MixedSchema-transform-returns-clause-told known =
+    let schema = known.args.self.now in
+    let table = known.args.x.now in
+    let columns = table.columns in
+    let words = schema.vocabularies in
+    let ignore = schema.ignore_unknown in
+    let names = sym (same-names schema.names table.names (sym known.eq.ensures.value ∙ known.if-not-eq.is)) in
+    let kinds = sym known.fits.ensures.value ∙ known.if-not-fits.is in
+    let clean = told-ok (specs.numbers_fault columns) known.numeric.result known.in_ok-numeric.field-0 known.in_ok-numeric.is known.numeric.ensures.told in
+    let raw = known.in-Some.field-0 in
+    let gave = known.in_ok-numeric.is ∙ ap (λ (it : Option Matrix). Ok it) known.in-Some.is in
+    let size = known.numeric.ensures.size known.in_ok-numeric.field-0 raw known.in_ok-numeric.is known.in-Some.is in
+    let numbers : specs.Numbers columns raw =
+      (known.numeric.ensures.gathered known.in_ok-numeric.field-0 raw known.in_ok-numeric.is known.in-Some.is, size.0, size.1) in
+    let many = known.numeric.ensures.some raw gave in
+    let applied = says-ok (pipelines.Unapplied schema.steps raw) known.apply.result known.in_ok-apply.field-0 known.in_ok-apply.is known.apply.ensures.told in
+    let made = known.apply.ensures.applied known.in_ok-apply.field-0 known.in_ok-apply.is in
+    elim known.match-apply.branch [
+      | inl way ↦
+            let out = way.in-Some-apply.field-0 in
+            let used : pipelines.Applied schema.steps raw out = subst (pipelines.Applied schema.steps raw) (ap (pipelines.changed raw) way.in-Some-apply.is) made in
+            let fine = told-ok (finite_fault out.values) way.validate.result way.in_ok-validate.field-0 way.in_ok-validate.is way.validate.ensures.told in
+            subst (λ (it : Result Matrix Error). elim it [ Err error ↦ specs.Untransformed schema table (Some error) | Ok _ ↦ specs.Untransformed schema table None ])
+              (sym way.value-is)
+              (says-so (specs.Unlaid ignore columns words) (specs.Untransformed schema table) way.encode-in-Some.result
+                (λ fault given. inr (names, kinds, with-some columns _ _ fault clean many raw numbers
+                  (inr (out, applied, used, after-clean (finite_fault out.values) (specs.Unlaid ignore columns words) fault fine given))))
+                way.encode-in-Some.ensures.told)
+      | inr way ↦
+            let out = raw in
+            let used : pipelines.Applied schema.steps raw out = subst (pipelines.Applied schema.steps raw) (ap (pipelines.changed raw) way.in-None-apply.is) made in
+            let fine = told-ok (finite_fault out.values) way.validate-in-None.result way.in_ok-validate-2.field-0 way.in_ok-validate-2.is way.validate-in-None.ensures.told in
+            subst (λ (it : Result Matrix Error). elim it [ Err error ↦ specs.Untransformed schema table (Some error) | Ok _ ↦ specs.Untransformed schema table None ])
+              (sym way.value-is)
+              (says-so (specs.Unlaid ignore columns words) (specs.Untransformed schema table) way.encode-in-None.result
+                (λ fault given. inr (names, kinds, with-some columns _ _ fault clean many raw numbers
+                  (inr (out, applied, used, after-clean (finite_fault out.values) (specs.Unlaid ignore columns words) fault fine given))))
+                way.encode-in-None.ensures.told)
+      ]
+
 -- ---- Filling one column
 
 pub schema-put_numbers-loop-i-preserved : goal.schema-put_numbers-loop-i-preserved-goal
@@ -392,6 +888,9 @@ schema-put_numbers-loop-i-preserved known =
     record {
       inside = omega only (below, next);
       long = ap length made ∙ length-set known.loop-i.table (i * w + at) value ∙ before.long;
+      tame = λ calm old.
+        ap infinite_fault made ∙ calm-set known.loop-i.table (i * w + at) value (before.tame calm old)
+          (ap is_infinite put ∙ calm-get from.values calm (i * from.width + place));
       put = λ a early.
         let cases : (a < i) ⊎ (a ≡ i) = omega only (early, next) in
         ap (λ it. get_or it (a * w + at) numbers.zero) made ∙ elim cases [
@@ -485,6 +984,15 @@ schema-put_labels-loop-i-preserved known =
     record {
       inside = omega only (below, next);
       long = parts.0 ∙ before.long;
+      tame = λ calm. elim known.match-find_text.branch [
+        | inl way ↦
+            let made : known.match-find_text.table ≡ set known.loop-i.table (i * w + (at + way.in-Some.field-0)) (scaling.float 1) =
+              way.table-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+                ∙ ap (λ it. set it (i * w + (at + way.in-Some.field-0)) (scaling.float 1)) way.deref_mut.ensures.before in
+            ap infinite_fault made
+              ∙ calm-set known.loop-i.table (i * w + (at + way.in-Some.field-0)) (scaling.float 1) (before.tame calm) refl
+        | inr way ↦ ap infinite_fault way.table-is ∙ before.tame calm
+        ];
       put = subst (λ it. Put words labels known.match-find_text.table w at it) (sym next) parts.1;
       blank = subst (λ it. Blank words labels known.match-find_text.table w at it) (sym next) parts.2;
       others = λ a j small sides. parts.3 a j small sides ∙ before.others a j small sides;
@@ -497,6 +1005,12 @@ schema-put_labels-loop-i-preserved known =
               subst (λ it. texts.Listed it labels) (sym same) (parts.4 strict)
           ];
     }
+
+pub schema-put_labels-returns-then-not-ignore-clause-tame : goal.schema-put_labels-returns-then-not-ignore-clause-tame-goal
+schema-put_labels-returns-then-not-ignore-clause-tame known calm = ap infinite_fault known.end-table ∙ known.loop-i.invariant.tame calm
+
+pub schema-put_labels-returns-clause-tame : goal.schema-put_labels-returns-clause-tame-goal
+schema-put_labels-returns-clause-tame known calm = ap infinite_fault known.end-table ∙ known.loop-i.invariant.tame calm
 
 pub schema-put_labels-returns-clause-put : goal.schema-put_labels-returns-clause-put-goal
 schema-put_labels-returns-clause-put known _ i j word label at-i at-j =
@@ -511,13 +1025,6 @@ schema-put_labels-returns-clause-known known _ strict i word at-i =
     known.loop-i.invariant.known strict i word (omega only (less, known.loop-i-test.is, known.len.ensures.value)) at-i
 
 -- ---- Which names and tables are refused
-
--- What a yes or a no says.
-no : {A B : Type 0} (result : Bool) → result ≡ false → elim result [ true ↦ A | false ↦ B ] → B
-no {A} {B} result is = subst (λ (it : Bool). elim it [ true ↦ A | false ↦ B ]) is
-
-yes : {A B : Type 0} (result : Bool) → result ≡ true → elim result [ true ↦ A | false ↦ B ] → A
-yes {A} {B} result is = subst (λ (it : Bool). elim it [ true ↦ A | false ↦ B ]) is
 
 names-pass : (known : goal.table-impl-Table-new-at-invariant_of-result) → specs.Named known.loop-name.names
 names-pass known =
@@ -1248,12 +1755,15 @@ table-impl-Column-categorical-returns known =
 -- ---- Learning the labels
 
 pub schema-rising-returns : goal.schema-rising-returns-goal
-schema-rising-returns known _ =
-    in-order known.args.labels.now λ j x y first second.
+schema-rising-returns known =
+    let some = known.is_empty.ensures.value in
+    let is = known.if-is_empty.is in
+    ( grind only (some, is)
+    , in-order known.args.labels.now λ j x y first second.
       let less = at_bound known.args.labels.now (j + 1) second in
       let test = known.loop-i-test.is in
       let count = known.len.ensures.value in
-      known.loop-i.invariant.climbs j x y (omega only (less, test, count)) first second
+      known.loop-i.invariant.climbs j x y (omega only (less, test, count)) first second )
 
 pub fitting-learn-loop-i-preserved : goal.fitting-learn-loop-i-preserved-goal
 fitting-learn-loop-i-preserved known =
@@ -1282,6 +1792,13 @@ fitting-learn-loop-i-preserved known =
               , λ at. mine ∙ ap (λ it. Some (record { now = it })) (text ∙ some-same (sym given ∙ at)) )
           ];
     }
+
+-- One more list in order.
+each-ordered : (words : List (Option (List texts.Text))) (last : Option (List texts.Text)) → specs.Ordered words
+    → ((labels : List texts.Text) → last ≡ Some labels → texts.Alphabetical labels) → specs.Ordered (words ++ [ last ])
+each-ordered words last before mine c labels at =
+    each-snoc {P = λ it. (labels : List texts.Text) → it ≡ Some labels → texts.Alphabetical labels} words last mine
+      (λ i item at labels is. before i labels (at ∙ ap (λ it. Some it) is)) c (Some labels) at labels refl
 
 pub fitting-learn-loop-c-preserved : goal.fitting-learn-loop-c-preserved-goal
 fitting-learn-loop-c-preserved known =
@@ -1318,6 +1835,13 @@ fitting-learn-loop-c-preserved known =
                       (found.0, (inner.same found.0 text (omega only (less, test, count))).1 found.1))) )))
       ] in
     record {
+      ordered = subst specs.Ordered (sym pushed) (each-ordered known.loop-c.vocabularies word before.ordered (elim known.match-columns.branch [
+        | inl way ↦ λ labels is. absurd (grind only (sym way.value-is ∙ is))
+        | inr way ↦ λ labels is.
+            let copy : way.categories.result.now ≡ way.to_vec.result =
+              sym (equal_clones way.categories.result.now way.to_vec.result way.to_vec.ensures.value) in
+            subst texts.Alphabetical (copy ∙ some-same (sym way.value-is ∙ is)) way.categories.ensures.alphabetical
+        ]));
       inside = omega only (at_bound known.args.columns.now c known.element-columns.is, next);
       long = ap length pushed ∙ snoc-long known.loop-c.vocabularies _ ∙ ap (λ it. it + 1) before.long ∙ sym next;
       learned = λ d column less at-d.
@@ -1340,6 +1864,262 @@ fitting-learn-returns-clause-learned known it is =
       let test = known.loop-c-test.is in
       let count = known.len-2.ensures.value in
       known.loop-c.invariant.learned d column (omega only (less, test, count)) at
+
+pub fitting-learn-returns-clause-ordered : goal.fitting-learn-returns-clause-ordered-goal
+fitting-learn-returns-clause-ordered known it is = subst specs.Ordered (ok-is is) known.loop-c.invariant.ordered
+
+-- ---- Fitting
+
+pub fitting-impl-MixedPipeline-E-prepare-encode-features-requires-clause-kinds :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.fitting-impl-MixedPipeline-E-prepare-encode-features-requires-clause-kinds-goal
+fitting-impl-MixedPipeline-E-prepare-encode-features-requires-clause-kinds generics known =
+    let words = known.in_ok-vocabularies.field-0 in
+    let at = known.deref.ensures.value in
+    let made = known.in_ok-vocabularies.is in
+    let kept = known.from_parts-schema.ensures.kept known.in_ok-schema.field-0 known.in_ok-schema.is in
+    ap (specs.same_kinds known.args.x.now.columns) kept.1
+      ∙ kinds-learned known.args.x.now.columns words (known.learn-vocabularies.ensures.long words made ∙ ap length at)
+          (subst (λ it. specs.Vocabularies it words) at (known.learn-vocabularies.ensures.learned words made))
+
+pub fitting-impl-MixedPipeline-E-prepare-encode-features-2-requires-clause-kinds :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.fitting-impl-MixedPipeline-E-prepare-encode-features-2-requires-clause-kinds-goal
+fitting-impl-MixedPipeline-E-prepare-encode-features-2-requires-clause-kinds generics known =
+    let words = known.in_ok-vocabularies.field-0 in
+    let at = known.deref.ensures.value in
+    let made = known.in_ok-vocabularies.is in
+    let kept = known.from_parts-schema-2.ensures.kept known.in_ok-schema-2.field-0 known.in_ok-schema-2.is in
+    ap (specs.same_kinds known.args.x.now.columns) kept.1
+      ∙ kinds-learned known.args.x.now.columns words (known.learn-vocabularies.ensures.long words made ∙ ap length at)
+          (subst (λ it. specs.Vocabularies it words) at (known.learn-vocabularies.ensures.learned words made))
+
+pub fitting-impl-MixedPipeline-E-prepare-encode-features-2-requires-clause-tame :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.fitting-impl-MixedPipeline-E-prepare-encode-features-2-requires-clause-tame-goal
+fitting-impl-MixedPipeline-E-prepare-encode-features-2-requires-clause-tame generics known values is =
+    let clean = told-ok (finite_fault known.match-changed.values.values) known.validate.result known.in_ok-validate.field-0 known.in_ok-validate.is
+      known.validate.ensures.told in
+    subst (λ it. infinite_fault it.now.values ≡ None) (some-same is) (finite-kept known.match-changed.values.values clean)
+
+pub fitting-impl-MixedPipeline-E-prepare-returns-in_err-validate-clause-told :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.fitting-impl-MixedPipeline-E-prepare-returns-in_err-validate-clause-told-goal
+fitting-impl-MixedPipeline-E-prepare-returns-in_err-validate-clause-told generics known =
+    let self = known.args.self.now in
+    let table = known.args.x.now in
+    let words = known.in_ok-vocabularies.field-0 in
+    let at = known.deref.ensures.value in
+    let raw = known.in-Some.field-0 in
+    let gave = known.in_ok-numeric.is ∙ ap (λ (it : Option Matrix). Ok it) known.in-Some.is in
+    let size = known.numeric.ensures.size known.in_ok-numeric.field-0 raw known.in_ok-numeric.is known.in-Some.is in
+    let numbers : specs.Numbers table.columns raw =
+      (known.numeric.ensures.gathered known.in_ok-numeric.field-0 raw known.in_ok-numeric.is known.in-Some.is, size.0, size.1) in
+    let made = known.in_ok-steps.field-0 in
+    let out = known.match-changed.values in
+    let same : pipelines.changed raw made.1 ≡ out = elim known.match-changed.branch [
+      | inl way ↦ ap (pipelines.changed raw) way.in-Some-changed.is ∙ sym way.values-is
+      | inr way ↦ ap (pipelines.changed raw) way.in-None-changed.is ∙ sym way.values-is
+      ] in
+    let learned : pipelines.Learned self.fill self.scale raw made.0 out =
+      subst (pipelines.Learned self.fill self.scale raw made.0) same (known.fit-steps.ensures.learned made known.in_ok-steps.is) in
+    let fitted = says-ok (pipelines.Unlearned self.fill self.scale raw) known.fit-steps.result made known.in_ok-steps.is known.fit-steps.ensures.told in
+    let pair : steps-Steps × Matrix = (made.0, out) in
+    let rest : After (finite_fault out.values) (specs.Undrawn table words self.ignore_unknown (pipelines.learnt made.0)) (Some known.in_err-validate.field-0) =
+      after-bad (finite_fault out.values) (specs.Undrawn table words self.ignore_unknown (pipelines.learnt made.0)) known.in_err-validate.field-0
+        (told-err (finite_fault out.values) known.validate.result known.in_err-validate.field-0 known.in_err-validate.is known.validate.ensures.told) in
+    prepared self.fill self.scale self.ignore_unknown table known.args.targets words (Some known.in_err-validate.field-0)
+      (sym known.rows.ensures.value ∙ known.if-rows-targets.is) known.if-targets-eq0.is
+      (subst (λ it. specs.Vocabularies it words) at (known.learn-vocabularies.ensures.learned words known.in_ok-vocabularies.is))
+      (known.learn-vocabularies.ensures.ordered words known.in_ok-vocabularies.is)
+      (with-some table.columns _ _ (Some known.in_err-validate.field-0)
+        (told-ok (specs.numbers_fault table.columns) known.numeric.result known.in_ok-numeric.field-0 known.in_ok-numeric.is known.numeric.ensures.told)
+        (known.numeric.ensures.some raw gave) raw numbers (inr (pair, fitted, learned, rest)))
+
+pub fitting-impl-MixedPipeline-E-prepare-returns-in_err-schema-2-clause-told :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.fitting-impl-MixedPipeline-E-prepare-returns-in_err-schema-2-clause-told-goal
+fitting-impl-MixedPipeline-E-prepare-returns-in_err-schema-2-clause-told generics known =
+    let self = known.args.self.now in
+    let table = known.args.x.now in
+    let words = known.in_ok-vocabularies.field-0 in
+    let at = known.deref.ensures.value in
+    let raw = known.in-Some.field-0 in
+    let gave = known.in_ok-numeric.is ∙ ap (λ (it : Option Matrix). Ok it) known.in-Some.is in
+    let size = known.numeric.ensures.size known.in_ok-numeric.field-0 raw known.in_ok-numeric.is known.in-Some.is in
+    let numbers : specs.Numbers table.columns raw =
+      (known.numeric.ensures.gathered known.in_ok-numeric.field-0 raw known.in_ok-numeric.is known.in-Some.is, size.0, size.1) in
+    let made = known.in_ok-steps.field-0 in
+    let out = known.match-changed.values in
+    let same : pipelines.changed raw made.1 ≡ out = elim known.match-changed.branch [
+      | inl way ↦ ap (pipelines.changed raw) way.in-Some-changed.is ∙ sym way.values-is
+      | inr way ↦ ap (pipelines.changed raw) way.in-None-changed.is ∙ sym way.values-is
+      ] in
+    let learned : pipelines.Learned self.fill self.scale raw made.0 out =
+      subst (pipelines.Learned self.fill self.scale raw made.0) same (known.fit-steps.ensures.learned made known.in_ok-steps.is) in
+    let fitted = says-ok (pipelines.Unlearned self.fill self.scale raw) known.fit-steps.result made known.in_ok-steps.is known.fit-steps.ensures.told in
+    let pair : steps-Steps × Matrix = (made.0, out) in
+    let names : known.clone-2.result ≡ table.names =
+      all_equal (law text-copies.string-impl-Clone-for-String-members.exact refl) _ _ known.clone-2.ensures.value in
+    let Bad : List texts.Text → Option Error → Type 0 = λ names. specs.Unsound names words (pipelines.learnt made.0) in
+    let bad = says-err (Bad known.clone-2.result) known.from_parts-schema-2.result known.in_err-schema-2.field-0 known.in_err-schema-2.is
+      known.from_parts-schema-2.ensures.told in
+    let rest : After (finite_fault out.values) (specs.Undrawn table words self.ignore_unknown (pipelines.learnt made.0)) (Some known.in_err-schema-2.field-0) =
+      after-clean (finite_fault out.values) (specs.Undrawn table words self.ignore_unknown (pipelines.learnt made.0)) (Some known.in_err-schema-2.field-0)
+        (told-ok (finite_fault out.values) known.validate.result known.in_ok-validate.field-0 known.in_ok-validate.is known.validate.ensures.told)
+        (inl (known.in_err-schema-2.field-0, subst (λ it. Bad it (Some known.in_err-schema-2.field-0)) names bad, refl)) in
+    prepared self.fill self.scale self.ignore_unknown table known.args.targets words (Some known.in_err-schema-2.field-0)
+      (sym known.rows.ensures.value ∙ known.if-rows-targets.is) known.if-targets-eq0.is
+      (subst (λ it. specs.Vocabularies it words) at (known.learn-vocabularies.ensures.learned words known.in_ok-vocabularies.is))
+      (known.learn-vocabularies.ensures.ordered words known.in_ok-vocabularies.is)
+      (with-some table.columns _ _ (Some known.in_err-schema-2.field-0)
+        (told-ok (specs.numbers_fault table.columns) known.numeric.result known.in_ok-numeric.field-0 known.in_ok-numeric.is known.numeric.ensures.told)
+        (known.numeric.ensures.some raw gave) raw numbers (inr (pair, fitted, learned, rest)))
+
+pub fitting-impl-MixedPipeline-E-prepare-returns-in_err-features-2-clause-told :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.fitting-impl-MixedPipeline-E-prepare-returns-in_err-features-2-clause-told-goal
+fitting-impl-MixedPipeline-E-prepare-returns-in_err-features-2-clause-told generics known =
+    let self = known.args.self.now in
+    let table = known.args.x.now in
+    let words = known.in_ok-vocabularies.field-0 in
+    let at = known.deref.ensures.value in
+    let raw = known.in-Some.field-0 in
+    let gave = known.in_ok-numeric.is ∙ ap (λ (it : Option Matrix). Ok it) known.in-Some.is in
+    let size = known.numeric.ensures.size known.in_ok-numeric.field-0 raw known.in_ok-numeric.is known.in-Some.is in
+    let numbers : specs.Numbers table.columns raw =
+      (known.numeric.ensures.gathered known.in_ok-numeric.field-0 raw known.in_ok-numeric.is known.in-Some.is, size.0, size.1) in
+    let made = known.in_ok-steps.field-0 in
+    let out = known.match-changed.values in
+    let same : pipelines.changed raw made.1 ≡ out = elim known.match-changed.branch [
+      | inl way ↦ ap (pipelines.changed raw) way.in-Some-changed.is ∙ sym way.values-is
+      | inr way ↦ ap (pipelines.changed raw) way.in-None-changed.is ∙ sym way.values-is
+      ] in
+    let learned : pipelines.Learned self.fill self.scale raw made.0 out =
+      subst (pipelines.Learned self.fill self.scale raw made.0) same (known.fit-steps.ensures.learned made known.in_ok-steps.is) in
+    let fitted = says-ok (pipelines.Unlearned self.fill self.scale raw) known.fit-steps.result made known.in_ok-steps.is known.fit-steps.ensures.told in
+    let pair : steps-Steps × Matrix = (made.0, out) in
+    let names : known.clone-2.result ≡ table.names =
+      all_equal (law text-copies.string-impl-Clone-for-String-members.exact refl) _ _ known.clone-2.ensures.value in
+    let Bad : List texts.Text → Option Error → Type 0 = λ names. specs.Unsound names words (pipelines.learnt made.0) in
+    let schema = known.in_ok-schema-2.field-0 in
+    let sound = says-ok (Bad known.clone-2.result) known.from_parts-schema-2.result schema known.in_ok-schema-2.is
+      known.from_parts-schema-2.ensures.told in
+    let kept = known.from_parts-schema-2.ensures.kept schema known.in_ok-schema-2.is in
+    let laid : specs.Unlaid self.ignore_unknown table.columns words (Some known.in_err-features-2.field-0) =
+      subst (λ it. specs.Unlaid it table.columns words (Some known.in_err-features-2.field-0)) kept.3
+        (subst (λ it. specs.Unlaid schema.ignore_unknown table.columns it (Some known.in_err-features-2.field-0)) kept.1 (says-err (specs.Unlaid schema.ignore_unknown table.columns schema.vocabularies) known.encode-features-2.result known.in_err-features-2.field-0 known.in_err-features-2.is known.encode-features-2.ensures.told)) in
+    let rest : After (finite_fault out.values) (specs.Undrawn table words self.ignore_unknown (pipelines.learnt made.0)) (Some known.in_err-features-2.field-0) =
+      after-clean (finite_fault out.values) (specs.Undrawn table words self.ignore_unknown (pipelines.learnt made.0)) (Some known.in_err-features-2.field-0)
+        (told-ok (finite_fault out.values) known.validate.result known.in_ok-validate.field-0 known.in_ok-validate.is known.validate.ensures.told)
+        (inr (tt, subst (λ it. Bad it None) names sound, tt, laid)) in
+    prepared self.fill self.scale self.ignore_unknown table known.args.targets words (Some known.in_err-features-2.field-0)
+      (sym known.rows.ensures.value ∙ known.if-rows-targets.is) known.if-targets-eq0.is
+      (subst (λ it. specs.Vocabularies it words) at (known.learn-vocabularies.ensures.learned words known.in_ok-vocabularies.is))
+      (known.learn-vocabularies.ensures.ordered words known.in_ok-vocabularies.is)
+      (with-some table.columns _ _ (Some known.in_err-features-2.field-0)
+        (told-ok (specs.numbers_fault table.columns) known.numeric.result known.in_ok-numeric.field-0 known.in_ok-numeric.is known.numeric.ensures.told)
+        (known.numeric.ensures.some raw gave) raw numbers (inr (pair, fitted, learned, rest)))
+
+pub fitting-impl-MixedPipeline-E-prepare-returns-clause-told :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.fitting-impl-MixedPipeline-E-prepare-returns-clause-told-goal
+fitting-impl-MixedPipeline-E-prepare-returns-clause-told generics known =
+    let self = known.args.self.now in
+    let table = known.args.x.now in
+    let words = known.in_ok-vocabularies.field-0 in
+    let at = known.deref.ensures.value in
+    let raw = known.in-Some.field-0 in
+    let gave = known.in_ok-numeric.is ∙ ap (λ (it : Option Matrix). Ok it) known.in-Some.is in
+    let size = known.numeric.ensures.size known.in_ok-numeric.field-0 raw known.in_ok-numeric.is known.in-Some.is in
+    let numbers : specs.Numbers table.columns raw =
+      (known.numeric.ensures.gathered known.in_ok-numeric.field-0 raw known.in_ok-numeric.is known.in-Some.is, size.0, size.1) in
+    let made = known.in_ok-steps.field-0 in
+    let out = known.match-changed.values in
+    let same : pipelines.changed raw made.1 ≡ out = elim known.match-changed.branch [
+      | inl way ↦ ap (pipelines.changed raw) way.in-Some-changed.is ∙ sym way.values-is
+      | inr way ↦ ap (pipelines.changed raw) way.in-None-changed.is ∙ sym way.values-is
+      ] in
+    let learned : pipelines.Learned self.fill self.scale raw made.0 out =
+      subst (pipelines.Learned self.fill self.scale raw made.0) same (known.fit-steps.ensures.learned made known.in_ok-steps.is) in
+    let fitted = says-ok (pipelines.Unlearned self.fill self.scale raw) known.fit-steps.result made known.in_ok-steps.is known.fit-steps.ensures.told in
+    let pair : steps-Steps × Matrix = (made.0, out) in
+    let names : known.clone-2.result ≡ table.names =
+      all_equal (law text-copies.string-impl-Clone-for-String-members.exact refl) _ _ known.clone-2.ensures.value in
+    let Bad : List texts.Text → Option Error → Type 0 = λ names. specs.Unsound names words (pipelines.learnt made.0) in
+    let schema = known.in_ok-schema-2.field-0 in
+    let sound = says-ok (Bad known.clone-2.result) known.from_parts-schema-2.result schema known.in_ok-schema-2.is
+      known.from_parts-schema-2.ensures.told in
+    let kept = known.from_parts-schema-2.ensures.kept schema known.in_ok-schema-2.is in
+    let laid : specs.Unlaid self.ignore_unknown table.columns words (None) =
+      subst (λ it. specs.Unlaid it table.columns words (None)) kept.3
+        (subst (λ it. specs.Unlaid schema.ignore_unknown table.columns it (None)) kept.1 (says-ok (specs.Unlaid schema.ignore_unknown table.columns schema.vocabularies) known.encode-features-2.result known.in_ok-features-2.field-0 known.in_ok-features-2.is known.encode-features-2.ensures.told)) in
+    let rest : After (finite_fault out.values) (specs.Undrawn table words self.ignore_unknown (pipelines.learnt made.0)) (None) =
+      after-clean (finite_fault out.values) (specs.Undrawn table words self.ignore_unknown (pipelines.learnt made.0)) (None)
+        (told-ok (finite_fault out.values) known.validate.result known.in_ok-validate.field-0 known.in_ok-validate.is known.validate.ensures.told)
+        (inr (tt, subst (λ it. Bad it None) names sound, tt, laid)) in
+    prepared self.fill self.scale self.ignore_unknown table known.args.targets words (None)
+      (sym known.rows.ensures.value ∙ known.if-rows-targets.is) known.if-targets-eq0.is
+      (subst (λ it. specs.Vocabularies it words) at (known.learn-vocabularies.ensures.learned words known.in_ok-vocabularies.is))
+      (known.learn-vocabularies.ensures.ordered words known.in_ok-vocabularies.is)
+      (with-some table.columns _ _ (None)
+        (told-ok (specs.numbers_fault table.columns) known.numeric.result known.in_ok-numeric.field-0 known.in_ok-numeric.is known.numeric.ensures.told)
+        (known.numeric.ensures.some raw gave) raw numbers (inr (pair, fitted, learned, rest)))
+
+pub fitting-impl-MixedPipeline-E-2-fit_classifier-returns-clause-fitted :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.fitting-impl-MixedPipeline-E-2-fit_classifier-returns-clause-fitted-goal
+fitting-impl-MixedPipeline-E-2-fit_classifier-returns-clause-fitted generics known it is =
+    let self = known.args.self.now in
+    let made = known.in_ok-schema.field-0 in
+    let learned = known.prepare-schema.ensures.learned made known.in_ok-schema.is in
+    let model = known.fit.ensures.fitted known.in_ok-fit.field-0 known.in_ok-fit.is in
+    subst (λ (it : _). (features : Matrix) × specs.Fitted self.fill self.scale self.ignore_unknown known.args.x.now it.schema features
+        × generics.E-Classifier.fits self.estimator features known.args.y.now it.estimator) (ok-is is) (made.1, learned, model)
+
+pub fitting-impl-Judge-MixedPipeline-E-Table-usize-for-Accuracy-outputs-returns :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.fitting-impl-Judge-MixedPipeline-E-Table-usize-for-Accuracy-outputs-returns-goal
+fitting-impl-Judge-MixedPipeline-E-Table-usize-for-Accuracy-outputs-returns generics known =
+    let pipeline = known.args.estimator.now in
+    let test = known.args.test.now in
+    let train = known.args.train.now in
+    let labels = known.args.labels.now in
+    let fitted = known.in_ok-fit_classifier.field-0 in
+    let learned = known.fit_classifier.ensures.fitted fitted known.in_ok-fit_classifier.is in
+    let clean = says-ok (specs.Unfitted generics.E-Classifier.refuses pipeline train labels) known.fit_classifier.result fitted known.in_ok-fit_classifier.is
+      known.fit_classifier.ensures.told in
+    record {
+      judged = λ it is.
+        let given = known.predict_classifier.ensures.predicted it is in
+        (fitted.schema, fitted.estimator, learned.0, given.0, learned.1, learned.2, given.1, given.2);
+      told = says-so (specs.Unpredicted generics.E-Model-ClassifierModel.refuses fitted.schema fitted.estimator test)
+        (specs.Barred generics.E-Classifier.fits generics.E-Classifier.refuses generics.E-Model-ClassifierModel.refuses pipeline train labels test)
+        known.predict_classifier.result
+        (λ fault given. inr ((fitted.schema, fitted.estimator), clean, (learned.0, learned.1, learned.2), given)) known.predict_classifier.ensures.told;
+    }
+
+pub fitting-impl-MixedPipeline-E-3-fit_regressor-returns-clause-fitted :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.fitting-impl-MixedPipeline-E-3-fit_regressor-returns-clause-fitted-goal
+fitting-impl-MixedPipeline-E-3-fit_regressor-returns-clause-fitted generics known it is =
+    let self = known.args.self.now in
+    let made = known.in_ok-schema.field-0 in
+    let learned = known.prepare-schema.ensures.learned made known.in_ok-schema.is in
+    let model = known.fit.ensures.fitted known.in_ok-fit.field-0 known.in_ok-fit.is in
+    subst (λ (it : _). (features : Matrix) × specs.Fitted self.fill self.scale self.ignore_unknown known.args.x.now it.schema features
+        × generics.E-Regressor.fits self.estimator features known.args.y.now it.estimator) (ok-is is) (made.1, learned, model)
+
+pub fitting-impl-Judge-MixedPipeline-E-Table-f64-for-SquaredError-outputs-returns :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.fitting-impl-Judge-MixedPipeline-E-Table-f64-for-SquaredError-outputs-returns-goal
+fitting-impl-Judge-MixedPipeline-E-Table-f64-for-SquaredError-outputs-returns generics known =
+    let pipeline = known.args.estimator.now in
+    let test = known.args.test.now in
+    let train = known.args.train.now in
+    let labels = known.args.labels.now in
+    let fitted = known.in_ok-fit_regressor.field-0 in
+    let learned = known.fit_regressor.ensures.fitted fitted known.in_ok-fit_regressor.is in
+    let clean = says-ok (specs.Unfitted generics.E-Regressor.refuses pipeline train labels) known.fit_regressor.result fitted known.in_ok-fit_regressor.is
+      known.fit_regressor.ensures.told in
+    record {
+      judged = λ it is.
+        let given = known.predict_regressor.ensures.predicted it is in
+        (fitted.schema, fitted.estimator, learned.0, given.0, learned.1, learned.2, given.1, given.2);
+      told = says-so (specs.Unpredicted generics.E-Model-RegressorModel.refuses fitted.schema fitted.estimator test)
+        (specs.Barred generics.E-Regressor.fits generics.E-Regressor.refuses generics.E-Model-RegressorModel.refuses pipeline train labels test)
+        known.predict_regressor.result
+        (λ fault given. inr ((fitted.schema, fitted.estimator), clean, (learned.0, learned.1, learned.2), given)) known.predict_regressor.ensures.told;
+    }
 
 -- ---- Saved models
 

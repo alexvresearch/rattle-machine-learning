@@ -9,9 +9,11 @@ use tables::{Error, Matrix};
 
 ghost { use Rattle.counting.specs as texts };
 ghost { use Rattle.scaling.specs as scaling };
+ghost { use Rattle.pipelines.specs as pipelines };
+ghost { from Rattle.tables.specs use infinite_fault };
 ghost { from Rattle.numeric.specs use zero };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
-ghost { from RattleGenerated.Prelude use None, Ok, Some };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.Bool use false, true };
 ghost { from std.Logic use ◌⊎◌ };
@@ -28,20 +30,30 @@ pub struct MixedSchema {
     ghost named: { length names ≡ length vocabularies },
     ghost total: { width ≡ specs.spread vocabularies },
     ghost ordered: { specs.Ordered vocabularies },
+    ghost wide: { 0 < width },
 }
 
 /// One finite number for each numeric column, of which there are some.
-fn usable(values: &[f64], numeric: usize) -> bool {
+fn usable(values: &[f64], numeric: usize) -> bool
+    ensures { result ≡ specs.usable values.now numeric }
+{
     if numeric == 0 || values.len() != numeric { return false; }
-    for value in values {
-        if !value.is_finite() { return false; }
+    let mut i = 0usize;
+    while i < values.len() {
+        if !values[i].is_finite() { return false; }
+        i += 1;
     }
     true
 }
 
 /// Whether there are labels, each above the one before it.
 fn rising(labels: &[String]) -> bool
-    ensures { result ≡ true → texts.Alphabetical labels.now }
+    ensures {
+        elim result [
+          | true ↦ (0 < length labels.now) × texts.Alphabetical labels.now
+          | false ↦ 0 < length labels.now → texts.Alphabetical labels.now → ⊥
+          ]
+    }
 {
     if labels.is_empty() { return false; }
     let mut i = 1usize;
@@ -63,6 +75,9 @@ fn put_numbers(table: &mut Vec<f64>, width: usize, offset: usize, numbers: &Matr
     }
     ensures others {
         (i j : ℕ) → j < width → (j ≡ offset → ⊥) → get_or table.new (i * width + j) zero ≡ get_or table.old (i * width + j) zero
+    }
+    ensures tame {
+        infinite_fault numbers.now.values ≡ None → infinite_fault table.old ≡ None → infinite_fault table.new ≡ None
     }
 {
     let mut i = 0usize;
@@ -93,6 +108,10 @@ fn put_labels(table: &mut Vec<f64>, width: usize, offset: usize, words: &[String
     ensures known {
         result ≡ true → ignore ≡ false → (i : ℕ) (word : _) → get_elem? words.now i ≡ Some word → texts.Listed word labels.now
     }
+    ensures refused {
+        result ≡ false → (ignore ≡ false) × (i : ℕ) × (word : _) × (get_elem? words.now i ≡ Some word) × (texts.Listed word labels.now → ⊥)
+    }
+    ensures tame { infinite_fault table.old ≡ None → infinite_fault table.new ≡ None }
 {
     let mut i = 0usize;
     while i < words.len() {
@@ -142,6 +161,7 @@ impl MixedSchema {
             (it : _) → result ≡ Ok it
             → (it.names ≡ names) × (it.vocabularies ≡ vocabularies) × (it.steps ≡ steps) × (it.ignore_unknown ≡ ignore_unknown)
         }
+        ensures told { elim result [ Err error ↦ specs.Unsound names vocabularies (pipelines.learnt steps) (Some error) | Ok _ ↦ specs.Unsound names vocabularies (pipelines.learnt steps) None ] }
     {
         if names.len() != vocabularies.len() || !valid_names(&names) { return Err(Error::InvalidModel); }
         let mut width = 0usize;
@@ -173,7 +193,7 @@ impl MixedSchema {
 
     /// Whether each column is of the kind that the training column was.
     fn fits(&self, x: &Table) -> bool
-        ensures { result ≡ true → length x.now.columns ≡ length self.now.vocabularies }
+        ensures { result ≡ specs.same_kinds x.now.columns self.now.vocabularies }
     {
         if x.columns.len() != self.vocabularies.len() { return false; }
         let mut c = 0usize;
@@ -190,7 +210,10 @@ impl MixedSchema {
 
     /// Lay out each row. `numeric` holds the numeric columns after their steps.
     pub(crate) fn encode(&self, x: &Table, numeric: Option<&Matrix>) -> Result<Matrix, Error>
+        requires kinds { specs.same_kinds x.now.columns self.now.vocabularies ≡ true }
         requires paired { length x.now.columns ≡ length self.now.vocabularies }
+        requires given { numeric ≡ None → specs.numerics x.now.columns ≡ 0 }
+        requires tame { (values : _) → numeric ≡ Some values → infinite_fault values.now.values ≡ None }
         requires inside {
             (values : _) → numeric ≡ Some values
               → (values.now.height ≡ specs.height x.now.columns) × (values.now.width ≡ specs.numerics x.now.columns)
@@ -203,6 +226,7 @@ impl MixedSchema {
         ensures known {
             (it : _) → result ≡ Ok it → self.now.ignore_unknown ≡ false → specs.Known x.now.columns self.now.vocabularies
         }
+        ensures told { elim result [ Err error ↦ specs.Unlaid self.now.ignore_unknown x.now.columns self.now.vocabularies (Some error) | Ok _ ↦ specs.Unlaid self.now.ignore_unknown x.now.columns self.now.vocabularies None ] }
     {
         let rows = x.rows();
         let Some(cells) = rows.checked_mul(self.width) else { return Err(Error::Shape); };
@@ -239,6 +263,7 @@ impl MixedSchema {
             → specs.Transformed self.now.steps self.now.vocabularies self.now.ignore_unknown x.now.columns it
         }
         ensures names { (it : _) → result ≡ Ok it → x.now.names ≡ self.now.names }
+        ensures told { elim result [ Err error ↦ specs.Untransformed self.now x.now (Some error) | Ok _ ↦ specs.Untransformed self.now x.now None ] }
     {
         if self.names != x.names || !self.fits(x) { return Err(Error::FeatureMismatch); }
         let Some(raw) = x.numeric()? else { return self.encode(x, None); };

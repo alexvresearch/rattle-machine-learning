@@ -7,7 +7,9 @@ use scaling::OneHotEncoder;
 use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
 
 ghost { use Rattle.model_selection.specs.Scoring as meaning };
-ghost { from RattleGenerated.Prelude use Ok, ⊤ };
+ghost { from Prim.Native.Nat use ℕ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some, ⊤ };
+ghost { from native.List use get_elem? };
 ghost { from std.Bool use false, true };
 ghost { from std.Path use ◌≡◌ };
 ghost { from native.List use length };
@@ -30,6 +32,10 @@ pub struct FittedMixed<M> {
 fn learn(columns: &[Column]) -> Result<Vec<Option<Vec<String>>>, Error>
     ensures long { (it : _) → result ≡ Ok it → length it ≡ length columns.now }
     ensures learned { (it : _) → result ≡ Ok it → specs.Vocabularies columns.now it }
+    ensures ordered { (it : _) → result ≡ Ok it → specs.Ordered it }
+    ensures refused {
+        (error : _) → result ≡ Err error → (c : ℕ) × (column : _) × (get_elem? columns.now c ≡ Some column) × (specs.long column ≡ 0)
+    }
 {
     let mut vocabularies = Vec::with_capacity(columns.len());
     let mut c = 0usize;
@@ -91,6 +97,7 @@ impl<E> MixedPipeline<E> {
             (it : _) → result ≡ Ok it
             → specs.Fitted self.now.fill self.now.scale self.now.ignore_unknown x.now it.0 it.1
         }
+        ensures told { elim result [ Err error ↦ specs.Unprepared self.now.fill self.now.scale self.now.ignore_unknown x.now targets (Some error) | Ok _ ↦ specs.Unprepared self.now.fill self.now.scale self.now.ignore_unknown x.now targets None ] }
     {
         if x.rows() != targets { return Err(Error::LengthMismatch); }
         if targets == 0 { return Err(Error::Empty); }
@@ -126,6 +133,7 @@ impl<M> FittedMixed<M> {
             (it : _) → result ≡ Ok it → (it.height ≡ specs.height x.now.columns) × (it.width ≡ self.now.schema.width)
         }
         ensures cells { (it : _) → result ≡ Ok it → specs.Laid-out self.now.schema x.now it }
+        ensures told { elim result [ Err error ↦ specs.Untransformed self.now.schema x.now (Some error) | Ok _ ↦ specs.Untransformed self.now.schema x.now None ] }
     { self.schema.transform(x) }
 }
 
@@ -133,6 +141,8 @@ impl<E: Classifier> Judge<MixedPipeline<E>, Table, usize> for Accuracy {
     // The columns are learned from the training rows alone.
     ghost judged = { specs.Apart E-Classifier.fits E-Model-ClassifierModel.predicts };
     ghost scored = { meaning.Right };
+    ghost fails = { specs.Barred E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses };
+    ghost unscored = { meaning.NoShare };
 
     fn outputs(estimator: &MixedPipeline<E>, train: &Table, labels: &[usize], test: &Table) -> Result<Vec<usize>, Error>
         panics_only_if { ⊤ }
@@ -149,6 +159,8 @@ impl<E: Regressor> Judge<MixedPipeline<E>, Table, f64> for SquaredError {
     // The columns are learned from the training rows alone.
     ghost judged = { specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts };
     ghost scored = { meaning.Off };
+    ghost fails = { specs.Barred E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses };
+    ghost unscored = { meaning.NoError };
 
     fn outputs(estimator: &MixedPipeline<E>, train: &Table, labels: &[f64], test: &Table) -> Result<Vec<f64>, Error>
         panics_only_if { ⊤ }
@@ -169,6 +181,7 @@ impl<E: Classifier> MixedPipeline<E> {
             → (features : _) × specs.Fitted self.now.fill self.now.scale self.now.ignore_unknown x.now it.schema features
               × E-Classifier.fits self.now.estimator features y.now it.estimator
         }
+        ensures told { elim result [ Err error ↦ specs.Unfitted E-Classifier.refuses self.now x.now y.now (Some error) | Ok _ ↦ specs.Unfitted E-Classifier.refuses self.now x.now y.now None ] }
     {
         let (schema, features) = self.prepare(x, y.len())?;
         Ok(FittedMixed { estimator: self.estimator.fit(&features, y)?, schema })
@@ -184,6 +197,14 @@ impl<E: Classifier> MixedPipeline<E> {
               → meaning.Evaluated specs.Picked (specs.Apart E-Classifier.fits E-Model-ClassifierModel.predicts) meaning.Right
                   self.now x.now y.now plan.now it
         }
+        ensures told {
+            elim result [
+              | Err error ↦ (meaning.Unevaluated specs.Rows specs.Picked specs.Unpicked (specs.Apart E-Classifier.fits E-Model-ClassifierModel.predicts)
+                  (specs.Barred E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare self.now x.now y.now plan.now) (Some error)
+              | Ok _ ↦ (meaning.Unevaluated specs.Rows specs.Picked specs.Unpicked (specs.Apart E-Classifier.fits E-Model-ClassifierModel.predicts)
+                  (specs.Barred E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare self.now x.now y.now plan.now) None
+              ]
+        }
     {
         evaluate::<Accuracy, _, _, _>(self, x, y, plan)
     }
@@ -196,6 +217,14 @@ impl<E: Classifier> MixedPipeline<E> {
             (it : _) → result ≡ Ok it
               → meaning.Backtested specs.Picked (specs.Apart E-Classifier.fits E-Model-ClassifierModel.predicts) meaning.Right
                   self.now x.now y.now plan.now it
+        }
+        ensures told {
+            elim result [
+              | Err error ↦ (meaning.Untested specs.Rows specs.Picked specs.Unpicked (specs.Apart E-Classifier.fits E-Model-ClassifierModel.predicts)
+                  (specs.Barred E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare self.now x.now y.now plan.now) (Some error)
+              | Ok _ ↦ (meaning.Untested specs.Rows specs.Picked specs.Unpicked (specs.Apart E-Classifier.fits E-Model-ClassifierModel.predicts)
+                  (specs.Barred E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare self.now x.now y.now plan.now) None
+              ]
         }
     {
         backtest::<Accuracy, _, _, _>(self, x, y, plan)
@@ -210,6 +239,7 @@ impl<M: ClassifierModel> FittedMixed<M> {
             (it : _) → result ≡ Ok it
             → (features : _) × specs.Laid-out self.now.schema x.now features × M-ClassifierModel.predicts self.now.estimator features it
         }
+        ensures told { elim result [ Err error ↦ specs.Unpredicted M-ClassifierModel.refuses self.now.schema self.now.estimator x.now (Some error) | Ok _ ↦ specs.Unpredicted M-ClassifierModel.refuses self.now.schema self.now.estimator x.now None ] }
     {
         self.estimator.predict(&self.schema.transform(x)?)
     }
@@ -223,6 +253,7 @@ impl<E: Regressor> MixedPipeline<E> {
             → (features : _) × specs.Fitted self.now.fill self.now.scale self.now.ignore_unknown x.now it.schema features
               × E-Regressor.fits self.now.estimator features y.now it.estimator
         }
+        ensures told { elim result [ Err error ↦ specs.Unfitted E-Regressor.refuses self.now x.now y.now (Some error) | Ok _ ↦ specs.Unfitted E-Regressor.refuses self.now x.now y.now None ] }
     {
         let (schema, features) = self.prepare(x, y.len())?;
         Ok(FittedMixed { estimator: self.estimator.fit(&features, y)?, schema })
@@ -238,6 +269,14 @@ impl<E: Regressor> MixedPipeline<E> {
               → meaning.Evaluated specs.Picked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off
                   self.now x.now y.now plan.now it
         }
+        ensures told {
+            elim result [
+              | Err error ↦ (meaning.Unevaluated specs.Rows specs.Picked specs.Unpicked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts)
+                  (specs.Barred E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError self.now x.now y.now plan.now) (Some error)
+              | Ok _ ↦ (meaning.Unevaluated specs.Rows specs.Picked specs.Unpicked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts)
+                  (specs.Barred E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError self.now x.now y.now plan.now) None
+              ]
+        }
     {
         evaluate::<SquaredError, _, _, _>(self, x, y, plan)
     }
@@ -250,6 +289,14 @@ impl<E: Regressor> MixedPipeline<E> {
             (it : _) → result ≡ Ok it
               → meaning.Backtested specs.Picked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off
                   self.now x.now y.now plan.now it
+        }
+        ensures told {
+            elim result [
+              | Err error ↦ (meaning.Untested specs.Rows specs.Picked specs.Unpicked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts)
+                  (specs.Barred E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError self.now x.now y.now plan.now) (Some error)
+              | Ok _ ↦ (meaning.Untested specs.Rows specs.Picked specs.Unpicked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts)
+                  (specs.Barred E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError self.now x.now y.now plan.now) None
+              ]
         }
     {
         backtest::<SquaredError, _, _, _>(self, x, y, plan)
@@ -264,6 +311,7 @@ impl<M: RegressorModel> FittedMixed<M> {
             (it : _) → result ≡ Ok it
             → (features : _) × specs.Laid-out self.now.schema x.now features × M-RegressorModel.predicts self.now.estimator features it
         }
+        ensures told { elim result [ Err error ↦ specs.Unpredicted M-RegressorModel.refuses self.now.schema self.now.estimator x.now (Some error) | Ok _ ↦ specs.Unpredicted M-RegressorModel.refuses self.now.schema self.now.estimator x.now None ] }
     {
         self.estimator.predict(&self.schema.transform(x)?)
     }

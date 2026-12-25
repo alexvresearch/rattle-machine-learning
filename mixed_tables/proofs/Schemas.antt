@@ -1,0 +1,222 @@
+-- Which schemas are sound, and which tables fit one.
+mod Schemas where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Numbers.F64.Plain use is_finite, is_infinite
+from Rattle.mixed_tables.crate.proofs.Checks use calm-all, calm-each
+from Rattle.mixed_tables.crate.proofs.Layout use some-same
+use Rattle.mixed_tables.specs as specs
+from Rattle.mixed_tables.types use Categorical, Numeric, table-Column, table-Table
+use Rattle.numeric.specs as numbers
+from Rattle.pipelines.specs use sound
+from Rattle.tables.specs use After, finite_fault, infinite_fault, needs, Next
+from Rattle.tables.types use Empty, Error, LengthMismatch, Matrix, NonFinite
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from RattleIeee.Float use Float
+from native.List use drop, drop_of_length-le, get_elem?, get_or, length, replicate, set, take
+from std.Bool use Bool, beq, cond, false, not, true
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+use Rattle.counting.specs as texts
+use Rattle.pipelines.specs as pipelines
+from Rattle.pipelines.types use steps-Steps
+from Rattle.core.specs.Traits.Cmp use list_eq, text_eq
+from Rattle.counting.specs.Names use same-name
+from std.Logic use inl, inr, ◌⊎◌
+from native.Bool use eqb
+
+-- ---- Numbers
+
+pub finite-all : (values : List Float) → ((i : ℕ) (x : Float) → get_elem? values i ≡ Some x → is_finite x ≡ true) → finite_fault values ≡ None
+finite-all [] each = refl
+finite-all (first ∷ rest) each =
+    let head = each zero first refl in
+    let tail = finite-all rest (λ i x at. each (suc i) x at) in grind only (head, tail)
+
+pub unfinite : (values : List Float) (i : ℕ) (x : Float) → get_elem? values i ≡ Some x → is_finite x ≡ false → sound (finite_fault values) ≡ false
+unfinite [] i x at bad = absurd (grind only at)
+unfinite (first ∷ rest) zero x at bad =
+    let same : is_finite first ≡ false = ap is_finite (some-same at) ∙ bad in grind only same
+unfinite (first ∷ rest) (suc i) x at bad = step (is_finite first) (unfinite rest i x at bad)
+  where
+    step : (b : Bool) → sound (finite_fault rest) ≡ false → sound (cond b (finite_fault rest) (Some NonFinite)) ≡ false
+    step true later = later
+    step false later = refl
+
+pub calm-get : (values : List Float) → infinite_fault values ≡ None → (i : ℕ) → is_infinite (get_or values i numbers.zero) ≡ false
+calm-get [] calm i = refl
+calm-get (first ∷ rest) calm zero = calm-each (first ∷ rest) calm zero first refl
+calm-get (first ∷ rest) calm (suc i) = calm-get rest (calm-all rest (λ j x at. calm-each (first ∷ rest) calm (suc j) x at)) i
+
+pub calm-set : (values : List Float) (i : ℕ) (value : Float) → infinite_fault values ≡ None → is_infinite value ≡ false
+    → infinite_fault (set values i value) ≡ None
+calm-set [] i value calm good = refl
+calm-set (first ∷ rest) zero value calm good =
+    let head = calm-each (first ∷ rest) calm zero first refl in grind only (calm, head, good)
+calm-set (first ∷ rest) (suc i) value calm good =
+    let head = calm-each (first ∷ rest) calm zero first refl in
+    let tail : infinite_fault rest ≡ None = calm-all rest (λ j x at. calm-each (first ∷ rest) calm (suc j) x at) in
+    let later = calm-set rest i value tail good in grind only (later, head)
+
+pub calm-zeros : (count : ℕ) → infinite_fault (replicate count numbers.zero) ≡ None
+unfolding replicate
+calm-zeros zero = refl
+calm-zeros (suc count) = calm-zeros count
+
+-- ---- Numeric columns of a schema
+
+abbrev pub lone : {A : Type 0} → Option A → ℕ
+lone None = 1
+lone (Some _) = 0
+
+pub plain-next : {A : Type 0} (list : List (Option A)) (c : ℕ) (item : Option A) → get_elem? list c ≡ Some item
+    → specs.plain (take (suc c) list) ≡ specs.plain (take c list) + lone item
+plain-next [] c item at = absurd (grind only at)
+plain-next {A = A} (first ∷ rest) zero item at =
+    let zeros : lone item ≡ 0 + lone item = omega in
+    let none : take 0 (first ∷ rest) ≡ [] = grind in
+    let one : take 1 (first ∷ rest) ≡ first ∷ [] = grind in
+    ap specs.plain one ∙ head first ∙ ap lone (some-same at) ∙ zeros ∙ ap (λ it. specs.plain it + lone item) (sym none)
+  where
+    head : (it : Option A) → specs.plain (it ∷ []) ≡ lone it
+    head None = refl
+    head (Some _) = refl
+plain-next {A = A} (first ∷ rest) (suc c) item at = step first (plain-next rest c item at)
+  where
+    step : (it : Option A) → specs.plain (take (suc c) rest) ≡ specs.plain (take c rest) + lone item
+        → specs.plain (it ∷ take (suc c) rest) ≡ specs.plain (it ∷ take c rest) + lone item
+    step None later = omega only later
+    step (Some _) later = later
+
+-- ---- Kinds
+
+abbrev pub kind : table-Column → Bool
+kind (Numeric _) = true
+kind (Categorical _) = false
+
+abbrev pub absent : {A : Type 0} → Option A → Bool
+absent None = true
+absent (Some _) = false
+
+pub kinds-apart : {A : Type 0} (columns : List table-Column) (words : List (Option A)) → (length columns ≡ length words → ⊥)
+    → specs.same_kinds columns words ≡ false
+kinds-apart [] [] apart = absurd (apart refl)
+kinds-apart [] (_ ∷ _) apart = refl
+kinds-apart {A = A} (first ∷ columns) [] apart = other first
+  where
+    other : (column : table-Column) → specs.same_kinds {A = A} (column ∷ columns) [] ≡ false
+    other (Numeric _) = refl
+    other (Categorical _) = refl
+kinds-apart (Numeric _ ∷ columns) (None ∷ words) apart = kinds-apart columns words (λ same. apart (ap suc same))
+kinds-apart (Categorical _ ∷ columns) (Some _ ∷ words) apart = kinds-apart columns words (λ same. apart (ap suc same))
+kinds-apart (Numeric _ ∷ columns) (Some _ ∷ words) apart = refl
+kinds-apart (Categorical _ ∷ columns) (None ∷ words) apart = refl
+
+pub kinds-long : {A : Type 0} (columns : List table-Column) (words : List (Option A)) → specs.same_kinds columns words ≡ true
+    → length columns ≡ length words
+kinds-long [] [] same = refl
+kinds-long [] (_ ∷ _) same = absurd (grind only same)
+kinds-long (Numeric _ ∷ _) [] same = absurd (grind only same)
+kinds-long (Categorical _ ∷ _) [] same = absurd (grind only same)
+kinds-long (Numeric _ ∷ columns) (None ∷ words) same = ap suc (kinds-long columns words same)
+kinds-long (Categorical _ ∷ columns) (Some _ ∷ words) same = ap suc (kinds-long columns words same)
+kinds-long (Numeric _ ∷ _) (Some _ ∷ _) same = absurd (grind only same)
+kinds-long (Categorical _ ∷ _) (None ∷ _) same = absurd (grind only same)
+
+-- The first columns decide, and then the rest.
+pub kinds-head : {A : Type 0} (column : table-Column) (word : Option A) (columns : List table-Column) (words : List (Option A))
+    → specs.same_kinds (column ∷ columns) (word ∷ words) ≡ cond (beq (kind column) (absent word)) (specs.same_kinds columns words) false
+kinds-head (Numeric _) None columns words = refl
+kinds-head (Numeric _) (Some _) columns words = refl
+kinds-head (Categorical _) None columns words = refl
+kinds-head (Categorical _) (Some _) columns words = refl
+
+pub kinds-at : {A : Type 0} (columns : List table-Column) (words : List (Option A)) (c : ℕ) (column : table-Column) (word : Option A)
+    → specs.same_kinds columns words ≡ true → get_elem? columns c ≡ Some column → get_elem? words c ≡ Some word → kind column ≡ absent word
+kinds-at [] words c column word same at-c at-w = absurd (grind only at-c)
+kinds-at (_ ∷ _) [] c column word same at-c at-w = absurd (grind only at-w)
+kinds-at {A = A} (first ∷ columns) (other ∷ words) zero column word same at-c at-w =
+    sym (ap kind (some-same at-c)) ∙ head first other same ∙ ap absent (some-same at-w)
+  where
+    head : (column : table-Column) (word : Option A) → specs.same_kinds (column ∷ columns) (word ∷ words) ≡ true → kind column ≡ absent word
+    head (Numeric _) None same = refl
+    head (Categorical _) (Some _) same = refl
+    head (Numeric _) (Some _) same = absurd (grind only same)
+    head (Categorical _) None same = absurd (grind only same)
+kinds-at {A = A} (first ∷ columns) (other ∷ words) (suc c) column word same at-c at-w =
+    kinds-at columns words c column word (tail first other same) at-c at-w
+  where
+    tail : (column : table-Column) (word : Option A) → specs.same_kinds (column ∷ columns) (word ∷ words) ≡ true → specs.same_kinds columns words ≡ true
+    tail (Numeric _) None same = same
+    tail (Categorical _) (Some _) same = same
+    tail (Numeric _) (Some _) same = absurd (grind only same)
+    tail (Categorical _) None same = absurd (grind only same)
+
+-- Labels that were learned from a table are of its columns' kinds.
+pub kinds-learned : (columns : List table-Column) (words : List (Option (List texts.Text))) → length words ≡ length columns
+    → specs.Vocabularies columns words → specs.same_kinds columns words ≡ true
+kinds-learned [] [] long learned = refl
+kinds-learned [] (_ ∷ _) long learned = absurd (omega only long)
+kinds-learned (_ ∷ _) [] long learned = absurd (omega only long)
+kinds-learned (first ∷ columns) (other ∷ words) long learned =
+    let one = learned zero first refl in
+    step first other (subst (specs.Vocabulary first) (sym (some-same one.1)) one.2)
+      (kinds-learned columns words (omega only long) (λ c column at. learned (suc c) column at))
+  where
+    step : (column : table-Column) (word : Option (List texts.Text)) → specs.Vocabulary column word → specs.same_kinds columns words ≡ true
+        → specs.same_kinds (column ∷ columns) (word ∷ words) ≡ true
+    step (Numeric _) None fine rest = rest
+    step (Categorical _) (Some _) fine rest = rest
+    step (Numeric _) (Some _) fine rest = absurd fine
+    step (Categorical _) None fine rest = absurd fine
+
+pub names-itself : (names : List texts.Text) → list_eq text_eq names names ≡ true
+names-itself [] = refl
+names-itself (first ∷ rest) = let head = same-name first in let tail = names-itself rest in grind only (head, tail)
+
+-- ---- What follows from the numeric columns
+
+mod _ (columns : List table-Column) (without : Option Error → Type 0) (fails : Matrix → Option Error → Type 0) (fault : Option Error) where
+  pub with-none : specs.numbers_fault columns ≡ None → specs.numerics columns ≡ 0 → without fault → specs.WithNumbers columns without fails fault
+  with-none clean none given =
+      subst (λ it. After it (λ fault. ((specs.numerics columns ≡ 0) × without fault)
+          ⊎ ((0 < specs.numerics columns) × (raw : Matrix) × specs.Numbers columns raw × fails raw fault)) fault) (sym clean) (inl (none, given))
+
+  pub with-some : specs.numbers_fault columns ≡ None → 0 < specs.numerics columns → (raw : Matrix) → specs.Numbers columns raw → fails raw fault
+      → specs.WithNumbers columns without fails fault
+  with-some clean some raw numbers given =
+      subst (λ it. After it (λ fault. ((specs.numerics columns ≡ 0) × without fault)
+          ⊎ ((0 < specs.numerics columns) × (raw : Matrix) × specs.Numbers columns raw × fails raw fault)) fault) (sym clean)
+        (inr (some, raw, numbers, given))
+
+pub with-bad : (columns : List table-Column) (without : Option Error → Type 0) (fails : Matrix → Option Error → Type 0) (error : Error)
+    → specs.numbers_fault columns ≡ Some error → specs.WithNumbers columns without fails (Some error)
+with-bad columns without fails error bad =
+    subst (λ it. After it (λ fault. ((specs.numerics columns ≡ 0) × without fault)
+        ⊎ ((0 < specs.numerics columns) × (raw : Matrix) × specs.Numbers columns raw × fails raw fault)) (Some error)) (sym bad) refl
+
+pub after-clean : (checks : Option Error) (rest : Option Error → Type 0) (fault : Option Error) → checks ≡ None → rest fault → After checks rest fault
+after-clean checks rest fault clean given = subst (λ it. After it rest fault) (sym clean) given
+
+pub after-bad : (checks : Option Error) (rest : Option Error → Type 0) (error : Error) → checks ≡ Some error → After checks rest (Some error)
+after-bad checks rest error bad = subst (λ it. After it rest (Some error)) (sym bad) refl
+
+-- The tables of a fit has as many rows as targets, and some.
+pub prepared : (fill scale ignore : Bool) (table : table-Table) (targets : ℕ) (words : List (Option (List texts.Text))) (fault : Option Error)
+    → specs.height table.columns ≡ targets → (targets ≡ 0 → ⊥) → specs.Vocabularies table.columns words → specs.Ordered words
+    → specs.WithNumbers table.columns (specs.Undrawn table words ignore (None, None)) (λ raw.
+        Next (pipelines.Unlearned fill scale raw) (λ (it : steps-Steps × Matrix). pipelines.Learned fill scale raw it.0 it.1) (λ it.
+          After (finite_fault it.1.values) (specs.Undrawn table words ignore (pipelines.learnt it.0)))) fault
+    → specs.Unprepared fill scale ignore table targets fault
+prepared fill scale ignore table targets words fault long some learned ordered given =
+    let one : needs (eqb (specs.height table.columns) targets) LengthMismatch ≡ None = grind only long in
+    let two : needs (not (eqb targets 0)) Empty ≡ None = grind only some in
+    after-clean _ _ fault one (after-clean _ _ fault two (words, learned, ordered, given))
+
+-- ---- Results
+
+-- A result that fails for one reason fails for another one that follows from it.
+pub says-so : {A : Type 0} (From To : Option Error → Type 0) (result : Result A Error) → ((fault : Option Error) → From fault → To fault)
+    → elim result [ Err error ↦ From (Some error) | Ok _ ↦ From None ] → elim result [ Err error ↦ To (Some error) | Ok _ ↦ To None ]
+says-so From To (Err error) moves told = moves (Some error) told
+says-so From To (Ok _) moves told = moves None told

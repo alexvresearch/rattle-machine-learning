@@ -5,17 +5,17 @@ use Rattle.pipelines.specs as pipelines
 use Rattle.scaling.specs as scaling
 use Rattle.wire.specs as wire
 from Rattle.pipelines.types use steps-Steps
-from Rattle.tables.specs use After, finite_fault, infinite_fault, needs, or_next, outside_fault
-from Rattle.tables.types use Error, InvalidParameter, LengthMismatch, Matrix, Shape
+from Rattle.tables.specs use After, finite_fault, infinite_fault, needs, Next, or_next, outside_fault
+from Rattle.tables.types use Empty, Error, FeatureMismatch, InvalidModel, InvalidParameter, LengthMismatch, Matrix, Shape, UnknownCategory
 from Rattle.mixed_tables.types use fitting-FittedMixed as FittedMixed, fitting-MixedPipeline, schema-MixedSchema, table-Column, table-Table, Numeric, Categorical
 from RattleGenerated.Prelude use None, Option, Some, ⊤
 from RattleIeee.Float use Float
 from RattleOwnership.References use RefValue
 from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, length, take
-from std.Bool use Bool, false, not, true
+from std.Bool use Bool, false, not, true, ◌&&◌
 from std.List use List, [], ◌∷◌, ◌++◌
-from std.Logic use ◌↔◌
+from std.Logic use ◌↔◌, ◌⊎◌
 from std.Path use ◌≡◌
 
 -- Every item is below `limit`.
@@ -167,11 +167,93 @@ abbrev pub Transformed : steps-Steps → List (Option (List texts.Text)) → Boo
 Transformed steps words ignore columns out =
     (source : Option Matrix) × Prepared steps columns source × Encoded columns words source out × (ignore ≡ false → Known columns words)
 
+-- ---- Why a table can't be laid out
+
+-- Each column is of the kind that the training column was.
+abbrev pub same_kinds : {A : Type 0} → List table-Column → List (Option A) → Bool
+same_kinds [] [] = true
+same_kinds (Numeric _ ∷ columns) (None ∷ words) = same_kinds columns words
+same_kinds (Categorical _ ∷ columns) (Some _ ∷ words) = same_kinds columns words
+same_kinds _ _ = false
+
+-- Some text is not among its column's labels.
+abbrev pub Strange : List table-Column → List (Option (List texts.Text)) → Type 0
+Strange columns words =
+    (c : ℕ) × (cells : List texts.Text) × (labels : List texts.Text) × (i : ℕ) × (word : texts.Text)
+      × (get_elem? columns c ≡ Some (Categorical cells)) × (get_elem? words c ≡ Some (Some labels)) × (get_elem? cells i ≡ Some word)
+      × (texts.Listed word labels → ⊥)
+
+abbrev pub Unknown : Bool → List table-Column → List (Option (List texts.Text)) → Option Error → Type 0
+Unknown ignore columns words None = ignore ≡ false → Known columns words
+Unknown ignore columns words (Some error) = (ignore ≡ false) × Strange columns words × (error ≡ UnknownCategory)
+
+-- The rows have to fit in memory. Then unknown texts are refused.
+abbrev pub Unlaid : Bool → List table-Column → List (Option (List texts.Text)) → Option Error → Type 0
+Unlaid ignore columns words =
+    After (needs (ltb (height columns * spread words) (2 ^ 64)) Shape) (Unknown ignore columns words)
+
+-- The numeric columns side by side.
+abbrev pub Numbers : List table-Column → Matrix → Type 0
+Numbers columns raw = Gathered columns raw × (raw.height ≡ height columns) × (raw.width ≡ numerics columns)
+
+-- What follows when the numeric columns are put side by side, or when there
+-- are none.
+abbrev pub WithNumbers : List table-Column → (without : Option Error → Type 0) → (Matrix → Option Error → Type 0) → Option Error → Type 0
+WithNumbers columns without fails =
+    After (numbers_fault columns) (λ fault.
+      ((numerics columns ≡ 0) × without fault) ⊎ ((0 < numerics columns) × (raw : Matrix) × Numbers columns raw × fails raw fault))
+
+-- The numbers go through the learned steps. What comes out has to be finite.
+abbrev pub Unmoved : steps-Steps → List (Option (List texts.Text)) → Bool → List table-Column → Option Error → Type 0
+Unmoved steps words ignore columns =
+    WithNumbers columns (Unlaid ignore columns words) (λ raw.
+      Next (pipelines.Unapplied steps raw) (pipelines.Applied steps raw) (λ values.
+        After (finite_fault values.values) (Unlaid ignore columns words)))
+
+-- The names and the kinds of the columns have to be those of the training table.
+abbrev pub Untransformed : schema-MixedSchema → table-Table → Option Error → Type 0
+Untransformed schema table fault =
+    (((table.names ≡ schema.names → same_kinds table.columns schema.vocabularies ≡ true → ⊥) × (fault ≡ Some FeatureMismatch)))
+      ⊎ ((table.names ≡ schema.names) × (same_kinds table.columns schema.vocabularies ≡ true)
+          × Unmoved schema.steps schema.vocabularies schema.ignore_unknown table.columns fault)
+
 -- ---- What a fit learns
 
 -- Each label list is in ascending order without repeats.
 abbrev pub Ordered : List (Option (List texts.Text)) → Type 0
 Ordered words = (c : ℕ) (labels : List texts.Text) → get_elem? words c ≡ Some (Some labels) → texts.Alphabetical labels
+
+-- Each label list has a label.
+abbrev pub Filled : List (Option (List texts.Text)) → Type 0
+Filled words = (c : ℕ) (labels : List texts.Text) → get_elem? words c ≡ Some (Some labels) → 0 < length labels
+
+-- How many columns are numeric.
+abbrev pub plain : {A : Type 0} → List (Option A) → ℕ
+plain [] = 0
+plain (None ∷ rest) = suc (plain rest)
+plain (Some _ ∷ rest) = plain rest
+
+-- One finite number for each numeric column, of which there are some.
+abbrev pub usable : List Float → ℕ → Bool
+usable values numeric = not (eqb numeric 0) && eqb (length values) numeric && pipelines.sound (finite_fault values)
+
+abbrev pub fill_usable : Option (List Float) → ℕ → Bool
+fill_usable None numeric = true
+fill_usable (Some means) numeric = usable means numeric
+
+abbrev pub scale_usable : Option (List Float × List Float) → ℕ → Bool
+scale_usable None numeric = true
+scale_usable (Some it) numeric = usable it.0 numeric && usable it.1 numeric
+
+-- What makes a schema.
+abbrev pub Sound : List texts.Text → List (Option (List texts.Text)) → pipelines.Learnt → Type 0
+Sound names words numbers =
+    (length names ≡ length words) × Named names × Filled words × Ordered words × (spread words < 2 ^ 64)
+      × (fill_usable numbers.0 (plain words) ≡ true) × (scale_usable numbers.1 (plain words) ≡ true)
+
+abbrev pub Unsound : List texts.Text → List (Option (List texts.Text)) → pipelines.Learnt → Option Error → Type 0
+Unsound names words numbers None = Sound names words numbers
+Unsound names words numbers (Some error) = (Sound names words numbers → ⊥) × (error ≡ InvalidModel)
 
 -- A categorical column's labels are the texts in it.
 abbrev pub Vocabulary : table-Column → Option (List texts.Text) → Type 0
@@ -214,6 +296,43 @@ Fitted fill scale ignore table schema features =
     (schema.names ≡ table.names) × (schema.ignore_unknown ≡ ignore) × Vocabularies table.columns schema.vocabularies
       × (source : Option Matrix) × Learned fill scale table.columns schema.steps source
       × Encoded table.columns schema.vocabularies source features
+
+-- The schema is made, and then the table is laid out by it.
+abbrev pub Undrawn : table-Table → List (Option (List texts.Text)) → Bool → pipelines.Learnt → Option Error → Type 0
+Undrawn table words ignore numbers =
+    Next (Unsound table.names words numbers) (λ (it : ⊤). ⊤) (λ _. Unlaid ignore table.columns words)
+
+-- Why nothing can be learned from a table with this many targets. The labels
+-- of each column are in ascending order.
+abbrev pub Unprepared : Bool → Bool → Bool → table-Table → ℕ → Option Error → Type 0
+Unprepared fill scale ignore table targets =
+    After (needs (eqb (height table.columns) targets) LengthMismatch)
+      (After (needs (not (eqb targets 0)) Empty) (λ fault.
+        (words : List (Option (List texts.Text))) × Vocabularies table.columns words × Ordered words
+          × WithNumbers table.columns (Undrawn table words ignore (None, None)) (λ raw.
+              Next (pipelines.Unlearned fill scale raw) (λ (it : steps-Steps × Matrix). pipelines.Learned fill scale raw it.0 it.1) (λ it.
+                After (finite_fault it.1.values) (Undrawn table words ignore (pipelines.learnt it.0)))) fault))
+
+-- The columns are learned first, and then the estimator.
+abbrev pub Unfitted : {E T : Type 0} → (E → Matrix → List T → Option Error → Type 0) → fitting-MixedPipeline E → table-Table → List T
+    → Option Error → Type 0
+Unfitted refuses pipeline table y =
+    Next (Unprepared pipeline.fill pipeline.scale pipeline.ignore_unknown table (length y))
+      (λ (it : schema-MixedSchema × Matrix). Fitted pipeline.fill pipeline.scale pipeline.ignore_unknown table it.0 it.1)
+      (λ it. refuses pipeline.estimator it.1 y)
+
+-- The table is laid out first, and then the model predicts.
+abbrev pub Unpredicted : {M : Type 0} → (M → Matrix → Option Error → Type 0) → schema-MixedSchema → M → table-Table → Option Error → Type 0
+Unpredicted refuses schema model table = Next (Untransformed schema table) (Laid-out schema table) (refuses model)
+
+-- Why a pipeline that learned from `train` alone gives no outputs for `test`.
+abbrev pub Barred : {E M T : Type 0} → (E → Matrix → List T → M → Type 0) → (E → Matrix → List T → Option Error → Type 0)
+    → (M → Matrix → Option Error → Type 0) → fitting-MixedPipeline E → table-Table → List T → table-Table → Option Error → Type 0
+Barred {M = M} fits refuses stops pipeline train labels test =
+    Next (Unfitted refuses pipeline train labels)
+      (λ (it : schema-MixedSchema × M). (features : Matrix)
+        × Fitted pipeline.fill pipeline.scale pipeline.ignore_unknown train it.0 features × fits pipeline.estimator features labels it.1)
+      (λ it. Unpredicted stops it.0 it.1 test)
 
 -- The rows of a table, in the order of these numbers.
 abbrev pub Picked : table-Table → List ℕ → table-Table → Type 0
