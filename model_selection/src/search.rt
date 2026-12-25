@@ -5,7 +5,10 @@ use crate::{FoldPlan, TimePlan};
 use tables::{Classifier, Error, Matrix, Regressor};
 
 ghost { from Prim.Native.Nat use ◌<◌ };
-ghost { from RattleGenerated.Prelude use Ok, Some, ⊤ };
+ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
+ghost { from Rattle.tables.specs use needs };
+ghost { from Rattle.tables.types use NonFinite };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some, ⊤ };
 ghost { from native.List use get_elem?, length };
 ghost { from std.Bool use false, true };
 ghost { from std.List use [], ◌∷◌, ◌++◌ };
@@ -39,6 +42,7 @@ impl Race {
             result ≡ Ok tt → meaning.Leads self.old.maximize self.old.scores self.old.best self.old.top
               → meaning.Leads self.new.maximize self.new.scores self.new.best self.new.top
         }
+        ensures told { elim result [ Err error ↦ needs (is_finite score) NonFinite ≡ Some error | Ok _ ↦ needs (is_finite score) NonFinite ≡ None ] }
     {
         if !score.is_finite() { return Err(Error::NonFinite); }
         if self.scores.len() == 0 || (if self.maximize { score > self.top } else { score < self.top }) {
@@ -70,6 +74,26 @@ pub fn search_classifier<E: Classifier>(candidates: &[E], x: &Matrix, y: &[usize
         (it : _) (candidate : _) → result ≡ Ok it → get_elem? candidates.now it.best_index ≡ Some candidate
           → E-Classifier.fits candidate x.now y.now it.model
     }
+    ensures told {
+        elim result [
+          | Err error ↦ (meaning.Unsearched true
+              (λ candidate.
+                meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
+                  (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts)
+                  (meaning.Thwarted E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare candidate x.now y.now plan.now)
+              (λ candidate found.
+                meaning.Evaluated meaning.Copied (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts) meaning.Right candidate x.now y.now plan.now found)
+              (λ found. found.scores) (λ candidate. E-Classifier.refuses candidate x.now y.now) candidates.now) (Some error)
+          | Ok _ ↦ (meaning.Unsearched true
+              (λ candidate.
+                meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
+                  (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts)
+                  (meaning.Thwarted E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare candidate x.now y.now plan.now)
+              (λ candidate found.
+                meaning.Evaluated meaning.Copied (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts) meaning.Right candidate x.now y.now plan.now found)
+              (λ found. found.scores) (λ candidate. E-Classifier.refuses candidate x.now y.now) candidates.now) None
+          ]
+    }
 {
     if candidates.len() == 0 { return Err(Error::Empty); }
     let mut race = Race::new(true);
@@ -99,6 +123,26 @@ pub fn search_regressor<E: Regressor>(candidates: &[E], x: &Matrix, y: &[f64], p
     ensures fitted {
         (it : _) (candidate : _) → result ≡ Ok it → get_elem? candidates.now it.best_index ≡ Some candidate
           → E-Regressor.fits candidate x.now y.now it.model
+    }
+    ensures told {
+        elim result [
+          | Err error ↦ (meaning.Unsearched false
+              (λ candidate.
+                meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
+                  (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
+                  (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError candidate x.now y.now plan.now)
+              (λ candidate found.
+                meaning.Evaluated meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off candidate x.now y.now plan.now found)
+              (λ found. found.scores) (λ candidate. E-Regressor.refuses candidate x.now y.now) candidates.now) (Some error)
+          | Ok _ ↦ (meaning.Unsearched false
+              (λ candidate.
+                meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
+                  (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
+                  (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError candidate x.now y.now plan.now)
+              (λ candidate found.
+                meaning.Evaluated meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off candidate x.now y.now plan.now found)
+              (λ found. found.scores) (λ candidate. E-Regressor.refuses candidate x.now y.now) candidates.now) None
+          ]
     }
 {
     if candidates.len() == 0 { return Err(Error::Empty); }
@@ -130,6 +174,26 @@ pub fn search_time_classifier<E: Classifier>(candidates: &[E], x: &Matrix, y: &[
         (it : _) (candidate : _) → result ≡ Ok it → get_elem? candidates.now it.best_index ≡ Some candidate
           → E-Classifier.fits candidate x.now y.now it.model
     }
+    ensures told {
+        elim result [
+          | Err error ↦ (meaning.Unsearched true
+              (λ candidate.
+                meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
+                  (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts)
+                  (meaning.Thwarted E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare candidate x.now y.now plan.now)
+              (λ candidate found.
+                meaning.Backtested meaning.Copied (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts) meaning.Right candidate x.now y.now plan.now found)
+              (λ found. found.scores) (λ candidate. E-Classifier.refuses candidate x.now y.now) candidates.now) (Some error)
+          | Ok _ ↦ (meaning.Unsearched true
+              (λ candidate.
+                meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
+                  (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts)
+                  (meaning.Thwarted E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare candidate x.now y.now plan.now)
+              (λ candidate found.
+                meaning.Backtested meaning.Copied (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts) meaning.Right candidate x.now y.now plan.now found)
+              (λ found. found.scores) (λ candidate. E-Classifier.refuses candidate x.now y.now) candidates.now) None
+          ]
+    }
 {
     if candidates.len() == 0 { return Err(Error::Empty); }
     let mut race = Race::new(true);
@@ -159,6 +223,26 @@ pub fn search_time_regressor<E: Regressor>(candidates: &[E], x: &Matrix, y: &[f6
     ensures fitted {
         (it : _) (candidate : _) → result ≡ Ok it → get_elem? candidates.now it.best_index ≡ Some candidate
           → E-Regressor.fits candidate x.now y.now it.model
+    }
+    ensures told {
+        elim result [
+          | Err error ↦ (meaning.Unsearched false
+              (λ candidate.
+                meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
+                  (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
+                  (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError candidate x.now y.now plan.now)
+              (λ candidate found.
+                meaning.Backtested meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off candidate x.now y.now plan.now found)
+              (λ found. found.scores) (λ candidate. E-Regressor.refuses candidate x.now y.now) candidates.now) (Some error)
+          | Ok _ ↦ (meaning.Unsearched false
+              (λ candidate.
+                meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
+                  (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
+                  (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError candidate x.now y.now plan.now)
+              (λ candidate found.
+                meaning.Backtested meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off candidate x.now y.now plan.now found)
+              (λ found. found.scores) (λ candidate. E-Regressor.refuses candidate x.now y.now) candidates.now) None
+          ]
     }
 {
     if candidates.len() == 0 { return Err(Error::Empty); }

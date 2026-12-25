@@ -1,20 +1,24 @@
 -- The first of the best scores, one score at a time.
 mod Races where
-from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from Rattle.model_selection.crate.proofs.Lists use read, snoc-at, snoc-long
-from Rattle.model_selection.specs.Scoring use Leads, loses, mean, Ranked, Winner
+from Rattle.model_selection.specs.Scoring use Leads, loses, mean, Ranked, Unranked, Unsearched, Winner
+from Rattle.tables.specs use After, InTurn, needs, Next
+from Rattle.tables.specs.Faults use number-finite
+from Rattle.tables.types use Empty, Error, NonFinite
 use Rattle.numeric.specs as numbers
 from Rattle.numeric.specs.Order use below-not-above, below-trans
 from Rattle.numeric.specs.Rows use early-same, place-last
-from RattleGenerated.Prelude use Some
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use eqb
 from RattleIeee.Compare use lt
 from RattleIeee.Float use fin, Float, inf, is_nan, nan
 from native.List use get_elem?, length
-from std.Bool use Bool, false, true
+from std.Bool use Bool, false, not, true
 from std.List use List, [], ◌∷◌, ◌++◌
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
 from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
 pub real-of : (x : Float) → is_finite x ≡ true → is_nan x ≡ false
@@ -134,3 +138,52 @@ ranked-next {E = E} Valid scores candidates means candidate found score before h
   where
     some-same : {x y : E} → Some x ≡ Some y → x ≡ y
     some-same same = grind only same
+
+-- ---- Candidates in turn
+
+pub mean-finite : (score mean : Float) (it : Option Error) → numbers.number score ≡ mean → needs (is_finite score) NonFinite ≡ it
+    → it ≡ needs (is_finite mean) NonFinite
+mean-finite score mean it same told = sym told ∙ ap (λ b. needs b NonFinite) (sym (number-finite score) ∙ ap is_finite same)
+
+mod _ {E V : Type 0} (maximize : Bool) (fails : E → Option Error → Type 0) (Valid : E → V → Type 0) (scores : V → List Float)
+    (refuses : E → Option Error → Type 0) (candidates : List E) where
+  abbrev Tried : ℕ → Option Error → Type 0
+  Tried i fault = (candidate : E) × (get_elem? candidates i ≡ Some candidate) × Unranked (fails candidate) (Valid candidate) scores fault
+
+  pub tried-next : (n next : ℕ) (candidate : E) → next ≡ n + 1 → ((i : ℕ) → i < n → Tried i None) → get_elem? candidates n ≡ Some candidate
+      → Unranked (fails candidate) (Valid candidate) scores None → (i : ℕ) → i < next → Tried i None
+  tried-next n next candidate up before here fine i less =
+      let cases : (i < n) ⊎ (i ≡ n) = omega only (less, up) in
+      elim cases [
+        | inl old ↦ before i old
+        | inr now ↦ (candidate, ap (get_elem? candidates) now ∙ here, fine)
+        ]
+
+  some-there : (n : ℕ) → n < length candidates → needs (not (eqb (length candidates) 0)) Empty ≡ None
+  some-there n less = let more : length candidates ≢ 0 = λ none. omega only (none, less) in grind only more
+
+  abbrev Rest : Option Error → Type 0
+  Rest =
+      Next (InTurn Tried (length candidates))
+        (λ (best : ℕ). (means : List Float) × (length means ≡ length candidates) × Winner maximize means best × Ranked Valid scores candidates means)
+        (λ best fault. (candidate : E) × (get_elem? candidates best ≡ Some candidate) × refuses candidate fault)
+
+  pub tried-stop : (n : ℕ) (candidate : E) (error : Error) → ((i : ℕ) → i < n → Tried i None) → get_elem? candidates n ≡ Some candidate
+      → Unranked (fails candidate) (Valid candidate) scores (Some error)
+      → Unsearched maximize fails Valid scores refuses candidates (Some error)
+  tried-stop n candidate error before here bad =
+      let less = at_bound candidates n here in
+      subst (λ checks. After checks Rest (Some error)) (sym (some-there n less)) (inl (error, (n, less, before, (candidate, here, bad)), refl))
+
+  pub tried-all : (n best : ℕ) (means : List Float) (top : Float) (m : Bool) (candidate : E) (fault : Option Error) → m ≡ maximize
+      → ((i : ℕ) → i < n → Tried i None) → length candidates ≤ n → length means ≡ length candidates → Leads m means best top
+      → Ranked Valid scores candidates means → get_elem? candidates best ≡ Some candidate → refuses candidate fault
+      → Unsearched maximize fails Valid scores refuses candidates fault
+  tried-all n best means top m candidate fault side before all long leads ranked here last =
+      let less = at_bound candidates best here in
+      let won : Winner maximize means best = elim leads.1 [
+        | inl none ↦ let bare = ap length none in absurd (omega only (bare, long, less))
+        | inr led ↦ subst (λ m. Winner m means best) side led.0
+        ] in
+      subst (λ checks. After checks Rest fault) (sym (some-there best less))
+        (inr (best, (λ i small. before i (omega only (small, all))), (means, long, won, ranked), (candidate, here, last)))

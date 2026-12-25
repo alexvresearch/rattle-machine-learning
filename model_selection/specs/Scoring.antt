@@ -2,21 +2,21 @@
 mod Scoring where
 from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.core.specs.Numbers.F64 use abs
-from Rattle.core.specs.Numbers.F64.Plain use greatest
+from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite
 use Rattle.counting.specs as counts
 use Rattle.model_selection.specs as specs
 from Rattle.model_selection.types use folds-FoldPlan, scoring-TimeValidation, scoring-Validation, time-Window, time-TimePlan
 use Rattle.numeric.specs as numbers
 use Rattle.scores.specs as measures
 from Rattle.tables.specs use After, InTurn, needs, Next, select_fault
-from Rattle.tables.types use Error, InvalidSplit, LengthMismatch, Matrix
+from Rattle.tables.types use Empty, Error, InvalidSplit, LengthMismatch, Matrix, NonFinite
 from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Arithmetic use add, div, mul
 from RattleIeee.Compare use eq
 from RattleIeee.Float use Float, binary64, is_nan
 from native.Bool use eqb
 from native.List use get_elem?, length
-from std.Bool use Bool, cond, false, true
+from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -171,6 +171,23 @@ abbrev pub Ranked : {E V : Type 0} → (E → V → Type 0) → (V → List Floa
 Ranked {E} {V} Valid scores candidates means =
     (i : ℕ) (candidate : E) (score : Float) → get_elem? candidates i ≡ Some candidate → get_elem? means i ≡ Some score
       → (it : V) × Valid candidate it × (numbers.number score ≡ mean (scores it))
+
+-- Why a candidate has no mean score that counts.
+abbrev pub Unranked : {V : Type 0} → (Option Error → Type 0) → (V → Type 0) → (V → List Float) → Option Error → Type 0
+Unranked fails Valid scores = Next fails Valid (λ found fault. fault ≡ needs (is_finite (mean (scores found))) NonFinite)
+
+-- Why a search has no winner. The candidates go in turn, and the winner's
+-- fit on all rows is last.
+abbrev pub Unsearched : {E V : Type 0} → Bool → (E → Option Error → Type 0) → (E → V → Type 0) → (V → List Float) → (E → Option Error → Type 0)
+    → List E → Option Error → Type 0
+Unsearched {E} {V} maximize fails Valid scores refuses candidates =
+    After (needs (not (eqb (length candidates) 0)) Empty)
+      (Next
+        (InTurn
+          (λ i fault. (candidate : E) × (get_elem? candidates i ≡ Some candidate) × Unranked (fails candidate) (Valid candidate) scores fault)
+          (length candidates))
+        (λ (best : ℕ). (means : List Float) × (length means ≡ length candidates) × Winner maximize means best × Ranked Valid scores candidates means)
+        (λ best fault. (candidate : E) × (get_elem? candidates best ≡ Some candidate) × refuses candidate fault))
 
 -- How a search stands after these scores. All are numbers, and `best` is the
 -- winner so far, with score `top`.
