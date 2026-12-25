@@ -19,6 +19,9 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, same_or_not
 from Rattle.core.specs.Traits.Clone use all_equal, IsEquality, same as same-number
 pub mod Blocks
+pub mod Dealing
+from Rattle.model_selection.crate.proofs.Dealing use
+    apart-snoc, Greedy, greedy-next, greedy-start, few-rows, names-of, names-long, spread, total-snoc, total-perm, total-room, unsorted-names
 pub mod Groups
 pub mod Lists
 from Rattle.model_selection.crate.proofs.Groups use
@@ -29,10 +32,12 @@ pub mod Scored
 from Rattle.model_selection.crate.proofs.Races use lead-keeps, lead-takes, ranked-next, real-of
 from RattleIeee.Compare use lt
 pub mod Strata
-from Rattle.model_selection.crate.proofs.Strata use arranged-climbs, balanced, below, turning-long, turning-snoc
+from Rattle.model_selection.crate.proofs.Strata use arranged-climbs, balanced, below, Climbs, turning-long, turning-snoc
 from Rattle.model_selection.specs use turning
 from Rattle.core.specs.Sequences.Sort use IsStable
 from Rattle.tables.specs.Faults use told-err, told-ok
+from Rattle.tables.specs use After, needs
+from Rattle.tables.types use Error, InvalidSplit
 from Rattle.model_selection.crate.proofs.Blocks use block-at, is, one-fold, one-place, positions-at, put-other, put-same, weighs, weighs-perm
 from Rattle.model_selection.crate.proofs.Lists use
     back-below, counting-long, Each, each-snoc, front-below, once-below, once-long, read, rising-le, rising-one, rising-snoc,
@@ -41,12 +46,12 @@ from RattleGenerated.Prelude use None, Ok, Option, Result, Some
 from RattleLanguage.Options use is_some
 from Rattle.model_selection.types use Ordered
 from Rattle.numeric.specs.Rows use early-same, place-last
-from native.Bool use eqb
+from native.Bool use eqb, leb
 from Rattle.std.specs.Collections.BinaryHeap use Takes
 from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length, length-set, Perm-length-eq, set, take
 from native.Nat use suc-mul, mul-le-mul_right
 from std.Bool use Bool, false, not, true
-from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc, Perm
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc, mem-cons_self, Perm
 use std.List.Perm
 from std.Logic use inl, inr, ◌⊎◌, ◌↔◌, ◌≢◌
 from std.Option use none, some
@@ -258,6 +263,10 @@ folds-runs-loop-end-init known =
       once = λ place less. absurd (omega only less);
       ahead = λ place _. ap (specs.covering place) none;
       closed = λ i run at. absurd (grind only (at, none));
+      even = λ i run at. absurd (grind only (at, none));
+      total = ap specs.total none;
+      ends = λ i run at. absurd (grind only (at, none));
+      apart = λ i j one other less at. absurd (grind only (at, none));
     }
 
 pub folds-runs-loop-end-preserved : goal.folds-runs-loop-end-preserved-goal
@@ -306,6 +315,14 @@ folds-runs-loop-end-preserved known =
                               ∙ kind-at groups rows start _ _ other.element-order-2.is other.element-groups-2.is)
                       ] )
                 before.closed);
+            even = subst (Each (specs.Even groups rows)) (sym made)
+              (each-snoc {P = specs.Even groups rows} known.loop-end.runs run
+                (λ place low high. before.uniform place low (omega only (high, order)) (omega only (high, order, long, test))) before.even);
+            total = ap specs.total made ∙ total-snoc known.loop-end.runs run ∙ (let old = before.total in omega only (old, start-is, order));
+            ends = subst (Each (λ (it : ℕ × ℕ). it.1 + it.0 ≤ known.after-if-end-len.start)) (sym made)
+              (each-snoc {P = λ (it : ℕ × ℕ). it.1 + it.0 ≤ known.after-if-end-len.start} known.loop-end.runs run
+                (omega only (start-is, order)) (λ i one at. let old = before.ends i one at in omega only (old, start-is, order)));
+            apart = subst specs.Apart (sym made) (apart-snoc known.loop-end.runs run before.ends before.apart);
           }
       | inr way ↦
           let start-is = way.start-is in
@@ -327,6 +344,11 @@ folds-runs-loop-end-preserved known =
             once = λ place less. ap (specs.covering place) way.runs-is ∙ before.once place (omega only (less, start-is));
             ahead = λ place late. ap (specs.covering place) way.runs-is ∙ before.ahead place (omega only (late, start-is));
             closed = subst (Each (specs.Closed groups rows)) (sym way.runs-is) before.closed;
+            even = subst (Each (specs.Even groups rows)) (sym way.runs-is) before.even;
+            total = ap specs.total way.runs-is ∙ before.total ∙ sym start-is;
+            ends = subst (Each (λ (it : ℕ × ℕ). it.1 + it.0 ≤ known.after-if-end-len.start)) (sym way.runs-is)
+              (λ i one at. let old = before.ends i one at in omega only (old, start-is));
+            apart = subst specs.Apart (sym way.runs-is) before.apart;
           }
       ]
 
@@ -338,6 +360,14 @@ folds-runs-returns-clause-once known place less =
     let inside = before.inside in
     let all = before.done (omega only (test, long, inside)) in
     before.once place (omega only (all, less))
+
+pub folds-runs-returns-clause-total : goal.folds-runs-returns-clause-total-goal
+folds-runs-returns-clause-total known =
+    let before = known.loop-end.invariant in
+    let test = known.loop-end-test.is in
+    let long = known.len.ensures.value in
+    let inside = before.inside in
+    before.total ∙ before.done (omega only (test, long, inside))
 
 pub folds-deal-loop-i-preserved : goal.folds-deal-loop-i-preserved-goal
 folds-deal-loop-i-preserved known =
@@ -592,6 +622,8 @@ folds-impl-FoldPlan-grouped-loop-r-init known =
       fair = fair-start known.loop-id.loads (let inside = before.inside in omega only (test, inside)) before.ids before.zeros;
       placed = λ s run less _. absurd (omega only less);
       loaded = λ fold some. let none = no-heavy fold known.loop-id.loads before.light in absurd (omega only (some, none));
+      greedy = greedy-start known.loop-id.loads before.light;
+      inside = omega;
     }
 
 pub folds-impl-FoldPlan-grouped-deal-requires-clause-inside : goal.folds-impl-FoldPlan-grouped-deal-requires-clause-inside-goal
@@ -611,6 +643,19 @@ folds-impl-FoldPlan-grouped-deal-requires-clause-inside known =
           (ap (λ it. get_elem? it i) (sym known.deref-3.ensures.value) ∙ at) in
         omega only (small, all, long) )
 
+-- What decides once there are enough rows.
+abbrev refusal : List ℕ → ℕ → Option Error → Type 0
+refusal groups k fault = (names : List ℕ) × (fault ≡ needs (leb k (length names)) InvalidSplit) × specs.Names groups names
+
+abbrev total-first : ℕ → List (ℕ × ℕ) → ℕ
+total-first n runs = specs.total (take n runs)
+
+-- The runs have as many rows as there are.
+grouped-total : {rows : ℕ} {groups order shown : List ℕ} {runs old new kept : List (ℕ × ℕ)} → specs.total runs ≡ length shown → shown ≡ order
+    → Perm order (counts.counting 0 rows) → rows ≡ length groups → old ≡ runs → Perm old new → new ≡ kept → specs.total kept ≡ length groups
+grouped-total {rows} {groups} {order} {shown} {runs} {old} {new} {kept} total is once sized before same after =
+    ap specs.total (sym after) ∙ sym (total-perm same) ∙ ap specs.total before ∙ total ∙ ap length is ∙ once-long rows order once ∙ sized
+
 pub folds-impl-FoldPlan-grouped-loop-r-preserved : goal.folds-impl-FoldPlan-grouped-loop-r-preserved-goal
 folds-impl-FoldPlan-grouped-loop-r-preserved known =
     let before = known.loop-r.invariant in
@@ -627,16 +672,15 @@ folds-impl-FoldPlan-grouped-loop-r-preserved known =
     let facts : Runs known.args.groups.now order runs =
       sorted-runs known.args.groups.now order known.deref-2.result.now known.runs-runs.result known.deref_mut.result.old
         known.deref_mut.result.new runs known.deref-2.ensures.value known.runs-runs.ensures.once known.runs-runs.ensures.closed
-        known.runs-runs.ensures.inside known.deref_mut.ensures.before known.sort_by.ensures.moves known.deref_mut.ensures.after in
+        known.runs-runs.ensures.inside known.runs-runs.ensures.even known.deref_mut.ensures.before known.sort_by.ensures.moves known.deref_mut.ensures.after in
     let here : get_elem? runs r ≡ Some run = ap (λ it. get_elem? it r) (sym known.deref-size.ensures.value) ∙ known.element-value.is in
     let shown = known.deref-3.ensures.value in
     let took : Perm (top ∷ known.borrow-pop.new) known.loop-r.loads =
       subst (λ it. Takes known.loop-r.loads it known.borrow-pop.new) known.in-Some.is known.pop-load.ensures.contents in
     let put = known.push-2.ensures.value in
-    let some : 0 < known.saturating_add.result =
+    let some : 0 < top.field-0.0 + run.0 =
       let closed = facts.closed r run here in
-      let bounds = known.saturating_add.ensures.bounds in
-      omega only (closed.1, closed.2, bounds) in
+      omega only (closed.1, closed.2) in
     let mine : Dealt ids order run id = λ p row low high at.
       known.deal.ensures.put p row low high (ap (λ it. get_elem? it p) shown ∙ at) in
     let others : (row : ℕ) → ((p : ℕ) → run.1 ≤ p → p < run.1 + run.0 → get_elem? order p ≡ Some row → ⊥)
@@ -667,6 +711,24 @@ folds-impl-FoldPlan-grouped-loop-r-preserved known =
             let found = before.loaded fold (other-heavy fold known.loop-r.loads known.borrow-pop.new known.borrow-push-2.new top _ took put refl apart heavy-is) in
             (found.0, found.1, (let less = found.2 in omega only (less, next)), found.3, kept found.0 fold found.1 found.2 found.3 found.4)
         ];
+      inside = let there = at_bound runs r here in omega only (there, next);
+      greedy = greedy-next known.loop-r.loads known.borrow-pop.new known.borrow-push-2.new top
+        (record { field-0 = (top.field-0.0 + run.0, id); }) run before.fair before.greedy took put refl
+        refl
+        here next
+        (λ load inside.
+          let most = known.pop-load.ensures.greatest top load known.in-Some.is inside in
+          let cases : (size top < size load) ⊎ ((size load < size top) ⊎ (size top ≡ size load)) = omega in
+          elim cases [
+            | inl less ↦ inl less
+            | inr rest ↦ elim rest [
+                | inl over ↦ absurd (most (grind only over))
+                | inr same ↦
+                    let low : (top.field-0.1 ≤ load.field-0.1) ⊎ (load.field-0.1 < top.field-0.1) = omega in
+                    elim low [ | inl fine ↦ inr (same, fine) | inr over ↦ absurd (most (grind only (same, over))) ]
+                ]
+            ])
+        (λ s pick one less at dealt. kept s pick one less at dealt) mine;
     }
 
 pub folds-impl-FoldPlan-grouped-invariant_of-result : goal.folds-impl-FoldPlan-grouped-invariant_of-result-goal
@@ -679,7 +741,7 @@ folds-impl-FoldPlan-grouped-invariant_of-result known =
     let facts : Runs known.args.groups.now known.arranged-order.result runs =
       sorted-runs known.args.groups.now known.arranged-order.result known.deref-2.result.now known.runs-runs.result known.deref_mut.result.old
         known.deref_mut.result.new runs known.deref-2.ensures.value known.runs-runs.ensures.once known.runs-runs.ensures.closed
-        known.runs-runs.ensures.inside known.deref_mut.ensures.before known.sort_by.ensures.moves known.deref_mut.ensures.after in
+        known.runs-runs.ensures.inside known.runs-runs.ensures.even known.deref_mut.ensures.before known.sort_by.ensures.moves known.deref_mut.ensures.after in
     let many : k ≤ known.loop-r.r =
       let enough = known.if-k-len.is in
       let one = known.len-2.ensures.value in
@@ -701,6 +763,135 @@ folds-impl-FoldPlan-grouped-invariant_of-result known =
         dealt-fills known.args.groups.now known.arranged-order.result ids runs k fold found.0 found.1 facts found.3 found.4;
     }
 
+pub folds-impl-FoldPlan-grouped-overflow_add-load : goal.folds-impl-FoldPlan-grouped-overflow_add-load-goal
+folds-impl-FoldPlan-grouped-overflow_add-load known =
+    let runs = known.borrow-deref_mut.new in
+    let r = known.loop-r.r in
+    let run = known.element-value.value in
+    let top = known.in-Some.field-0 in
+    let greedy = known.loop-r.invariant.greedy in
+    let here : get_elem? runs r ≡ Some run = ap (λ it. get_elem? it r) (sym known.deref-size.ensures.value) ∙ known.element-value.is in
+    let once = grouped-once (known.row_order-order.ensures.once known.in_ok-order.field-0 known.in_ok-order.is)
+      known.deref.ensures.value known.arranged-order.ensures.same in
+    let took : Perm (top ∷ known.borrow-pop.new) known.loop-r.loads =
+      subst (λ it. Takes known.loop-r.loads it known.borrow-pop.new) known.in-Some.is known.pop-load.ensures.contents in
+    let room = total-room runs r run here in
+    let few = few-rows runs greedy.picks top.field-0.1 in
+    let length-is = ap (λ n. total-first n runs) greedy.long in
+    let whole = grouped-total {groups = known.args.groups.now} known.runs-runs.ensures.total known.deref-2.ensures.value once known.len.ensures.value
+      known.deref_mut.ensures.before known.sort_by.ensures.permutes known.deref_mut.ensures.after in
+    let was = greedy.exact top (Perm.subset took top mem-cons_self) in
+    let small = known.len.range in
+    let sized = known.len.ensures.value in
+    omega only (room, few, length-is, whole, was, small, sized)
+
+-- Rows in the order of their groups.
+grouped-climbs : {rows : ℕ} (groups first shown order : List ℕ) → shown ≡ first → first ≡ counts.counting 0 rows
+    → specs.Arranged groups shown order → Climbs groups order
+grouped-climbs {rows} groups first shown order is plain arranged =
+    arranged-climbs groups groups shown order
+      (λ i row at.
+        let same = counting-at 0 rows i row (ap (λ it. get_elem? it i) (sym (is ∙ plain)) ∙ at) in
+        ap (λ it. get_or groups it 0) (let equal : i ≡ row = omega only same in equal))
+      arranged
+
+pub folds-impl-FoldPlan-grouped-returns-then-k-len-clause-told : goal.folds-impl-FoldPlan-grouped-returns-then-k-len-clause-told-goal
+folds-impl-FoldPlan-grouped-returns-then-k-len-clause-told known =
+    let groups = known.args.groups.now in
+    let k = known.args.k in
+    let order = known.arranged-order.result in
+    let runs = known.runs-runs.result in
+    let plain = known.row_order-order.ensures.plain refl known.in_ok-order.field-0 known.in_ok-order.is in
+    let once = grouped-once (known.row_order-order.ensures.once known.in_ok-order.field-0 known.in_ok-order.is)
+      known.deref.ensures.value known.arranged-order.ensures.same in
+    let facts : Runs groups order runs = subst (λ it. Runs groups it runs) known.deref-2.ensures.value (record {
+      once = known.runs-runs.ensures.once;
+      closed = known.runs-runs.ensures.closed;
+      inside = known.runs-runs.ensures.inside;
+      even = known.runs-runs.ensures.even;
+    }) in
+    let climbs = grouped-climbs {rows = known.len.result} groups known.in_ok-order.field-0 known.deref.result.now order known.deref.ensures.value plain
+      known.arranged-order.ensures.by_key in
+    let enough = told-ok _ known.row_order-order.result known.in_ok-order.field-0 known.in_ok-order.is known.row_order-order.ensures.told in
+    let less = known.if-k-len.is in
+    let count = known.len-2.ensures.value in
+    let long = names-long groups order runs in
+    subst (λ checks. After checks (refusal groups k) (Some InvalidSplit))
+      (sym (ap (λ n. specs.folds_fault n k) (sym known.len.ensures.value) ∙ enough))
+      ( names-of groups order runs
+      , (let few : length (names-of groups order runs) < k = omega only (less, count, long) in grind only few)
+      , unsorted-names groups order runs facts climbs (subst (λ n. Perm order (counts.counting 0 n)) known.len.ensures.value once) )
+
+by-length : IsTotalOrder (λ (x y : ℕ × ℕ). nat_cmp y.0 x.0)
+by-length = record {
+    antisymm = λ x y. nat_total.antisymm y.0 x.0;
+    trans = λ x y z one two. nat_total.trans z.0 y.0 x.0 two one;
+    congr = λ x y z same. let equal : x.0 ≡ y.0 = grind only same in ap (nat_cmp z.0) equal;
+  }
+
+pub folds-impl-FoldPlan-grouped-returns-clause-spread : goal.folds-impl-FoldPlan-grouped-returns-clause-spread-goal
+folds-impl-FoldPlan-grouped-returns-clause-spread known it is =
+    let groups = known.args.groups.now in
+    let order = known.arranged-order.result in
+    let runs = known.borrow-deref_mut.new in
+    let plain = known.row_order-order.ensures.plain refl known.in_ok-order.field-0 known.in_ok-order.is in
+    let once = grouped-once (known.row_order-order.ensures.once known.in_ok-order.field-0 known.in_ok-order.is)
+      known.deref.ensures.value known.arranged-order.ensures.same in
+    let facts : Runs groups order runs =
+      sorted-runs groups order known.deref-2.result.now known.runs-runs.result known.deref_mut.result.old
+        known.deref_mut.result.new runs known.deref-2.ensures.value known.runs-runs.ensures.once known.runs-runs.ensures.closed
+        known.runs-runs.ensures.inside known.runs-runs.ensures.even known.deref_mut.ensures.before known.sort_by.ensures.moves known.deref_mut.ensures.after in
+    let climbs = grouped-climbs {rows = known.len.result} groups known.in_ok-order.field-0 known.deref.result.now order known.deref.ensures.value plain
+      known.arranged-order.ensures.by_key in
+    let sorts = known.sort_by.ensures.sorts (λ x y. nat_cmp y.0 x.0)
+      (by-length, λ before two result after reached made.
+        let is = made.lower.self-returns ∙ made.lower.cmp.ensures in (λ less. sym is ∙ less, λ less. is ∙ less)) in
+    let after = known.deref_mut.ensures.after in
+    let back : (i : ℕ) (x : ℕ × ℕ) → get_elem? runs i ≡ Some x → get_elem? known.deref_mut.result.new i ≡ Some x =
+      λ i x at. ap (λ list. get_elem? list i) after ∙ at in
+    let test = known.loop-r-test.is in
+    let count = known.len-3.ensures.value in
+    let last = known.loop-r.invariant in
+    let r = last.greedy.long in
+    let most : length last.greedy.picks ≤ length runs =
+      let cases : (length last.greedy.picks ≤ length runs) ⊎ (length runs < length last.greedy.picks) = omega in
+      elim cases [ | inl fine ↦ fine | inr over ↦ absurd (omega only (over, r, last.inside, count)) ] in
+    subst (λ plan. specs.Spread groups known.args.k plan.rows) (ok-is is)
+      (spread groups order known.loop-r.assignment known.args.k known.loop-r.r known.runs-runs.result runs known.loop-r.loads facts climbs
+        (subst (λ n. Perm order (counts.counting 0 n)) known.len.ensures.value once) last.long (omega only (test, count, most, r)) last.greedy
+        known.runs-runs.ensures.apart
+        (λ i j x y less at-x at-y. at-most y.0 x.0 (sorts.0 i j x y less (back i x at-x) (back j y at-y)))
+        sorts.1.0
+        (λ i x at. ap (λ list. get_elem? list (sorts.1.0 i)) (sym known.deref_mut.ensures.before) ∙ sorts.1.1 i x (back i x at))
+        (λ i j x y less at-x at-y same. sorts.1.2 i j x y less (back i x at-x) (back j y at-y) (let is-equal : nat_cmp y.0 x.0 ≡ Equal = grind only same in is-equal)))
+
+pub folds-impl-FoldPlan-grouped-returns-clause-told : goal.folds-impl-FoldPlan-grouped-returns-clause-told-goal
+folds-impl-FoldPlan-grouped-returns-clause-told known =
+    let groups = known.args.groups.now in
+    let k = known.args.k in
+    let order = known.arranged-order.result in
+    let runs = known.runs-runs.result in
+    let plain = known.row_order-order.ensures.plain refl known.in_ok-order.field-0 known.in_ok-order.is in
+    let once = grouped-once (known.row_order-order.ensures.once known.in_ok-order.field-0 known.in_ok-order.is)
+      known.deref.ensures.value known.arranged-order.ensures.same in
+    let facts : Runs groups order runs = subst (λ it. Runs groups it runs) known.deref-2.ensures.value (record {
+      once = known.runs-runs.ensures.once;
+      closed = known.runs-runs.ensures.closed;
+      inside = known.runs-runs.ensures.inside;
+      even = known.runs-runs.ensures.even;
+    }) in
+    let climbs = grouped-climbs {rows = known.len.result} groups known.in_ok-order.field-0 known.deref.result.now order known.deref.ensures.value plain
+      known.arranged-order.ensures.by_key in
+    let enough = told-ok _ known.row_order-order.result known.in_ok-order.field-0 known.in_ok-order.is known.row_order-order.ensures.told in
+    let less = known.if-k-len.is in
+    let count = known.len-2.ensures.value in
+    let long = names-long groups order runs in
+    subst (λ checks. After checks (refusal groups k) None)
+      (sym (ap (λ n. specs.folds_fault n k) (sym known.len.ensures.value) ∙ enough))
+      ( names-of groups order runs
+      , (let all : k ≤ length (names-of groups order runs) = omega only (less, count, long) in grind only all)
+      , unsorted-names groups order runs facts climbs (subst (λ n. Perm order (counts.counting 0 n)) known.len.ensures.value once) )
+
 pub folds-impl-FoldPlan-grouped-returns-clause-whole : goal.folds-impl-FoldPlan-grouped-returns-clause-whole-goal
 folds-impl-FoldPlan-grouped-returns-clause-whole known it is =
     let groups = known.args.groups.now in
@@ -713,7 +904,7 @@ folds-impl-FoldPlan-grouped-returns-clause-whole known it is =
     let facts : Runs groups order runs =
       sorted-runs groups order known.deref-2.result.now known.runs-runs.result known.deref_mut.result.old
         known.deref_mut.result.new runs known.deref-2.ensures.value known.runs-runs.ensures.once known.runs-runs.ensures.closed
-        known.runs-runs.ensures.inside known.deref_mut.ensures.before known.sort_by.ensures.moves known.deref_mut.ensures.after in
+        known.runs-runs.ensures.inside known.runs-runs.ensures.even known.deref_mut.ensures.before known.sort_by.ensures.moves known.deref_mut.ensures.after in
     let climbs = arranged-climbs groups groups known.deref.result.now order
       (λ i row at.
         let same = counting-at 0 rows i row (ap (λ it. get_elem? it i) (sym (known.deref.ensures.value ∙ plain)) ∙ at) in

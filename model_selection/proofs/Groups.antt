@@ -10,7 +10,7 @@ from Rattle.model_selection.crate.proofs.Blocks use
     is, is-same, one-place, positions-at, start-end, start-grows, weighs, weighs-one, weighs-perm, weighs-two
 from Rattle.model_selection.crate.proofs.Lists use read
 from Rattle.model_selection.crate.proofs.Strata use below, by-below, Climbs, start-width
-from Rattle.model_selection.specs use Closed, covering, Filled, kind, start, tests, trains
+from Rattle.model_selection.specs use Closed, covering, Even, Filled, kind, start, tests, trains
 from Rattle.model_selection.types use Grouped, Ordered
 from RattleGenerated.Prelude use Some
 from native.Bool use eqb, leb, ltb
@@ -89,7 +89,7 @@ Dealt ids order run id =
 
 -- ---- Loads
 
-abbrev Load : Type 0
+abbrev pub Load : Type 0
 Load = cmp-Reverse (ℕ × ℕ)
 
 abbrev pub named : ℕ → Load → ℕ
@@ -340,17 +340,20 @@ pub record Runs (groups order : List ℕ) (runs : List (ℕ × ℕ)) : Type 0 wh
   pub once : (place : ℕ) → place < length order → covering place runs ≡ 1
   pub closed : (s : ℕ) (run : ℕ × ℕ) → get_elem? runs s ≡ Some run → Closed groups order run
   pub inside : (s : ℕ) (run : ℕ × ℕ) → get_elem? runs s ≡ Some run → run.1 + run.0 ≤ length order
+  pub even : (s : ℕ) (run : ℕ × ℕ) → get_elem? runs s ≡ Some run → Even groups order run
 
 pub sorted-runs : (groups order shown : List ℕ) (runs old new kept : List (ℕ × ℕ)) → shown ≡ order
     → ((place : ℕ) → place < length shown → covering place runs ≡ 1)
     → ((s : ℕ) (run : ℕ × ℕ) → get_elem? runs s ≡ Some run → Closed groups shown run)
     → ((s : ℕ) (run : ℕ × ℕ) → get_elem? runs s ≡ Some run → run.1 + run.0 ≤ length shown)
+    → ((s : ℕ) (run : ℕ × ℕ) → get_elem? runs s ≡ Some run → Even groups shown run)
     → old ≡ runs → Permᴰ old new → new ≡ kept → Runs groups order kept
-sorted-runs groups order shown runs old new kept same once closed inside before moves after =
+sorted-runs groups order shown runs old new kept same once closed inside even before moves after =
     subst (λ it. Runs groups it kept) same (subst (Runs groups shown) after (record {
       once = λ place less. sym (covering-perm place old new ∣ moves ∣₁) ∙ ap (covering place) before ∙ once place less;
       closed = λ s run at. let from = moves_to (Permᴰ.symm moves) s run at in closed from.0 run (ap (λ it. get_elem? it from.0) (sym before) ∙ from.1);
       inside = λ s run at. let from = moves_to (Permᴰ.symm moves) s run at in inside from.0 run (ap (λ it. get_elem? it from.0) (sym before) ∙ from.1);
+      even = λ s run at. let from = moves_to (Permᴰ.symm moves) s run at in even from.0 run (ap (λ it. get_elem? it from.0) (sym before) ∙ from.1);
     }))
 
 -- A deal of one run leaves the rows of every other run.

@@ -3,7 +3,7 @@ from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌
 from Rattle.core.specs.Traits.Cmp use Less, Ordering
 use Rattle.counting.specs as counts
 from Rattle.model_selection.types use folds-FoldRows, Grouped, Ordered, time-Window
-from Rattle.tables.specs use needs
+from Rattle.tables.specs use After, needs
 from Rattle.tables.types use Error, InvalidSplit
 from RattleGenerated.Prelude use None, Option, Some, ⊤
 from native.Bool use eqb, leb, ltb
@@ -147,6 +147,65 @@ abbrev pub Whole : List ℕ → folds-FoldRows → Type 0
 Whole groups (Ordered _) = ⊥
 Whole groups (Grouped ids) =
     (i j group : ℕ) → get_elem? groups i ≡ Some group → get_elem? groups j ≡ Some group → get_elem? ids i ≡ get_elem? ids j
+
+-- The group that a run is of.
+abbrev pub run_kind : (groups order : List ℕ) → ℕ × ℕ → ℕ
+run_kind groups order run = kind groups order run.1
+
+abbrev pub total : List (ℕ × ℕ) → ℕ
+total [] = 0
+total (run ∷ rest) = run.0 + total rest
+
+-- The rows of a run are of one group.
+abbrev pub Even : (groups order : List ℕ) → ℕ × ℕ → Type 0
+Even groups order run = (place : ℕ) → run.1 ≤ place → place < run.1 + run.0 → kind groups order place ≡ run_kind groups order run
+
+-- Each run ends before the next one starts.
+abbrev pub Apart : List (ℕ × ℕ) → Type 0
+Apart runs = (i j : ℕ) (one other : ℕ × ℕ) → i < j → get_elem? runs i ≡ Some one → get_elem? runs j ≡ Some other → one.1 + one.0 ≤ other.1
+
+-- Every group once, in some order.
+abbrev pub Names : (groups names : List ℕ) → Type 0
+Names groups names =
+    ((group : ℕ) → counts.Among group names ↔ counts.Among group groups)
+      × ((i j group : ℕ) → get_elem? names i ≡ Some group → get_elem? names j ≡ Some group → i ≡ j)
+
+-- Every group once. A group with more rows is before one with fewer, and of
+-- two with equally many the smaller ID is first.
+abbrev pub BySize : (groups names : List ℕ) → Type 0
+BySize groups names =
+    ((group : ℕ) → counts.Among group names ↔ counts.Among group groups)
+      × ((i j a b : ℕ) → i < j → get_elem? names i ≡ Some a → get_elem? names j ≡ Some b
+          → (counts.count b groups < counts.count a groups) ⊎ ((counts.count a groups ≡ counts.count b groups) × (a < b)))
+
+-- How many rows a fold has, once groups with these names are dealt to these folds.
+abbrev pub held : (groups names picks : List ℕ) → ℕ → ℕ
+held groups _ [] fold = 0
+held groups [] (_ ∷ _) fold = 0
+held groups (name ∷ names) (pick ∷ picks) fold = cond (eqb pick fold) (counts.count name groups) 0 + held groups names picks fold
+
+-- The fold with the fewest rows, and of several the first.
+abbrev pub Least : ℕ → (ℕ → ℕ) → ℕ → Type 0
+Least count rows pick = (pick < count) × ((fold : ℕ) → fold < count → (rows pick ≤ rows fold) × (fold < pick → rows pick < rows fold))
+
+-- Each group in turn goes to the fold with the fewest rows so far.
+abbrev pub Dealt : (groups : List ℕ) (count : ℕ) (names picks : List ℕ) → Type 0
+Dealt groups count names picks =
+    (i pick : ℕ) → get_elem? picks i ≡ Some pick → Least count (held groups names (take i picks)) pick
+
+abbrev pub Spread : (groups : List ℕ) (count : ℕ) → folds-FoldRows → Type 0
+Spread groups count (Ordered _) = ⊥
+Spread groups count (Grouped ids) =
+    (names picks : List ℕ) × (length picks ≡ length names) × (length ids ≡ length groups)
+      × ((row place group fold : ℕ) → get_elem? groups row ≡ Some group → get_elem? names place ≡ Some group
+          → get_elem? picks place ≡ Some fold → get_elem? ids row ≡ Some fold)
+      × Dealt groups count names picks × BySize groups names
+
+-- There are at least two folds, and each can have a group.
+abbrev pub groups_refuse : (groups : List ℕ) (count : ℕ) → Option Error → Type 0
+groups_refuse groups count =
+    After (folds_fault (length groups) count)
+      (λ fault. (names : List ℕ) × (fault ≡ needs (leb count (length names)) InvalidSplit) × Names groups names)
 
 -- Every fold tests some row.
 abbrev pub Filled : folds-FoldRows → ℕ → Type 0

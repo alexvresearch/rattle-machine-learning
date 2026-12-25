@@ -1,0 +1,421 @@
+-- Groups dealt to folds, largest first.
+mod Dealing where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some, same_or_not
+use Rattle.counting.specs as counts
+from Rattle.model_selection.crate.proofs.Blocks use is, is-same, weighs, weighs-perm
+from Rattle.model_selection.crate.proofs.Groups use
+    Dealt, Fair, find-run, fold-below, kind-at, Load, named, one-run, place-of, Runs, same-run, size, kinds-rise
+from Rattle.model_selection.crate.proofs.Lists use once-below, read, snoc-at, snoc-long
+from Rattle.model_selection.crate.proofs.Strata use below, Climbs
+from Rattle.model_selection.specs use Apart, BySize, held, kind, Least, Names, run_kind, Spread, total
+from Rattle.model_selection.types use Grouped
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, take
+from native.Nat use ℕ_set
+from native.Bridge use le_prop
+from std.Bool use cond
+from std.List use eq-or-mem_of_mem-cons, List, Mem, mem-cons_of_mem, mem-cons_self, not-mem-nil, [], ◌∷◌, ◌++◌, Perm
+use std.List.Perm
+use std.Logic.Or
+from std.Logic use inl, inr, ◌⊎◌, ◌↔◌, ◌≢◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+-- ---- Sizes of runs
+
+pub total-snoc : (runs : List (ℕ × ℕ)) (run : ℕ × ℕ) → total (runs ++ [ run ]) ≡ total runs + run.0
+total-snoc [] run = omega
+total-snoc (first ∷ rest) run = let later = total-snoc rest run in omega only later
+
+total-is : (runs : List (ℕ × ℕ)) → total runs ≡ weighs (λ (run : ℕ × ℕ). run.0) runs
+total-is [] = refl
+total-is (run ∷ rest) = ap (λ it. run.0 + it) (total-is rest)
+
+pub total-perm : {old new : List (ℕ × ℕ)} → Perm old new → total old ≡ total new
+total-perm {old} {new} same = total-is old ∙ weighs-perm (λ (run : ℕ × ℕ). run.0) same ∙ sym (total-is new)
+
+pub total-room : (runs : List (ℕ × ℕ)) (r : ℕ) (run : ℕ × ℕ) → get_elem? runs r ≡ Some run → total (take r runs) + run.0 ≤ total runs
+total-room [] r run at = absurd (grind only at)
+total-room (first ∷ rest) zero run at = let same : first.0 ≡ run.0 = grind only at in omega only same
+total-room (first ∷ rest) (suc r) run at = let later = total-room rest r run at in omega only later
+
+pub apart-snoc : (runs : List (ℕ × ℕ)) (last : ℕ × ℕ)
+    → ((i : ℕ) (run : ℕ × ℕ) → get_elem? runs i ≡ Some run → run.1 + run.0 ≤ last.1) → Apart runs → Apart (runs ++ [ last ])
+apart-snoc runs last ends before i j one other less at-i at-j =
+    elim (snoc-at runs last j other at-j) [
+      | inl later ↦ elim (snoc-at runs last i one at-i) [
+          | inl earlier ↦ before i j one other less earlier later
+          | inr end ↦ let there = at_bound runs j later in let place = end.0 in absurd (omega only (there, place, less))
+          ]
+      | inr new ↦ elim (snoc-at runs last i one at-i) [
+          | inl earlier ↦
+              let small = ends i one earlier in
+              let same : other.1 ≡ last.1 = ap (λ it. it.1) new.1 in omega only (small, same)
+          | inr end ↦ let a = end.0 in let b = new.0 in absurd (omega only (a, b, less))
+          ]
+      ]
+
+-- ---- The groups of runs
+
+abbrev pub names-of : (groups order : List ℕ) → List (ℕ × ℕ) → List ℕ
+names-of groups order [] = []
+names-of groups order (run ∷ rest) = run_kind groups order run ∷ names-of groups order rest
+
+pub names-long : (groups order : List ℕ) (runs : List (ℕ × ℕ)) → length (names-of groups order runs) ≡ length runs
+names-long groups order [] = refl
+names-long groups order (run ∷ rest) = ap suc (names-long groups order rest)
+
+names-at : (groups order : List ℕ) (runs : List (ℕ × ℕ)) (s : ℕ) (run : ℕ × ℕ) → get_elem? runs s ≡ Some run
+    → get_elem? (names-of groups order runs) s ≡ Some (run_kind groups order run)
+names-at groups order [] s run at = absurd (grind only at)
+names-at groups order (first ∷ rest) zero run at =
+    let same : first ≡ run = grind only at in ap (λ it. Some (run_kind groups order it)) same
+names-at groups order (first ∷ rest) (suc s) run at = names-at groups order rest s run at
+
+names-back : (groups order : List ℕ) (runs : List (ℕ × ℕ)) (s name : ℕ) → get_elem? (names-of groups order runs) s ≡ Some name
+    → (run : ℕ × ℕ) × (get_elem? runs s ≡ Some run) × (run_kind groups order run ≡ name)
+names-back groups order [] s name at = absurd (grind only at)
+names-back groups order (first ∷ rest) zero name at = (first, refl, grind only at)
+names-back groups order (first ∷ rest) (suc s) name at = names-back groups order rest s name at
+
+-- A run has its first row.
+starts-in : (groups order : List ℕ) (runs : List (ℕ × ℕ)) (s : ℕ) (run : ℕ × ℕ) → Runs groups order runs → get_elem? runs s ≡ Some run
+    → (run.1 < run.1 + run.0) × (run.1 < length order)
+starts-in groups order runs s run facts at =
+    let closed = facts.closed s run at in
+    let last = closed.0 in
+    let is-end = closed.1 in
+    let low = closed.2 in
+    let inside = facts.inside s run at in (omega only (is-end, low), omega only (is-end, low, inside))
+
+one-kind-at : (groups order : List ℕ) (runs : List (ℕ × ℕ)) (s r : ℕ) (one other : ℕ × ℕ) → Runs groups order runs → Climbs groups order
+    → get_elem? runs s ≡ Some one → get_elem? runs r ≡ Some other → run_kind groups order one ≡ run_kind groups order other
+    → one.1 ≤ other.1 → s ≡ r
+one-kind-at groups order runs s r one other facts climbs at-s at-r same less =
+    let first = starts-in groups order runs s one facts at-s in
+    let second = starts-in groups order runs r other facts at-r in
+    let high = same-run groups order one one.1 other.1 climbs (facts.closed s one at-s) less second.1 same omega first.0 in
+    one-run other.1 runs s r one other (facts.once other.1 second.1) at-s at-r less high omega second.0
+
+-- No two runs are of one group.
+pub one-kind : (groups order : List ℕ) (runs : List (ℕ × ℕ)) (s r : ℕ) (one other : ℕ × ℕ) → Runs groups order runs → Climbs groups order
+    → get_elem? runs s ≡ Some one → get_elem? runs r ≡ Some other → run_kind groups order one ≡ run_kind groups order other → s ≡ r
+one-kind groups order runs s r one other facts climbs at-s at-r same =
+    let cases : (one.1 ≤ other.1) ⊎ (other.1 ≤ one.1) = omega in
+    elim cases [
+      | inl less ↦ one-kind-at groups order runs s r one other facts climbs at-s at-r same less
+      | inr more ↦ sym (one-kind-at groups order runs r s other one facts climbs at-r at-s (sym same) more)
+      ]
+
+-- The run of a row's place.
+run-of : (groups order : List ℕ) (runs : List (ℕ × ℕ)) (rows row group : ℕ) → Runs groups order runs → Perm order (counts.counting 0 rows)
+    → row < rows → get_elem? groups row ≡ Some group
+    → (p s : ℕ) × (run : ℕ × ℕ) × (get_elem? order p ≡ Some row) × (get_elem? runs s ≡ Some run) × (run.1 ≤ p) × (p < run.1 + run.0)
+      × (run_kind groups order run ≡ group)
+run-of groups order runs rows row group facts once less at =
+    let place = place-of rows order once row less in
+    let p = place.0 in
+    let covered = facts.once p (at_bound order p place.1) in
+    let found = find-run p runs (omega only covered) in
+    let kind-is = facts.even found.0 found.1 found.2 p found.3 found.4 in
+    (p, found.0, found.1, place.1, found.2, found.3, found.4, sym kind-is ∙ kind-at groups order p row group place.1 at)
+
+among-names : (groups order : List ℕ) (runs : List (ℕ × ℕ)) → Runs groups order runs → Perm order (counts.counting 0 (length groups))
+    → (group : ℕ) → counts.Among group (names-of groups order runs) ↔ counts.Among group groups
+among-names groups order runs facts once group =
+    ( λ there.
+        let back = names-back groups order runs there.0 group there.1 in
+        let run = back.0 in
+        let row = has_some order run.1 (starts-in groups order runs there.0 run facts back.1).1 in
+        let inside = once-below (length groups) order once run.1 row.0 row.1 in
+        let first : get_or order run.1 0 ≡ row.0 = read order run.1 row.0 0 row.1 in
+        (row.0, get_elem?-eq-get_or groups 0 inside ∙ ap (λ it. Some (get_or groups it 0)) (sym first) ∙ ap Some back.2)
+    , λ there.
+        let found = run-of groups order runs (length groups) there.0 group facts once (at_bound groups there.0 there.1) there.1 in
+        (found.1, names-at groups order runs found.1 found.2 found.4 ∙ ap Some found.7) )
+
+pub unsorted-names : (groups order : List ℕ) (runs : List (ℕ × ℕ)) → Runs groups order runs → Climbs groups order
+    → Perm order (counts.counting 0 (length groups)) → Names groups (names-of groups order runs)
+unsorted-names groups order runs facts climbs once =
+    ( among-names groups order runs facts once
+    , λ i j group at-i at-j.
+        let one = names-back groups order runs i group at-i in
+        let two = names-back groups order runs j group at-j in
+        one-kind groups order runs i j one.0 two.0 facts climbs one.1 two.1 (one.2 ∙ sym two.2) )
+
+-- ---- A run is as long as its group
+
+-- A sum of ones over a stretch, and nothing elsewhere.
+stretch : (f : ℕ → ℕ) (list : List ℕ) (a b : ℕ) → a ≤ b → b ≤ length list
+    → ((p x : ℕ) → get_elem? list p ≡ Some x → a ≤ p → p < b → f x ≡ 1)
+    → ((p x : ℕ) → get_elem? list p ≡ Some x → (p < a) ⊎ (b ≤ p) → f x ≡ 0)
+    → weighs f list + a ≡ b
+stretch f [] a b less inside one none = omega only (less, inside)
+stretch f (x ∷ rest) zero zero less inside one none =
+    let first = none zero x refl (inr omega) in
+    let later = stretch f rest zero zero omega omega (λ p y at low high. absurd (omega only high)) (λ p y at out. none (suc p) y at (inr omega)) in
+    omega only (first, later)
+stretch f (x ∷ rest) zero (suc b) less inside one none =
+    let first = one zero x refl omega omega in
+    let later = stretch f rest zero b omega (omega only inside) (λ p y at low high. one (suc p) y at omega (omega only high))
+      (λ p y at out. none (suc p) y at (elim out [ | inl low ↦ absurd (omega only low) | inr high ↦ inr (omega only high) ])) in
+    omega only (first, later)
+stretch f (x ∷ rest) (suc a) zero less inside one none = absurd (omega only less)
+stretch f (x ∷ rest) (suc a) (suc b) less inside one none =
+    let first = none zero x refl (inl omega) in
+    let later = stretch f rest a b (omega only less) (omega only inside)
+      (λ p y at low high. one (suc p) y at (omega only low) (omega only high))
+      (λ p y at out. none (suc p) y at (elim out [ | inl low ↦ inl (omega only low) | inr high ↦ inr (omega only high) ])) in
+    omega only (first, later)
+
+counted : (g : ℕ) (value : ℕ → ℕ) (base : ℕ) (list : List ℕ) → ((i x : ℕ) → get_elem? list i ≡ Some x → value (base + i) ≡ x)
+    → weighs (λ row. is g (value row)) (counts.counting base (length list)) ≡ counts.count g list
+counted g value base [] each = refl
+counted g value base (x ∷ rest) each =
+    let first : value base ≡ x = ap value (let it : base ≡ base + 0 = omega in it) ∙ each zero x refl in
+    let one = ap (is g) first in
+    let later = counted g value (base + 1) rest
+      (λ i y at. ap value (let it : base + 1 + i ≡ base + suc i = omega in it) ∙ each (suc i) y at) in
+    omega only (one, later)
+
+is-one : (g x : ℕ) → x ≡ g → is g x ≡ 1
+is-one g x same = grind only same
+
+is-none : (g x : ℕ) → x ≢ g → is g x ≡ 0
+is-none g x other = grind only other
+
+-- A place out of a run is of another group.
+other-kind : (groups order : List ℕ) (runs : List (ℕ × ℕ)) (s : ℕ) (run : ℕ × ℕ) (p : ℕ) → Runs groups order runs → Climbs groups order
+    → get_elem? runs s ≡ Some run → p < length order → (p < run.1) ⊎ (run.1 + run.0 ≤ p) → kind groups order p ≢ run_kind groups order run
+other-kind groups order runs s run p facts climbs at inside out same =
+    let covered = facts.once p inside in
+    let found = find-run p runs (omega only covered) in
+    let kind-is = facts.even found.0 found.1 found.2 p found.3 found.4 in
+    let one = one-kind groups order runs found.0 s found.1 run facts climbs found.2 at (sym kind-is ∙ same) in
+    let equal : found.1 ≡ run = grind only (found.2, at, one) in
+    let low : run.1 ≤ p = subst (λ (it : ℕ × ℕ). it.1 ≤ p) equal found.3 in
+    let high : p < run.1 + run.0 = subst (λ (it : ℕ × ℕ). p < it.1 + it.0) equal found.4 in
+    omega only (out, low, high)
+
+pub run-size : (groups order : List ℕ) (runs : List (ℕ × ℕ)) (s : ℕ) (run : ℕ × ℕ) → Runs groups order runs → Climbs groups order
+    → Perm order (counts.counting 0 (length groups)) → get_elem? runs s ≡ Some run → run.0 ≡ counts.count (run_kind groups order run) groups
+run-size groups order runs s run facts climbs once at =
+    let g = run_kind groups order run in
+    let value : ℕ → ℕ = λ row. get_or groups row 0 in
+    let kind-is : (p x : ℕ) → get_elem? order p ≡ Some x → value x ≡ kind groups order p =
+      λ p x there. ap (λ it. get_or groups it 0) (sym (read order p x 0 there)) in
+    let here = stretch (λ row. is g (value row)) order run.1 (run.1 + run.0) omega (facts.inside s run at)
+      (λ p x there low high. is-one g (value x) (kind-is p x there ∙ facts.even s run at p low high))
+      (λ p x there out. is-none g (value x) (λ same.
+        other-kind groups order runs s run p facts climbs at (at_bound order p there) out (sym (kind-is p x there) ∙ same))) in
+    let moved = weighs-perm (λ row. is g (value row)) once in
+    let all = counted g value 0 groups (λ i x there. ap value (let it : 0 + i ≡ i = omega in it) ∙ read groups i x 0 there) in
+    omega only (here, moved, all)
+
+-- ---- Rows of folds, by the sizes of runs
+
+abbrev pub rows-of : List (ℕ × ℕ) → List ℕ → ℕ → ℕ
+rows-of _ [] fold = 0
+rows-of [] (_ ∷ _) fold = 0
+rows-of (run ∷ runs) (pick ∷ picks) fold = cond (eqb pick fold) run.0 0 + rows-of runs picks fold
+
+rows-none : (runs : List (ℕ × ℕ)) (fold : ℕ) → rows-of runs [] fold ≡ 0
+rows-none runs fold = refl
+
+rows-snoc : (runs : List (ℕ × ℕ)) (picks : List ℕ) (run : ℕ × ℕ) (pick fold : ℕ) → get_elem? runs (length picks) ≡ Some run
+    → rows-of runs (picks ++ [ pick ]) fold ≡ rows-of runs picks fold + cond (eqb pick fold) run.0 0
+rows-snoc [] picks run pick fold at = absurd (grind only at)
+rows-snoc (first ∷ rest) [] run pick fold at =
+    let same : first ≡ run = grind only at in
+    ap (λ (it : ℕ × ℕ). cond (eqb pick fold) it.0 0 + 0) same ∙ (let turn : cond (eqb pick fold) run.0 0 + 0 ≡ 0 + cond (eqb pick fold) run.0 0 = omega in turn)
+rows-snoc (first ∷ rest) (top ∷ picks) run pick fold at =
+    let later = rows-snoc rest picks run pick fold at in omega only later
+
+pub few-rows : (runs : List (ℕ × ℕ)) (picks : List ℕ) (fold : ℕ) → rows-of runs picks fold ≤ total (take (length picks) runs)
+few-rows runs [] fold = omega
+few-rows [] (pick ∷ picks) fold = omega
+few-rows (run ∷ rest) (pick ∷ picks) fold =
+    let later = few-rows rest picks fold in
+    let one : cond (eqb pick fold) run.0 0 ≤ run.0 = elim (same_or_not pick fold) [
+      | inl same ↦ let is-all : cond (eqb pick fold) run.0 0 ≡ run.0 = grind only same in omega only is-all
+      | inr apart ↦ let none : cond (eqb pick fold) run.0 0 ≡ 0 = grind only apart in omega only none
+      ] in
+    omega only (later, one)
+
+held-is : (groups order : List ℕ) (runs : List (ℕ × ℕ)) (picks : List ℕ) (fold : ℕ)
+    → ((s : ℕ) (run : ℕ × ℕ) → get_elem? runs s ≡ Some run → run.0 ≡ counts.count (run_kind groups order run) groups)
+    → held groups (names-of groups order runs) picks fold ≡ rows-of runs picks fold
+held-is groups order runs [] fold sized = refl
+held-is groups order [] (pick ∷ picks) fold sized = refl
+held-is groups order (run ∷ rest) (pick ∷ picks) fold sized =
+    ap (λ it. cond (eqb pick fold) it 0 + held groups (names-of groups order rest) picks fold) (sym (sized zero run refl))
+      ∙ ap (λ it. cond (eqb pick fold) run.0 0 + it) (held-is groups order rest picks fold (λ s. sized (suc s)))
+
+least-same : (count pick : ℕ) (one other : ℕ → ℕ) → ((fold : ℕ) → other fold ≡ one fold) → Least count one pick → Least count other pick
+least-same count pick one other same (inside, least) =
+    (inside, λ fold less.
+      let both = least fold less in
+      let a = same pick in
+      let b = same fold in
+      (omega only (both, a, b), λ early. let strict = both.1 early in omega only (strict, a, b)))
+
+-- ---- Loads
+
+mem-weighs : {A : Type 0} (weight : A → ℕ) (list : List A) (item : A) → Mem item list → weight item ≤ weighs weight list
+mem-weighs weight [] item here = absurd (not-mem-nil here)
+mem-weighs weight (first ∷ rest) item here =
+    Or.elim le_prop (eq-or-mem_of_mem-cons here)
+      (λ same. let equal = ap weight same in omega only equal)
+      (λ there. let later = mem-weighs weight rest item there in omega only later)
+
+find-load : (fold : ℕ) (loads : List Load) → 0 < weighs (named fold) loads → (load : Load) × Mem load loads × (load.field-0.1 ≡ fold)
+find-load fold [] some = absurd (omega only some)
+find-load fold (load ∷ rest) some = elim (same_or_not load.field-0.1 fold) [
+    | inl same ↦ (load, mem-cons_self, same)
+    | inr apart ↦
+        let none : named fold load ≡ 0 = grind only apart in
+        let later = find-load fold rest (omega only (some, none)) in (later.0, mem-cons_of_mem load later.1, later.2)
+    ]
+
+-- How the first `r` runs were dealt: each to the fold with the fewest rows.
+pub record Greedy (k r : ℕ) (runs : List (ℕ × ℕ)) (loads : List Load) (Into : ℕ × ℕ → ℕ → Type 0) : Type 0 where
+  pub picks : List ℕ
+  pub long : length picks ≡ r
+  pub exact : (load : Load) → Mem load loads → size load ≡ rows-of runs picks load.field-0.1
+  pub least : (i pick : ℕ) → get_elem? picks i ≡ Some pick → Least k (rows-of runs (take i picks)) pick
+  pub into : (s pick : ℕ) (run : ℕ × ℕ) → get_elem? picks s ≡ Some pick → get_elem? runs s ≡ Some run → Into run pick
+
+pub greedy-start : {k : ℕ} {runs : List (ℕ × ℕ)} {Into : ℕ × ℕ → ℕ → Type 0} (loads : List Load) → weighs size loads ≡ 0 → Greedy k 0 runs loads Into
+greedy-start loads light = record {
+    picks = [];
+    long = refl;
+    exact = λ load here. let small = mem-weighs size loads load here in omega only (small, light);
+    least = λ i pick at. absurd (grind only at);
+    into = λ s pick run at. absurd (grind only at);
+  }
+
+take-snoc : (list : List ℕ) (last i : ℕ) → i ≤ length list → take i (list ++ [ last ]) ≡ take i list
+take-snoc list last zero less = refl
+take-snoc [] last (suc i) less = absurd (omega only less)
+take-snoc (first ∷ rest) last (suc i) less = ap (λ it. first ∷ it) (take-snoc rest last i (omega only less))
+
+take-full : (list : List ℕ) → take (length list) list ≡ list
+take-full [] = refl
+take-full (first ∷ rest) = ap (λ it. first ∷ it) (take-full rest)
+
+below-one : (fold k : ℕ) → fold < k → below fold k ≡ 1
+below-one fold k less = grind only less
+
+-- The top of the heap is the fold with the fewest rows, and of several the first.
+top-least : {k r : ℕ} {runs : List (ℕ × ℕ)} {Into : ℕ × ℕ → ℕ → Type 0} (loads rest : List Load) (top : Load)
+    → Fair k r loads → (greedy : Greedy k r runs loads Into) → Perm (top ∷ rest) loads
+    → ((load : Load) → Mem load loads → (size top < size load) ⊎ ((size top ≡ size load) × (top.field-0.1 ≤ load.field-0.1)))
+    → Least k (rows-of runs greedy.picks) top.field-0.1
+top-least {k} {r} {runs} loads rest top fair greedy took least =
+    let top-is = greedy.exact top (Perm.subset took top mem-cons_self) in
+    ( fold-below loads rest top fair took
+    , λ fold less.
+        let one = fair.ids fold ∙ below-one fold k less in
+        let found = find-load fold loads (omega only one) in
+        let load = found.0 in
+        let load-is = greedy.exact load found.1 ∙ ap (rows-of runs greedy.picks) found.2 in
+        let order = least load found.1 in
+        let named-is = found.2 in
+        ( omega only (top-is, load-is, order), λ early. omega only (top-is, load-is, order, named-is, early) ) )
+
+pub greedy-next : {k r next-r : ℕ} {runs : List (ℕ × ℕ)} {Old New : ℕ × ℕ → ℕ → Type 0} (loads rest new : List Load) (top next : Load) (run : ℕ × ℕ)
+    → Fair k r loads → Greedy k r runs loads Old → Perm (top ∷ rest) loads → Perm new (next ∷ rest)
+    → next.field-0.1 ≡ top.field-0.1 → size next ≡ size top + run.0 → get_elem? runs r ≡ Some run → next-r ≡ r + 1
+    → ((load : Load) → Mem load loads → (size top < size load) ⊎ ((size top ≡ size load) × (top.field-0.1 ≤ load.field-0.1)))
+    → ((s pick : ℕ) (one : ℕ × ℕ) → s < r → get_elem? runs s ≡ Some one → Old one pick → New one pick) → New run top.field-0.1
+    → Greedy k next-r runs new New
+greedy-next {k} {r} {next-r} {runs} {Old} {New} loads rest new top next run fair before took put same grows at up least kept mine =
+    let id = top.field-0.1 in
+    let long = before.long in
+    let here : get_elem? runs (length before.picks) ≡ Some run = ap (get_elem? runs) long ∙ at in
+    record {
+      picks = before.picks ++ [ id ];
+      long = snoc-long before.picks id ∙ (omega only (long, up));
+      exact = λ load inside.
+        let more = rows-snoc runs before.picks run id load.field-0.1 here in
+        Or.elim (ℕ_set _ _) (eq-or-mem_of_mem-cons (Perm.subset put load inside))
+          (λ is-next.
+            let name = ap (λ (it : Load). it.field-0.1) is-next ∙ same in
+            let full = ap size is-next ∙ grows in
+            let was = before.exact top (Perm.subset took top mem-cons_self) in
+            let equal = ap (rows-of runs before.picks) name in
+            let all : cond (eqb id load.field-0.1) run.0 0 ≡ run.0 = grind only name in
+            omega only (full, was, more, equal, all))
+          (λ in-rest.
+            let one = weighs-perm (named id) took in
+            let only-one = fair.ids id ∙ below-one id k (fold-below loads rest top fair took) in
+            let self = is-same id in
+            let rest-has = mem-weighs (named id) rest load in-rest in
+            let apart : id ≢ load.field-0.1 = λ is-id. let hit = is-one id load.field-0.1 (sym is-id) in omega only (one, only-one, self, rest-has, hit) in
+            let none : cond (eqb id load.field-0.1) run.0 0 ≡ 0 = grind only apart in
+            let was = before.exact load (Perm.subset took load (mem-cons_of_mem top in-rest)) in
+            omega only (was, more, none));
+      least = λ i pick there. elim (snoc-at before.picks id i pick there) [
+        | inl old ↦
+            subst (λ it. Least k (rows-of runs it) pick) (sym (take-snoc before.picks id i (let less = at_bound before.picks i old in omega only less)))
+              (before.least i pick old)
+        | inr new ↦
+            let whole : take i (before.picks ++ [ id ]) ≡ before.picks =
+              ap (λ n. take n (before.picks ++ [ id ])) new.0 ∙ take-snoc before.picks id (length before.picks) omega ∙ take-full before.picks in
+            subst (λ it. Least k (rows-of runs it) pick) (sym whole)
+              (subst (Least k (rows-of runs before.picks)) (sym new.1) (top-least loads rest top fair before took least))
+        ];
+      into = λ s pick one at-pick at-run. elim (snoc-at before.picks id s pick at-pick) [
+        | inl old ↦ kept s pick one (let less = at_bound before.picks s old in omega only (less, long)) at-run (before.into s pick one old at-run)
+        | inr new ↦
+            let equal : run ≡ one = let place = new.0 in grind only (here, at-run, place) in
+            subst (λ it. New it pick) equal (subst (New run) (sym new.1) mine)
+        ];
+    }
+
+-- ---- All together
+
+pub spread : (groups order ids : List ℕ) (k r : ℕ) (old runs : List (ℕ × ℕ)) (loads : List Load) → Runs groups order runs → Climbs groups order
+    → Perm order (counts.counting 0 (length groups)) → length ids ≡ length groups → r ≡ length runs → Greedy k r runs loads (Dealt ids order)
+    → Apart old
+    → ((i j : ℕ) (x y : ℕ × ℕ) → i < j → get_elem? runs i ≡ Some x → get_elem? runs j ≡ Some y → y.0 ≤ x.0)
+    → (from : ℕ → ℕ) → ((i : ℕ) (it : ℕ × ℕ) → get_elem? runs i ≡ Some it → get_elem? old (from i) ≡ Some it)
+    → ((i j : ℕ) (x y : ℕ × ℕ) → i < j → get_elem? runs i ≡ Some x → get_elem? runs j ≡ Some y → x.0 ≡ y.0 → from i < from j)
+    → Spread groups k (Grouped ids)
+spread groups order ids k r old runs loads facts climbs once long all greedy apart sorted from comes up =
+    let sized : (s : ℕ) (run : ℕ × ℕ) → get_elem? runs s ≡ Some run → run.0 ≡ counts.count (run_kind groups order run) groups =
+      λ s run at. run-size groups order runs s run facts climbs once at in
+    let names = names-of groups order runs in
+    ( names, greedy.picks
+    , greedy.long ∙ all ∙ sym (names-long groups order runs)
+    , long
+    , (λ row place group fold at-row at-name at-pick.
+        let back = names-back groups order runs place group at-name in
+        let found = run-of groups order runs (length groups) row group facts once (at_bound groups row at-row) at-row in
+        let same-place = one-kind groups order runs found.1 place found.2 back.0 facts climbs found.4 back.1 (found.7 ∙ sym back.2) in
+        let into = greedy.into found.1 fold found.2 (ap (get_elem? greedy.picks) same-place ∙ at-pick) found.4 in
+        into found.0 row found.5 found.6 found.3)
+    , (λ i pick at.
+        least-same k pick (rows-of runs (take i greedy.picks)) (held groups names (take i greedy.picks))
+          (λ fold. held-is groups order runs (take i greedy.picks) fold sized) (greedy.least i pick at))
+    , ( among-names groups order runs facts once
+      , λ i j a b less at-i at-j.
+          let one = names-back groups order runs i a at-i in
+          let two = names-back groups order runs j b at-j in
+          let x = one.0 in
+          let y = two.0 in
+          let size-x = sized i x one.1 ∙ ap (λ it. counts.count it groups) one.2 in
+          let size-y = sized j y two.1 ∙ ap (λ it. counts.count it groups) two.2 in
+          let falls = sorted i j x y less one.1 two.1 in
+          let cases : (y.0 < x.0) ⊎ (x.0 ≡ y.0) = omega only falls in
+          elim cases [
+            | inl strict ↦ inl (omega only (strict, size-x, size-y))
+            | inr equal ↦
+                let before = apart (from i) (from j) x y (up i j x y less one.1 two.1 equal) (comes i x one.1) (comes j y two.1) in
+                let rise = kinds-rise groups order climbs x.1 y.1 (omega only before) (starts-in groups order runs j y facts two.1).1 in
+                let named-x = one.2 in
+                let named-y = two.2 in
+                let other : a ≢ b = λ same. let one-place = one-kind groups order runs i j x y facts climbs one.1 two.1 (named-x ∙ same ∙ sym named-y) in omega only (one-place, less) in
+                inr (omega only (equal, size-x, size-y), omega only (rise, named-x, named-y, other))
+            ] ) )

@@ -115,6 +115,9 @@ fn runs(groups: &[usize], order: &[usize]) -> Vec<(usize, usize)>
     ensures inside { specs.Runs (length order.now) result }
     ensures once { (place : ℕ) → place < length order.now → specs.covering place result ≡ 1 }
     ensures closed { (i : ℕ) (run : _) → get_elem? result i ≡ Some run → specs.Closed groups.now order.now run }
+    ensures even { (i : ℕ) (run : _) → get_elem? result i ≡ Some run → specs.Even groups.now order.now run }
+    ensures total { specs.total result ≡ length order.now }
+    ensures apart { specs.Apart result }
 {
     let mut runs = Vec::new();
     let mut start = 0usize;
@@ -197,6 +200,13 @@ impl FoldPlan {
         ensures rows { (it : _) → result ≡ Ok it → specs.size it.rows ≡ length groups.now }
         ensures count { (it : _) → result ≡ Ok it → it.count ≡ k }
         ensures whole { (it : _) → result ≡ Ok it → specs.Whole groups.now it.rows }
+        ensures spread { (it : _) → result ≡ Ok it → specs.Spread groups.now k it.rows }
+        ensures told {
+            elim result [
+              | Err error ↦ specs.groups_refuse groups.now k (Some error)
+              | Ok _ ↦ specs.groups_refuse groups.now k None
+              ]
+        }
     {
         let order = row_order(groups.len(), k, None)?;
         let order = arranged(&order, groups);
@@ -217,7 +227,7 @@ impl FoldPlan {
                 return Err(Error::InvalidSplit);
             };
             deal(&mut assignment, &order, start, start + size, id);
-            loads.push(Reverse((load.saturating_add(size), id)));
+            loads.push(Reverse((load + size, id)));
             r += 1;
         }
         Ok(FoldPlan { rows: FoldRows::Grouped(assignment), count: k })

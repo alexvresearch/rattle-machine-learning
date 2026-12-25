@@ -12,6 +12,7 @@ from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use None, Option, Some, ⊤
 from Rattle.model_selection.crate.proofs.Blocks use weighs
 from Rattle.model_selection.crate.proofs.Groups use Dealt, empty, Fair, heavy, named, size
+from Rattle.model_selection.crate.proofs.Dealing use Greedy
 from Rattle.model_selection.crate.proofs.Strata use below
 from Rattle.model_selection.specs use turning
 from Rattle.core.specs.Traits.Cmp use Less
@@ -49,6 +50,10 @@ folds-runs = record {
     once : (place : ℕ) → place < now.start → specs.covering place now.runs ≡ 1;
     ahead : (place : ℕ) → now.start ≤ place → specs.covering place now.runs ≡ 0;
     closed : (i : ℕ) (run : _) → get_elem? now.runs i ≡ Some run → specs.Closed now.groups.now now.order.now run;
+    even : (i : ℕ) (run : _) → get_elem? now.runs i ≡ Some run → specs.Even now.groups.now now.order.now run;
+    total : specs.total now.runs ≡ now.start;
+    ends : (i : ℕ) (run : _) → get_elem? now.runs i ≡ Some run → run.1 + run.0 ≤ now.start;
+    apart : specs.Apart now.runs;
   };
 }
 
@@ -66,12 +71,14 @@ folds-impl-FoldPlan-grouped = record {
     light : weighs size now.loads ≡ 0;
   };
   loop-r = λ now. record {
+    inside : now.r ≤ length now.runs;
     long : length now.assignment ≡ length now.groups.now;
     fair : Fair now.k now.r now.loads;
     placed : (s : ℕ) (run : ℕ × ℕ) → s < now.r → get_elem? now.runs s ≡ Some run
       → (id : ℕ) × Dealt now.assignment now.order run id;
     loaded : (fold : ℕ) → 0 < weighs (heavy fold) now.loads
       → (s : ℕ) × (run : ℕ × ℕ) × (s < now.r) × (get_elem? now.runs s ≡ Some run) × Dealt now.assignment now.order run fold;
+    greedy : Greedy now.k now.r now.runs now.loads (Dealt now.assignment now.order);
   };
 }
 
