@@ -1,5 +1,50 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.draws.crate.needs {𝓁} as goal
+use Rattle.draws.specs as specs
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
 
 pub ruleset default_tactic = (auto)
+
+skip-is : (bound n skip space : ℕ) → n ≡ bound → bound < space → space ≡ 2 ^ 64 → skip ≡ ((18446744073709551615 - n) + 1) % n
+    → skip ≡ specs.skipped bound
+skip-is bound n skip space same small wide is =
+    let part : (18446744073709551615 - n) + 1 ≡ 2 ^ 64 - bound = omega only (same, small, wide) in
+    is ∙ ap (λ it. it % n) part ∙ ap (λ it. (2 ^ 64 - bound) % it) same
+
+pub impl-Draws-index-loop-draw-init : goal.impl-Draws-index-loop-draw-init-goal
+impl-Draws-index-loop-draw-init known = (0, refl, λ j never. absurd (omega only never))
+
+pub impl-Draws-index-loop-draw-preserved : goal.impl-Draws-index-loop-draw-preserved-goal
+impl-Draws-index-loop-draw-preserved known =
+    let (n, state, before) = known.loop-draw.invariant in
+    let old = known.args.self.old.field-0 in
+    let skip = skip-is known.args.bound known.n.result known.skip.result _ known.n.is known.ranges.bound known.wide_words.address_space known.skip.is in
+    let moved : known.borrow-next.new.field-0 ≡ specs.after (suc n) old = known.next-draw.ensures.moves ∙ ap specs.moved state in
+    let less = known.if-draw-skip.is in
+    ( suc n, moved
+    , λ j below.
+        let cases : (j < n) ⊎ (j ≡ n) = omega only below in
+        elim cases [
+          | inl early ↦ before j early
+          | inr last ↦
+              let same : known.next-draw.result ≡ specs.drawn (specs.after (suc j) old) =
+                known.next-draw.ensures.draws ∙ ap specs.drawn (moved ∙ ap (λ it. specs.after (suc it) old) (sym last)) in
+              omega only (same, skip, less)
+          ] )
+
+pub impl-Draws-index-returns-then-draw-skip-clause-settled : goal.impl-Draws-index-returns-then-draw-skip-clause-settled-goal
+impl-Draws-index-returns-then-draw-skip-clause-settled known =
+    let (n, state, before) = known.loop-draw.invariant in
+    let old = known.args.self.old.field-0 in
+    let skip = skip-is known.args.bound known.n.result known.skip.result _ known.n.is known.ranges.bound known.wide_words.address_space known.skip.is in
+    let end = known.end-self in
+    let moved : known.args.self.new.field-0 ≡ specs.after (suc n) old =
+      ap (λ it. it.field-0) end ∙ known.next-draw.ensures.moves ∙ ap specs.moved state in
+    let same : known.next-draw.result ≡ specs.drawn known.args.self.new.field-0 =
+      known.next-draw.ensures.draws ∙ ap (λ it. specs.drawn it.field-0) (sym end) in
+    let more = known.if-draw-skip.is in
+    (n, moved, (omega only (same, skip, more)), before)

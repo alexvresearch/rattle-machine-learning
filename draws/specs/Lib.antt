@@ -1,4 +1,5 @@
-from Prim.Native.Nat use bit_xor, ℕ, ◌+◌, ◌*◌, ◌%◌, ◌/◌, ◌^◌
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from std.Path use ◌≡◌
 
 -- SplitMix64. The state moves on by a fixed odd step.
 abbrev pub moved : ℕ → ℕ
@@ -13,3 +14,18 @@ abbrev pub drawn : ℕ → ℕ
 drawn state =
     let n = stirred 27 0x94d049bb133111eb (stirred 30 0xbf58476d1ce4e5b9 state) in
     bit_xor n (n / 2 ^ 31)
+
+-- The state after so many steps.
+abbrev pub after : ℕ → ℕ → ℕ
+after zero state = state
+after (suc n) state = moved (after n state)
+
+-- Numbers below this one are drawn again, so that each index is as likely.
+abbrev pub skipped : ℕ → ℕ
+skipped bound = (2 ^ 64 - bound) % bound
+
+-- The state at the first number that isn't drawn again.
+abbrev pub Settled : (bound old new : ℕ) → Type 0
+Settled bound old new =
+    (n : ℕ) × (new ≡ after (suc n) old) × (skipped bound ≤ drawn new)
+      × ((j : ℕ) → j < n → drawn (after (suc j) old) < skipped bound)
