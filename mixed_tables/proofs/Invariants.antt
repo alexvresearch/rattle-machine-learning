@@ -6,9 +6,11 @@ use Rattle.counting.specs as texts
 use Rattle.scaling.specs as scaling
 from Rattle.core.specs.Traits.Cmp use Less, text_cmp
 from Rattle.mixed_tables.types use Numeric, table-Column
+from Rattle.core.specs.Numbers.F64.Plain use is_infinite
 from Rattle.numeric.specs use zero
+from Rattle.tables.specs use infinite_fault
 from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
-from RattleGenerated.Prelude use Option, Some, ⊤
+from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Float use Float
 from RattleOwnership.References use RefValue
 from Rattle.std.contracts use string-String-read-Hidden
@@ -142,8 +144,26 @@ schema-impl-MixedSchema-encode = record {
 
 abbrev pub table-valid_names : goal.table-valid_names-given {0}
 table-valid_names = record {
-  loop-i = λ _. ⊤;
-  loop-i-2 = λ now. 1 ≤ now.i;
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.names.now;
+    long : length now.sorted ≡ now.i;
+    same : (j : ℕ) (text : texts.Text) → j < now.i
+      → (get_elem? now.sorted j ≡ Some (record { now = text })) ↔ (get_elem? now.names.now j ≡ Some text);
+    full : (j : ℕ) (name : texts.Text) → j < now.i → get_elem? now.names.now j ≡ Some name → 0 < length name;
+  };
+  loop-i-2 = λ now. record {
+    some : 1 ≤ now.i;
+    apart : (j : ℕ) (x y : RefValue texts.Text) → j + 1 < now.i → get_elem? now.sorted j ≡ Some x → get_elem? now.sorted (j + 1) ≡ Some y
+      → x.now ≡ y.now → ⊥;
+  };
+}
+
+abbrev pub table-has_infinite : goal.table-has_infinite-given {0}
+table-has_infinite = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.values.now;
+    calm : (j : ℕ) (x : Float) → j < now.i → get_elem? now.values.now j ≡ Some x → is_infinite x ≡ false;
+  };
 }
 
 abbrev pub table-impl-Column-categorical : goal.table-impl-Column-categorical-given {0}
@@ -178,7 +198,9 @@ abbrev pub table-impl-Table-new : goal.table-impl-Table-new-given {0}
 table-impl-Table-new = record {
   loop-name = λ now. (length now.names ≡ length now.columns) × specs.Even now.rows now.columns
     × (now.names ++ specs.field-names now.name-iterator ≡ specs.field-names now.args.fields)
-    × (now.columns ++ specs.field-columns now.name-iterator ≡ specs.field-columns now.args.fields);
+    × (now.columns ++ specs.field-columns now.name-iterator ≡ specs.field-columns now.args.fields)
+    × (specs.columns_fault now.rows (specs.field-columns now.name-iterator) ≡ specs.columns_fault now.rows (specs.field-columns now.args.fields))
+    × specs.Tame now.columns;
 }
 
 abbrev pub table-impl-Table-select : goal.table-impl-Table-select-given {0}
@@ -188,6 +210,7 @@ table-impl-Table-select = record {
     inside : now.c ≤ length now.self.now.columns;
     long : length now.columns ≡ now.c;
     even : specs.Even (length now.indices.now) now.columns;
+    tame : specs.Tame now.columns;
     chosen : (d : ℕ) (column : table-Column) → d < now.c → get_elem? now.self.now.columns d ≡ Some column
       → (chosen : table-Column) × (get_elem? now.columns d ≡ Some chosen) × specs.Chosen now.indices.now column chosen;
   };
@@ -199,18 +222,21 @@ table-impl-Table-numeric = record {
     inside : now.c ≤ length now.self.now.columns;
     long : length now.numeric ≡ specs.numerics (take now.c now.self.now.columns);
     even : (i : ℕ) (item : _) → get_elem? now.numeric i ≡ Some item → length item.now ≡ now.rows;
+    tame : (i : ℕ) (item : _) → get_elem? now.numeric i ≡ Some item → infinite_fault item.now ≡ None;
     found : (d : ℕ) (values : List Float) → d < now.c → get_elem? now.self.now.columns d ≡ Some (Numeric values)
       → get_elem? now.numeric (specs.place now.self.now.columns d) ≡ Some (record { now = values });
   };
   loop-i = λ now. record {
     inside : now.i ≤ now.rows;
     long : length now.values ≡ now.i * length now.numeric;
+    tame : infinite_fault now.values ≡ None;
     done : (a p : ℕ) (values : RefValue (List Float)) (value : Float) → a < now.i → get_elem? now.numeric p ≡ Some values
       → get_elem? values.now a ≡ Some value → get_or now.values (a * length now.numeric + p) zero ≡ value;
   };
   loop-j = λ now. record {
     inside : now.j ≤ length now.numeric;
     long : length now.values ≡ now.i * length now.numeric + now.j;
+    tame : infinite_fault now.values ≡ None;
     done : (a p : ℕ) (values : RefValue (List Float)) (value : Float) → (a < now.i) ⊎ ((a ≡ now.i) × (p < now.j))
       → get_elem? now.numeric p ≡ Some values
       → get_elem? values.now a ≡ Some value → get_or now.values (a * length now.numeric + p) zero ≡ value;

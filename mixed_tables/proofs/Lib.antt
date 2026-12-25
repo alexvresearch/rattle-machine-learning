@@ -13,6 +13,18 @@ from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.core.specs.Traits.Clone use all_equal, IsEquality
 pub mod Layout
 pub mod Sums
+pub mod Names
+pub mod Checks
+from Rattle.mixed_tables.crate.proofs.Names use Climbing, names-good, names-repeat
+from Rattle.mixed_tables.crate.proofs.Checks use
+    calm-all, calm-each, calm-snoc, column-good, column-short, column-wild, outside-none, outside-some, tame-chosen, top, unmade, wild
+from Rattle.tables.specs use infinite_fault
+from Rattle.tables.specs.Faults use new-sized, told-err
+from Rattle.tables.types use InvalidParameter, LengthMismatch, NonFinite
+from Rattle.core.specs.Numbers.F64.Plain use is_infinite
+from Rattle.core.specs.Lemmas.Traits.Hash use same_text
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.counting.specs.Names use same-name
 from Rattle.mixed_tables.crate.proofs.Sums use
     cell, clones-long, Each, each-snoc, height-is, numerics-few, numerics-next, row-long, snoc-long, spread-next, take-all
 from Rattle.mixed_tables.crate.proofs.Layout use
@@ -26,8 +38,8 @@ use Rattle.wire.specs as wire
 from RattleGenerated.Prelude use None, Ok, Option, Result, Some
 from RattleLanguage.Options use is_some
 from native.List use drop, drop_of_length-le, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, set, take
-from std.Bool use false, true
-from std.List use append-nil, append_assoc, List, [], ◌∷◌, ◌++◌
+from std.Bool use Bool, false, true
+from std.List use append-nil, append_assoc, List, [], ◌∷◌, ◌++◌, Permᴰ
 from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
 from std.Option use none, some
 from std.Path use Path, ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
@@ -498,6 +510,297 @@ schema-put_labels-returns-clause-known known _ strict i word at-i =
     let less = at_bound known.args.words.now i at-i in
     known.loop-i.invariant.known strict i word (omega only (less, known.loop-i-test.is, known.len.ensures.value)) at-i
 
+-- ---- Which names and tables are refused
+
+-- What a yes or a no says.
+no : {A B : Type 0} (result : Bool) → result ≡ false → elim result [ true ↦ A | false ↦ B ] → B
+no {A} {B} result is = subst (λ (it : Bool). elim it [ true ↦ A | false ↦ B ]) is
+
+yes : {A B : Type 0} (result : Bool) → result ≡ true → elim result [ true ↦ A | false ↦ B ] → A
+yes {A} {B} result is = subst (λ (it : Bool). elim it [ true ↦ A | false ↦ B ]) is
+
+names-pass : (known : goal.table-impl-Table-new-at-invariant_of-result) → specs.Named known.loop-name.names
+names-pass known =
+    subst specs.Named known.deref-2.ensures.value
+      (yes known.valid_names.result known.if-not-valid_names.is known.valid_names.ensures.value)
+
+pub table-valid_names-loop-i-preserved : goal.table-valid_names-loop-i-preserved-goal
+table-valid_names-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let i = known.loop-i.i in
+    let names = known.args.names.now in
+    let word = known.element-names.value in
+    let pushed = known.push.ensures.value in
+    let text : known.as_str.result.now ≡ word = known.as_str.ensures.value in
+    let here : get_elem? names i ≡ Some word = known.element-names.is in
+    record {
+      inside = omega only (at_bound names i here, next);
+      long = ap length pushed ∙ snoc-long known.loop-i.sorted _ ∙ ap (λ it. it + 1) before.long ∙ sym next;
+      same = λ j label less.
+        let cases : (j < i) ⊎ (j ≡ i) = omega only (less, next) in
+        elim cases [
+          | inl old ↦
+              let kept = ap (λ it. get_elem? it j) pushed ∙ early-same known.loop-i.sorted [ known.as_str.result ] j (omega only (old, before.long)) in
+              subst (λ it. (it ≡ Some (record { now = label })) ↔ (get_elem? names j ≡ Some label)) (sym kept) (before.same j label old)
+          | inr now ↦
+              let mine : get_elem? known.borrow-push.new j ≡ Some known.as_str.result =
+                ap (λ it. get_elem? it j) pushed ∙ place-last known.loop-i.sorted known.as_str.result j (omega only (now, before.long)) in
+              let given : get_elem? names j ≡ Some word = ap (get_elem? names) now ∙ here in
+              ( λ at. given ∙ ap (λ it. Some it) (sym text ∙ ap (λ it. it.now) (some-same (sym mine ∙ at)))
+              , λ at. mine ∙ ap (λ it. Some (record { now = it })) (text ∙ some-same (sym given ∙ at)) )
+          ];
+      full = λ j name less at.
+        let cases : (j < i) ⊎ (j ≡ i) = omega only (less, next) in
+        elim cases [
+          | inl old ↦ before.full j name old at
+          | inr now ↦
+              let same : word ≡ name = some-same (sym here ∙ ap (get_elem? names) (sym now) ∙ at) in
+              let some = known.is_empty-2.ensures.value in
+              let is = known.if-is_empty-2.is in
+              subst (λ it. 0 < length it) same (grind only (some, is))
+          ];
+    }
+
+pub table-valid_names-loop-i-2-preserved : goal.table-valid_names-loop-i-2-preserved-goal
+table-valid_names-loop-i-2-preserved known =
+    let before = known.loop-i-2.invariant in
+    let next = known.i.is in
+    let i = known.loop-i-2.i in
+    let list = known.borrow-deref_mut.new in
+    let one : get_elem? list (i - 1) ≡ Some known.element-value.value =
+      ap (λ it. get_elem? it (i - 1)) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let two : get_elem? list i ≡ Some known.element-value-2.value =
+      ap (λ it. get_elem? it i) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
+    record {
+      some = omega only next;
+      apart = λ j x y less first second equal.
+        let cases : (j + 1 < i) ⊎ (j + 1 ≡ i) = omega only (less, next) in
+        elim cases [
+          | inl old ↦ before.apart j x y old first second equal
+          | inr now ↦
+              let place : j ≡ i - 1 = omega only now in
+              let same-1 : x ≡ known.element-value.value = some-same (sym first ∙ ap (get_elem? list) place ∙ one) in
+              let same-2 : y ≡ known.element-value-2.value = some-same (sym second ∙ ap (get_elem? list) now ∙ two) in
+              let both : known.element-value.value.now ≡ known.element-value-2.value.now =
+                ap (λ it. it.now) (sym same-1) ∙ equal ∙ ap (λ it. it.now) same-2 in
+              let tie : text_eq known.element-value.value.now known.element-value-2.value.now ≡ true =
+                ap (text_eq known.element-value.value.now) (sym both) ∙ same-name known.element-value.value.now in
+              let other = sym known.eq.ensures.value ∙ known.if-eq.is in
+              absurd (grind only (tie, other))
+          ];
+    }
+
+pub table-valid_names-returns-then-eq : goal.table-valid_names-returns-then-eq-goal
+table-valid_names-returns-then-eq known =
+    let before = known.loop-i.invariant in
+    let n = known.loop-i.i in
+    let names = known.args.names.now in
+    let list = known.borrow-deref_mut.new in
+    let i = known.loop-i-2.i in
+    let moves = subst (λ it. Permᴰ it known.borrow-deref_mut.new) known.deref_mut.ensures.before
+      (subst (λ it. Permᴰ known.deref_mut.result.old it) known.deref_mut.ensures.after known.sort.ensures.moves) in
+    names-repeat names known.loop-i.sorted list n before.long
+      (let test = known.loop-i-test.is in let count = known.len-2.ensures.value in omega only (test, count)) before.same moves
+      (i - 1) known.element-value.value known.element-value-2.value
+      (ap (λ it. get_elem? it (i - 1)) (sym known.deref.ensures.value) ∙ known.element-value.is)
+      (ap (get_elem? list) (let some = known.loop-i-2.invariant.some in let it : i - 1 + 1 ≡ i = omega only some in it)
+        ∙ ap (λ it. get_elem? it i) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is)
+      (same_text known.element-value.value.now known.element-value-2.value.now (sym known.eq.ensures.value ∙ known.if-eq.is))
+
+pub table-valid_names-returns : goal.table-valid_names-returns-goal
+table-valid_names-returns known =
+    let before = known.loop-i.invariant in
+    let n = known.loop-i.i in
+    let names = known.args.names.now in
+    let list = known.borrow-deref_mut.new in
+    let moves = subst (λ it. Permᴰ it known.borrow-deref_mut.new) known.deref_mut.ensures.before
+      (subst (λ it. Permᴰ known.deref_mut.result.old it) known.deref_mut.ensures.after known.sort.ensures.moves) in
+    names-good names known.loop-i.sorted list n before.long
+      (let test = known.loop-i-test.is in let count = known.len-2.ensures.value in omega only (test, count)) before.same moves
+      (let some = known.is_empty.ensures.value in let is = known.if-is_empty.is in grind only (some, is)) before.full
+      (subst Climbing known.deref_mut.ensures.after known.sort.ensures.sorts.0)
+      (λ j x y first second.
+        let inside = at_bound list (j + 1) second in
+        let test = known.loop-i-2-test.is in
+        let count = known.len-3.ensures.value in
+        known.loop-i-2.invariant.apart j x y (omega only (inside, test, count)) first second)
+
+pub table-has_infinite-loop-i-preserved : goal.table-has_infinite-loop-i-preserved-goal
+table-has_infinite-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let i = known.loop-i.i in
+    let here = known.element-values.is in
+    record {
+      inside = omega only (at_bound known.args.values.now i here, next);
+      calm = λ j x less at.
+        let cases : (j < i) ⊎ (j ≡ i) = omega only (less, next) in
+        elim cases [
+          | inl old ↦ before.calm j x old at
+          | inr now ↦
+              let same : known.element-values.value ≡ x = some-same (sym here ∙ ap (get_elem? known.args.values.now) (sym now) ∙ at) in
+              ap is_infinite (sym same) ∙ sym known.is_infinite.ensures.value ∙ known.if-is_infinite.is
+          ];
+    }
+
+pub table-has_infinite-returns-then-is_infinite : goal.table-has_infinite-returns-then-is_infinite-goal
+table-has_infinite-returns-then-is_infinite known =
+    wild known.args.values.now known.loop-i.i known.element-values.value known.element-values.is
+      (sym known.is_infinite.ensures.value ∙ known.if-is_infinite.is)
+
+pub table-has_infinite-returns : goal.table-has_infinite-returns-goal
+table-has_infinite-returns known =
+    calm-all known.args.values.now λ j x at.
+      let inside = at_bound known.args.values.now j at in
+      let test = known.loop-i-test.is in
+      let count = known.len.ensures.value in
+      known.loop-i.invariant.calm j x (omega only (inside, test, count)) at
+
+pub table-impl-Table-new-returns-then-len-rows-clause-told : goal.table-impl-Table-new-returns-then-len-rows-clause-told-goal
+table-impl-Table-new-returns-then-len-rows-clause-told known =
+    let fields = known.args.fields in
+    let rows = known.len-rows.result in
+    let before = known.loop-name.invariant in
+    let some = sym known.is_empty.ensures.value ∙ known.if-is_empty.is in
+    let size : specs.height (specs.field-columns fields) ≡ rows =
+      top fields known.element-value.value (ap (λ it. get_elem? it 0) (sym known.deref.ensures.value) ∙ known.element-value.is)
+        ∙ sym known.len-rows.ensures.value in
+    let first = known.in-Some.field-0.1 in
+    let steps : known.loop-name.name-iterator ≡ known.in-Some.field-0 ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let now = sym before.4 ∙ ap (λ it. specs.columns_fault rows (specs.field-columns it)) steps in
+    unmade fields rows (Some LengthMismatch) (Some LengthMismatch) some size
+      (now ∙ column-short rows first (specs.field-columns known.borrow-next.new)
+        (λ same. known.if-len-rows.is (known.len-3.ensures.value ∙ same))) refl
+
+pub table-impl-Table-new-returns-then-has_infinite-clause-told : goal.table-impl-Table-new-returns-then-has_infinite-clause-told-goal
+table-impl-Table-new-returns-then-has_infinite-clause-told known =
+    let fields = known.args.fields in
+    let rows = known.len-rows.result in
+    let before = known.loop-name.invariant in
+    let some = sym known.is_empty.ensures.value ∙ known.if-is_empty.is in
+    let size : specs.height (specs.field-columns fields) ≡ rows =
+      top fields known.element-value.value (ap (λ it. get_elem? it 0) (sym known.deref.ensures.value) ∙ known.element-value.is)
+        ∙ sym known.len-rows.ensures.value in
+    let first = known.in-Some.field-0.1 in
+    let steps : known.loop-name.name-iterator ≡ known.in-Some.field-0 ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let now = sym before.4 ∙ ap (λ it. specs.columns_fault rows (specs.field-columns it)) steps in
+    let bad = ap specs.column_fault known.in-Numeric.is ∙ ap infinite_fault (sym known.deref-in-Numeric.ensures.value)
+      ∙ yes known.has_infinite.result known.if-has_infinite.is known.has_infinite.ensures.value in
+    unmade fields rows (Some NonFinite) (Some NonFinite) some size
+      (now ∙ column-wild rows first (specs.field-columns known.borrow-next.new) (sym known.len-3.ensures.value ∙ known.if-len-rows.is) bad) refl
+
+pub table-impl-Table-new-returns-then-not-valid_names-clause-told : goal.table-impl-Table-new-returns-then-not-valid_names-clause-told-goal
+table-impl-Table-new-returns-then-not-valid_names-clause-told known =
+    let fields = known.args.fields in
+    let rows = known.len-rows.result in
+    let before = known.loop-name.invariant in
+    let some = sym known.is_empty.ensures.value ∙ known.if-is_empty.is in
+    let size : specs.height (specs.field-columns fields) ≡ rows =
+      top fields known.element-value.value (ap (λ it. get_elem? it 0) (sym known.deref.ensures.value) ∙ known.element-value.is)
+        ∙ sym known.len-rows.ensures.value in
+    let done : known.loop-name.name-iterator ≡ [] = grind_qf in
+    let clean = sym before.4 ∙ ap (λ it. specs.columns_fault rows (specs.field-columns it)) done in
+    let names : known.loop-name.names ≡ specs.field-names fields =
+      sym (append-nil known.loop-name.names) ∙ ap (λ it. known.loop-name.names ++ specs.field-names it) (sym done) ∙ before.2 in
+    let shown = known.deref-2.ensures.value ∙ names in
+    unmade fields rows None (Some InvalidParameter) some size clean
+      (subst (λ it. specs.Named it → ⊥) shown (no known.valid_names.result known.if-not-valid_names.is known.valid_names.ensures.value), refl)
+
+pub table-impl-Table-new-returns-clause-told : goal.table-impl-Table-new-returns-clause-told-goal
+table-impl-Table-new-returns-clause-told known =
+    let fields = known.args.fields in
+    let rows = known.len-rows.result in
+    let before = known.loop-name.invariant in
+    let some = sym known.is_empty.ensures.value ∙ known.if-is_empty.is in
+    let size : specs.height (specs.field-columns fields) ≡ rows =
+      top fields known.element-value.value (ap (λ it. get_elem? it 0) (sym known.deref.ensures.value) ∙ known.element-value.is)
+        ∙ sym known.len-rows.ensures.value in
+    let done : known.loop-name.name-iterator ≡ [] = grind_qf in
+    let clean = sym before.4 ∙ ap (λ it. specs.columns_fault rows (specs.field-columns it)) done in
+    let names : known.loop-name.names ≡ specs.field-names fields =
+      sym (append-nil known.loop-name.names) ∙ ap (λ it. known.loop-name.names ++ specs.field-names it) (sym done) ∙ before.2 in
+    let shown = known.deref-2.ensures.value ∙ names in
+    unmade fields rows None None some size clean
+      (subst specs.Named shown (yes known.valid_names.result known.if-not-valid_names.is known.valid_names.ensures.value))
+
+pub table-impl-Table-select-returns-then-indices-rows-clause-told : goal.table-impl-Table-select-returns-then-indices-rows-clause-told-goal
+table-impl-Table-select-returns-then-indices-rows-clause-told known =
+    outside-some (specs.height known.args.self.now.columns) known.args.indices.now known.loop-i.i known.element-indices.value known.element-indices.is
+      (let high = known.if-indices-rows.is in let rows = known.rows-rows.ensures.value in omega only (high, rows))
+
+pub table-impl-Table-select-returns-clause-told : goal.table-impl-Table-select-returns-clause-told-goal
+table-impl-Table-select-returns-clause-told known =
+    outside-none (specs.height known.args.self.now.columns) known.args.indices.now λ i row at.
+      let inside = at_bound known.args.indices.now i at in
+      let test = known.loop-i-test.is in
+      let count = known.len.ensures.value in
+      let small = known.loop-i.invariant i row (omega only (inside, test, count)) at in
+      let rows = known.rows-rows.ensures.value in omega only (small, rows)
+
+many-numbers : (columns : List table-Column) (rows c n count : ℕ) → rows ≡ specs.height columns → n ≡ specs.numerics (take c columns)
+    → count ≡ length columns → count ≤ c → specs.height columns * specs.numerics columns ≡ rows * n
+many-numbers columns rows c n count tall long all test =
+    ap₂ (λ a b. a * b) (sym tall) (ap specs.numerics (sym (take-all columns c (omega only (all, test)))) ∙ sym long)
+
+pub table-impl-Table-numeric-returns-then-is_empty-clause-told : goal.table-impl-Table-numeric-returns-then-is_empty-clause-told-goal
+table-impl-Table-numeric-returns-then-is_empty-clause-told known =
+    let columns = known.args.self.now.columns in
+    let size = many-numbers columns known.rows-rows.result known.loop-c.c (length known.loop-c.numeric) known.len.result
+      known.rows-rows.ensures.value known.loop-c.invariant.long known.len.ensures.value known.loop-c-test.is in
+    let none : length known.loop-c.numeric ≡ 0 = let is = known.is_empty.ensures.value in let empty = known.if-is_empty.is in grind only (is, empty) in
+    let zero-cells : specs.height columns * specs.numerics columns ≡ 0 = size ∙ ap (λ it. known.rows-rows.result * it) none ∙ grind in
+    grind only zero-cells
+
+pub table-impl-Table-numeric-returns-else-checked_mul-clause-told : goal.table-impl-Table-numeric-returns-else-checked_mul-clause-told-goal
+table-impl-Table-numeric-returns-else-checked_mul-clause-told known =
+    let columns = known.args.self.now.columns in
+    let size = many-numbers columns known.rows-rows.result known.loop-c.c (length known.loop-c.numeric) known.len.result
+      known.rows-rows.ensures.value known.loop-c.invariant.long known.len.ensures.value known.loop-c-test.is in
+    let count = known.len-2.ensures.value in
+    let none = known.checked_mul-cells.ensures.value in
+    let is = known.in-None.is in
+    grind (default_tactic, size, count, none, is)
+
+numbers-fit : (known : goal.table-impl-Table-numeric-at-returns-clause-told) → specs.numbers_fault known.args.self.now.columns ≡ None
+numbers-fit known =
+    let columns = known.args.self.now.columns in
+    let size = many-numbers columns known.rows-rows.result known.loop-c.c (length known.loop-c.numeric) known.len.result
+      known.rows-rows.ensures.value known.loop-c.invariant.long known.len.ensures.value known.loop-c-test.is in
+    let count = known.len-2.ensures.value in
+    let some = known.checked_mul-cells.ensures.value in
+    let is = known.in-Some.is in
+    grind (default_tactic, size, count, some, is)
+
+pub table-impl-Table-numeric-returns-clause-told : goal.table-impl-Table-numeric-returns-clause-told-goal
+table-impl-Table-numeric-returns-clause-told known = numbers-fit known
+
+pub table-impl-Table-numeric-returns-clause-some : goal.table-impl-Table-numeric-returns-clause-some-goal
+table-impl-Table-numeric-returns-clause-some known values is =
+    let test = known.loop-c-test.is in
+    let count = known.len.ensures.value in
+    let whole = known.loop-c.invariant.long ∙ ap specs.numerics (take-all known.args.self.now.columns known.loop-c.c (omega only (test, count))) in
+    let empty = known.is_empty.ensures.value in
+    let not-empty = known.if-is_empty.is in
+    grind only (whole, empty, not-empty)
+
+pub table-impl-Table-numeric-returns-in_err-new-clause-told : goal.table-impl-Table-numeric-returns-in_err-new-clause-told-goal
+table-impl-Table-numeric-returns-in_err-new-clause-told known =
+    let rows = known.rows-rows.result in
+    let n = length known.loop-c.numeric in
+    let before = known.loop-i.invariant in
+    let empty = known.is_empty.ensures.value in
+    let not-empty = known.if-is_empty.is in
+    let wide : 0 < known.len-4.result = let count = known.len-4.ensures.value in grind only (count, empty, not-empty) in
+    let all : known.loop-i.i ≡ rows = let inside = before.inside in let test = known.loop-i-test.is in omega only (inside, test) in
+    let size : rows * known.len-4.result ≡ length known.loop-i.values =
+      ap₂ (λ a b. a * b) (sym all) known.len-4.ensures.value ∙ sym before.long in
+    let clean = new-sized rows known.len-4.result known.loop-i.values wide size ∙ before.tame in
+    let bad = told-err _ known.new.result known.in_err-new.field-0 known.in_err-new.is known.new.ensures.told in
+    absurd (grind only (clean, bad))
+
 -- ---- Tables
 
 pub table-Table-impl-Clone-clone-invariant_of-result : goal.table-Table-impl-Clone-clone-invariant_of-result-goal
@@ -505,10 +808,13 @@ table-Table-impl-Clone-clone-invariant_of-result known =
     let before = known.ranges.self-invariant in
     let same : known.clone-2.result ≡ known.args.self.now.columns =
       all_equal (law contracts.table-Column-impl-Clone-members.exact refl) _ _ known.clone-2.ensures.value in
+    let names : known.clone.result ≡ known.args.self.now.names = all_equal (law text-copies.string-impl-Clone-for-String-members.exact refl) _ _ known.clone.ensures.value in
     record {
       some = rw same before.some;
       named = clones-long known.args.self.now.names known.clone.result known.clone.ensures.value ∙ before.named ∙ ap length (sym same);
       even = rw same before.even;
+      unique = subst specs.Named (sym names) before.unique;
+      tame = rw same before.tame;
     }
 
 pub table-impl-Table-new-loop-name-preserved : goal.table-impl-Table-new-loop-name-preserved-goal
@@ -520,6 +826,12 @@ table-impl-Table-new-loop-name-preserved known =
     let steps : known.loop-name.name-iterator ≡ known.in-Some.field-0 ∷ known.borrow-next.new =
       rw known.in-Some.is at known.next.ensures.value.lower in
     let text : known.from.result ≡ known.in-Some.field-0.0.now = known.from.ensures.value in
+    let size : specs.long known.in-Some.field-0.1 ≡ rows = sym known.len-3.ensures.value ∙ known.if-len-rows.is in
+    let calm : specs.column_fault known.in-Some.field-0.1 ≡ None = elim known.after-match-column.branch [
+        | inl way ↦ ap specs.column_fault way.in-Numeric.is ∙ ap infinite_fault (sym way.deref-in-Numeric.ensures.value)
+            ∙ no way.has_infinite.result way.if-has_infinite.is way.has_infinite.ensures.value
+        | inr way ↦ ap specs.column_fault way.in-Categorical.is
+        ] in
     ( ap length names ∙ snoc-long known.loop-name.names _ ∙ ap (λ it. it + 1) before.0
         ∙ sym (ap length columns ∙ snoc-long known.loop-name.columns _)
     , subst (specs.Even rows) (sym columns)
@@ -530,7 +842,10 @@ table-impl-Table-new-loop-name-preserved known =
         ∙ ap (λ it. known.loop-name.names ++ specs.field-names it) (sym steps) ∙ before.2
     , ap (λ it. it ++ specs.field-columns known.borrow-next.new) columns
         ∙ append_assoc known.loop-name.columns [ known.in-Some.field-0.1 ] (specs.field-columns known.borrow-next.new)
-        ∙ ap (λ it. known.loop-name.columns ++ specs.field-columns it) (sym steps) ∙ before.3 )
+        ∙ ap (λ it. known.loop-name.columns ++ specs.field-columns it) (sym steps) ∙ before.3
+    , sym (column-good rows known.in-Some.field-0.1 (specs.field-columns known.borrow-next.new) size calm)
+        ∙ ap (λ it. specs.columns_fault rows (specs.field-columns it)) (sym steps) ∙ before.4
+    , subst specs.Tame (sym columns) (each-snoc {P = λ it. specs.column_fault it ≡ None} known.loop-name.columns known.in-Some.field-0.1 calm before.5) )
 
 pub table-impl-Table-new-loop-name-init : goal.table-impl-Table-new-loop-name-init-goal
 table-impl-Table-new-loop-name-init known =
@@ -540,7 +855,9 @@ table-impl-Table-new-loop-name-init known =
     ( ap length names ∙ sym (ap length columns)
     , (λ c column at. absurd (grind only (at, columns)))
     , ap (λ it. it ++ specs.field-names known.into_iter.result) names ∙ ap specs.field-names start
-    , ap (λ it. it ++ specs.field-columns known.into_iter.result) columns ∙ ap specs.field-columns start )
+    , ap (λ it. it ++ specs.field-columns known.into_iter.result) columns ∙ ap specs.field-columns start
+    , ap (λ it. specs.columns_fault known.len-rows.result (specs.field-columns it)) start
+    , (λ c column at. absurd (grind only (at, columns))) )
 
 pub table-impl-Table-new-returns-clause-kept : goal.table-impl-Table-new-returns-clause-kept-goal
 table-impl-Table-new-returns-clause-kept known it is =
@@ -556,14 +873,15 @@ table-impl-Table-new-returns-clause-kept known it is =
 pub table-impl-Table-new-invariant_of-result : goal.table-impl-Table-new-invariant_of-result-goal
 table-impl-Table-new-invariant_of-result known =
     let before = known.loop-name.invariant in
+    let named : specs.Named known.loop-name.names = names-pass known in
     let some : 0 < length known.loop-name.columns =
-      let names = known.valid_names.ensures.value known.if-not-valid_names.is in
-      let shown = ap length known.deref-2.ensures.value in
-      let same = before.0 in omega only (names, shown, same) in
+      let names = named.0 in let same = before.0 in omega only (names, same) in
     record {
       some = some;
       named = before.0;
       even = subst (λ it. specs.Even it known.loop-name.columns) (sym (height-is known.loop-name.columns some before.1)) before.1;
+      unique = named;
+      tame = before.5;
     }
 
 pub table-impl-Table-select-loop-i-preserved : goal.table-impl-Table-select-loop-i-preserved-goal
@@ -621,10 +939,26 @@ table-impl-Table-select-loop-c-preserved known =
       | inl way ↦ ap specs.long way.value-is ∙ way.numbers_at.ensures.long
       | inr way ↦ ap specs.long way.value-is ∙ way.texts_at.ensures.long
       ] in
+    let mine : specs.Chosen known.args.indices.now known.element-value.value known.match-deref.value =
+      elim known.match-deref.branch [
+            | inl way ↦
+                subst (λ it. specs.Chosen known.args.indices.now it known.match-deref.value) (sym way.in-Numeric.is)
+                  (subst (λ it. specs.Chosen known.args.indices.now (Numeric way.in-Numeric.field-0) it) (sym way.value-is)
+                    (subst (λ it. specs.Taken known.args.indices.now it way.numbers_at.result) way.deref-in-Numeric.ensures.value
+                      way.numbers_at.ensures.taken))
+            | inr way ↦
+                subst (λ it. specs.Chosen known.args.indices.now it known.match-deref.value) (sym way.in-Categorical.is)
+                  (subst (λ it. specs.Chosen known.args.indices.now (Categorical way.in-Categorical.field-0) it) (sym way.value-is)
+                    (subst (λ it. specs.Taken known.args.indices.now it way.texts_at.result) way.deref-in-Categorical.ensures.value
+                      way.texts_at.ensures.taken))
+            ] in
     record {
       inside = omega only (at_bound known.args.self.now.columns known.loop-c.c at, next);
       long = ap length pushed ∙ snoc-long known.loop-c.columns _ ∙ ap (λ it. it + 1) before.long ∙ sym next;
       even = subst (specs.Even rows) (sym pushed) (each-snoc {P = λ it. specs.long it ≡ rows} known.loop-c.columns _ long before.even);
+      tame = subst specs.Tame (sym pushed) (each-snoc {P = λ it. specs.column_fault it ≡ None} known.loop-c.columns _
+        (tame-chosen known.args.indices.now known.element-value.value known.match-deref.value mine long
+          (known.ranges.self-invariant.tame known.loop-c.c known.element-value.value at)) before.tame);
       chosen = λ d column less at-d.
         let cases : (d < known.loop-c.c) ⊎ (d ≡ known.loop-c.c) = omega only (less, next) in
         elim cases [
@@ -637,19 +971,7 @@ table-impl-Table-select-loop-c-preserved known =
               ( known.match-deref.value
               , ap (λ it. get_elem? it d) pushed
                   ∙ place-last known.loop-c.columns known.match-deref.value d (omega only (now, before.long))
-              , subst (λ it. specs.Chosen known.args.indices.now it known.match-deref.value) same
-                  (elim known.match-deref.branch [
-                    | inl way ↦
-                        subst (λ it. specs.Chosen known.args.indices.now it known.match-deref.value) (sym way.in-Numeric.is)
-                          (subst (λ it. specs.Chosen known.args.indices.now (Numeric way.in-Numeric.field-0) it) (sym way.value-is)
-                            (subst (λ it. specs.Taken known.args.indices.now it way.numbers_at.result) way.deref-in-Numeric.ensures.value
-                              way.numbers_at.ensures.taken))
-                    | inr way ↦
-                        subst (λ it. specs.Chosen known.args.indices.now it known.match-deref.value) (sym way.in-Categorical.is)
-                          (subst (λ it. specs.Chosen known.args.indices.now (Categorical way.in-Categorical.field-0) it) (sym way.value-is)
-                            (subst (λ it. specs.Taken known.args.indices.now it way.texts_at.result) way.deref-in-Categorical.ensures.value
-                              way.texts_at.ensures.taken))
-                    ]) )
+              , subst (λ it. specs.Chosen known.args.indices.now it known.match-deref.value) same mine )
           ];
     }
 
@@ -667,6 +989,9 @@ table-impl-Table-select-invariant_of-result known =
       some = many.1;
       named = clones-long known.args.self.now.names known.clone.result known.clone.ensures.value ∙ old.named ∙ sym many.0;
       even = subst (λ it. specs.Even it known.loop-c.columns) (sym (height-is known.loop-c.columns many.1 before.even)) before.even;
+      unique = subst specs.Named (sym (let same : known.clone.result ≡ known.args.self.now.names =
+        all_equal (law text-copies.string-impl-Clone-for-String-members.exact refl) _ _ known.clone.ensures.value in same)) old.unique;
+      tame = before.tame;
     }
 
 pub table-impl-Table-select-returns-clause-size : goal.table-impl-Table-select-returns-clause-size-goal
@@ -702,6 +1027,11 @@ table-impl-Table-numeric-loop-c-preserved known =
                 (ap length way.deref-in-Numeric.ensures.value ∙ ap specs.long (sym way.in-Numeric.is)
                   ∙ known.ranges.self-invariant.even known.loop-c.c known.element-value.value at ∙ sym known.rows-rows.ensures.value)
                 before.even);
+            tame = subst (Each (λ item. infinite_fault item.now ≡ None)) (sym is)
+              (each-snoc {P = λ item. infinite_fault item.now ≡ None} known.loop-c.numeric way.deref-in-Numeric.result
+                (ap infinite_fault way.deref-in-Numeric.ensures.value ∙ ap specs.column_fault (sym way.in-Numeric.is)
+                  ∙ known.ranges.self-invariant.tame known.loop-c.c known.element-value.value at)
+                before.tame);
             found = λ d values less at-d.
               let cases : (d < known.loop-c.c) ⊎ (d ≡ known.loop-c.c) = omega only (less, next) in
               ap (λ it. get_elem? it (specs.place columns d)) is ∙ elim cases [
@@ -725,6 +1055,7 @@ table-impl-Table-numeric-loop-c-preserved known =
               let none = ap specs.is-numeric way.in-Categorical.is in
               (omega only (same, none, long, step)) ∙ up;
             even = subst (Each (λ item. length item.now ≡ rows)) (sym way.numeric-is) before.even;
+            tame = subst (Each (λ item. infinite_fault item.now ≡ None)) (sym way.numeric-is) before.tame;
             found = λ d values less at-d.
               let cases : (d < known.loop-c.c) ⊎ (d ≡ known.loop-c.c) = omega only (less, next) in
               ap (λ it. get_elem? it (specs.place columns d)) way.numeric-is ∙ elim cases [
@@ -774,6 +1105,9 @@ table-impl-Table-numeric-loop-j-preserved known =
     record {
       inside = omega only (inside, next);
       long = let more = ap length pushed ∙ snoc-long known.loop-j.values _ in let long = before.long in omega only (more, long, next);
+      tame = ap infinite_fault pushed ∙ calm-snoc known.loop-j.values known.element-value-2.value before.tame
+        (calm-each known.element-value.value.now (known.loop-c.invariant.tame j known.element-value.value here) known.loop-i.i
+          known.element-value-2.value known.element-value-2.is);
       done = λ a p values value when at-p at-a.
         ap (λ it. get_or it (a * length numeric + p) numbers.zero) pushed
           ∙ tabulate-next numeric known.loop-j.values known.loop-i.i j known.element-value.value known.element-value-2.value
@@ -793,6 +1127,7 @@ table-impl-Table-numeric-loop-i-preserved known =
     record {
       inside = let test = known.loop-i-test.is in omega only (test, next);
       long = let long = before.long in omega only (long, full, row);
+      tame = before.tame;
       done = λ a p values value less at-p at-a.
         let inside = at_bound known.loop-c.numeric p at-p in
         let cases : (a < i) ⊎ (a ≡ i) = omega only (less, next) in
@@ -1111,6 +1446,8 @@ saved-impl-Snapshot-for-FittedMixed-M-from_bytes-loop-c-preserved generics known
 pub saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns :
     ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns-goal
 saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns generics known = record {
+  given = λ _ _. tt;
+  told = tt;
   loaded = λ it is.
     let whole = ok-is is in
     let model = known.in_ok-estimator.field-0 in

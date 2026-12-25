@@ -5,7 +5,10 @@ use tables::{Error, Matrix};
 
 ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌ };
 ghost { from Rattle.mixed_tables.types use Categorical };
-ghost { from RattleGenerated.Prelude use None, Ok, Some };
+ghost { from Rattle.tables.types use NonFinite };
+ghost { from Rattle.tables.specs use infinite_fault, outside_fault };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from std.Bool use false, true };
 ghost { from native.List use get_elem? };
 ghost { from std.Path use ◌≡◌ };
 ghost { from native.List use length };
@@ -44,7 +47,7 @@ impl Column {
 
 /// Whether there are names, none is empty, and no two are the same.
 pub(crate) fn valid_names(names: &[String]) -> bool
-    ensures { result ≡ true → 0 < length names.now }
+    ensures { elim result [ true ↦ specs.Named names.now | false ↦ specs.Named names.now → ⊥ ] }
 {
     if names.is_empty() { return false; }
     let mut sorted: Vec<&str> = Vec::with_capacity(names.len());
@@ -63,9 +66,13 @@ pub(crate) fn valid_names(names: &[String]) -> bool
     true
 }
 
-fn has_infinite(values: &[f64]) -> bool {
-    for value in values {
-        if value.is_infinite() { return true; }
+fn has_infinite(values: &[f64]) -> bool
+    ensures { elim result [ true ↦ infinite_fault values.now ≡ Some NonFinite | false ↦ infinite_fault values.now ≡ None ] }
+{
+    let mut i = 0usize;
+    while i < values.len() {
+        if values[i].is_infinite() { return true; }
+        i += 1;
     }
     false
 }
@@ -107,6 +114,8 @@ pub struct Table {
     ghost some: { 0 < length columns },
     ghost named: { length names ≡ length columns },
     ghost even: { specs.Even (specs.height columns) columns },
+    ghost unique: { specs.Named names },
+    ghost tame: { specs.Tame columns },
 }
 
 impl Table {
@@ -115,6 +124,7 @@ impl Table {
         ensures kept {
             (it : _) → result ≡ Ok it → (it.names ≡ specs.field-names fields) × (it.columns ≡ specs.field-columns fields)
         }
+        ensures told { elim result [ Err error ↦ specs.Unmade fields (Some error) | Ok _ ↦ specs.Unmade fields None ] }
     {
         if fields.is_empty() { return Err(Error::Shape); }
         let rows = fields[0].1.len();
@@ -152,6 +162,12 @@ impl Table {
         }
         ensures names { (it : _) → result ≡ Ok it → it.names ≡ self.now.names }
         ensures rows { (it : _) → result ≡ Ok it → specs.Selected indices.now self.now.columns it.columns }
+        ensures told {
+            elim result [
+              | Err error ↦ outside_fault (specs.height self.now.columns) indices.now ≡ Some error
+              | Ok _ ↦ outside_fault (specs.height self.now.columns) indices.now ≡ None
+              ]
+        }
     {
         let rows = self.rows();
         let mut i = 0usize;
@@ -179,6 +195,10 @@ impl Table {
         }
         ensures gathered { (it : _) (values : _) → result ≡ Ok it → it ≡ Some values → specs.Gathered self.now.columns values }
         ensures none { result ≡ Ok None → specs.numerics self.now.columns ≡ 0 }
+        ensures some { (values : _) → result ≡ Ok (Some values) → 0 < specs.numerics self.now.columns }
+        ensures told {
+            elim result [ Err error ↦ specs.numbers_fault self.now.columns ≡ Some error | Ok _ ↦ specs.numbers_fault self.now.columns ≡ None ]
+        }
     {
         let rows = self.rows();
         let mut numeric: Vec<&[f64]> = Vec::new();
@@ -205,6 +225,8 @@ impl Table {
 
 impl Samples for Table {
     ghost picks = { specs.Picked };
+    ghost misses = { specs.Unpicked };
+    ghost counted = { specs.Rows };
 
     fn row_count(&self) -> usize { self.rows() }
     fn subset(&self, rows: &[usize]) -> Result<Self, Error> { self.select(rows) }

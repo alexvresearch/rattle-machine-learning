@@ -1,17 +1,19 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌^◌
 use Rattle.counting.specs as texts
 use Rattle.numeric.specs as numbers
 use Rattle.pipelines.specs as pipelines
 use Rattle.scaling.specs as scaling
 use Rattle.wire.specs as wire
 from Rattle.pipelines.types use steps-Steps
-from Rattle.tables.types use Matrix
+from Rattle.tables.specs use After, finite_fault, infinite_fault, needs, or_next, outside_fault
+from Rattle.tables.types use Error, InvalidParameter, LengthMismatch, Matrix, Shape
 from Rattle.mixed_tables.types use fitting-FittedMixed as FittedMixed, fitting-MixedPipeline, schema-MixedSchema, table-Column, table-Table, Numeric, Categorical
 from RattleGenerated.Prelude use None, Option, Some, ⊤
 from RattleIeee.Float use Float
 from RattleOwnership.References use RefValue
+from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, length, take
-from std.Bool use Bool, false, true
+from std.Bool use Bool, false, not, true
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌↔◌
 from std.Path use ◌≡◌
@@ -53,6 +55,38 @@ block (Some labels) = length labels
 abbrev pub spread : {A : Type 0} → List (Option (List A)) → ℕ
 spread [] = 0
 spread (first ∷ rest) = block first + spread rest
+
+-- ---- Names and new tables
+
+-- There are names, none is empty, and no two are the same.
+abbrev pub Named : List texts.Text → Type 0
+Named names =
+    (0 < length names)
+      × ((c : ℕ) (name : texts.Text) → get_elem? names c ≡ Some name → 0 < length name)
+      × ((c d : ℕ) (name other : texts.Text) → c < d → get_elem? names c ≡ Some name → get_elem? names d ≡ Some other → name ≡ other → ⊥)
+
+-- Bad names give this error.
+abbrev pub Misnamed : List texts.Text → Error → Option Error → Type 0
+Misnamed names error None = Named names
+Misnamed names error (Some found) = (Named names → ⊥) × (found ≡ error)
+
+-- Numbers may be missing, but none is infinite.
+abbrev pub column_fault : table-Column → Option Error
+column_fault (Numeric values) = infinite_fault values
+column_fault (Categorical _) = None
+
+abbrev pub Tame : List table-Column → Type 0
+Tame columns = (c : ℕ) (column : table-Column) → get_elem? columns c ≡ Some column → column_fault column ≡ None
+
+-- The columns go in turn. Each has this many rows, and no infinite number.
+abbrev pub columns_fault : ℕ → List table-Column → Option Error
+columns_fault rows [] = None
+columns_fault rows (first ∷ rest) =
+    or_next (needs (eqb (long first) rows) LengthMismatch) (or_next (column_fault first) (columns_fault rows rest))
+
+-- The numeric columns side by side have to fit in memory.
+abbrev pub numbers_fault : List table-Column → Option Error
+numbers_fault columns = needs (ltb (height columns * numerics columns) (2 ^ 64)) Shape
 
 -- ---- Choosing rows
 
@@ -164,6 +198,12 @@ abbrev pub field-columns : List (RefValue texts.Text × table-Column) → List t
 field-columns [] = []
 field-columns (field ∷ rest) = field.1 ∷ field-columns rest
 
+-- Why these fields don't make a table.
+abbrev pub Unmade : List (RefValue texts.Text × table-Column) → Option Error → Type 0
+Unmade fields =
+    After (needs (not (eqb (length fields) 0)) Shape)
+      (After (columns_fault (height (field-columns fields)) (field-columns fields)) (Misnamed (field-names fields) InvalidParameter))
+
 abbrev pub Laid-out : schema-MixedSchema → table-Table → Matrix → Type 0
 Laid-out schema table out =
     (table.names ≡ schema.names) × Transformed schema.steps schema.vocabularies schema.ignore_unknown table.columns out
@@ -179,6 +219,13 @@ Fitted fill scale ignore table schema features =
 abbrev pub Picked : table-Table → List ℕ → table-Table → Type 0
 Picked from rows to =
     (to.names ≡ from.names) × (height to.columns ≡ length rows) × Selected rows from.columns to.columns
+
+-- Why these rows of a table can't be picked.
+abbrev pub Unpicked : table-Table → List ℕ → Option Error → Type 0
+Unpicked from rows fault = outside_fault (height from.columns) rows ≡ fault
+
+abbrev pub Rows : table-Table → ℕ → Type 0
+Rows table rows = rows ≡ height table.columns
 
 -- The outputs of a pipeline that learned its columns and its model from
 -- `train` alone, for the rows of `test`.

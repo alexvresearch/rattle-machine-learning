@@ -1,0 +1,106 @@
+-- Repeated names meet once they are sorted.
+mod Names where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Lists use moves_to
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, flipped, text_total
+from Rattle.core.specs.Lemmas.Traits.Hash use same_text
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsAtMost, IsSorted, Less, Ordering, is_eq, text_cmp
+use Rattle.counting.specs as texts
+from Rattle.mixed_tables.crate.proofs.Layout use some-same
+from Rattle.mixed_tables.specs use Named
+from RattleGenerated.Prelude use Some
+from RattleOwnership.References use RefValue
+from native.List use get_elem?, length
+from std.List use List, [], ◌∷◌, Permᴰ
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+abbrev pub Word : Type 0
+Word = RefValue texts.Text
+
+-- No two of these are the same.
+abbrev pub Unlike : List Word → Type 0
+Unlike list = (i j : ℕ) (x y : Word) → i < j → get_elem? list i ≡ Some x → get_elem? list j ≡ Some y → x.now ≡ y.now → ⊥
+
+unlike-cons : (first : Word) (rest : List Word) → ((j : ℕ) (y : Word) → get_elem? rest j ≡ Some y → first.now ≡ y.now → ⊥) → Unlike rest
+    → Unlike (first ∷ rest)
+unlike-cons first rest here later zero zero x y less one two same = omega only less
+unlike-cons first rest here later zero (suc j) x y less one two same =
+    here j y two (ap (λ it. it.now) (some-same one) ∙ same)
+unlike-cons first rest here later (suc i) zero x y less one two same = omega only less
+unlike-cons first rest here later (suc i) (suc j) x y less one two same = later i j x y (omega only less) one two same
+
+unlike-rest : (first : Word) (rest : List Word) → Unlike (first ∷ rest) → Unlike rest
+unlike-rest first rest all i j x y less one two = all (suc i) (suc j) x y (omega only less) one two
+
+pub unlike-moved : {one two : List Word} → Permᴰ one two → Unlike one → Unlike two
+unlike-moved Permᴰ.nil all = all
+unlike-moved (Permᴰ.cons {a = a} {b = b} {l₁ = l} {l₂ = m} same rest) all =
+    unlike-cons b m
+      (λ j y at equal. let there = moves_to (Permᴰ.symm rest) j y at in
+        all zero (suc there.0) a y omega refl there.1 (ap (λ it. it.now) same ∙ equal))
+      (unlike-moved rest (unlike-rest a l all))
+unlike-moved (Permᴰ.swap {a} {b} {a'} {b'} {l} first second) all =
+    unlike-cons a' (b' ∷ l)
+      (λ j y at equal. meet j y at equal)
+      (unlike-cons b' l (λ j y at equal. all zero (suc (suc j)) a y omega refl at (ap (λ it. it.now) first ∙ equal))
+        (unlike-rest b l (unlike-rest a (b ∷ l) all)))
+  where
+    meet : (j : ℕ) (y : Word) → get_elem? (b' ∷ l) j ≡ Some y → a'.now ≡ y.now → ⊥
+    meet zero y at equal =
+        all zero (suc zero) a b omega refl refl
+          (ap (λ it. it.now) (first ∙ some-same at) ∙ sym equal ∙ ap (λ it. it.now) (sym second))
+    meet (suc j) y at equal = all (suc zero) (suc (suc j)) b y omega refl at (ap (λ it. it.now) second ∙ equal)
+unlike-moved (Permᴰ.trans one two) all = unlike-moved two (unlike-moved one all)
+
+abbrev pub Climbing : List Word → Type 0
+Climbing = IsSorted (λ (a b : Word). text_cmp a.now b.now)
+
+-- When neighbours differ in a sorted list, all of them do.
+pub unlike-sorted : (list : List Word) → Climbing list
+    → ((i : ℕ) (x y : Word) → get_elem? list i ≡ Some x → get_elem? list (i + 1) ≡ Some y → x.now ≡ y.now → ⊥) → Unlike list
+unlike-sorted list rising next i j x y less one two same =
+    let long = at_bound list j two in
+    let middle = has_some list (i + 1) (omega only (less, long)) in
+    let up : IsAtMost text_cmp x.now middle.0.now = rising i (i + 1) x middle.0 omega one middle.1 in
+    let down : IsAtMost text_cmp middle.0.now x.now = later middle.0 middle.1 in
+    next i x middle.0 one middle.1 (tie x.now middle.0.now up down (text_cmp x.now middle.0.now) refl)
+  where
+    later : (mid : Word) → get_elem? list (i + 1) ≡ Some mid → IsAtMost text_cmp mid.now x.now
+    later mid at =
+        let cases : (i + 1 < j) ⊎ (i + 1 ≡ j) = omega only less in
+        subst (IsAtMost text_cmp mid.now) (sym same) (elim cases [
+          | inl before ↦ rising (i + 1) j mid y before at two
+          | inr here ↦
+              let equal : mid ≡ y = some-same (sym at ∙ ap (get_elem? list) here ∙ two) in
+              subst (λ (it : Word). IsAtMost text_cmp mid.now it.now) equal
+                (λ over. let even = equals_itself text_total mid.now in absurd (grind only (even, over)))
+          ])
+    tie : (a b : texts.Text) → IsAtMost text_cmp a b → IsAtMost text_cmp b a → (order : Ordering) → text_cmp a b ≡ order → a ≡ b
+    tie a b up down Equal is = same_text a b (ap is_eq is)
+    tie a b up down Less is = absurd (down (flipped text_total {x = a} {y = b} is))
+    tie a b up down Greater is = absurd (up is)
+
+mod _ (names : List texts.Text) (words sorted : List Word) (n : ℕ) (long : length words ≡ n) (all : length names ≤ n)
+    (same : (j : ℕ) (text : texts.Text) → j < n → (get_elem? words j ≡ Some (record { now = text })) ↔ (get_elem? names j ≡ Some text))
+    (moves : Permᴰ words sorted) where
+  pub names-good : 0 < length names → ((j : ℕ) (name : texts.Text) → j < n → get_elem? names j ≡ Some name → 0 < length name) → Climbing sorted
+      → ((i : ℕ) (x y : Word) → get_elem? sorted i ≡ Some x → get_elem? sorted (i + 1) ≡ Some y → x.now ≡ y.now → ⊥) → Named names
+  names-good some full rising next =
+      let apart = unlike-moved (Permᴰ.symm moves) (unlike-sorted sorted rising next) in
+      ( some
+      , (λ c name at. full c name (let inside = at_bound names c at in omega only (inside, all)) at)
+      , λ c d name other less one two equal.
+          let inside = at_bound names d two in
+          apart c d (record { now = name }) (record { now = other }) less
+            ((same c name (omega only (less, inside, all))).1 one) ((same d other (omega only (inside, all))).1 two) equal )
+
+  pub names-repeat : (i : ℕ) (x y : Word) → get_elem? sorted i ≡ Some x → get_elem? sorted (i + 1) ≡ Some y → x.now ≡ y.now → Named names → ⊥
+  names-repeat i x y one two equal named =
+      unlike-moved moves
+        (λ i j x y less one two. named.2 i j x.now y.now less
+          ((same i x.now (let inside = at_bound words i one in omega only (inside, long))).0 one)
+          ((same j y.now (let inside = at_bound words j two in omega only (inside, long))).0 two))
+        i (i + 1) x y omega one two equal

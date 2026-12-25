@@ -1,0 +1,109 @@
+-- Which checks a table fails.
+mod Checks where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.F64.Plain use is_infinite
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.mixed_tables.crate.proofs.Layout use some-same
+from Rattle.mixed_tables.specs use
+    Chosen, column_fault, columns_fault, field-columns, field-names, height, long, Misnamed, Named, Taken, Unmade
+from Rattle.mixed_tables.types use Categorical, Numeric, table-Column
+from Rattle.tables.specs use After, infinite_fault, needs, or_next, outside_fault
+from Rattle.tables.types use Error, InvalidParameter, InvalidSplit, LengthMismatch, NonFinite, Shape
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Float use Float
+from RattleOwnership.References use RefValue
+use Rattle.counting.specs as texts
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub calm-each : (values : List Float) → infinite_fault values ≡ None → (i : ℕ) (x : Float) → get_elem? values i ≡ Some x → is_infinite x ≡ false
+calm-each [] calm i x at = absurd (grind only at)
+calm-each (first ∷ rest) calm zero x at =
+    let same : first ≡ x = some-same at in ap is_infinite (sym same) ∙ head (is_infinite first) calm
+  where
+    head : (b : Bool) → cond b (Some NonFinite) (infinite_fault rest) ≡ None → b ≡ false
+    head true is = absurd (grind only is)
+    head false is = refl
+calm-each (first ∷ rest) calm (suc i) x at = calm-each rest (tail (is_infinite first) calm) i x at
+  where
+    tail : (b : Bool) → cond b (Some NonFinite) (infinite_fault rest) ≡ None → infinite_fault rest ≡ None
+    tail true is = absurd (grind only is)
+    tail false is = is
+
+pub calm-all : (values : List Float) → ((i : ℕ) (x : Float) → get_elem? values i ≡ Some x → is_infinite x ≡ false) → infinite_fault values ≡ None
+calm-all [] each = refl
+calm-all (first ∷ rest) each =
+    let head = each zero first refl in
+    let tail = calm-all rest (λ i x at. each (suc i) x at) in grind only (head, tail)
+
+pub wild : (values : List Float) (i : ℕ) (x : Float) → get_elem? values i ≡ Some x → is_infinite x ≡ true → infinite_fault values ≡ Some NonFinite
+wild [] i x at bad = absurd (grind only at)
+wild (first ∷ rest) zero x at bad =
+    let same : is_infinite first ≡ true = ap is_infinite (some-same at) ∙ bad in grind only same
+wild (first ∷ rest) (suc i) x at bad = step (is_infinite first) (wild rest i x at bad)
+  where
+    step : (b : Bool) → infinite_fault rest ≡ Some NonFinite → cond b (Some NonFinite) (infinite_fault rest) ≡ Some NonFinite
+    step true later = refl
+    step false later = later
+
+pub calm-snoc : (values : List Float) (last : Float) → infinite_fault values ≡ None → is_infinite last ≡ false → infinite_fault (values ++ [ last ]) ≡ None
+calm-snoc [] last calm good = grind only good
+calm-snoc (first ∷ rest) last calm good =
+    let later = calm-snoc rest last in let head = calm-each (first ∷ rest) calm zero first refl in grind only (later, head, calm, good)
+
+pub outside-none : (rows : ℕ) (list : List ℕ) → ((i row : ℕ) → get_elem? list i ≡ Some row → row < rows) → outside_fault rows list ≡ None
+outside-none rows [] each = refl
+outside-none rows (first ∷ rest) each =
+    let head = each zero first refl in
+    let tail = outside-none rows rest (λ i row at. each (suc i) row at) in grind only (head, tail)
+
+pub outside-some : (rows : ℕ) (list : List ℕ) (i row : ℕ) → get_elem? list i ≡ Some row → rows ≤ row → outside_fault rows list ≡ Some InvalidSplit
+outside-some rows [] i row at high = absurd (grind only at)
+outside-some rows (first ∷ rest) zero row at high =
+    let same : first ≡ row = some-same at in grind only (same, high)
+outside-some rows (first ∷ rest) (suc i) row at high =
+    let later = outside-some rows rest i row at high in grind only later
+
+-- The chosen rows of a column have no infinite number either.
+pub tame-chosen : (rows : List ℕ) (from out : table-Column) → Chosen rows from out → long out ≡ length rows
+    → column_fault from ≡ None → column_fault out ≡ None
+tame-chosen rows (Numeric from) (Numeric out) taken size calm =
+    calm-all out λ i x at.
+      let inside = at_bound out i at in
+      let row = has_some rows i (omega only (inside, size)) in
+      calm-each from calm row.0 x (sym (taken i row.0 row.1) ∙ at)
+tame-chosen rows (Categorical _) (Categorical _) taken size calm = refl
+tame-chosen rows (Numeric _) (Categorical _) taken size calm = absurd taken
+tame-chosen rows (Categorical _) (Numeric _) taken size calm = absurd taken
+
+-- ---- New tables
+
+abbrev Field : Type 0
+Field = RefValue texts.Text × table-Column
+
+pub column-good : (rows : ℕ) (first : table-Column) (rest : List table-Column) → long first ≡ rows → column_fault first ≡ None
+    → columns_fault rows (first ∷ rest) ≡ columns_fault rows rest
+column-good rows first rest size calm = grind only (size, calm)
+
+pub column-short : (rows : ℕ) (first : table-Column) (rest : List table-Column) → (long first ≡ rows → ⊥)
+    → columns_fault rows (first ∷ rest) ≡ Some LengthMismatch
+column-short rows first rest size = grind only size
+
+pub column-wild : (rows : ℕ) (first : table-Column) (rest : List table-Column) → long first ≡ rows → column_fault first ≡ Some NonFinite
+    → columns_fault rows (first ∷ rest) ≡ Some NonFinite
+column-wild rows first rest size bad = grind only (size, bad)
+
+pub top : (fields : List Field) (first : Field) → get_elem? fields zero ≡ Some first → height (field-columns fields) ≡ long first.1
+top [] first at = absurd (grind only at)
+top (field ∷ rest) first at = ap (λ (it : Field). long it.1) (some-same at)
+
+pub unmade : (fields : List Field) (rows : ℕ) (checks fault : Option Error) → eqb (length fields) 0 ≡ false → height (field-columns fields) ≡ rows
+    → columns_fault rows (field-columns fields) ≡ checks → After checks (Misnamed (field-names fields) InvalidParameter) fault → Unmade fields fault
+unmade fields rows checks fault some size is given =
+    subst (λ it. After it (After (columns_fault (height (field-columns fields)) (field-columns fields)) (Misnamed (field-names fields) InvalidParameter)) fault)
+      (let it : None ≡ needs (not (eqb (length fields) 0)) Shape = grind only some in it)
+      (subst (λ it. After it (Misnamed (field-names fields) InvalidParameter) fault)
+        (sym is ∙ ap (λ it. columns_fault it (field-columns fields)) (sym size)) given)
