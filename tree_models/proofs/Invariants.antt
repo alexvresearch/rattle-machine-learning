@@ -3,6 +3,7 @@ mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.tree_models.crate.given {𝓁} as goal
 use Rattle.tree_models.specs as specs
 use Rattle.wire.specs as wire
+use Rattle.tables.specs as faults
 use Rattle.tree_models.types as types
 use Rattle.numeric.specs as numbers
 from Rattle.core.specs.Traits.Cmp use IsAtMost
@@ -20,6 +21,9 @@ from std.Logic use ◌⊎◌, ◌≢◌
 from std.Path use ◌≡◌
 
 -- Totals
+
+abbrev pub regressor-finite : goal.regressor-finite-given {0}
+regressor-finite = record { loop-i = λ now. faults.finite_fault (drop now.i now.values.now) ≡ faults.finite_fault now.values.now; }
 
 abbrev pub total : goal.total-given {0}
 total = record { loop-i = λ now. (now.i ≤ length now.values.now) × (now.sum ≡ specs.total now.values.now now.i); }
@@ -167,7 +171,8 @@ classifier-impl-ClassificationTree-predict_proba = record {
           × specs.Reached now.self.now.tree.nodes (numbers.row_of now.x.now.width now.x.now.values i) leaf
           × ((c : ℕ) → c < length now.self.now.classes
               → numbers.number (numbers.item (numbers.row_of (length now.self.now.classes) now.data i) c)
-                ≡ specs.added leaf.probabilities c numbers.zero));
+                ≡ specs.added leaf.probabilities c numbers.zero))
+    × (now.i ≤ now.x.now.height);
 }
 
 -- The forests
@@ -193,6 +198,7 @@ forest-impl-Options-ordered generics = record {
     done : (i : ℕ) (job : _) → get_elem? now.done i ≡ Some job → (k : ℕ) × (get_elem? now.args.jobs k ≡ Some (Ok job));
     rest : (i : ℕ) (job : _) → get_elem? now.job-iterator i ≡ Some job → (k : ℕ) × (get_elem? now.args.jobs k ≡ Some job);
     long : length now.done + length now.job-iterator ≡ length now.args.jobs;
+    split : now.args.jobs ≡ specs.all_ok now.done ++ now.job-iterator;
   };
   loop-job-2 = λ now. record {
     trees : (t : ℕ) (tree : generics.T.Value) → get_elem? now.trees t ≡ Some tree
@@ -200,6 +206,9 @@ forest-impl-Options-ordered generics = record {
         × (job.options ≡ now.args.self.now) × (job.index ≡ t) × (job.tree ≡ tree);
     rest : (i : ℕ) (job : _) → get_elem? now.job-iterator i ≡ Some job → (k : ℕ) × (get_elem? now.args.jobs k ≡ Some (Ok job));
     long : length now.trees + length now.job-iterator ≡ length now.args.jobs;
+    fine : specs.job_fault now.args.jobs ≡ None;
+    fits : specs.Matching now.args.self.now now.args.jobs → (i : ℕ) (job : _) → get_elem? now.job-iterator i ≡ Some job
+      → (job.options ≡ now.args.self.now) × (job.index ≡ length now.trees + i);
   };
 }
 
@@ -235,7 +244,8 @@ forest-impl-ClassificationForest-predict_proba = record {
         → (found : List types.classifier-Vote)
           × specs.Answers (λ tree. tree.tree.nodes) now.self.now.trees (numbers.row_of now.x.now.width now.x.now.values i) found
           × ((c : ℕ) → c < length now.self.now.classes
-              → numbers.number (numbers.item (numbers.row_of (length now.self.now.classes) now.data i) c) ≡ specs.mean_share found c));
+              → numbers.number (numbers.item (numbers.row_of (length now.self.now.classes) now.data i) c) ≡ specs.mean_share found c))
+    × (now.i ≤ now.x.now.height);
 }
 
 abbrev pub forest-impl-ClassifierModel-for-ClassificationForest-predict :
@@ -286,7 +296,8 @@ forest-impl-Classifier-for-RandomForestClassifier-fit = record {
     × ((t : ℕ) (tree : types.classifier-ClassificationTree) → get_elem? now.trees t ≡ Some tree
         → (tree.classes ≡ now.labels.classes)
           × specs.VotingMember now.self.now.options now.x.now.width now.x.now.values now.x.now.height
-              now.labels.classes now.labels.encoded tree.tree);
+              now.labels.classes now.labels.encoded tree.tree)
+    × (0 < length now.trees → specs.member_fault now.self.now.options now.x.now.width 0 ≡ None);
 }
 
 abbrev pub forest-impl-Regressor-for-RandomForestRegressor-fit :
@@ -295,7 +306,8 @@ forest-impl-Regressor-for-RandomForestRegressor-fit = record {
   loop-trees = λ now. specs.Kept now.x.now.width now.x.now.values now.x.now.height now.orders
     × (length now.trees ≤ now.self.now.options.n)
     × ((t : ℕ) (tree : types.regressor-RegressionTree) → get_elem? now.trees t ≡ Some tree
-        → specs.MeanMember now.self.now.options now.x.now.width now.x.now.values now.x.now.height now.y.now tree.tree);
+        → specs.MeanMember now.self.now.options now.x.now.width now.x.now.values now.x.now.height now.y.now tree.tree)
+    × (0 < length now.trees → specs.member_fault now.self.now.options now.x.now.width 0 ≡ None);
 }
 
 -- Growing

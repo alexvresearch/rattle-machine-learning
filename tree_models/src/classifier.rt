@@ -8,10 +8,11 @@ use tables::{Classifier, ClassifierModel, Error, Matrix};
 use wire::{put_size, Reader};
 
 ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.tables.specs as faults };
 ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌, ◌-◌ };
 ghost { from std.List use List };
 ghost { from Rattle.numeric.types use Leaf };
-ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.Path use ◌≡◌ };
 
@@ -287,6 +288,7 @@ impl Classifier for DecisionTreeClassifier {
             (codes : List ℕ) × (0 < self.min_leaf) × specs.Coded model.classes codes y
               × specs.VotingTree x.width x.values self.max_depth self.min_leaf x.width model.classes codes (specs.upto x.height) model.tree
     };
+    ghost refuses = { λ self x y fault. faults.or_next (faults.fit_fault (length y) x) (specs.leaf_fault self.min_leaf) ≡ fault };
 
     fn fit(&self, x: &Matrix, y: &[usize]) -> Result<ClassificationTree, Error> {
         x.check_fit(y.len())?;
@@ -303,6 +305,7 @@ impl ClassifierModel for ClassificationTree {
             → (leaf : _) × specs.Reached self.tree.nodes (numbers.row_of x.width x.values i) leaf
               × (get_elem? self.classes leaf.winner ≡ Some (get_or labels i 0))
     };
+    ghost refuses = { λ self x fault. faults.width_fault (length self.tree.importances) x ≡ fault };
 
     /// Each row gets the winning class of the leaf that it reaches.
     fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
@@ -365,6 +368,7 @@ impl ClassificationTree {
                 × ((c : ℕ) → c < it.width
                     → numbers.number (numbers.item (numbers.row_of it.width it.values i) c) ≡ specs.added leaf.probabilities c numbers.zero)
         }
+        ensures told { elim result [ Err error ↦ specs.shares_refuses (length self.now.tree.importances) (length self.now.classes) x.now (specs.TreeShares self.now x.now) (Some error) | Ok _ ↦ specs.shares_refuses (length self.now.tree.importances) (length self.now.classes) x.now (specs.TreeShares self.now x.now) None ] }
     {
         x.check_width(self.tree.importances.len())?;
         let width = self.classes.len();

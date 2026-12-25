@@ -8,8 +8,11 @@ use tables::{Error, Matrix, Regressor, RegressorModel};
 use wire::Reader;
 
 ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.tables.specs as faults };
+ghost { use Rattle.tables.types as tables_types };
+ghost { from std.Bool use cond };
 ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
-ghost { from RattleGenerated.Prelude use Ok, ⊤ };
+ghost { from RattleGenerated.Prelude use None, Ok, Some, ⊤ };
 ghost { from native.List use length };
 ghost { from std.Path use ◌≡◌ };
 
@@ -143,7 +146,9 @@ pub struct RegressionTree {
     ghost linked: { specs.Linked tree.nodes },
 }
 
-pub(crate) fn finite(values: &[f64]) -> bool {
+pub(crate) fn finite(values: &[f64]) -> bool
+    ensures { cond result None (Some tables_types.Error.NonFinite) ≡ faults.finite_fault values.now }
+{
     let mut i = 0usize;
     while i < values.len() {
         if !values[i].is_finite() { return false; }
@@ -190,6 +195,10 @@ impl Regressor for DecisionTreeRegressor {
             (0 < self.min_leaf)
               × specs.MeanTree x.width x.values self.max_depth self.min_leaf x.width y (specs.upto x.height) model.tree
     };
+    ghost refuses = {
+        λ self x y fault.
+            faults.or_next (faults.fit_fault (length y) x) (faults.or_next (specs.leaf_fault self.min_leaf) (faults.finite_fault y)) ≡ fault
+    };
 
     fn fit(&self, x: &Matrix, y: &[f64]) -> Result<RegressionTree, Error> {
         x.check_fit(y.len())?;
@@ -206,6 +215,7 @@ impl RegressorModel for RegressionTree {
             (i : ℕ) → i < x.height
             → specs.Reached self.tree.nodes (numbers.row_of x.width x.values i) (numbers.item values i)
     };
+    ghost refuses = { λ self x fault. faults.width_fault (length self.tree.importances) x ≡ fault };
 
     fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
         x.check_width(self.tree.importances.len())?;

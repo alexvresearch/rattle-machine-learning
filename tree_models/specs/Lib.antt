@@ -1,7 +1,10 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌, ◌*◌, ◌-◌
 from Rattle.numeric.types use Leaf, Node, Split
-from Rattle.tree_models.types use Set, Visit, classifier-ClassificationTree, classifier-Vote, forest-IndexedTree, forest-Options, grow-Split, grow-Tree, order-Orders, order-Ranks, saved-Step
-from RattleGenerated.Prelude use None, Option, Some
+from Rattle.tables.specs use After, finite_fault, fit_fault, needs, new_fault, or_next, width_fault
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use InvalidModel, InvalidParameter, LengthMismatch, Shape
+from Rattle.tree_models.types use Set, Visit, classifier-ClassificationTree, classifier-Vote, forest-ClassificationForest, forest-IndexedTree, forest-Options, grow-Split, regressor-RegressionTree, grow-Tree, order-Orders, order-Ranks, saved-Step
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, ⊤
 from RattleIeee.Arithmetic use add, div, mul, sub
 from RattleIeee.Compare use eq, le, lt
 from RattleIeee.Convert use of_int
@@ -15,7 +18,7 @@ use Rattle.counting.specs as counting
 use Rattle.wire.specs as wire
 from Rattle.core.specs.Numbers.F64 use to_bits
 from Rattle.core.specs.Traits.Cmp use IsAtMost
-from std.Bool use Bool, cond, false, true
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.Logic use ◌↔◌, ◌⊎◌, ◌≢◌
 from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite, least
 from std.List use List, [], ◌∷◌, ◌++◌, Perm, Permᴰ
@@ -551,6 +554,121 @@ MeanMember options width values height targets tree =
     (rows : List ℕ) × (tried : ℕ) × (0 < options.leaf) × Drawn options.bootstrap height rows
       × Tries (λ tried. tried ≡ width) options.features tried
       × MeanTree width values options.depth options.leaf tried targets rows tree
+
+-- ---- When a fit or a prediction is refused
+
+-- It holds, or this is the one error.
+abbrev pub Unless : Type 0 → Error → Option Error → Type 0
+Unless good error None = good
+Unless good error (Some given) = (given ≡ error) × (good → ⊥)
+
+abbrev pub leaf_fault : ℕ → Option Error
+leaf_fault least = needs (not (eqb least 0)) InvalidParameter
+
+-- A node can try from one to all of the columns.
+abbrev pub columns_fit : Option ℕ → ℕ → Bool
+columns_fit None width = true
+columns_fit (Some wanted) width = not (eqb wanted 0) && not (ltb width wanted)
+
+abbrev pub member_fault : forest-Options → ℕ → ℕ → Option Error
+member_fault options width index =
+    needs (ltb index options.n && not (eqb options.leaf 0) && columns_fit options.features width) InvalidParameter
+
+-- The sum of the summed importances of the first columns.
+abbrev pub pool_total : {T : Type 0} → (T → List Float) → List T → ℕ → Float
+pool_total gains trees zero = numbers.zero
+pool_total gains trees (suc j) =
+    add binary64 (pool_total gains trees j) (piled (λ t. numbers.item (look gains [] trees t) j) (length trees - 1))
+
+-- There is a tree, all are alike, and their importances have a finite sum.
+abbrev pub Pools : {T : Type 0} → (T → List Float) → (T → Type 0) → List T → Type 0
+Pools {T} gains Alike trees =
+    (0 < length trees)
+      × ((i : ℕ) (tree : T) → get_elem? trees i ≡ Some tree → Alike tree × (length (gains tree) ≡ length (look gains [] trees 0)))
+      × (is_finite (pool_total gains trees (length (look gains [] trees 0))) ≡ true)
+
+abbrev pub VotingPools : List classifier-ClassificationTree → Type 0
+VotingPools trees =
+    Pools (λ tree. tree.tree.importances) (λ tree. tree.classes ≡ look (λ tree. tree.classes) [] trees 0) trees
+
+abbrev pub MeanPools : List regressor-RegressionTree → Type 0
+MeanPools trees = Pools (λ tree. tree.tree.importances) (λ _. ⊤) trees
+
+abbrev pub voting_refuses : forest-Options → Matrix → List ℕ → Option Error → Type 0
+voting_refuses options x y =
+    After
+      (or_next (needs (not (eqb options.n 0)) InvalidParameter) (or_next (fit_fault (length y) x) (member_fault options x.width 0)))
+      (λ fault. (classes : List ℕ) × (codes : List ℕ) × (trees : List classifier-ClassificationTree) × Coded classes codes y
+        × (length trees ≡ options.n)
+        × ((t : ℕ) (tree : classifier-ClassificationTree) → get_elem? trees t ≡ Some tree
+            → (tree.classes ≡ classes) × VotingMember options x.width x.values x.height classes codes tree.tree)
+        × Unless (VotingPools trees) InvalidModel fault)
+
+abbrev pub mean_refuses : forest-Options → Matrix → List Float → Option Error → Type 0
+mean_refuses options x y =
+    After
+      (or_next (needs (not (eqb options.n 0)) InvalidParameter)
+        (or_next (fit_fault (length y) x) (or_next (finite_fault y) (member_fault options x.width 0))))
+      (λ fault. (trees : List regressor-RegressionTree) × (length trees ≡ options.n)
+        × ((t : ℕ) (tree : regressor-RegressionTree) → get_elem? trees t ≡ Some tree
+            → MeanMember options x.width x.values x.height y tree.tree)
+        × Unless (MeanPools trees) InvalidModel fault)
+
+-- The first job that failed.
+abbrev pub job_fault : {A : Type 0} → List (Result A Error) → Option Error
+job_fault [] = None
+job_fault (Ok _ ∷ rest) = job_fault rest
+job_fault (Err error ∷ rest) = Some error
+
+abbrev pub all_ok : {A : Type 0} → List A → List (Result A Error)
+all_ok [] = []
+all_ok (it ∷ rest) = Ok it ∷ all_ok rest
+
+abbrev pub jobs_fault : {A : Type 0} → forest-Options → List (Result A Error) → Option Error
+jobs_fault options jobs =
+    or_next (needs (not (eqb options.n 0)) InvalidParameter)
+      (or_next (needs (eqb (length jobs) options.n) LengthMismatch) (job_fault jobs))
+
+-- Every job has this configuration and an index of one of its trees, and no
+-- two jobs have the same.
+abbrev pub Matching : {T : Type 0} → forest-Options → List (Result (forest-IndexedTree T) Error) → Type 0
+Matching {T} options jobs =
+    ((k : ℕ) (job : forest-IndexedTree T) → get_elem? jobs k ≡ Some (Ok job) → (job.options ≡ options) × (job.index < options.n))
+      × ((i j : ℕ) (one two : forest-IndexedTree T) → i < j → get_elem? jobs i ≡ Some (Ok one) → get_elem? jobs j ≡ Some (Ok two)
+          → one.index ≢ two.index)
+
+-- Each tree is the one of the job with its index.
+abbrev pub Taken : {T : Type 0} → forest-Options → List (Result (forest-IndexedTree T) Error) → List T → Type 0
+Taken {T} options jobs trees =
+    (t : ℕ) (tree : T) → get_elem? trees t ≡ Some tree
+      → (k : ℕ) × (job : forest-IndexedTree T) × (get_elem? jobs k ≡ Some (Ok job))
+        × (job.options ≡ options) × (job.index ≡ t) × (job.tree ≡ tree)
+
+abbrev pub assemble_refuses : {T : Type 0} → (List T → Type 0) → forest-Options → List (Result (forest-IndexedTree T) Error) → Option Error → Type 0
+assemble_refuses {T} Good options jobs =
+    After (jobs_fault options jobs) (λ fault.
+      ((fault ≡ Some InvalidParameter) × (Matching options jobs → ⊥))
+        ⊎ ((trees : List T) × (length trees ≡ options.n) × Taken options jobs trees × Unless (Good trees) InvalidModel fault))
+
+-- A table of these rows must fit in memory, and its cells must be finite.
+abbrev pub shares_refuses : (width classes : ℕ) → Matrix → (List Float → Type 0) → Option Error → Type 0
+shares_refuses width classes x Shares =
+    After (or_next (width_fault width x) (needs (ltb (x.height * classes) (2 ^ 64)) Shape))
+      (λ fault. (cells : List Float) × Shares cells × (new_fault x.height classes cells ≡ fault))
+
+abbrev pub TreeShares : classifier-ClassificationTree → Matrix → List Float → Type 0
+TreeShares self x cells =
+    (length cells ≡ x.height * length self.classes) × ((i : ℕ) → i < x.height
+      → (leaf : classifier-Vote) × Reached self.tree.nodes (numbers.row_of x.width x.values i) leaf
+        × ((c : ℕ) → c < length self.classes
+            → numbers.number (numbers.item (numbers.row_of (length self.classes) cells i) c) ≡ added leaf.probabilities c numbers.zero))
+
+abbrev pub ForestShares : forest-ClassificationForest → Matrix → List Float → Type 0
+ForestShares self x cells =
+    (length cells ≡ x.height * length self.classes) × ((i : ℕ) → i < x.height
+      → (found : List classifier-Vote) × Answers (λ tree. tree.tree.nodes) self.trees (numbers.row_of x.width x.values i) found
+        × ((c : ℕ) → c < length self.classes
+            → numbers.number (numbers.item (numbers.row_of (length self.classes) cells i) c) ≡ mean_share found c))
 
 -- ---- Saved trees
 

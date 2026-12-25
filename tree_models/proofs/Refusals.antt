@@ -1,0 +1,174 @@
+-- When forests are refused.
+mod Refusals where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Lists use moves_to
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.tables.specs use After, needs, new_fault, or_next, width_fault
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use InvalidParameter, Shape
+from Rattle.tree_models.crate.proofs.Buckets use ordered-moved
+from Rattle.tree_models.specs use all_ok, columns_fit, job_fault, look, Matching, member_fault, Ordered, piled, pool_total, total
+from Rattle.tree_models.types use forest-IndexedTree, forest-Options
+use Rattle.numeric.specs as numbers
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from RattleIeee.Arithmetic use add
+from RattleIeee.Float use Float, binary64
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, Permᴰ, [], ◌∷◌, ◌++◌
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+-- ---- Results
+
+pub when-err : {A Q : Type 0} {P : Error → Type 0} (result : Result A Error) (error : Error) → result ≡ Err error
+    → elim result [ Err it ↦ P it | Ok _ ↦ Q ] → P error
+when-err {P = P} (Err it) error is told = let same : it ≡ error = grind only is in subst P same told
+when-err (Ok it) error is told = absurd (grind only is)
+
+pub when-ok : {A Q : Type 0} {P : Error → Type 0} (result : Result A Error) (it : A) → result ≡ Ok it
+    → elim result [ Err error ↦ P error | Ok _ ↦ Q ] → Q
+when-ok (Err error) it is told = absurd (grind only is)
+when-ok (Ok _) it is told = told
+
+-- What follows from the fault follows from the result that tells it.
+pub made : {A : Type 0} {P : Option Error → Type 0} {fault : Option Error} (result : Result A Error)
+    → elim result [ Err error ↦ fault ≡ Some error | Ok _ ↦ fault ≡ None ]
+    → ((it : Option Error) → fault ≡ it → P it)
+    → elim result [ Err error ↦ P (Some error) | Ok _ ↦ P None ]
+made (Err error) told gives = gives (Some error) told
+made (Ok it) told gives = gives None told
+
+-- ---- Importances
+
+pub total-pools : {T : Type 0} (gains : T → List Float) (trees : List T) (sums : List Float) (n : ℕ)
+    → ((j : ℕ) → j < n → numbers.number (numbers.item sums j) ≡ piled (λ t. numbers.item (look gains [] trees t) j) (length trees - 1))
+    → total sums n ≡ pool_total gains trees n
+total-pools gains trees sums zero each = refl
+total-pools gains trees sums (suc n) each =
+    ap₂ (add binary64) (total-pools gains trees sums n (λ j less. each j (omega only less))) (each n (omega))
+
+pub list-same : {eq : ℕ → ℕ → Bool} → ((a : ℕ) → eq a a ≡ true) → (list : List ℕ) → list_eq eq list list ≡ true
+list-same law [] = refl
+list-same {eq = eq} law (a ∷ list) = let first = law a in let rest = list-same {eq = eq} law list in grind only (first, rest)
+
+-- ---- Jobs
+
+pub ok-step : {A : Type 0} (done : List A) (job : A) (rest : List (Result A Error))
+    → all_ok (done ++ [ job ]) ++ rest ≡ all_ok done ++ (Ok job ∷ rest)
+ok-step [] job rest = refl
+ok-step (first ∷ done) job rest = ap (λ it. Ok first ∷ it) (ok-step done job rest)
+
+pub ok-fault : {A : Type 0} (done : List A) (rest : List (Result A Error)) → job_fault (all_ok done ++ rest) ≡ job_fault rest
+ok-fault [] rest = refl
+ok-fault (first ∷ done) rest = ok-fault done rest
+
+pub ok-at : {A : Type 0} (done : List A) (i : ℕ) (job : A) → get_elem? done i ≡ Some job → get_elem? (all_ok done) i ≡ Some (Ok job)
+ok-at [] i job at = absurd (grind only at)
+ok-at (first ∷ done) zero job at = let same : first ≡ job = grind only at in ap (λ it. Some (Ok it)) same
+ok-at (first ∷ done) (suc i) job at = ok-at done i job at
+
+there-is : {A : Type 0} (list : List A) (i : ℕ) → i < length list → (x : A) × (get_elem? list i ≡ Some x)
+there-is [] i inside = absurd (omega only inside)
+there-is (first ∷ rest) zero inside = (first, refl)
+there-is (first ∷ rest) (suc i) inside = there-is rest i (omega only inside)
+
+-- Rising numbers below the length are the places themselves.
+lows : {A : Type 0} (k : A → ℕ) (list : List A) → Ordered (λ a b. k a < k b) list
+    → (i : ℕ) (x : A) → get_elem? list i ≡ Some x → i ≤ k x
+lows k list rising zero x at = omega
+lows k list rising (suc i) x at =
+    let inside = at_bound list (suc i) at in
+    let before = there-is list i (omega only inside) in
+    let low = lows k list rising i before.0 before.1 in
+    let up = rising i (suc i) before.0 x (omega) before.1 at in
+    omega only (low, up)
+
+highs : {A : Type 0} (k : A → ℕ) (list : List A) → Ordered (λ a b. k a < k b) list
+    → ((i : ℕ) (x : A) → get_elem? list i ≡ Some x → k x < length list)
+    → (left i : ℕ) (x : A) → get_elem? list i ≡ Some x → length list ≤ i + 1 + left → k x ≤ i
+highs k list rising under zero i x at all = let most = under i x at in omega only (most, all)
+highs k list rising under (suc left) i x at all = elim cases [
+    | inl last ↦ let most = under i x at in omega only (most, last)
+    | inr more ↦
+        let next = there-is list (suc i) more in
+        let high = highs k list rising under left (suc i) next.0 next.1 (omega only all) in
+        let up = rising i (suc i) x next.0 (omega) at next.1 in
+        omega only (high, up)
+    ]
+  where
+    cases : (length list ≤ suc i) ⊎ (suc i < length list)
+    cases = omega
+
+pub in-place : {A : Type 0} (k : A → ℕ) (list : List A) → Ordered (λ a b. k a < k b) list
+    → ((i : ℕ) (x : A) → get_elem? list i ≡ Some x → k x < length list)
+    → (i : ℕ) (x : A) → get_elem? list i ≡ Some x → k x ≡ i
+in-place k list rising under i x at =
+    let low = lows k list rising i x at in
+    let high = highs k list rising under (length list) i x at (omega) in
+    omega only (low, high)
+
+-- Matching jobs are in their places once they are sorted.
+pub matched : {T : Type 0} (options : forest-Options) (jobs : List (Result (forest-IndexedTree T) Error)) (done sorted : List (forest-IndexedTree T))
+    → jobs ≡ all_ok done → length sorted ≡ options.n → Permᴰ sorted done
+    → Ordered (λ (a b : forest-IndexedTree T). a.index ≤ b.index) sorted → Matching options jobs
+    → (i : ℕ) (job : forest-IndexedTree T) → get_elem? sorted i ≡ Some job → (job.options ≡ options) × (job.index ≡ i)
+matched {T} options jobs done sorted all count moves rising good i job at =
+    let from = λ (i : ℕ) (job : forest-IndexedTree T) (at : get_elem? sorted i ≡ Some job).
+      let there = moves_to moves i job at in good.0 there.0 job (ap (λ it. get_elem? it there.0) all ∙ ok-at done there.0 job there.1) in
+    let apart-done : Ordered (λ (a b : forest-IndexedTree T). a.index ≢ b.index) done =
+      λ i j a b less one two. good.1 i j a b less (ap (λ it. get_elem? it i) all ∙ ok-at done i a one) (ap (λ it. get_elem? it j) all ∙ ok-at done j b two) in
+    let apart : Ordered (λ (a b : forest-IndexedTree T). a.index ≢ b.index) sorted =
+      ordered-moved (λ a b unlike same. unlike (sym same)) (Permᴰ.symm moves) apart-done in
+    let climbs : Ordered (λ (a b : forest-IndexedTree T). a.index < b.index) sorted =
+      λ i j a b less one two. strict a.index b.index (rising i j a b less one two) (apart i j a b less one two) in
+    ( (from i job at).0
+    , in-place (λ (it : forest-IndexedTree T). it.index) sorted climbs (λ i job at. let under = (from i job at).1 in omega only (under, count)) i job at )
+  where
+    strict : (a b : ℕ) → a ≤ b → a ≢ b → a < b
+    strict a b most unlike = omega only (most, unlike)
+
+-- ---- Tables of shares
+
+pub shares-told : (width classes rows cols : ℕ) (x : Matrix) (cells : List Float) (Shares : List Float → Type 0) (result : Result Matrix Error)
+    → width_fault width x ≡ None → ltb (x.height * classes) (2 ^ 64) ≡ true → rows ≡ x.height → cols ≡ classes → Shares cells
+    → elim result [ Err error ↦ new_fault rows cols cells ≡ Some error | Ok _ ↦ new_fault rows cols cells ≡ None ]
+    → elim result [
+        | Err error ↦ After (or_next (width_fault width x) (needs (ltb (x.height * classes) (2 ^ 64)) Shape))
+            (λ fault. (cells : List Float) × Shares cells × (new_fault x.height classes cells ≡ fault)) (Some error)
+        | Ok _ ↦ After (or_next (width_fault width x) (needs (ltb (x.height * classes) (2 ^ 64)) Shape))
+            (λ fault. (cells : List Float) × Shares cells × (new_fault x.height classes cells ≡ fault)) None
+        ]
+shares-told width classes rows cols x cells Shares result wide small tall across shares told =
+    let checks : or_next (width_fault width x) (needs (ltb (x.height * classes) (2 ^ 64)) Shape) ≡ None =
+      ap₂ or_next wide (ap (λ it. needs it Shape) small) in
+    made {P = λ fault. After (or_next (width_fault width x) (needs (ltb (x.height * classes) (2 ^ 64)) Shape))
+            (λ fault. (cells : List Float) × Shares cells × (new_fault x.height classes cells ≡ fault)) fault} result told
+      (λ fault is. subst (λ it. After it (λ fault. (cells : List Float) × Shares cells × (new_fault x.height classes cells ≡ fault)) fault) (sym checks)
+        (cells, shares, sym (ap₂ (λ rows cols. new_fault rows cols cells) tall across) ∙ is))
+
+-- ---- Fitting every tree
+
+pub after-clean : {rest : Option Error → Type 0} (checks : Option Error) (fault : Option Error) → checks ≡ None → rest fault → After checks rest fault
+after-clean {rest = rest} checks fault clean is = subst (λ it. After it rest fault) (sym clean) is
+
+pub after-broken : {rest : Option Error → Type 0} (checks : Option Error) (error : Error) → checks ≡ Some error → After checks rest (Some error)
+after-broken {rest = rest} checks error bad = subst (λ it. After it rest (Some error)) (sym bad) refl
+
+pub carried : {A : Type 0} {P Q : Option Error → Type 0} (result : Result A Error)
+    → elim result [ Err error ↦ P (Some error) | Ok _ ↦ P None ] → ((fault : Option Error) → P fault → Q fault)
+    → elim result [ Err error ↦ Q (Some error) | Ok _ ↦ Q None ]
+carried (Err error) told gives = gives (Some error) told
+carried (Ok it) told gives = gives None told
+
+-- Every place in the forest is as good as the first.
+pub member-first : (options : forest-Options) (width index : ℕ) → index < options.n → member_fault options width index ≡ member_fault options width 0
+member-first options width index inside =
+    let here : ltb index options.n ≡ ltb 0 options.n = grind in
+    ap (λ it. needs (it && not (eqb options.leaf 0) && columns_fit options.features width) InvalidParameter) here
+
+pub some-trees : (options : forest-Options) → options.n ≢ 0 → needs (not (eqb options.n 0)) InvalidParameter ≡ None
+some-trees options any = grind

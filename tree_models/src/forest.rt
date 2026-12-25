@@ -9,12 +9,15 @@ use numeric::plain;
 use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
 
 ghost { use Rattle.numeric.specs as numbers };
-ghost { from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌ };
-ghost { from RattleGenerated.Prelude use None, Ok, Some };
+ghost { use Rattle.tables.specs as faults };
+ghost { use Rattle.tables.types as tables_types };
+ghost { from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from RattleIeee.Arithmetic use add as plus, div };
 ghost { from RattleIeee.Float use Float, binary64 };
 ghost { from native.List use get_elem?, get_or, length };
-ghost { from std.Bool use true };
+ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
+ghost { from std.Bool use false, true };
 ghost { from std.List use List, [] };
 ghost { from std.Path use ◌≡◌ };
 
@@ -36,12 +39,14 @@ impl Options {
     }
 
     fn sample(&self, x: &Matrix, index: usize, default_features: usize) -> Result<Sample, Error>
+        requires few { (0 < default_features) × (default_features ≤ x.now.width) }
         ensures long { (it : _) → result ≡ Ok it → length it.rows ≡ x.now.height }
         ensures set { (it : _) → result ≡ Ok it → (0 < self.now.leaf) × (index < self.now.n) }
         ensures drawn { (it : _) → result ≡ Ok it → specs.Drawn self.now.bootstrap x.now.height it.rows }
         ensures tried {
             (it : _) → result ≡ Ok it → specs.Tries (λ n. n ≡ default_features) self.now.features it.max_features
         }
+        ensures told { elim result [ Err error ↦ specs.member_fault self.now x.now.width index ≡ Some error | Ok _ ↦ specs.member_fault self.now x.now.width index ≡ None ] }
     {
         let features = match self.features { Some(n) => n, None => default_features };
         if index >= self.n || self.leaf == 0 || features == 0 || features > x.cols() {
@@ -57,6 +62,13 @@ impl Options {
             (it : _) → result ≡ Ok it → (t : ℕ) (tree : T) → get_elem? it t ≡ Some tree
               → (k : ℕ) × (job : _) × (get_elem? jobs k ≡ Some (Ok job))
                 × (job.options ≡ self.now) × (job.index ≡ t) × (job.tree ≡ tree)
+        }
+        ensures told {
+            elim result [
+              | Err error ↦ faults.After (specs.jobs_fault self.now jobs)
+                  (λ fault. (fault ≡ Some tables_types.Error.InvalidParameter) × (specs.Matching self.now jobs → ⊥)) (Some error)
+              | Ok _ ↦ specs.jobs_fault self.now jobs ≡ None
+              ]
         }
     {
         if self.n == 0 { return Err(Error::InvalidParameter); }
@@ -103,6 +115,12 @@ fn add(sum: &mut [f64], gains: &[f64])
 fn shared(sum: Vec<f64>) -> Result<Vec<f64>, Error>
     ensures long { (it : _) → result ≡ Ok it → length it ≡ length sum }
     ensures shares { (it : _) → result ≡ Ok it → specs.Shares sum it }
+    ensures told {
+        elim result [
+          | Err error ↦ (error ≡ tables_types.Error.InvalidModel) × (is_finite (specs.total sum (length sum)) ≡ false)
+          | Ok _ ↦ is_finite (specs.total sum (length sum)) ≡ true
+          ]
+    }
 {
     let mut sum = sum;
     if !total(&sum).is_finite() { return Err(Error::InvalidModel); }
@@ -128,6 +146,7 @@ impl RandomForestClassifier {
               → specs.VotingMember self.now.options x.now.width x.now.values x.now.height y.now.classes y.now.encoded it.tree
         }
         ensures inside { (it : _) → result ≡ Ok it → index < self.now.options.n }
+        ensures told { elim result [ Err error ↦ specs.member_fault self.now.options x.now.width index ≡ Some error | Ok _ ↦ specs.member_fault self.now.options x.now.width index ≡ None ] }
     {
         let sample = self.options.sample(x, index, root(x.cols()))?;
         Ok(DecisionTreeClassifier::new(self.options.depth)
@@ -188,6 +207,7 @@ impl RandomForestClassifier {
               → (codes : List ℕ) × specs.Coded it.tree.classes codes y.now
                 × specs.VotingMember self.now.options x.now.width x.now.values x.now.height it.tree.classes codes it.tree.tree
         }
+        ensures told { elim result [ Err error ↦ faults.or_next (faults.fit_fault (length y.now) x.now) (specs.member_fault self.now.options x.now.width index) ≡ Some error | Ok _ ↦ faults.or_next (faults.fit_fault (length y.now) x.now) (specs.member_fault self.now.options x.now.width index) ≡ None ] }
     {
         x.check_fit(y.len())?;
         let tree = self.member(x, &Labels::new(y), index, &mut Orders::single())?;
@@ -204,6 +224,7 @@ impl RandomForestClassifier {
                 × (job.options ≡ self.now.options) × (job.index ≡ t) × (job.tree ≡ tree)
         }
         ensures pooled { (it : _) → result ≡ Ok it → specs.Pooled (λ tree. tree.tree.importances) it.trees it.importances }
+        ensures told { elim result [ Err error ↦ specs.assemble_refuses specs.VotingPools self.now.options jobs (Some error) | Ok _ ↦ specs.assemble_refuses specs.VotingPools self.now.options jobs None ] }
     {
         ClassificationForest::from_trees(self.options.ordered(jobs)?)
     }
@@ -232,6 +253,7 @@ impl Classifier for RandomForestClassifier {
                   → specs.VotingMember self.options x.width x.values x.height model.classes codes tree.tree)
               × specs.Pooled (λ tree. tree.tree.importances) model.trees model.importances
     };
+    ghost refuses = { λ self x y. specs.voting_refuses self.options x y };
 
     fn fit(&self, x: &Matrix, y: &[usize]) -> Result<ClassificationForest, Error> {
         if self.options.n == 0 { return Err(Error::InvalidParameter); }
@@ -264,6 +286,7 @@ impl ClassificationForest {
         ensures same { (it : _) → result ≡ Ok it → it.trees ≡ «trees» }
         ensures classes { (it : _) → result ≡ Ok it → it.classes ≡ specs.look (λ tree. tree.classes) [] «trees» 0 }
         ensures pooled { (it : _) → result ≡ Ok it → specs.Pooled (λ tree. tree.tree.importances) «trees» it.importances }
+        ensures told { elim result [ Err error ↦ specs.Unless (specs.VotingPools «trees») tables_types.Error.InvalidModel (Some error) | Ok _ ↦ specs.Unless (specs.VotingPools «trees») tables_types.Error.InvalidModel None ] }
     {
         if trees.len() == 0 { return Err(Error::InvalidModel); }
         let classes = trees[0].classes.clone();
@@ -327,6 +350,7 @@ impl ClassificationForest {
                 × ((c : ℕ) → c < it.width
                     → numbers.number (numbers.item (numbers.row_of it.width it.values i) c) ≡ specs.mean_share found c)
         }
+        ensures told { elim result [ Err error ↦ specs.shares_refuses (length self.now.importances) (length self.now.classes) x.now (specs.ForestShares self.now x.now) (Some error) | Ok _ ↦ specs.shares_refuses (length self.now.importances) (length self.now.classes) x.now (specs.ForestShares self.now x.now) None ] }
     {
         x.check_width(self.importances.len())?;
         let width = self.classes.len();
@@ -354,6 +378,7 @@ impl ClassifierModel for ClassificationForest {
               × numbers.First numbers.smaller (specs.mean_share found) (length self.classes) best
               × (get_elem? self.classes best ≡ Some (get_or labels i 0))
     };
+    ghost refuses = { λ self x fault. faults.width_fault (length self.importances) x ≡ fault };
 
     /// Equal votes select the smallest class label.
     fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
@@ -387,6 +412,7 @@ impl RandomForestRegressor {
               → specs.MeanMember self.now.options x.now.width x.now.values x.now.height y.now it.tree
         }
         ensures inside { (it : _) → result ≡ Ok it → index < self.now.options.n }
+        ensures told { elim result [ Err error ↦ specs.member_fault self.now.options x.now.width index ≡ Some error | Ok _ ↦ specs.member_fault self.now.options x.now.width index ≡ None ] }
     {
         let sample = self.options.sample(x, index, x.cols())?;
         Ok(DecisionTreeRegressor::new(self.options.depth)
@@ -446,6 +472,14 @@ impl RandomForestRegressor {
             (it : _) → result ≡ Ok it
               → specs.MeanMember self.now.options x.now.width x.now.values x.now.height y.now it.tree.tree
         }
+        ensures told {
+            elim result [
+              | Err error ↦ faults.or_next (faults.fit_fault (length y.now) x.now)
+                  (faults.or_next (faults.finite_fault y.now) (specs.member_fault self.now.options x.now.width index)) ≡ Some error
+              | Ok _ ↦ faults.or_next (faults.fit_fault (length y.now) x.now)
+                  (faults.or_next (faults.finite_fault y.now) (specs.member_fault self.now.options x.now.width index)) ≡ None
+              ]
+        }
     {
         x.check_fit(y.len())?;
         if !finite(y) { return Err(Error::NonFinite); }
@@ -463,6 +497,7 @@ impl RandomForestRegressor {
                 × (job.options ≡ self.now.options) × (job.index ≡ t) × (job.tree ≡ tree)
         }
         ensures pooled { (it : _) → result ≡ Ok it → specs.Pooled (λ tree. tree.tree.importances) it.trees it.importances }
+        ensures told { elim result [ Err error ↦ specs.assemble_refuses specs.MeanPools self.now.options jobs (Some error) | Ok _ ↦ specs.assemble_refuses specs.MeanPools self.now.options jobs None ] }
     {
         RegressionForest::from_trees(self.options.ordered(jobs)?)
     }
@@ -478,6 +513,7 @@ impl Regressor for RandomForestRegressor {
                   → specs.MeanMember self.options x.width x.values x.height y tree.tree)
               × specs.Pooled (λ tree. tree.tree.importances) model.trees model.importances
     };
+    ghost refuses = { λ self x y. specs.mean_refuses self.options x y };
 
     fn fit(&self, x: &Matrix, y: &[f64]) -> Result<RegressionForest, Error> {
         if self.options.n == 0 { return Err(Error::InvalidParameter); }
@@ -507,6 +543,7 @@ impl RegressionForest {
     pub(crate) fn from_trees(trees: Vec<RegressionTree>) -> Result<Self, Error>
         ensures same { (it : _) → result ≡ Ok it → it.trees ≡ «trees» }
         ensures pooled { (it : _) → result ≡ Ok it → specs.Pooled (λ tree. tree.tree.importances) «trees» it.importances }
+        ensures told { elim result [ Err error ↦ specs.Unless (specs.MeanPools «trees») tables_types.Error.InvalidModel (Some error) | Ok _ ↦ specs.Unless (specs.MeanPools «trees») tables_types.Error.InvalidModel None ] }
     {
         if trees.len() == 0 { return Err(Error::InvalidModel); }
         let mut sum = trees[0].tree.importances.clone();
@@ -556,6 +593,7 @@ impl RegressorModel for RegressionForest {
               × specs.Answers (λ tree. tree.tree.nodes) self.trees (numbers.row_of x.width x.values i) found
               × (numbers.number (numbers.item values i) ≡ specs.mean_of (numbers.item found) (length found - 1))
     };
+    ghost refuses = { λ self x fault. faults.width_fault (length self.importances) x ≡ fault };
 
     fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
         x.check_width(self.importances.len())?;

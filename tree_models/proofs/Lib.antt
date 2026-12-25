@@ -22,6 +22,12 @@ pub mod Saving
 pub mod Trees
 pub mod Models
 pub mod Forests
+pub mod Refusals
+from Rattle.tree_models.crate.proofs.Refusals use after-broken, after-clean, carried, member-first, some-trees, list-same, made, matched, ok-fault, ok-step, shares-told, total-pools, when-err, when-ok
+from Rattle.tables.specs.Faults use told-err, told-ok
+use Rattle.tables.specs as faults
+from Rattle.tables.types use Error
+from Rattle.tables.types.Error use InvalidModel, InvalidParameter, NonFinite
 from Rattle.numeric.specs.Rows use
     early-same, first-number, get-early, get-last, number-twice, place-or, row-early, row-last, table-long, take-all
 from Rattle.tree_models.crate.proofs.Forests use
@@ -32,7 +38,7 @@ from Rattle.tree_models.crate.proofs.Cuts use
     below-number, between-is, offer-beaten, offer-short, offer-tied, offer-wins, sided-over, sided-under, searched-snoc, stretch-swap, swap-apart, swap-still, stretch-from, stretch-long, stretch-split, take-at
 from Rattle.tree_models.crate.proofs.Votes use
     ahead-found, ahead-most, apart-snoc, bump, hit, lead-step, level, offered-next, one-is, past-first, put-any, two-is, uniform-all, uniform-not, votes-found, votes-most, votes-next, zero-is
-from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from Rattle.tree_models.crate.proofs.Buckets use
     back-at, front-at, ordered-none, gathered-found, gathered-long, gathered-perm, joined-at, kept-put, level-step, lists-equal, next-step, numbered-apart, one-pass, ordered-moved, picked-tally, placed-step, put-other, rows-ascend, two-passes, valued-moved, valued-perm, valued-snoc
@@ -54,12 +60,12 @@ from Rattle.tree_models.crate.proofs.Growing use
     between-below, leaf-leaves, leaf-splits, no-leaves, no-splits, reached, split-leaves, split-splits
 from Rattle.tree_models.crate.proofs.Tallies use
     sum-bump, tally-most, tally-some, tally-step, zeros-below, zeros-long, zeros-read, zeros-sum
-from RattleGenerated.Prelude use None, Ok, Option, Result, Some
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
 from native.Bits use bit_and-two-pow-sub-one, two-pow-lt-two-pow, two-pow-pos
 from RattleLanguage.Target use address_space
 from Prim.Native.Nat use bit_and
 from native.List use get_elem?-eq-get_or, drop, drop_of_length-le, get_elem?, get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length, length-append, length-set, length-take_of_le, Perm-length-eq, replicate, set, take
-from std.Bool use Bool, cond, false, true
+from std.Bool use Bool, cond, false, not, true
 from std.List use append-nil, append_assoc, List, [], ◌∷◌, ◌++◌, Perm, Permᴰ
 use std.List.Perm
 use std.List.Permᴰ
@@ -70,6 +76,31 @@ from std.Option use none, some
 from std.Path use Path, ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
 pub ruleset default_tactic = (auto)
+
+-- ---- Finite targets
+
+pub regressor-finite-loop-i-preserved : goal.regressor-finite-loop-i-preserved-goal
+regressor-finite-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let values = known.args.values.now in
+    ap (λ it. faults.finite_fault (drop it values)) (known.i.is ∙ (let same : i + 1 ≡ suc i = omega in same))
+      ∙ sym (ap (λ it. cond it (faults.finite_fault (drop (suc i) values)) (Some NonFinite)) (sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is))
+      ∙ sym (ap faults.finite_fault (drop-next values i known.element-values.value known.element-values.is))
+      ∙ known.loop-i.invariant
+
+pub regressor-finite-returns-then-not-is_finite : goal.regressor-finite-returns-then-not-is_finite-goal
+regressor-finite-returns-then-not-is_finite known =
+    let i = known.loop-i.i in
+    let values = known.args.values.now in
+    sym (ap (λ it. cond it (faults.finite_fault (drop (suc i) values)) (Some NonFinite)) (sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is))
+      ∙ sym (ap faults.finite_fault (drop-next values i known.element-values.value known.element-values.is))
+      ∙ known.loop-i.invariant
+
+pub regressor-finite-returns : goal.regressor-finite-returns-goal
+regressor-finite-returns known =
+    let test = known.loop-i-test.is in
+    let count = known.len.ensures.value in
+    sym (ap faults.finite_fault (drop_of_length-le known.args.values.now (omega only (test, count)))) ∙ known.loop-i.invariant
 
 saved-is : {A E : Type 0} {one other : A} → Path (Result A E) (Ok one) (Ok other) → one ≡ other
 saved-is same = grind only same
@@ -2341,7 +2372,28 @@ classifier-impl-ClassificationTree-predict_proba-loop-i-preserved known =
                       let whole = long in subst (λ it. c < it) (sym (ap length known.deref_mut-2.ensures.after ∙ long) ∙ known.add_probabilities.ensures.long) small)
                   ∙ ap (specs.added added.0.probabilities c)
                       (ap (λ it. numbers.number (numbers.item it c)) clean ∙ ap numbers.number (level (length known.deref_mut.result.old) numbers.zero c)) )
-        ] )
+        ]
+    , (let test = known.loop-i-test.is in let height = known.rows-2.ensures.value in omega only (next, test, height)) )
+
+pub classifier-impl-ClassificationTree-predict_proba-returns-clause-told :
+    goal.classifier-impl-ClassificationTree-predict_proba-returns-clause-told-goal
+classifier-impl-ClassificationTree-predict_proba-returns-clause-told known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let before = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let height = known.rows-2.ensures.value in
+    let most = before.3 in
+    let all : known.loop-i.i ≡ x.height = omega only (test, height, most) in
+    let small : ltb (x.height * length self.classes) (2 ^ 64) ≡ true =
+      grind (known.checked_mul-cells.ensures.value, known.in-Some.is, known.rows.ensures.value, known.len-width.ensures.value, known.wide_words.address_space) in
+    let wide : faults.width_fault (length self.tree.importances) x ≡ None =
+      ap (λ it. faults.width_fault it x) (sym known.len.ensures.value)
+        ∙ told-ok (faults.width_fault known.len.result x) known.check_width.result known.in_ok-check_width.field-0 known.in_ok-check_width.is known.check_width.ensures.told in
+    shares-told (length self.tree.importances) (length self.classes) known.rows-3.result known.len-width.result x known.loop-i.data (specs.TreeShares self x) known.new.result
+      wide small known.rows-3.ensures.value known.len-width.ensures.value
+      (before.1 ∙ ap (λ it. it * length self.classes) all, λ i less. before.2 i (omega only (less, all)))
+      known.new.ensures.told
 
 pub classifier-impl-ClassificationTree-predict_proba-returns-clause-shares :
     goal.classifier-impl-ClassificationTree-predict_proba-returns-clause-shares-goal
@@ -2526,6 +2578,81 @@ forest-impl-ClassificationForest-from_trees-returns-clause-pooled known it is =
         ∙ ap (λ it. specs.piled (λ t. numbers.item (specs.look (λ tree. tree.tree.importances) [] known.args.trees t) j) (it - 1)) end
     , subst (specs.Shares known.loop-i.sum) (sym made) (known.shared-importances.ensures.shares known.in_ok-importances.field-0 known.in_ok-importances.is) )
 
+pub forest-impl-ClassificationForest-from_trees-returns-in_err-importances-clause-told : goal.forest-impl-ClassificationForest-from_trees-returns-in_err-importances-clause-told-goal
+forest-impl-ClassificationForest-from_trees-returns-in_err-importances-clause-told known =
+    let trees = known.args.trees in
+    let before = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let all = known.len-2.ensures.value in
+    let some = before.place.0 in
+    let most = before.place.1 in
+    let end : known.loop-i.i ≡ length trees = omega only (test, all, most) in
+    let two = ap (λ it. get_elem? it 0) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
+    let long : length known.loop-i.sum ≡ length (specs.look (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) [] trees 0) =
+      sym (before.same 0 known.element-value-2.value (omega only some) two).1 ∙ sym (ap length (look-at (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) [] trees 0 known.element-value-2.value two)) in
+    let sums : specs.total known.loop-i.sum (length known.loop-i.sum) ≡ specs.pool_total (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) trees (length (specs.look (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) [] trees 0)) =
+      total-pools (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) trees known.loop-i.sum (length known.loop-i.sum)
+          (λ j less. before.sums j less ∙ ap (λ it. specs.piled (λ t. numbers.item (specs.look (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) [] trees t) j) (it - 1)) end)
+        ∙ ap (specs.pool_total (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) trees) long in
+    let told = when-err known.shared-importances.result known.in_err-importances.field-0 known.in_err-importances.is known.shared-importances.ensures.told in
+    let bad = told.1 in
+    (told.0, λ good. let fine = good.2 in absurd (grind only (bad, fine, sums)))
+
+pub forest-impl-ClassificationForest-from_trees-returns-clause-told : goal.forest-impl-ClassificationForest-from_trees-returns-clause-told-goal
+forest-impl-ClassificationForest-from_trees-returns-clause-told known =
+    let trees = known.args.trees in
+    let before = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let all = known.len-2.ensures.value in
+    let some = before.place.0 in
+    let most = before.place.1 in
+    let end : known.loop-i.i ≡ length trees = omega only (test, all, most) in
+    let two = ap (λ it. get_elem? it 0) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
+    let long : length known.loop-i.sum ≡ length (specs.look (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) [] trees 0) =
+      sym (before.same 0 known.element-value-2.value (omega only some) two).1 ∙ sym (ap length (look-at (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) [] trees 0 known.element-value-2.value two)) in
+    let sums : specs.total known.loop-i.sum (length known.loop-i.sum) ≡ specs.pool_total (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) trees (length (specs.look (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) [] trees 0)) =
+      total-pools (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) trees known.loop-i.sum (length known.loop-i.sum)
+          (λ j less. before.sums j less ∙ ap (λ it. specs.piled (λ t. numbers.item (specs.look (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) [] trees t) j) (it - 1)) end)
+        ∙ ap (specs.pool_total (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) trees) long in
+    let told = when-ok known.shared-importances.result known.in_ok-importances.field-0 known.in_ok-importances.is known.shared-importances.ensures.told in
+    ( omega only (some, end)
+    , (λ i tree at.
+          let there = at_bound trees i at in
+          let old = before.same i tree (omega only (there, end)) at in
+          let one = ap (λ it. get_elem? it 0) (sym known.deref.ensures.value) ∙ known.element-value.is in
+          ( old.0 ∙ all_equal same-number _ _ known.clone-classes.ensures.value
+              ∙ sym (look-at (λ (tree : types.classifier-ClassificationTree). tree.classes) [] trees 0 known.element-value.value one)
+          , old.1 ∙ long ))
+    , ap is_finite (sym sums) ∙ told )
+
+pub forest-impl-ClassificationForest-from_trees-returns-then-not-eq-clause-told :
+    goal.forest-impl-ClassificationForest-from_trees-returns-then-not-eq-clause-told-goal
+forest-impl-ClassificationForest-from_trees-returns-then-not-eq-clause-told known =
+    let trees = known.args.trees in
+    let i = known.loop-i.i in
+    let before = known.loop-i.invariant in
+    let some = before.place.0 in
+    let two = ap (λ it. get_elem? it 0) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
+    let long : length known.loop-i.sum ≡ length (specs.look (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) [] trees 0) =
+      sym (before.same 0 known.element-value-2.value (omega only some) two).1
+        ∙ sym (ap length (look-at (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) [] trees 0 known.element-value-2.value two)) in
+    (refl, λ good. elim known.after-if-len-len-2.branch [
+      | inl way ↦
+          let three = ap (λ it. get_elem? it i) (sym known.deref-gains.ensures.value) ∙ known.element-value-3.is in
+          way.if-len-len.is (known.len-3.ensures.value ∙ (good.1 i known.element-value-3.value three).1 ∙ sym long ∙ sym known.len-4.ensures.value)
+      | inr way ↦
+          let four = ap (λ it. get_elem? it i) (sym way.deref-else-len-len.ensures.value) ∙ way.element-value-4.is in
+          let one = ap (λ it. get_elem? it 0) (sym known.deref.ensures.value) ∙ known.element-value.is in
+          let same : way.element-value-4.value.classes ≡ known.clone-classes.result =
+            (good.1 i way.element-value-4.value four).0
+              ∙ look-at (λ (tree : types.classifier-ClassificationTree). tree.classes) [] trees 0 known.element-value.value one
+              ∙ sym (all_equal same-number _ _ known.clone-classes.ensures.value) in
+          let equal = list-same {eq = eqb} (λ a. (eqb-eq-true_iff a a).1 refl) known.clone-classes.result in
+          let test = way.eq.ensures.value in
+          let no = way.if-not-eq.is in
+          absurd (grind only (same, equal, test, no))
+      ])
+
 pub forest-impl-ClassificationForest-from_trees-invariant_of-result :
     goal.forest-impl-ClassificationForest-from_trees-invariant_of-result-goal
 forest-impl-ClassificationForest-from_trees-invariant_of-result known =
@@ -2608,6 +2735,49 @@ forest-impl-RegressionForest-from_trees-returns-clause-pooled known it is =
     , λ j less. before.sums j less
         ∙ ap (λ it. specs.piled (λ t. numbers.item (specs.look (λ tree. tree.tree.importances) [] known.args.trees t) j) (it - 1)) end
     , subst (specs.Shares known.loop-i.sum) (sym made) (known.shared-importances.ensures.shares known.in_ok-importances.field-0 known.in_ok-importances.is) )
+
+pub forest-impl-RegressionForest-from_trees-returns-in_err-importances-clause-told : goal.forest-impl-RegressionForest-from_trees-returns-in_err-importances-clause-told-goal
+forest-impl-RegressionForest-from_trees-returns-in_err-importances-clause-told known =
+    let trees = known.args.trees in
+    let before = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let all = known.len-2.ensures.value in
+    let some = before.place.0 in
+    let most = before.place.1 in
+    let end : known.loop-i.i ≡ length trees = omega only (test, all, most) in
+    let two = ap (λ it. get_elem? it 0) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let long : length known.loop-i.sum ≡ length (specs.look (λ (tree : types.regressor-RegressionTree). tree.tree.importances) [] trees 0) =
+      sym (before.same 0 known.element-value.value (omega only some) two) ∙ sym (ap length (look-at (λ (tree : types.regressor-RegressionTree). tree.tree.importances) [] trees 0 known.element-value.value two)) in
+    let sums : specs.total known.loop-i.sum (length known.loop-i.sum) ≡ specs.pool_total (λ (tree : types.regressor-RegressionTree). tree.tree.importances) trees (length (specs.look (λ (tree : types.regressor-RegressionTree). tree.tree.importances) [] trees 0)) =
+      total-pools (λ (tree : types.regressor-RegressionTree). tree.tree.importances) trees known.loop-i.sum (length known.loop-i.sum)
+          (λ j less. before.sums j less ∙ ap (λ it. specs.piled (λ t. numbers.item (specs.look (λ (tree : types.regressor-RegressionTree). tree.tree.importances) [] trees t) j) (it - 1)) end)
+        ∙ ap (specs.pool_total (λ (tree : types.regressor-RegressionTree). tree.tree.importances) trees) long in
+    let told = when-err known.shared-importances.result known.in_err-importances.field-0 known.in_err-importances.is known.shared-importances.ensures.told in
+    let bad = told.1 in
+    (told.0, λ good. let fine = good.2 in absurd (grind only (bad, fine, sums)))
+
+pub forest-impl-RegressionForest-from_trees-returns-clause-told : goal.forest-impl-RegressionForest-from_trees-returns-clause-told-goal
+forest-impl-RegressionForest-from_trees-returns-clause-told known =
+    let trees = known.args.trees in
+    let before = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let all = known.len-2.ensures.value in
+    let some = before.place.0 in
+    let most = before.place.1 in
+    let end : known.loop-i.i ≡ length trees = omega only (test, all, most) in
+    let two = ap (λ it. get_elem? it 0) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let long : length known.loop-i.sum ≡ length (specs.look (λ (tree : types.regressor-RegressionTree). tree.tree.importances) [] trees 0) =
+      sym (before.same 0 known.element-value.value (omega only some) two) ∙ sym (ap length (look-at (λ (tree : types.regressor-RegressionTree). tree.tree.importances) [] trees 0 known.element-value.value two)) in
+    let sums : specs.total known.loop-i.sum (length known.loop-i.sum) ≡ specs.pool_total (λ (tree : types.regressor-RegressionTree). tree.tree.importances) trees (length (specs.look (λ (tree : types.regressor-RegressionTree). tree.tree.importances) [] trees 0)) =
+      total-pools (λ (tree : types.regressor-RegressionTree). tree.tree.importances) trees known.loop-i.sum (length known.loop-i.sum)
+          (λ j less. before.sums j less ∙ ap (λ it. specs.piled (λ t. numbers.item (specs.look (λ (tree : types.regressor-RegressionTree). tree.tree.importances) [] trees t) j) (it - 1)) end)
+        ∙ ap (specs.pool_total (λ (tree : types.regressor-RegressionTree). tree.tree.importances) trees) long in
+    let told = when-ok known.shared-importances.result known.in_ok-importances.field-0 known.in_ok-importances.is known.shared-importances.ensures.told in
+    ( omega only (some, end)
+    , (λ i tree at.
+          let there = at_bound trees i at in
+          (tt, before.same i tree (omega only (there, end)) at ∙ long))
+    , ap is_finite (sym sums) ∙ told )
 
 pub forest-impl-RegressionForest-from_trees-invariant_of-result :
     goal.forest-impl-RegressionForest-from_trees-invariant_of-result-goal
@@ -2719,6 +2889,11 @@ forest-add-returns-clause-added known j less =
     let long = known.len.ensures.value in
     ap (λ it. numbers.number (numbers.item it j)) known.end-sum ∙ known.loop-i.invariant.1 j (omega only (less, same, test, long)) less
 
+at-most : (x y : ℕ) → IsAtMost nat_cmp x y → x ≤ y
+at-most x y most =
+    let cases : (x ≤ y) ⊎ (y < x) = omega in
+    elim cases [ | inl fine ↦ fine | inr over ↦ absurd (most (grind only over)) ]
+
 pub forest-impl-Options-ordered-loop-job-init : goal.forest-impl-Options-ordered-loop-job-init-goal
 forest-impl-Options-ordered-loop-job-init generics known =
     let start : known.into_iter.result ≡ known.args.jobs = grind_qf in
@@ -2726,6 +2901,7 @@ forest-impl-Options-ordered-loop-job-init generics known =
       done = λ i job at. absurd (grind only (ap (λ it. get_elem? it i) (sym known.with_capacity-done.ensures.value) ∙ at));
       rest = λ i job at. (i, ap (λ it. get_elem? it i) (sym start) ∙ at);
       long = ap₂ (λ a b. a + b) (ap length known.with_capacity-done.ensures.value) (ap length start) ∙ no-more (length known.args.jobs);
+      split = sym (ap₂ (λ a b. specs.all_ok a ++ b) known.with_capacity-done.ensures.value start);
     }
 
 pub forest-impl-Options-ordered-loop-job-preserved : goal.forest-impl-Options-ordered-loop-job-preserved-goal
@@ -2745,6 +2921,10 @@ forest-impl-Options-ordered-loop-job-preserved generics known =
         ];
       rest = λ i job at. before.rest (suc i) job (ap (λ it. get_elem? it (suc i)) steps ∙ at);
       long = omega only (count, long, grown);
+      split = before.split
+        ∙ ap (λ it. specs.all_ok known.loop-job.done ++ it) (steps ∙ ap (λ it. it ∷ known.borrow-next.new) known.in_ok-job.is)
+        ∙ sym (ok-step known.loop-job.done known.in_ok-job.field-0 known.borrow-next.new)
+        ∙ ap (λ it. specs.all_ok it ++ known.borrow-next.new) (sym pushed);
     }
 
 pub forest-impl-Options-ordered-loop-job-2-init : goal.forest-impl-Options-ordered-loop-job-2-init-goal
@@ -2769,6 +2949,18 @@ forest-impl-Options-ordered-loop-job-2-init generics known =
         let place = moves_to how i job (ap (λ it. get_elem? it i) (sym start) ∙ at) in
         before.done place.0 job place.1;
       long = omega only (same, long, over, begin, empty);
+      fine = ap specs.job_fault before.split ∙ ok-fault known.loop-job.done known.loop-job.job-iterator ∙ ap specs.job_fault none-left;
+      fits = λ good i job at.
+        let count = known.len.ensures.value in
+        let right = known.if-len-n.is in
+        let sorts = known.sort_by_key.ensures.sorts (λ it. it.index) (λ it arguments result after before made. made.lower.self-returns) in
+        let rising : specs.Ordered (λ (a b : types.forest-IndexedTree generics.T.Value). a.index ≤ b.index) known.borrow-deref_mut.new =
+          subst (specs.Ordered (λ (a b : types.forest-IndexedTree generics.T.Value). a.index ≤ b.index)) known.deref_mut.ensures.after
+            (λ i j a b less at-a at-b. at-most a.index b.index (sorts.0 i j a b less at-a at-b)) in
+        let is = matched known.args.self.now known.args.jobs known.loop-job.done known.borrow-deref_mut.new
+          (before.split ∙ ap (λ it. specs.all_ok known.loop-job.done ++ it) none-left ∙ append-nil _)
+          (omega only (same, long, over, count, right)) how rising good i job (ap (λ it. get_elem? it i) (sym start) ∙ at) in
+        (is.0, is.1 ∙ (omega only empty));
     }
 
 pub forest-impl-Options-ordered-loop-job-2-preserved : goal.forest-impl-Options-ordered-loop-job-2-preserved-goal
@@ -2791,7 +2983,50 @@ forest-impl-Options-ordered-loop-job-2-preserved generics known =
         ];
       rest = λ i job at. before.rest (suc i) job (ap (λ it. get_elem? it (suc i)) steps ∙ at);
       long = omega only (count, long, grown);
+      fine = before.fine;
+      fits = λ good i job at.
+        let is = before.fits good (suc i) job (ap (λ it. get_elem? it (suc i)) steps ∙ at) in
+        (is.0, is.1 ∙ (omega only grown));
     }
+
+checks-pass : {A : Type 0} (options : types.forest-Options) (jobs : List (Result A Error)) → options.n ≢ 0 → length jobs ≡ options.n
+    → specs.jobs_fault options jobs ≡ specs.job_fault jobs
+checks-pass options jobs any long = grind
+
+pub forest-impl-Options-ordered-returns-in_err-job-clause-told : goal.forest-impl-Options-ordered-returns-in_err-job-clause-told-goal
+forest-impl-Options-ordered-returns-in_err-job-clause-told generics known =
+    let self = known.args.self.now in
+    let jobs = known.args.jobs in
+    let steps : known.loop-job.job-iterator ≡ known.in-Some.field-0 ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let is : specs.jobs_fault self jobs ≡ Some known.in_err-job.field-0 =
+      checks-pass self jobs known.if-n-eq0.is (sym known.len.ensures.value ∙ known.if-len-n.is)
+        ∙ ap specs.job_fault known.loop-job.invariant.split ∙ ok-fault known.loop-job.done known.loop-job.job-iterator
+        ∙ ap specs.job_fault (steps ∙ ap (λ it. it ∷ known.borrow-next.new) known.in_err-job.is) in
+    subst (λ it. faults.After it (λ fault. (fault ≡ Some InvalidParameter) × (specs.Matching self jobs → ⊥)) (Some known.in_err-job.field-0)) (sym is) refl
+
+pub forest-impl-Options-ordered-returns-then-not-eq-clause-told : goal.forest-impl-Options-ordered-returns-then-not-eq-clause-told-goal
+forest-impl-Options-ordered-returns-then-not-eq-clause-told generics known =
+    let self = known.args.self.now in
+    let jobs = known.args.jobs in
+    let before = known.loop-job-2.invariant in
+    let steps : known.loop-job-2.job-iterator ≡ known.in-Some-next.field-0 ∷ known.borrow-next-2.new =
+      rw known.in-Some-next.is at known.next-2.ensures.value.lower in
+    let is : specs.jobs_fault self jobs ≡ None =
+      checks-pass self jobs known.if-n-eq0.is (sym known.len.ensures.value ∙ known.if-len-n.is) ∙ before.fine in
+    subst (λ it. faults.After it (λ fault. (fault ≡ Some InvalidParameter) × (specs.Matching self jobs → ⊥)) (Some InvalidParameter)) (sym is)
+      (refl, λ good.
+        let first = before.fits good 0 known.in-Some-next.field-0 (ap (λ it. get_elem? it 0) steps) in
+        let place : known.in-Some-next.field-0.index ≡ known.len-2.result =
+          (let here = first.1 in let count = known.len-2.ensures.value in omega only (here, count)) in
+        elim known.after-if-index-len-2.branch [
+          | inl way ↦ way.if-index-len.is place
+          | inr way ↦ (let options = first.0 in let test = way.eq.ensures.value in let no = way.if-not-eq.is in grind)
+          ])
+
+pub forest-impl-Options-ordered-returns-clause-told : goal.forest-impl-Options-ordered-returns-clause-told-goal
+forest-impl-Options-ordered-returns-clause-told generics known =
+    checks-pass known.args.self.now known.args.jobs known.if-n-eq0.is (sym known.len.ensures.value ∙ known.if-len-n.is) ∙ known.loop-job-2.invariant.fine
 
 pub forest-impl-Options-ordered-returns-clause-all : goal.forest-impl-Options-ordered-returns-clause-all-goal
 forest-impl-Options-ordered-returns-clause-all generics known it is =
@@ -2808,6 +3043,28 @@ pub forest-impl-Options-ordered-returns-clause-own : goal.forest-impl-Options-or
 forest-impl-Options-ordered-returns-clause-own generics known it is t tree at =
     let made : it ≡ known.loop-job-2.trees = grind only is in
     known.loop-job-2.invariant.trees t tree (ap (λ it. get_elem? it t) (sym made) ∙ at)
+
+tried-root : (options : Option ℕ) (width cols root tried : ℕ) → cols ≡ width → specs.IsRoot cols root
+    → specs.Tries (λ n. n ≡ root) options tried → specs.Tries (specs.IsRoot width) options tried
+tried-root None width cols root tried wide is tries = subst (λ it. specs.IsRoot it tried) wide (subst (specs.IsRoot cols) (sym tries) is)
+tried-root (Some wanted) width cols root tried wide is tries = tries
+
+pub forest-impl-RandomForestClassifier-member-returns-clause-grown : goal.forest-impl-RandomForestClassifier-member-returns-clause-grown-goal
+forest-impl-RandomForestClassifier-member-returns-clause-grown known it is =
+    let self = known.args.self.now.options in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let sample = known.in_ok-sample.field-0 in
+    let there = known.in_ok-sample.is in
+    let facts = known.sample-sample.ensures in
+    let set = known.with_min_samples_leaf.ensures.value in
+    let grown = subst (λ depth. specs.VotingTree x.width x.values depth known.with_min_samples_leaf.result.min_leaf sample.max_features y.classes y.encoded sample.rows known.fit_sample.result.tree)
+      (set.0 ∙ known.new.ensures.value.0) known.fit_sample.ensures.grown in
+    let same : known.fit_sample.result ≡ it = grind only is in
+    subst (λ (it : types.classifier-ClassificationTree). specs.VotingMember self x.width x.values x.height y.classes y.encoded it.tree) same
+      ( sample.rows, sample.max_features, (facts.set sample there).0, facts.drawn sample there
+      , tried-root self.features x.width known.cols.result known.root.result sample.max_features known.cols.ensures.value known.root.ensures.value (facts.tried sample there)
+      , subst (λ least. specs.VotingTree x.width x.values self.depth least sample.max_features y.classes y.encoded sample.rows known.fit_sample.result.tree) set.1 grown )
 
 pub forest-impl-Classifier-for-RandomForestClassifier-fit-loop-trees-preserved :
     goal.forest-impl-Classifier-for-RandomForestClassifier-fit-loop-trees-preserved-goal
@@ -2827,7 +3084,24 @@ forest-impl-Classifier-for-RandomForestClassifier-fit-loop-trees-preserved known
               × specs.VotingMember known.args.self.now.options known.args.x.now.width known.args.x.now.values known.args.x.now.height
                   known.new-labels.result.classes known.new-labels.result.encoded it.tree) (sym new)
             (known.member.ensures.classes tree made, known.member.ensures.grown tree made)
-        ] )
+        ]
+    , λ _.
+        let told = told-ok (specs.member_fault known.args.self.now.options known.args.x.now.width known.len-3.result) known.member.result tree made known.member.ensures.told in
+        let place = known.len-3.ensures.value in
+        sym (member-first known.args.self.now.options known.args.x.now.width known.len-3.result (omega only (place, test, count))) ∙ told )
+
+pub forest-impl-Classifier-for-RandomForestClassifier-fit-returns-in_err-member : goal.forest-impl-Classifier-for-RandomForestClassifier-fit-returns-in_err-member-goal
+forest-impl-Classifier-for-RandomForestClassifier-fit-returns-in_err-member known = record {
+  fitted = λ model is. absurd (grind only is);
+  told =
+    let test = known.loop-trees-test.is in
+    let count = known.len-2.ensures.value in
+    let place = known.len-3.ensures.value in
+    let broken = told-err (specs.member_fault known.args.self.now.options known.args.x.now.width known.len-3.result) known.member.result known.in_err-member.field-0 known.in_err-member.is known.member.ensures.told in
+    let first = sym (member-first known.args.self.now.options known.args.x.now.width known.len-3.result (omega only (place, test, count))) ∙ broken in
+    let checks : faults.or_next (faults.needs (not (eqb known.args.self.now.options.n 0)) InvalidParameter) (faults.or_next (faults.fit_fault (length known.args.y.now) known.args.x.now) (specs.member_fault known.args.self.now.options known.args.x.now.width 0)) ≡ Some known.in_err-member.field-0 = ap₂ faults.or_next (some-trees known.args.self.now.options known.if-n-eq0.is) (ap₂ faults.or_next (ap (λ it. faults.fit_fault it known.args.x.now) (sym known.len.ensures.value) ∙ told-ok (faults.fit_fault known.len.result known.args.x.now) known.check_fit.result known.in_ok-check_fit.field-0 known.in_ok-check_fit.is known.check_fit.ensures.told) first) in
+    after-broken _ known.in_err-member.field-0 checks;
+}
 
 pub forest-impl-Classifier-for-RandomForestClassifier-fit-returns :
     goal.forest-impl-Classifier-for-RandomForestClassifier-fit-returns-goal
@@ -2852,6 +3126,21 @@ forest-impl-Classifier-for-RandomForestClassifier-fit-returns known = record {
             it labels.encoded tree.tree) (sym classes)
           (end.2 t tree (ap (λ it. get_elem? it t) (sym trees) ∙ at)).1
     , subst (λ it. specs.Pooled (λ tree. tree.tree.importances) it model.importances) (sym trees) (known.from_trees.ensures.pooled model is) );
+  told =
+    let end = known.loop-trees.invariant in
+    let any = known.if-n-eq0.is in
+    let test = known.loop-trees-test.is in
+    let count = known.len-2.ensures.value in
+    let most = end.1 in
+    let all : length known.loop-trees.trees ≡ known.args.self.now.options.n = omega only (test, count, most) in
+    let checks : faults.or_next (faults.needs (not (eqb known.args.self.now.options.n 0)) InvalidParameter) (faults.or_next (faults.fit_fault (length known.args.y.now) known.args.x.now) (specs.member_fault known.args.self.now.options known.args.x.now.width 0)) ≡ None = ap₂ faults.or_next (some-trees known.args.self.now.options known.if-n-eq0.is) (ap₂ faults.or_next (ap (λ it. faults.fit_fault it known.args.x.now) (sym known.len.ensures.value) ∙ told-ok (faults.fit_fault known.len.result known.args.x.now) known.check_fit.result known.in_ok-check_fit.field-0 known.in_ok-check_fit.is known.check_fit.ensures.told) (end.3 (omega only (all, any)))) in
+    carried known.from_trees.result known.from_trees.ensures.told (λ fault is. after-clean
+      {rest = λ fault. (classes : List ℕ) × (codes : List ℕ) × (trees : List types.classifier-ClassificationTree) × specs.Coded classes codes known.args.y.now
+        × (length trees ≡ known.args.self.now.options.n)
+        × ((t : ℕ) (tree : types.classifier-ClassificationTree) → get_elem? trees t ≡ Some tree
+            → (tree.classes ≡ classes) × specs.VotingMember known.args.self.now.options known.args.x.now.width known.args.x.now.values known.args.x.now.height classes codes tree.tree)
+        × specs.Unless (specs.VotingPools trees) InvalidModel fault}
+      _ fault checks (known.new-labels.result.classes, known.new-labels.result.encoded, known.loop-trees.trees, known.new-labels.ensures.coded, all, end.2, is));
 }
 
 pub forest-impl-Regressor-for-RandomForestRegressor-fit-loop-trees-preserved :
@@ -2872,7 +3161,24 @@ forest-impl-Regressor-for-RandomForestRegressor-fit-loop-trees-preserved known =
               specs.MeanMember known.args.self.now.options known.args.x.now.width known.args.x.now.values known.args.x.now.height
                   known.args.y.now it.tree) (sym new)
             (known.member.ensures.grown tree made)
-        ] )
+        ]
+    , λ _.
+        let told = told-ok (specs.member_fault known.args.self.now.options known.args.x.now.width known.len-3.result) known.member.result tree made known.member.ensures.told in
+        let place = known.len-3.ensures.value in
+        sym (member-first known.args.self.now.options known.args.x.now.width known.len-3.result (omega only (place, test, count))) ∙ told )
+
+pub forest-impl-Regressor-for-RandomForestRegressor-fit-returns-in_err-member : goal.forest-impl-Regressor-for-RandomForestRegressor-fit-returns-in_err-member-goal
+forest-impl-Regressor-for-RandomForestRegressor-fit-returns-in_err-member known = record {
+  fitted = λ model is. absurd (grind only is);
+  told =
+    let test = known.loop-trees-test.is in
+    let count = known.len-2.ensures.value in
+    let place = known.len-3.ensures.value in
+    let broken = told-err (specs.member_fault known.args.self.now.options known.args.x.now.width known.len-3.result) known.member.result known.in_err-member.field-0 known.in_err-member.is known.member.ensures.told in
+    let first = sym (member-first known.args.self.now.options known.args.x.now.width known.len-3.result (omega only (place, test, count))) ∙ broken in
+    let checks : faults.or_next (faults.needs (not (eqb known.args.self.now.options.n 0)) InvalidParameter) (faults.or_next (faults.fit_fault (length known.args.y.now) known.args.x.now) (faults.or_next (faults.finite_fault known.args.y.now) (specs.member_fault known.args.self.now.options known.args.x.now.width 0))) ≡ Some known.in_err-member.field-0 = ap₂ faults.or_next (some-trees known.args.self.now.options known.if-n-eq0.is) (ap₂ faults.or_next (ap (λ it. faults.fit_fault it known.args.x.now) (sym known.len.ensures.value) ∙ told-ok (faults.fit_fault known.len.result known.args.x.now) known.check_fit.result known.in_ok-check_fit.field-0 known.in_ok-check_fit.is known.check_fit.ensures.told) (ap₂ faults.or_next (sym known.finite.ensures.value ∙ ap (λ it. cond it None (Some NonFinite)) known.if-not-finite.is) first)) in
+    after-broken _ known.in_err-member.field-0 checks;
+}
 
 pub forest-impl-Regressor-for-RandomForestRegressor-fit-returns :
     goal.forest-impl-Regressor-for-RandomForestRegressor-fit-returns-goal
@@ -2889,6 +3195,20 @@ forest-impl-Regressor-for-RandomForestRegressor-fit-returns known = record {
     , ap length trees ∙ all
     , λ t tree at. end.2 t tree (ap (λ it. get_elem? it t) (sym trees) ∙ at)
     , subst (λ it. specs.Pooled (λ tree. tree.tree.importances) it model.importances) (sym trees) (known.from_trees.ensures.pooled model is) );
+  told =
+    let end = known.loop-trees.invariant in
+    let any = known.if-n-eq0.is in
+    let test = known.loop-trees-test.is in
+    let count = known.len-2.ensures.value in
+    let most = end.1 in
+    let all : length known.loop-trees.trees ≡ known.args.self.now.options.n = omega only (test, count, most) in
+    let checks : faults.or_next (faults.needs (not (eqb known.args.self.now.options.n 0)) InvalidParameter) (faults.or_next (faults.fit_fault (length known.args.y.now) known.args.x.now) (faults.or_next (faults.finite_fault known.args.y.now) (specs.member_fault known.args.self.now.options known.args.x.now.width 0))) ≡ None = ap₂ faults.or_next (some-trees known.args.self.now.options known.if-n-eq0.is) (ap₂ faults.or_next (ap (λ it. faults.fit_fault it known.args.x.now) (sym known.len.ensures.value) ∙ told-ok (faults.fit_fault known.len.result known.args.x.now) known.check_fit.result known.in_ok-check_fit.field-0 known.in_ok-check_fit.is known.check_fit.ensures.told) (ap₂ faults.or_next (sym known.finite.ensures.value ∙ ap (λ it. cond it None (Some NonFinite)) known.if-not-finite.is) (end.3 (omega only (all, any))))) in
+    carried known.from_trees.result known.from_trees.ensures.told (λ fault is. after-clean
+      {rest = λ fault. (trees : List types.regressor-RegressionTree) × (length trees ≡ known.args.self.now.options.n)
+        × ((t : ℕ) (tree : types.regressor-RegressionTree) → get_elem? trees t ≡ Some tree
+            → specs.MeanMember known.args.self.now.options known.args.x.now.width known.args.x.now.values known.args.x.now.height known.args.y.now tree.tree)
+        × specs.Unless (specs.MeanPools trees) InvalidModel fault}
+      _ fault checks (known.loop-trees.trees, all, end.2, is));
 }
 
 pub forest-impl-ClassificationForest-probabilities-loop-i-init :
@@ -2996,7 +3316,28 @@ forest-impl-ClassificationForest-predict_proba-loop-i-preserved known =
             , λ c small. ap (λ it. numbers.number (numbers.item it c))
                 (ap (λ it. numbers.row_of width it k) table ∙ row-last width i k cells votes before.1 here long)
                 ∙ new.2 c (subst (λ it. c < it) (sym before.0) small) )
-        ] )
+        ]
+    , (let test = known.loop-i-test.is in let height = known.rows-2.ensures.value in omega only (next, test, height)) )
+
+pub forest-impl-ClassificationForest-predict_proba-returns-clause-told :
+    goal.forest-impl-ClassificationForest-predict_proba-returns-clause-told-goal
+forest-impl-ClassificationForest-predict_proba-returns-clause-told known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let before = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let height = known.rows-2.ensures.value in
+    let most = before.3 in
+    let all : known.loop-i.i ≡ x.height = omega only (test, height, most) in
+    let small : ltb (x.height * length self.classes) (2 ^ 64) ≡ true =
+      grind (known.checked_mul-cells.ensures.value, known.in-Some.is, known.rows.ensures.value, known.len-width.ensures.value, known.wide_words.address_space) in
+    let wide : faults.width_fault (length self.importances) x ≡ None =
+      ap (λ it. faults.width_fault it x) (sym known.len.ensures.value)
+        ∙ told-ok (faults.width_fault known.len.result x) known.check_width.result known.in_ok-check_width.field-0 known.in_ok-check_width.is known.check_width.ensures.told in
+    shares-told (length self.importances) (length self.classes) known.rows-3.result known.len-width.result x known.loop-i.data (specs.ForestShares self x) known.new.result
+      wide small known.rows-3.ensures.value known.len-width.ensures.value
+      (before.1 ∙ ap (λ it. it * length self.classes) all, λ i less. before.2 i (omega only (less, all)))
+      known.new.ensures.told
 
 pub forest-impl-ClassificationForest-predict_proba-returns-clause-shares :
     goal.forest-impl-ClassificationForest-predict_proba-returns-clause-shares-goal
@@ -3954,11 +4295,6 @@ classifier-impl-Answer-for-Vote-read-returns known =
           , (list, Permᴰ.refl list, before.rising, refl)
           , (grind only (count, shares, long, end, append_assoc)) );
     }
-
-at-most : (x y : ℕ) → IsAtMost nat_cmp x y → x ≤ y
-at-most x y most =
-    let cases : (x ≤ y) ⊎ (y < x) = omega in
-    elim cases [ | inl fine ↦ fine | inr over ↦ absurd (most (grind only over)) ]
 
 pub classifier-impl-Answer-for-Vote-write-returns : goal.classifier-impl-Answer-for-Vote-write-returns-goal
 classifier-impl-Answer-for-Vote-write-returns known =
