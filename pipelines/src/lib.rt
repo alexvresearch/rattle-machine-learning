@@ -13,8 +13,9 @@ use scaling::{MeanImputer, StandardScaler};
 use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
 
 ghost { use Rattle.tables.types as tables_types };
-ghost { from RattleGenerated.Prelude use None, Ok, Some };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from std.Bool use false, true };
+ghost { from Rattle.tables.specs use Next };
 ghost { from std.Path use ◌≡◌ };
 
 /// Configure a training recipe. Each fit learns new statistics from its input.
@@ -69,6 +70,7 @@ impl<M> FittedPipeline<M> {
     pub fn transform(&self, x: &Matrix) -> Result<Matrix, Error>
         ensures size { (it : _) → result ≡ Ok it → (it.height ≡ x.now.height) × (it.width ≡ x.now.width) }
         ensures applied { (it : _) → result ≡ Ok it → specs.Applied self.now.steps x.now it }
+        ensures told { elim result [ Err error ↦ specs.Unapplied self.now.steps x.now (Some error) | Ok _ ↦ specs.Unapplied self.now.steps x.now None ] }
     {
         match self.steps.apply(x)? {
             Some(values) => Ok(values),
@@ -84,6 +86,12 @@ impl<E: Classifier> Classifier for Pipeline<E> {
         λ self x y model.
             (values : tables_types.Matrix) × specs.Learned self.fill self.scale x model.steps values
               × E-Classifier.fits self.estimator values y model.estimator
+    };
+    // The steps are learned first, and then the estimator.
+    ghost refuses = {
+        λ self x y.
+            Next (specs.Unlearned self.fill self.scale x) (λ values. (steps : types.steps-Steps) × specs.Learned self.fill self.scale x steps values)
+              (λ values. E-Classifier.refuses self.estimator values y)
     };
 
     fn fit(&self, x: &Matrix, y: &[usize]) -> Result<Self::Model, Error> {
@@ -104,6 +112,12 @@ impl<E: Regressor> Regressor for Pipeline<E> {
             (values : tables_types.Matrix) × specs.Learned self.fill self.scale x model.steps values
               × E-Regressor.fits self.estimator values y model.estimator
     };
+    // The steps are learned first, and then the estimator.
+    ghost refuses = {
+        λ self x y.
+            Next (specs.Unlearned self.fill self.scale x) (λ values. (steps : types.steps-Steps) × specs.Learned self.fill self.scale x steps values)
+              (λ values. E-Regressor.refuses self.estimator values y)
+    };
 
     fn fit(&self, x: &Matrix, y: &[f64]) -> Result<Self::Model, Error> {
         let (steps, values) = Steps::fit(self.fill, self.scale, x)?;
@@ -121,6 +135,8 @@ impl<M: ClassifierModel> ClassifierModel for FittedPipeline<M> {
         λ self x answers.
             (values : tables_types.Matrix) × specs.Applied self.steps x values × M-ClassifierModel.predicts self.estimator values answers
     };
+    // The stored steps run first, and then the estimator.
+    ghost refuses = { λ self x. Next (specs.Unapplied self.steps x) (specs.Applied self.steps x) (M-ClassifierModel.refuses self.estimator) };
 
     fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
         match &self.steps.apply(x)? {
@@ -136,6 +152,8 @@ impl<M: RegressorModel> RegressorModel for FittedPipeline<M> {
         λ self x answers.
             (values : tables_types.Matrix) × specs.Applied self.steps x values × M-RegressorModel.predicts self.estimator values answers
     };
+    // The stored steps run first, and then the estimator.
+    ghost refuses = { λ self x. Next (specs.Unapplied self.steps x) (specs.Applied self.steps x) (M-RegressorModel.refuses self.estimator) };
 
     fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
         match &self.steps.apply(x)? {

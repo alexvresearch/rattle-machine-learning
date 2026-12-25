@@ -2,12 +2,17 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.pipelines.crate.needs {𝓁} as goal
 use Rattle.pipelines.specs as specs
+use Rattle.scaling.specs as scales
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.scaling.types use MeanImputer, StandardScaler
-from Rattle.tables.types use Matrix
-from RattleGenerated.Prelude use None, Ok, Option, Result, Some
-from std.Bool use Bool, false, true
-from std.List use append-nil, append_assoc
+from Rattle.scaling.specs use positive_fault, scaler_parts_fault
+from Rattle.tables.specs use After, needs
+from Rattle.tables.specs.Faults use says-err, says-ok
+from Rattle.tables.types use Error, InvalidModel, Matrix
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.Bool use eqb
+from std.Bool use Bool, false, not, true
+from std.List use [], ◌∷◌, append-nil, append_assoc
 from std.Logic use inl, inr
 from std.Path use Path, ◌≡◌, ◌∙◌, ap, refl, subst, sym
 
@@ -120,10 +125,263 @@ steps-impl-Steps-apply-returns-clause-applied known it is =
           ]
       ]
 
--- ---- Saved pipelines
-
 ok-is : {A E : Type 0} {one other : A} → Path (Result A E) (Ok one) (Ok other) → one ≡ other
 ok-is same = grind only same
+
+-- ---- Why the steps fail
+
+fill-done : (fill : Bool) (x : Matrix) (values : Option Matrix) (wanted : Bool) (made : Option Matrix) → fill ≡ wanted → values ≡ made
+    → specs.NoFillFrom wanted x None → specs.FilledFrom wanted x (specs.changed x made)
+    → specs.NoFillFrom fill x None × specs.FilledFrom fill x (specs.changed x values)
+fill-done fill x values wanted made fills mades clean from =
+    ( subst (λ it. specs.NoFillFrom it x None) (sym fills) clean
+    , subst (λ it. specs.FilledFrom it x (specs.changed x values)) (sym fills)
+        (subst (λ it. specs.FilledFrom wanted x (specs.changed x it)) (sym mades) from) )
+
+scale-done : (scale : Bool) (x filled : Matrix) (wanted : Bool) (fault : Option Error) → scale ≡ wanted → x ≡ filled
+    → specs.NoScaleFrom wanted x fault → specs.NoScaleFrom scale filled fault
+scale-done scale x filled wanted fault scales same fails =
+    subst (λ it. specs.NoScaleFrom it filled fault) (sym scales) (subst (λ it. specs.NoScaleFrom wanted it fault) same fails)
+
+pub steps-impl-Steps-fit-returns-in_err-step-2-clause-told : goal.steps-impl-Steps-fit-returns-in_err-step-2-clause-told-goal
+steps-impl-Steps-fit-returns-in_err-step-2-clause-told known =
+    let x = known.args.x.now in
+    let fill = known.args.fill in
+    let scale = known.args.scale in
+    let filled = specs.changed x known.if-fill.values in
+    let first : specs.NoFillFrom fill x None × specs.FilledFrom fill x filled =
+      elim known.if-fill.branch [
+        | inl way ↦
+            let step = way.in_ok-step.field-0 in
+            let out = way.in_ok-transform.field-0 in
+            let of : scales.ImputerOf x step = (way.fit-step.ensures.width step way.in_ok-step.is, way.fit-step.ensures.means step way.in_ok-step.is) in
+            let size = way.transform.ensures.size out way.in_ok-transform.is in
+            fill-done fill x known.if-fill.values true (Some out) way.if-fill.is way.values-is
+              (inr ( step, says-ok (λ found. scales.imputer_fault x ≡ found) way.fit-step.result step way.in_ok-step.is way.fit-step.ensures.told, of
+                   , says-ok (λ found. scales.fill_fault step x ≡ found) way.transform.result out way.in_ok-transform.is way.transform.ensures.told ))
+              (Some step, of, (size.0, size.1, way.transform.ensures.cells out way.in_ok-transform.is))
+        | inr way ↦ fill-done fill x known.if-fill.values false None way.if-fill.is way.values-is refl (None, refl, refl)
+        ] in
+    let input : known.match-values.filled.now ≡ filled = elim known.match-values.branch [
+          | inl seen ↦ ap (λ it. it.now) seen.filled-is ∙ sym (ap (specs.changed x) seen.in-Some.is)
+          | inr seen ↦ ap (λ it. it.now) seen.filled-is ∙ sym (ap (specs.changed x) seen.in-None.is)
+          ] in
+    let error = known.in_err-step-2.field-0 in
+    inr (filled, first.0, first.1, scale-done scale known.match-values.filled.now filled true (Some error) known.if-scale.is input
+      (inl ( error, says-err (λ found. scales.scaler_fault known.match-values.filled.now ≡ found) known.fit-step-then-scale.result error
+               known.in_err-step-2.is known.fit-step-then-scale.ensures.told, refl )))
+
+pub steps-impl-Steps-fit-returns-in_err-scaled-clause-told : goal.steps-impl-Steps-fit-returns-in_err-scaled-clause-told-goal
+steps-impl-Steps-fit-returns-in_err-scaled-clause-told known =
+    let x = known.args.x.now in
+    let fill = known.args.fill in
+    let scale = known.args.scale in
+    let filled = specs.changed x known.if-fill.values in
+    let first : specs.NoFillFrom fill x None × specs.FilledFrom fill x filled =
+      elim known.if-fill.branch [
+        | inl way ↦
+            let step = way.in_ok-step.field-0 in
+            let out = way.in_ok-transform.field-0 in
+            let of : scales.ImputerOf x step = (way.fit-step.ensures.width step way.in_ok-step.is, way.fit-step.ensures.means step way.in_ok-step.is) in
+            let size = way.transform.ensures.size out way.in_ok-transform.is in
+            fill-done fill x known.if-fill.values true (Some out) way.if-fill.is way.values-is
+              (inr ( step, says-ok (λ found. scales.imputer_fault x ≡ found) way.fit-step.result step way.in_ok-step.is way.fit-step.ensures.told, of
+                   , says-ok (λ found. scales.fill_fault step x ≡ found) way.transform.result out way.in_ok-transform.is way.transform.ensures.told ))
+              (Some step, of, (size.0, size.1, way.transform.ensures.cells out way.in_ok-transform.is))
+        | inr way ↦ fill-done fill x known.if-fill.values false None way.if-fill.is way.values-is refl (None, refl, refl)
+        ] in
+    let input : known.match-values.filled.now ≡ filled = elim known.match-values.branch [
+          | inl seen ↦ ap (λ it. it.now) seen.filled-is ∙ sym (ap (specs.changed x) seen.in-Some.is)
+          | inr seen ↦ ap (λ it. it.now) seen.filled-is ∙ sym (ap (specs.changed x) seen.in-None.is)
+          ] in
+    let error = known.in_err-scaled.field-0 in
+    let step = known.in_ok-step-2.field-0 in
+    let of : scales.ScalerOf known.match-values.filled.now step = ( known.fit-step-then-scale.ensures.width step known.in_ok-step-2.is, known.fit-step-then-scale.ensures.means step known.in_ok-step-2.is
+             , known.fit-step-then-scale.ensures.scales step known.in_ok-step-2.is ) in
+    let taken = says-ok (λ found. scales.scaler_fault known.match-values.filled.now ≡ found) known.fit-step-then-scale.result step known.in_ok-step-2.is
+      known.fit-step-then-scale.ensures.told in
+    inr (filled, first.0, first.1, scale-done scale known.match-values.filled.now filled true (Some error) known.if-scale.is input
+      (inr ( step, taken, of
+           , says-err (λ found. scales.scale_fault step known.match-values.filled.now ≡ found) known.transform-scaled.result error
+               known.in_err-scaled.is known.transform-scaled.ensures.told )))
+
+pub steps-impl-Steps-fit-returns-clause-told : goal.steps-impl-Steps-fit-returns-clause-told-goal
+steps-impl-Steps-fit-returns-clause-told known =
+    let x = known.args.x.now in
+    let fill = known.args.fill in
+    let scale = known.args.scale in
+    let filled = specs.changed x known.if-fill.values in
+    let first : specs.NoFillFrom fill x None × specs.FilledFrom fill x filled =
+      elim known.if-fill.branch [
+        | inl way ↦
+            let step = way.in_ok-step.field-0 in
+            let out = way.in_ok-transform.field-0 in
+            let of : scales.ImputerOf x step = (way.fit-step.ensures.width step way.in_ok-step.is, way.fit-step.ensures.means step way.in_ok-step.is) in
+            let size = way.transform.ensures.size out way.in_ok-transform.is in
+            fill-done fill x known.if-fill.values true (Some out) way.if-fill.is way.values-is
+              (inr ( step, says-ok (λ found. scales.imputer_fault x ≡ found) way.fit-step.result step way.in_ok-step.is way.fit-step.ensures.told, of
+                   , says-ok (λ found. scales.fill_fault step x ≡ found) way.transform.result out way.in_ok-transform.is way.transform.ensures.told ))
+              (Some step, of, (size.0, size.1, way.transform.ensures.cells out way.in_ok-transform.is))
+        | inr way ↦ fill-done fill x known.if-fill.values false None way.if-fill.is way.values-is refl (None, refl, refl)
+        ] in
+    inr (filled, first.0, first.1, elim known.if-scale.branch [
+      | inl way ↦
+          let input : way.match-values.filled.now ≡ filled = elim way.match-values.branch [
+          | inl seen ↦ ap (λ it. it.now) seen.filled-is ∙ sym (ap (specs.changed x) seen.in-Some.is)
+          | inr seen ↦ ap (λ it. it.now) seen.filled-is ∙ sym (ap (specs.changed x) seen.in-None.is)
+          ] in
+    let step = way.in_ok-step-2.field-0 in
+    let of : scales.ScalerOf way.match-values.filled.now step = ( way.fit-step-then-scale.ensures.width step way.in_ok-step-2.is, way.fit-step-then-scale.ensures.means step way.in_ok-step-2.is
+             , way.fit-step-then-scale.ensures.scales step way.in_ok-step-2.is ) in
+    let taken = says-ok (λ found. scales.scaler_fault way.match-values.filled.now ≡ found) way.fit-step-then-scale.result step way.in_ok-step-2.is
+      way.fit-step-then-scale.ensures.told in
+          scale-done scale way.match-values.filled.now filled true None way.if-scale.is input
+            (inr ( step, taken, of
+                 , says-ok (λ found. scales.scale_fault step way.match-values.filled.now ≡ found) way.transform-scaled.result way.in_ok-scaled.field-0
+                     way.in_ok-scaled.is way.transform-scaled.ensures.told ))
+      | inr way ↦ scale-done scale filled filled false None way.if-scale.is refl refl
+      ])
+
+apply-done : (steps : _) (x filled : Matrix) (imputer : Option MeanImputer) (scaler : Option StandardScaler) (fault : Option Error)
+    → steps.imputer ≡ imputer → steps.scaler ≡ scaler → specs.NoFill imputer x None → specs.FillStep imputer x filled
+    → specs.NoScale scaler filled fault → specs.Unapplied steps x fault
+apply-done steps x filled imputer scaler fault fills scales clean from last =
+    inr ( filled, subst (λ it. specs.NoFill it x None) (sym fills) clean, subst (λ it. specs.FillStep it x filled) (sym fills) from
+        , subst (λ it. specs.NoScale it filled fault) (sym scales) last )
+
+pub steps-impl-Steps-apply-returns-in_err-transform-4-clause-told : goal.steps-impl-Steps-apply-returns-in_err-transform-4-clause-told-goal
+steps-impl-Steps-apply-returns-in_err-transform-4-clause-told known =
+    let x = known.args.x.now in
+    let error = known.in_err-transform-4.field-0 in
+    apply-done known.args.self.now x x None (Some known.in-Some-3.field-0) (Some error) known.in-None-2.is known.in-Some-3.is refl refl
+      (says-err (λ found. scales.scale_fault known.in-Some-3.field-0 x ≡ found) known.transform-in-Some-2.result error known.in_err-transform-4.is
+        known.transform-in-Some-2.ensures.told)
+
+pub steps-impl-Steps-apply-returns-clause-told : goal.steps-impl-Steps-apply-returns-clause-told-goal
+steps-impl-Steps-apply-returns-clause-told known =
+    let x = known.args.x.now in
+    let steps = known.args.self.now in
+    let whole : (made : Option Matrix) → known.match.value ≡ Ok made → specs.Unapplied steps x None
+        → elim known.match.value [ Err error ↦ specs.Unapplied steps x (Some error) | Ok _ ↦ specs.Unapplied steps x None ] =
+      λ made is given.
+        subst (λ (it : Result (Option Matrix) Error). elim it [ Err error ↦ specs.Unapplied steps x (Some error) | Ok _ ↦ specs.Unapplied steps x None ])
+          (sym is) given in
+    elim known.match.branch [
+      | inl fill ↦
+          let first = fill.in-Some.field-0 in
+          elim fill.match-in-Some.branch [
+          | inl way ↦
+              let middle = way.in_ok-transform.field-0 in
+              let out = way.in_ok-transform-2.field-0 in
+              let size = way.transform.ensures.size middle way.in_ok-transform.is in
+              whole (Some out) (fill.value-is ∙ way.value-is)
+                (apply-done steps x middle (Some first) (Some way.in-Some-2.field-0) None fill.in-Some.is way.in-Some-2.is
+                  (says-ok (λ found. scales.fill_fault first x ≡ found) way.transform.result middle way.in_ok-transform.is way.transform.ensures.told)
+                  (size.0, size.1, way.transform.ensures.cells middle way.in_ok-transform.is)
+                  (says-ok (λ found. scales.scale_fault way.in-Some-2.field-0 middle ≡ found) way.transform-in-Some.result out way.in_ok-transform-2.is
+                    way.transform-in-Some.ensures.told))
+          | inr way ↦
+              let out = way.in_ok-transform-3.field-0 in
+              let size = way.transform-in-None.ensures.size out way.in_ok-transform-3.is in
+              whole (Some out) (fill.value-is ∙ way.value-is)
+                (apply-done steps x out (Some first) None None fill.in-Some.is way.in-None.is
+                  (says-ok (λ found. scales.fill_fault first x ≡ found) way.transform-in-None.result out way.in_ok-transform-3.is
+                    way.transform-in-None.ensures.told)
+                  (size.0, size.1, way.transform-in-None.ensures.cells out way.in_ok-transform-3.is) refl)
+          ]
+      | inr fill ↦ elim fill.match-in-None.branch [
+          | inl way ↦
+              let out = way.in_ok-transform-4.field-0 in
+              whole (Some out) (fill.value-is ∙ way.value-is)
+                (apply-done steps x x None (Some way.in-Some-3.field-0) None fill.in-None-2.is way.in-Some-3.is refl refl
+                  (says-ok (λ found. scales.scale_fault way.in-Some-3.field-0 x ≡ found) way.transform-in-Some-2.result out way.in_ok-transform-4.is
+                    way.transform-in-Some-2.ensures.told))
+          | inr way ↦
+              whole None (fill.value-is ∙ way.value-is) (apply-done steps x x None None None fill.in-None-2.is way.in-None-3.is refl refl refl)
+          ]
+      ]
+
+pub impl-Classifier-for-Pipeline-E-fit-returns : goal.impl-Classifier-for-Pipeline-E-fit-returns-goal
+impl-Classifier-for-Pipeline-E-fit-returns generics known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let made = known.in_ok-steps.field-0 in
+    let values = specs.changed x made.1 in
+    let learned = known.fit-steps.ensures.learned made known.in_ok-steps.is in
+    let both : generics.E-Classifier.fits self.estimator values y known.match-values.estimator × generics.E-Classifier.refuses self.estimator values y None =
+      elim known.match-values.branch [
+        | inl way ↦
+            let model = way.in_ok-estimator.field-0 in
+            let same : way.in-Some.field-0 ≡ values = sym (ap (specs.changed x) way.in-Some.is) in
+            subst (λ it. generics.E-Classifier.fits self.estimator it y known.match-values.estimator × generics.E-Classifier.refuses self.estimator it y None) same
+              ( subst (generics.E-Classifier.fits self.estimator way.in-Some.field-0 y) (sym way.estimator-is)
+                  (way.fit-estimator.ensures.fitted model way.in_ok-estimator.is)
+              , says-ok (generics.E-Classifier.refuses self.estimator way.in-Some.field-0 y) way.fit-estimator.result model way.in_ok-estimator.is
+                  way.fit-estimator.ensures.told )
+        | inr way ↦
+            let model = way.in_ok-estimator-2.field-0 in
+            let same : x ≡ values = sym (ap (specs.changed x) way.in-None.is) in
+            subst (λ it. generics.E-Classifier.fits self.estimator it y known.match-values.estimator × generics.E-Classifier.refuses self.estimator it y None) same
+              ( subst (generics.E-Classifier.fits self.estimator x y) (sym way.estimator-is)
+                  (way.fit-estimator-in-None.ensures.fitted model way.in_ok-estimator-2.is)
+              , says-ok (generics.E-Classifier.refuses self.estimator x y) way.fit-estimator-in-None.result model way.in_ok-estimator-2.is
+                  way.fit-estimator-in-None.ensures.told )
+        ] in
+    record {
+      fitted = λ it is.
+        subst (λ (it : _). (values : Matrix) × specs.Learned self.fill self.scale x it.steps values × generics.E-Classifier.fits self.estimator values y it.estimator)
+          (ok-is is) (values, learned, both.0);
+      told = inr ( values, says-ok (specs.Unlearned self.fill self.scale x) known.fit-steps.result made known.in_ok-steps.is known.fit-steps.ensures.told
+                 , (made.0, learned), both.1 );
+    }
+
+pub impl-Regressor-for-Pipeline-E-fit-returns : goal.impl-Regressor-for-Pipeline-E-fit-returns-goal
+impl-Regressor-for-Pipeline-E-fit-returns generics known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let made = known.in_ok-steps.field-0 in
+    let values = specs.changed x made.1 in
+    let learned = known.fit-steps.ensures.learned made known.in_ok-steps.is in
+    let both : generics.E-Regressor.fits self.estimator values y known.match-values.estimator × generics.E-Regressor.refuses self.estimator values y None =
+      elim known.match-values.branch [
+        | inl way ↦
+            let model = way.in_ok-estimator.field-0 in
+            let same : way.in-Some.field-0 ≡ values = sym (ap (specs.changed x) way.in-Some.is) in
+            subst (λ it. generics.E-Regressor.fits self.estimator it y known.match-values.estimator × generics.E-Regressor.refuses self.estimator it y None) same
+              ( subst (generics.E-Regressor.fits self.estimator way.in-Some.field-0 y) (sym way.estimator-is)
+                  (way.fit-estimator.ensures.fitted model way.in_ok-estimator.is)
+              , says-ok (generics.E-Regressor.refuses self.estimator way.in-Some.field-0 y) way.fit-estimator.result model way.in_ok-estimator.is
+                  way.fit-estimator.ensures.told )
+        | inr way ↦
+            let model = way.in_ok-estimator-2.field-0 in
+            let same : x ≡ values = sym (ap (specs.changed x) way.in-None.is) in
+            subst (λ it. generics.E-Regressor.fits self.estimator it y known.match-values.estimator × generics.E-Regressor.refuses self.estimator it y None) same
+              ( subst (generics.E-Regressor.fits self.estimator x y) (sym way.estimator-is)
+                  (way.fit-estimator-in-None.ensures.fitted model way.in_ok-estimator-2.is)
+              , says-ok (generics.E-Regressor.refuses self.estimator x y) way.fit-estimator-in-None.result model way.in_ok-estimator-2.is
+                  way.fit-estimator-in-None.ensures.told )
+        ] in
+    record {
+      fitted = λ it is.
+        subst (λ (it : _). (values : Matrix) × specs.Learned self.fill self.scale x it.steps values × generics.E-Regressor.fits self.estimator values y it.estimator)
+          (ok-is is) (values, learned, both.0);
+      told = inr ( values, says-ok (specs.Unlearned self.fill self.scale x) known.fit-steps.result made known.in_ok-steps.is known.fit-steps.ensures.told
+                 , (made.0, learned), both.1 );
+    }
+
+-- ---- Saved pipelines
+
+positive-broken : (scales : _) (error : Error) → positive_fault scales ≡ Some error → error ≡ InvalidModel
+positive-broken [] error is = absurd (grind only is)
+positive-broken (scale ∷ rest) error is = let later = positive-broken rest error in grind only (is, later)
+
+pub steps-impl-Steps-read-returns-in_err-from_parts-2-clause-told : goal.steps-impl-Steps-read-returns-in_err-from_parts-2-clause-told-goal
+steps-impl-Steps-read-returns-in_err-from_parts-2-clause-told known =
+    let error = known.in_err-from_parts-2.field-0 in
+    let broken = positive-broken known.in_ok-scales.field-0 error in
+    grind (default_tactic, broken)
 
 pub saved-body-returns : goal.saved-body-returns-goal
 saved-body-returns known = grind (default_tactic, append-nil, append_assoc)
@@ -157,4 +415,81 @@ saved-impl-Snapshot-for-FittedPipeline-M-from_bytes-returns generics known = rec
     subst (λ it. specs.Saved generics.M-Snapshot.saves generics.M-Snapshot.takes it known.args.bytes.now) whole
       (known.in_ok-width.field-0, known.borrow-read.new.left.now, takes, saves,
         (grind only (begin, name, width, fill, scale, flags, steps, append-nil, append_assoc)));
+  given = λ it is.
+    let own : specs.next_own known.args.bytes.now ≡ Some ((specs.learnt known.in_ok-steps.field-0, known.in_ok-width.field-0), known.borrow-read.new.left.now) =
+      let begin = known.new-r.ensures.value in
+      let name = known.expect.ensures.told in
+      let name-is = known.in_ok-expect.is in
+      let width = known.size-width.ensures.told in
+      let width-is = known.in_ok-width.is in
+      let fill = known.byte-fill.ensures.told in
+      let fill-is = known.in_ok-fill.is in
+      let scale = known.byte-scale.ensures.told in
+      let scale-is = known.in_ok-scale.is in
+      let steps = known.read-steps.ensures.told in
+      let steps-is = known.in_ok-steps.is in
+      grind only (begin, name, name-is, width, width-is, fill, fill-is, scale, scale-is, steps, steps-is) in
+    let model = known.in_ok-estimator.field-0 in
+    let left = known.borrow-read.new.left.now in
+    let loads = known.from_bytes-estimator.ensures.given model known.in_ok-estimator.is in
+    subst (specs.Loads generics.M-Snapshot.loads known.args.bytes.now) (ok-is is) (known.in_ok-width.field-0, left, own, loads);
+  told =
+    let own : specs.next_own known.args.bytes.now ≡ Some ((specs.learnt known.in_ok-steps.field-0, known.in_ok-width.field-0), known.borrow-read.new.left.now) =
+      let begin = known.new-r.ensures.value in
+      let name = known.expect.ensures.told in
+      let name-is = known.in_ok-expect.is in
+      let width = known.size-width.ensures.told in
+      let width-is = known.in_ok-width.is in
+      let fill = known.byte-fill.ensures.told in
+      let fill-is = known.in_ok-fill.is in
+      let scale = known.byte-scale.ensures.told in
+      let scale-is = known.in_ok-scale.is in
+      let steps = known.read-steps.ensures.told in
+      let steps-is = known.in_ok-steps.is in
+      grind only (begin, name, name-is, width, width-is, fill, fill-is, scale, scale-is, steps, steps-is) in
+    let model = known.in_ok-estimator.field-0 in
+    let left = known.borrow-read.new.left.now in
+    let loads = known.from_bytes-estimator.ensures.given model known.in_ok-estimator.is in
+    subst (λ start. specs.UnloadedFrom generics.M-Snapshot.saves generics.M-Snapshot.takes generics.M-Snapshot.refuses generics.M-Snapshot.loads start None) (sym own)
+      (inr ( model, says-ok (generics.M-Snapshot.refuses left) known.from_bytes-estimator.result model known.in_ok-estimator.is known.from_bytes-estimator.ensures.told
+           , (known.from_bytes-estimator.ensures.loaded model known.in_ok-estimator.is, loads)
+           , subst (λ checks. After checks (λ found. (width : _) × generics.M-Snapshot.takes model width
+                 × (needs (eqb known.in_ok-width.field-0 width) InvalidModel ≡ found)) None)
+               (let it = known.if-width-eq0.is in let is : None ≡ needs (not (eqb known.in_ok-width.field-0 0)) InvalidModel = grind only it in is)
+               (known.input_width.result, known.input_width.ensures.width, (let it = known.if-width-input_width.is in grind only it)) ));
+}
+
+pub saved-impl-Snapshot-for-FittedPipeline-M-from_bytes-returns-then-width-input_width :
+    goal.saved-impl-Snapshot-for-FittedPipeline-M-from_bytes-returns-then-width-input_width-goal
+saved-impl-Snapshot-for-FittedPipeline-M-from_bytes-returns-then-width-input_width generics known = record {
+  loaded = λ it is. absurd (grind only is);
+  given = λ it is. absurd (grind only is);
+  told =
+    let own : specs.next_own known.args.bytes.now ≡ Some ((specs.learnt known.in_ok-steps.field-0, known.in_ok-width.field-0), known.borrow-read.new.left.now) =
+      let begin = known.new-r.ensures.value in
+      let name = known.expect.ensures.told in
+      let name-is = known.in_ok-expect.is in
+      let width = known.size-width.ensures.told in
+      let width-is = known.in_ok-width.is in
+      let fill = known.byte-fill.ensures.told in
+      let fill-is = known.in_ok-fill.is in
+      let scale = known.byte-scale.ensures.told in
+      let scale-is = known.in_ok-scale.is in
+      let steps = known.read-steps.ensures.told in
+      let steps-is = known.in_ok-steps.is in
+      grind only (begin, name, name-is, width, width-is, fill, fill-is, scale, scale-is, steps, steps-is) in
+    let model = known.in_ok-estimator.field-0 in
+    let left = known.borrow-read.new.left.now in
+    let loads = known.from_bytes-estimator.ensures.given model known.in_ok-estimator.is in
+    subst (λ start. specs.UnloadedFrom generics.M-Snapshot.saves generics.M-Snapshot.takes generics.M-Snapshot.refuses generics.M-Snapshot.loads start (Some InvalidModel)) (sym own)
+      (inr ( model, says-ok (generics.M-Snapshot.refuses left) known.from_bytes-estimator.result model known.in_ok-estimator.is known.from_bytes-estimator.ensures.told
+           , (known.from_bytes-estimator.ensures.loaded model known.in_ok-estimator.is, loads)
+           , elim known.after-if-width-eq0-2.branch [
+             | inl way ↦ subst (λ checks. After checks (λ found. (width : _) × generics.M-Snapshot.takes model width × (needs (eqb known.in_ok-width.field-0 width) InvalidModel ≡ found)) (Some InvalidModel))
+                 (let it = way.if-width-eq0.is in let is : Some InvalidModel ≡ needs (not (eqb known.in_ok-width.field-0 0)) InvalidModel = grind only it in is) refl
+             | inr way ↦ subst (λ checks. After checks (λ found. (width : _) × generics.M-Snapshot.takes model width
+                 × (needs (eqb known.in_ok-width.field-0 width) InvalidModel ≡ found)) (Some InvalidModel))
+               (let it = way.if-width-eq0.is in let is : None ≡ needs (not (eqb known.in_ok-width.field-0 0)) InvalidModel = grind only it in is)
+               (way.input_width.result, way.input_width.ensures.width, (let it = way.if-width-input_width.is in grind only it))
+             ] ));
 }

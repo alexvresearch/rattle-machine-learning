@@ -2,13 +2,16 @@ from Prim.Native.Nat use ℕ
 use Rattle.linear_models.specs as linear
 from Rattle.linear_models.types use LogisticModel, RidgeModel
 from Rattle.pipelines.types use FittedPipeline, steps-Steps
-from Rattle.scaling.specs use Filled, ImputerOf, Scaled, ScalerOf
+from Rattle.scaling.specs use fill_fault, Filled, imputer_fault, imputer_parts_fault, ImputerOf, scale_fault, Scaled, scaler_fault, scaler_parts_fault, ScalerOf
+from Rattle.tables.specs use After, needs, Next
 from Rattle.scaling.types use MeanImputer, StandardScaler
-from Rattle.tables.types use Matrix
+from Rattle.tables.types use Error, InvalidModel, Matrix
 use Rattle.wire.specs as wire
-from RattleGenerated.Prelude use None, Option, Some
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from RattleIeee.Float use Float
+from native.Bool use eqb
 from native.List use get_or, length
-from std.Bool use Bool, false, true
+from std.Bool use Bool, cond, false, not, true, ◌||◌
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use ◌≡◌
 
@@ -42,6 +45,35 @@ Learned fill scale x steps out =
     (filled : Matrix) × FillFrom fill x steps.imputer × FillStep steps.imputer x filled
       × ScaleFrom scale filled steps.scaler × ScaleStep steps.scaler filled out
 
+-- ---- Why the steps fail. Filling comes first, then scaling. Each step is
+-- learned, and then used.
+
+abbrev pub NoFill : Option MeanImputer → Matrix → Option Error → Type 0
+NoFill None x fault = fault ≡ None
+NoFill (Some step) x fault = fill_fault step x ≡ fault
+
+abbrev pub NoScale : Option StandardScaler → Matrix → Option Error → Type 0
+NoScale None x fault = fault ≡ None
+NoScale (Some step) x fault = scale_fault step x ≡ fault
+
+abbrev pub Unapplied : steps-Steps → Matrix → Option Error → Type 0
+Unapplied steps x = Next (NoFill steps.imputer x) (FillStep steps.imputer x) (NoScale steps.scaler)
+
+abbrev pub NoFillFrom : Bool → Matrix → Option Error → Type 0
+NoFillFrom false x fault = fault ≡ None
+NoFillFrom true x fault = Next (λ found. imputer_fault x ≡ found) (ImputerOf x) (λ step found. fill_fault step x ≡ found) fault
+
+abbrev pub NoScaleFrom : Bool → Matrix → Option Error → Type 0
+NoScaleFrom false x fault = fault ≡ None
+NoScaleFrom true x fault = Next (λ found. scaler_fault x ≡ found) (ScalerOf x) (λ step found. scale_fault step x ≡ found) fault
+
+-- The table that the fill step leaves, when it was learned from this one.
+abbrev pub FilledFrom : Bool → Matrix → Matrix → Type 0
+FilledFrom fill x filled = (step : Option MeanImputer) × FillFrom fill x step × FillStep step x filled
+
+abbrev pub Unlearned : Bool → Bool → Matrix → Option Error → Type 0
+Unlearned fill scale x = Next (NoFillFrom fill x) (FilledFrom fill x) (NoScaleFrom scale)
+
 -- No result means that the table stays as it was.
 abbrev pub changed : Matrix → Option Matrix → Matrix
 changed x None = x
@@ -73,6 +105,91 @@ learned steps = filling steps.imputer ++ scaling steps.scaler
 abbrev pub heading : ℕ → steps-Steps → List ℕ
 heading kind steps = 82 ∷ 77 ∷ 76 ∷ 49 ∷ kind ∷ flag steps.imputer ∷ flag steps.scaler ∷ 0 ∷ []
 
+-- ---- Reading. What is there when these bytes are read, or nothing.
+
+-- A flag is zero or one.
+abbrev pub flag_fine : ℕ → Bool
+flag_fine it = eqb it 0 || eqb it 1
+
+abbrev pub sound : Option Error → Bool
+sound None = true
+sound (Some _) = false
+
+-- The numbers of each step whose flag is one: the filled means, then the
+-- scaler's means and scales.
+abbrev pub next_fill : ℕ → ℕ → List ℕ → wire.Parsed (Option (List Float))
+next_fill width fill left =
+    cond (eqb fill 1)
+      (wire.and_then (wire.next_many wire.next_number width left) (λ means.
+        cond (sound (imputer_parts_fault means.0)) (Some (Some means.0, means.1)) None))
+      (Some (None, left))
+
+abbrev pub next_scale : ℕ → ℕ → List ℕ → wire.Parsed (Option (List Float × List Float))
+next_scale width scale left =
+    cond (eqb scale 1)
+      (wire.and_then (wire.next_many wire.next_number width left) (λ means.
+        wire.and_then (wire.next_many wire.next_number width means.1) (λ scales.
+          cond (sound (scaler_parts_fault means.0 scales.0)) (Some (Some (means.0, scales.0), scales.1)) None)))
+      (Some (None, left))
+
+abbrev pub Learnt : Type 0
+Learnt = Option (List Float) × Option (List Float × List Float)
+
+abbrev pub next_steps : ℕ → ℕ → ℕ → List ℕ → wire.Parsed Learnt
+next_steps width fill scale left =
+    cond (flag_fine fill)
+      (cond (flag_fine scale)
+        (wire.and_then (next_fill width fill left) (λ filling.
+          wire.and_then (next_scale width scale filling.1) (λ scaling. Some ((filling.0, scaling.0), scaling.1))))
+        None)
+      None
+
+-- The numbers that steps hold.
+abbrev pub fill_numbers : Option MeanImputer → Option (List Float)
+fill_numbers None = None
+fill_numbers (Some step) = Some step.means
+
+abbrev pub scale_numbers : Option StandardScaler → Option (List Float × List Float)
+scale_numbers None = None
+scale_numbers (Some step) = Some (step.means, step.scales)
+
+abbrev pub learnt : steps-Steps → Learnt
+learnt steps = (fill_numbers steps.imputer, scale_numbers steps.scaler)
+
+abbrev pub ReadSteps : Result steps-Steps Error → wire.Parsed Learnt → List ℕ → Type 0
+ReadSteps (Ok it) parsed left = parsed ≡ Some (learnt it, left)
+ReadSteps (Err error) parsed left = wire.Broken error × (parsed ≡ None)
+
+-- The two flags and the number of weights, which is not zero.
+abbrev pub next_heading : ℕ → List ℕ → wire.Parsed (ℕ × ℕ × ℕ)
+next_heading kind bytes =
+    wire.and_then (wire.next_exact (82 ∷ 77 ∷ 76 ∷ 49 ∷ kind ∷ []) bytes) (λ left.
+      wire.and_then (wire.next_byte left) (λ fill.
+        wire.and_then (wire.next_byte fill.1) (λ scale.
+          wire.and_then (wire.next_exact (0 ∷ []) scale.1) (λ left.
+            wire.and_then (wire.next_size left) (λ width.
+              cond (eqb width.0 0) None (Some ((fill.0, scale.0, width.0), width.1)))))))
+
+-- The steps, the intercept and the weights, with nothing after them.
+abbrev pub all_numbers : ℕ → ℕ → ℕ → List ℕ → Option (Learnt × Float × List Float)
+all_numbers width fill scale left =
+    wire.and_then (next_steps width fill scale left) (λ steps.
+      wire.and_then (linear.all_weights width steps.1) (λ rest. Some (steps.0, rest.0, rest.1)))
+
+abbrev pub read_ridge : List ℕ → Option (Learnt × Float × List Float)
+read_ridge bytes =
+    wire.and_then (next_heading 1 bytes) (λ start.
+      wire.and_then (all_numbers start.0.2 start.0.0 start.0.1 start.1) (λ it.
+        cond (sound (linear.parts_fault it.2 it.1)) (Some it) None))
+
+abbrev pub read_logistic : List ℕ → Option (List ℕ × Learnt × Float × List Float)
+read_logistic bytes =
+    wire.and_then (next_heading 2 bytes) (λ start.
+      wire.and_then (wire.next_size start.1) (λ first.
+        wire.and_then (wire.next_size first.1) (λ second.
+          wire.and_then (all_numbers start.0.2 start.0.0 start.0.1 second.1) (λ it.
+            cond (sound (linear.classes_fault it.2 it.1 (first.0 ∷ second.0 ∷ []))) (Some (first.0 ∷ second.0 ∷ [], it.0, it.1, it.2)) None))))
+
 abbrev pub saved_ridge : FittedPipeline RidgeModel → List ℕ
 saved_ridge it =
     heading 1 it.steps ++ wire.word (length it.estimator.coefficients) ++ learned it.steps
@@ -89,3 +206,30 @@ abbrev pub Saved : {M : Type 0} → (M → List ℕ → Type 0) → (M → ℕ �
 Saved saves takes it bytes =
     (width : ℕ) × (own : List ℕ) × takes it.estimator width × saves it.estimator own
       × (bytes ≡ 82 ∷ 77 ∷ 80 ∷ 49 ∷ [] ++ wire.word width ++ flags it.steps ++ learned it.steps ++ own)
+
+-- The steps and the width before the model's own bytes.
+abbrev pub next_own : List ℕ → wire.Parsed (Learnt × ℕ)
+next_own bytes =
+    wire.and_then (wire.next_exact (82 ∷ 77 ∷ 80 ∷ 49 ∷ []) bytes) (λ left.
+      wire.and_then (wire.next_size left) (λ width.
+        wire.and_then (wire.next_byte width.1) (λ fill.
+          wire.and_then (wire.next_byte fill.1) (λ scale.
+            wire.and_then (next_steps width.0 fill.0 scale.0 scale.1) (λ steps. Some ((steps.0, width.0), steps.1))))))
+
+-- The model's own bytes are read next. Last, its width has to be the saved
+-- one, and not zero.
+abbrev pub UnloadedFrom : {M : Type 0} → (M → List ℕ → Type 0) → (M → ℕ → Type 0) → (List ℕ → Option Error → Type 0) → (List ℕ → M → Type 0)
+    → wire.Parsed (Learnt × ℕ) → Option Error → Type 0
+UnloadedFrom saves takes refuses loads None fault = fault ≡ Some InvalidModel
+UnloadedFrom {M} saves takes refuses loads (Some it) fault =
+    Next (refuses it.1) (λ (model : M). saves model it.1 × loads it.1 model)
+      (λ model. After (needs (not (eqb it.0.1 0)) InvalidModel)
+        (λ found. (width : ℕ) × takes model width × (needs (eqb it.0.1 width) InvalidModel ≡ found))) fault
+
+abbrev pub Unloaded : {M : Type 0} → (M → List ℕ → Type 0) → (M → ℕ → Type 0) → (List ℕ → Option Error → Type 0) → (List ℕ → M → Type 0)
+    → List ℕ → Option Error → Type 0
+Unloaded saves takes refuses loads bytes = UnloadedFrom saves takes refuses loads (next_own bytes)
+
+abbrev pub Loads : {M : Type 0} → (List ℕ → M → Type 0) → List ℕ → FittedPipeline M → Type 0
+Loads loads bytes it =
+    (width : ℕ) × (own : List ℕ) × (next_own bytes ≡ Some ((learnt it.steps, width), own)) × loads own it.estimator

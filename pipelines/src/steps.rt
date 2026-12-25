@@ -4,7 +4,7 @@ use scaling::{MeanImputer, StandardScaler};
 use tables::{Error, Matrix};
 use wire::{floats, Reader};
 
-ghost { from RattleGenerated.Prelude use None, Ok, Some };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from std.List use ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 ghost { from native.List use length };
@@ -30,6 +30,7 @@ impl Steps {
               → (values.height ≡ x.now.height) × (values.width ≡ x.now.width)
         }
         ensures learned { (it : _) → result ≡ Ok it → specs.Learned fill scale x.now it.0 (specs.changed x.now it.1) }
+        ensures told { elim result [ Err error ↦ specs.Unlearned fill scale x.now (Some error) | Ok _ ↦ specs.Unlearned fill scale x.now None ] }
     {
         let mut imputer = None;
         let mut scaler = None;
@@ -66,6 +67,7 @@ impl Steps {
               → (values.height ≡ x.now.height) × (values.width ≡ x.now.width)
         }
         ensures applied { (it : _) → result ≡ Ok it → specs.Applied self.now x.now (specs.changed x.now it) }
+        ensures told { elim result [ Err error ↦ specs.Unapplied self.now x.now (Some error) | Ok _ ↦ specs.Unapplied self.now x.now None ] }
     {
         match (&self.imputer, &self.scaler) {
             (Some(fill), Some(scale)) => Ok(Some(scale.transform(&fill.transform(x)?)?)),
@@ -98,6 +100,7 @@ impl Steps {
     pub fn read(r: &mut Reader, width: usize, fill: u8, scale: u8) -> Result<Steps, Error>
         ensures flags { (it : _) → result ≡ Ok it → (specs.flag it.imputer ≡ fill) × (specs.flag it.scaler ≡ scale) }
         ensures held { (it : _) → result ≡ Ok it → r.old.left.now ≡ specs.learned it ++ r.new.left.now }
+        ensures told { specs.ReadSteps result (specs.next_steps width fill scale r.old.left.now) r.new.left.now }
     {
         if fill > 1 || scale > 1 { return Err(Error::InvalidModel); }
         let imputer = if fill == 1 { Some(MeanImputer::from_parts(r.vector(width)?)?) } else { None };
