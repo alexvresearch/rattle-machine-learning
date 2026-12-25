@@ -1,0 +1,215 @@
+-- What the readers of a saved table layout give.
+mod Reads where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+use Rattle.counting.specs as texts
+from Rattle.mixed_tables.crate.proofs.Schemas use lone
+use Rattle.mixed_tables.specs as specs
+use Rattle.pipelines.specs as pipelines
+use Rattle.wire.specs as wire
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use eqb, ltb
+from native.List use drop, length, length-drop, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+not-utf8 : (bytes : List ℕ) → (IsUtf8 bytes → ⊥) → is_utf8 bytes ≡ false
+not-utf8 bytes no-text = by (is_utf8 bytes) refl
+  where
+    by : (it : Bool) → is_utf8 bytes ≡ it → it ≡ false
+    by true is = absurd (no-text (test_out bytes is))
+    by false _ = refl
+
+-- ---- One text
+
+pub text-is : (left more : List ℕ) (size : ℕ) (fine : Bool) → wire.next_size left ≡ Some (size, more) → size ≤ length more
+    → is_utf8 (take size more) ≡ fine → specs.next_text left ≡ cond fine (Some (take size more, drop size more)) None
+text-is left more size fine is enough good =
+    let room : ltb (length more) size ≡ false = grind only enough in
+    ap (λ it. wire.and_then it (λ size. cond (ltb (length size.1) size.0) None
+        (cond (is_utf8 (take size.0 size.1)) (Some (take size.0 size.1, drop size.0 size.1)) None))) is
+      ∙ ap₂ (λ a b. cond a None (cond b (Some (take size more, drop size more)) None)) room good
+
+pub text-good : (left more : List ℕ) (size : ℕ) → wire.next_size left ≡ Some (size, more) → size ≤ length more → IsUtf8 (take size more)
+    → specs.next_text left ≡ Some (take size more, drop size more)
+text-good left more size is enough good = text-is left more size true is enough (test_in good)
+
+pub text-bad : (left more : List ℕ) (size : ℕ) → wire.next_size left ≡ Some (size, more) → size ≤ length more → (IsUtf8 (take size more) → ⊥)
+    → specs.next_text left ≡ None
+text-bad left more size is enough bad = text-is left more size false is enough (not-utf8 (take size more) bad)
+
+-- ---- One column
+
+pub vocabulary-none : (left more : List ℕ) (count : ℕ) → wire.next_size left ≡ Some (count, more) → count ≡ 0
+    → specs.next_vocabulary left ≡ Some (None, more)
+vocabulary-none left more count is none = grind only (is, none)
+
+pub vocabulary-some : (left more rest : List ℕ) (count : ℕ) (labels : List texts.Text) → wire.next_size left ≡ Some (count, more) → (count ≡ 0 → ⊥)
+    → wire.next_many specs.next_text count more ≡ Some (labels, rest) → specs.next_vocabulary left ≡ Some (Some labels, rest)
+vocabulary-some left more rest count labels is some read = grind only (is, some, read)
+
+pub column-is : (left more rest : List ℕ) (name : texts.Text) (word : Option (List texts.Text)) → specs.next_text left ≡ Some (name, more)
+    → specs.next_vocabulary more ≡ Some (word, rest) → specs.next_column left ≡ Some ((name, word), rest)
+column-is left more rest name word one two =
+    ap (λ it. wire.and_then it (λ name. wire.and_then (specs.next_vocabulary name.1) (λ word. Some ((name.0, word.0), word.1)))) one
+      ∙ ap (λ it. wire.and_then it (λ word. Some ((name, word.0), word.1))) two
+
+pub firsts-snoc : (done : List specs.Named-column) (last : specs.Named-column) → specs.firsts (done ++ [ last ]) ≡ specs.firsts done ++ [ last.0 ]
+firsts-snoc [] last = refl
+firsts-snoc (first ∷ rest) last = ap (λ it. first.0 ∷ it) (firsts-snoc rest last)
+
+pub seconds-snoc : (done : List specs.Named-column) (last : specs.Named-column) → specs.seconds (done ++ [ last ]) ≡ specs.seconds done ++ [ last.1 ]
+seconds-snoc [] last = refl
+seconds-snoc (first ∷ rest) last = ap (λ it. first.1 ∷ it) (seconds-snoc rest last)
+
+pub plain-snoc : {A : Type 0} (list : List (Option A)) (last : Option A) → specs.plain (list ++ [ last ]) ≡ specs.plain list + lone last
+plain-snoc [] None = refl
+plain-snoc [] (Some _) = refl
+plain-snoc (None ∷ rest) last = let later = plain-snoc rest last in omega only later
+plain-snoc (Some _ ∷ rest) last = plain-snoc rest last
+
+-- ---- Too few bytes
+
+-- A reader that takes this many bytes or fails.
+abbrev pub Least : {A : Type 0} → ℕ → (List ℕ → wire.Parsed A) → Type 0
+Least {A} few next = (left : List ℕ) → (next left ≡ None) ⊎ ((it : A × List ℕ) × (next left ≡ Some it) × (length it.1 + few ≤ length left))
+
+pub too-long : {A : Type 0} (few : ℕ) (next : List ℕ → wire.Parsed A) → Least few next → (count : ℕ) (left : List ℕ) → length left < count * few
+    → wire.next_many next count left ≡ None
+too-long few next least zero left short = absurd (omega only short)
+too-long few next least (suc count) left short = elim (least left) [
+    | inl none ↦ ap (λ it. wire.and_then it (λ first. wire.and_then (wire.next_many next count first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1)))) none
+    | inr (it, is, less) ↦
+        let step : suc count * few ≡ count * few + few = grind in
+        let rest = too-long few next least count it.1 (omega only (short, less, step)) in
+        ap (λ it. wire.and_then it (λ first. wire.and_then (wire.next_many next count first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1)))) is
+          ∙ ap (λ more. wire.and_then more (λ rest. Some (it.0 ∷ rest.0, rest.1))) rest
+    ]
+
+-- Many readings never leave more than there was.
+many-least : {A : Type 0} (few : ℕ) (next : List ℕ → wire.Parsed A) → Least few next → (count : ℕ) → Least 0 (wire.next_many next count)
+many-least few next least zero left = inr (([], left), refl, omega)
+many-least {A = A} few next least (suc count) left = elim (least left) [
+    | inl none ↦ inl (ap (λ it. wire.and_then it (λ first. wire.and_then (wire.next_many next count first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1)))) none)
+    | inr (it, is, less) ↦
+        let start = ap (λ it. wire.and_then it (λ first. wire.and_then (wire.next_many next count first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1)))) is in
+        elim (many-least few next least count it.1) [
+          | inl none ↦ inl (start ∙ ap (λ more. wire.and_then more (λ rest. Some (it.0 ∷ rest.0, rest.1))) none)
+          | inr (more, also, small) ↦
+              let whole : List A × List ℕ = (it.0 ∷ more.0, more.1) in
+              inr (whole, start ∙ ap (λ more. wire.and_then more (λ rest. Some (it.0 ∷ rest.0, rest.1))) also, omega only (less, small))
+          ]
+    ]
+
+size-least : Least 8 wire.next_size
+size-least left = cases (ltb (length left) 8) refl
+  where
+    cases : (short : Bool) → ltb (length left) 8 ≡ short
+      → (wire.next_size left ≡ None) ⊎ ((it : ℕ × List ℕ) × (wire.next_size left ≡ Some it) × (length it.1 + 8 ≤ length left))
+    cases true is = inl (ap (λ it. cond it None (Some (of_little_endian (take 8 left), drop 8 left))) is)
+    cases false is = inr ((of_little_endian (take 8 left), drop 8 left),
+      ap (λ it. cond it None (Some (of_little_endian (take 8 left), drop 8 left))) is, let long = length-drop 8 left in grind (is, long))
+
+pub text-least : Least 8 specs.next_text
+text-least left = elim (size-least left) [
+    | inl none ↦ inl (ap (λ it. wire.and_then it (λ size. cond (ltb (length size.1) size.0) None
+        (cond (is_utf8 (take size.0 size.1)) (Some (take size.0 size.1, drop size.0 size.1)) None))) none)
+    | inr (it, is, less) ↦ body it is less (ltb (length it.1) it.0) (is_utf8 (take it.0 it.1)) refl refl
+    ]
+  where
+    body : (it : ℕ × List ℕ) → wire.next_size left ≡ Some it → length it.1 + 8 ≤ length left → (short fine : Bool)
+        → ltb (length it.1) it.0 ≡ short → is_utf8 (take it.0 it.1) ≡ fine
+        → (specs.next_text left ≡ None) ⊎ ((text : texts.Text × List ℕ) × (specs.next_text left ≡ Some text) × (length text.1 + 8 ≤ length left))
+    body it is less short fine small good =
+        let whole : specs.next_text left ≡ cond short None (cond fine (Some (take it.0 it.1, drop it.0 it.1)) None) =
+          ap (λ it. wire.and_then it (λ size. cond (ltb (length size.1) size.0) None
+              (cond (is_utf8 (take size.0 size.1)) (Some (take size.0 size.1, drop size.0 size.1)) None))) is
+            ∙ ap₂ (λ a b. cond a None (cond b (Some (take it.0 it.1, drop it.0 it.1)) None)) small good in
+        pick short fine whole
+      where
+        pick : (short fine : Bool) → specs.next_text left ≡ cond short None (cond fine (Some (take it.0 it.1, drop it.0 it.1)) None)
+            → (specs.next_text left ≡ None) ⊎ ((text : texts.Text × List ℕ) × (specs.next_text left ≡ Some text) × (length text.1 + 8 ≤ length left))
+        pick true fine whole = inl whole
+        pick false false whole = inl whole
+        pick false true whole = inr ((take it.0 it.1, drop it.0 it.1), whole, let long = length-drop it.0 it.1 in omega only (long, less))
+
+vocabulary-least : Least 8 specs.next_vocabulary
+vocabulary-least left = elim (size-least left) [
+    | inl none ↦ inl (ap (λ it. wire.and_then it (λ count. cond (eqb count.0 0) (Some (None, count.1))
+        (wire.and_then (wire.next_many specs.next_text count.0 count.1) (λ labels. Some (Some labels.0, labels.1))))) none)
+    | inr (it, is, less) ↦ body it is less (eqb it.0 0) refl
+    ]
+  where
+    body : (it : ℕ × List ℕ) → wire.next_size left ≡ Some it → length it.1 + 8 ≤ length left → (none : Bool) → eqb it.0 0 ≡ none
+        → (specs.next_vocabulary left ≡ None)
+          ⊎ ((word : Option (List texts.Text) × List ℕ) × (specs.next_vocabulary left ≡ Some word) × (length word.1 + 8 ≤ length left))
+    body it is less none test =
+        let whole : specs.next_vocabulary left ≡ cond none (Some (None, it.1))
+              (wire.and_then (wire.next_many specs.next_text it.0 it.1) (λ labels. Some (Some labels.0, labels.1))) =
+          ap (λ it. wire.and_then it (λ count. cond (eqb count.0 0) (Some (None, count.1))
+              (wire.and_then (wire.next_many specs.next_text count.0 count.1) (λ labels. Some (Some labels.0, labels.1))))) is
+            ∙ ap (λ a. cond a (Some (None, it.1))
+                (wire.and_then (wire.next_many specs.next_text it.0 it.1) (λ labels. Some (Some labels.0, labels.1)))) test in
+        pick none whole
+      where
+        pick : (none : Bool) → specs.next_vocabulary left ≡ cond none (Some (None, it.1))
+              (wire.and_then (wire.next_many specs.next_text it.0 it.1) (λ labels. Some (Some labels.0, labels.1)))
+            → (specs.next_vocabulary left ≡ None)
+              ⊎ ((word : Option (List texts.Text) × List ℕ) × (specs.next_vocabulary left ≡ Some word) × (length word.1 + 8 ≤ length left))
+        pick true whole = inr ((None, it.1), whole, less)
+        pick false whole = elim (many-least 8 specs.next_text text-least it.0 it.1) [
+          | inl bad ↦ inl (whole ∙ ap (λ it. wire.and_then it (λ labels. Some (Some labels.0, labels.1))) bad)
+          | inr (more, also, small) ↦ inr ((Some more.0, more.1), whole ∙ ap (λ it. wire.and_then it (λ labels. Some (Some labels.0, labels.1))) also
+              , omega only (less, small))
+          ]
+
+pub column-least : Least 16 specs.next_column
+column-least left = elim (text-least left) [
+    | inl none ↦ inl (ap (λ it. wire.and_then it (λ name. wire.and_then (specs.next_vocabulary name.1) (λ word. Some ((name.0, word.0), word.1)))) none)
+    | inr (name, is, less) ↦
+        let start = ap (λ it. wire.and_then it (λ name. wire.and_then (specs.next_vocabulary name.1) (λ word. Some ((name.0, word.0), word.1)))) is in
+        elim (vocabulary-least name.1) [
+          | inl none ↦ inl (start ∙ ap (λ it. wire.and_then it (λ word. Some ((name.0, word.0), word.1))) none)
+          | inr (word, also, small) ↦
+              inr (((name.0, word.0), word.1), start ∙ ap (λ it. wire.and_then it (λ word. Some ((name.0, word.0), word.1))) also, omega only (less, small))
+          ]
+    ]
+
+-- ---- The whole start
+
+pub heading-is : (bytes one two three : List ℕ) (ignore cols : ℕ) → wire.next_exact (82 ∷ 77 ∷ 67 ∷ 49 ∷ []) bytes ≡ Some one
+    → wire.next_byte one ≡ Some (ignore, two) → pipelines.flag_fine ignore ≡ true → wire.next_size two ≡ Some (cols, three)
+    → specs.next_heading bytes ≡ cond (eqb cols 0) None (Some ((ignore, cols), three))
+heading-is bytes one two three ignore cols first second fine third =
+    ap (λ it. wire.and_then it (λ left. wire.and_then (wire.next_byte left) (λ ignore. cond (pipelines.flag_fine ignore.0)
+        (wire.and_then (wire.next_size ignore.1) (λ cols. cond (eqb cols.0 0) None (Some ((ignore.0, cols.0), cols.1)))) None))) first
+      ∙ ap (λ it. wire.and_then it (λ ignore. cond (pipelines.flag_fine ignore.0)
+          (wire.and_then (wire.next_size ignore.1) (λ cols. cond (eqb cols.0 0) None (Some ((ignore.0, cols.0), cols.1)))) None)) second
+      ∙ ap₂ (λ a b. cond a (wire.and_then b (λ cols. cond (eqb cols.0 0) None (Some ((ignore, cols.0), cols.1)))) None) fine third
+
+pub own-is : (bytes three : List ℕ) (ignore cols : ℕ) (columns : wire.Parsed (List specs.Named-column)) (parsed : wire.Parsed specs.Start)
+    → (cols ≡ 0 → ⊥) → specs.next_heading bytes ≡ cond (eqb cols 0) None (Some ((ignore, cols), three))
+    → wire.next_many specs.next_column cols three ≡ columns → wire.and_then columns (specs.next_rest ignore) ≡ parsed → specs.next_own bytes ≡ parsed
+own-is bytes three ignore cols columns parsed some begin many rest =
+    let more : eqb cols 0 ≡ false = grind only some in
+    ap (λ it. wire.and_then it (λ start. wire.and_then (wire.next_many specs.next_column start.0.1 start.1) (specs.next_rest start.0.0)))
+        (begin ∙ ap (λ it. cond it None (Some ((ignore, cols), three))) more)
+      ∙ ap (λ it. wire.and_then it (specs.next_rest ignore)) many ∙ rest
+
+pub rest-is : (ignore : ℕ) (columns : List specs.Named-column) (left one two : List ℕ) (fill scale n : ℕ) (parsed : wire.Parsed pipelines.Learnt)
+    → wire.next_byte left ≡ Some (fill, one) → wire.next_byte one ≡ Some (scale, two) → n ≡ specs.plain (specs.seconds columns)
+    → pipelines.next_steps n fill scale two ≡ parsed
+    → specs.next_rest ignore (columns, left) ≡ wire.and_then parsed (λ steps. Some ((steps.0, eqb ignore 1, columns), steps.1))
+rest-is ignore columns left one two fill scale n parsed first second same third =
+    ap (λ it. wire.and_then it (λ fill. wire.and_then (wire.next_byte fill.1) (λ scale.
+        wire.and_then (pipelines.next_steps (specs.plain (specs.seconds columns)) fill.0 scale.0 scale.1) (λ steps.
+          Some ((steps.0, eqb ignore 1, columns), steps.1))))) first
+      ∙ ap (λ it. wire.and_then it (λ scale. wire.and_then (pipelines.next_steps (specs.plain (specs.seconds columns)) fill scale.0 scale.1) (λ steps.
+          Some ((steps.0, eqb ignore 1, columns), steps.1)))) second
+      ∙ ap (λ it. wire.and_then it (λ steps. Some ((steps.0, eqb ignore 1, columns), steps.1)))
+          (ap (λ n. pipelines.next_steps n fill scale two) (sym same) ∙ third)

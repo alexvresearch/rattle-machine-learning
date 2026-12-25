@@ -16,6 +16,13 @@ pub mod Sums
 pub mod Names
 pub mod Checks
 pub mod Schemas
+pub mod Reads
+from Rattle.mixed_tables.crate.proofs.Reads use
+    column-is, column-least, firsts-snoc, heading-is, own-is, plain-snoc, rest-is, seconds-snoc, text-bad, text-good, text-least, too-long,
+    vocabulary-none, vocabulary-some
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.wire.specs.Saved use joined, joined-step
+from native.Bool use eqb
 from Rattle.mixed_tables.crate.proofs.Schemas use
     absent, calm-get, calm-set, calm-zeros, finite-all, kind, kinds-apart, kinds-at, kinds-head, kinds-learned, kinds-long, lone, names-itself,
     after-bad, after-clean, plain-next, prepared, says-so, unfinite, with-bad, with-none, with-some
@@ -28,7 +35,7 @@ from Rattle.mixed_tables.crate.proofs.Checks use
     calm-all, calm-each, calm-snoc, column-good, column-short, column-wild, outside-none, outside-some, tame-chosen, top, unmade, wild
 from Rattle.tables.specs use After, finite_fault, infinite_fault, needs, new_fault, Next
 from Rattle.tables.specs.Faults use finite-kept, new-sized, says-err, says-ok, told-err, told-ok
-from Rattle.tables.types use Error, InvalidParameter, LengthMismatch, Matrix, NonFinite, Shape
+from Rattle.tables.types use Error, InvalidParameter, InvalidModel, LengthMismatch, Matrix, NonFinite, Shape
 from Rattle.core.specs.Numbers.F64.Plain use is_finite, is_infinite
 from Rattle.core.specs.Lemmas.Traits.Hash use same_text
 from Rattle.core.specs.Traits.Cmp use list_eq, text_eq
@@ -299,6 +306,13 @@ schema-impl-MixedSchema-from_parts-returns-clause-told known =
     , (let small = before.small in omega only (small, width))
     , ap (specs.fill_usable (pipelines.fill_numbers steps.imputer)) n ∙ fill
     , ap (specs.scale_usable (pipelines.scale_numbers steps.scaler)) n ∙ scale )
+
+pub schema-impl-MixedSchema-from_parts-returns-clause-total : goal.schema-impl-MixedSchema-from_parts-returns-clause-total-goal
+schema-impl-MixedSchema-from_parts-returns-clause-total known it is =
+    let test = known.loop-c-test.is in
+    let count = known.len-3.ensures.value in
+    ap (λ (it : schema-MixedSchema). it.width) (sym (ok-is is)) ∙ known.loop-c.invariant.width
+      ∙ ap specs.spread (take-all known.args.vocabularies known.loop-c.c (omega only (test, count)))
 
 -- ---- Usable numbers and matching kinds
 
@@ -2162,6 +2176,46 @@ saved-put_columns-loop-c-preserved known = grind (default_tactic, drop_next, app
 pub saved-put_columns-returns : goal.saved-put_columns-returns-goal
 saved-put_columns-returns known = grind (default_tactic, drop_of_length-le, append-nil)
 
+pub saved-text-returns-clause-told : goal.saved-text-returns-clause-told-goal
+saved-text-returns-clause-told known =
+    let left = known.args.r.old.left.now in
+    let more = known.borrow-size.new.left.now in
+    let size = known.in_ok-len.field-0 in
+    let sized : wire.next_size left ≡ Some (size, more) = grind only (known.size-len.ensures.told, known.in_ok-len.is) in
+    let taken = known.take.ensures.front known.in_ok-take.field-0 known.in_ok-take.is in
+    let rest = known.take.ensures.rest known.in_ok-take.field-0 known.in_ok-take.is in
+    let bytes : known.to_vec.result ≡ take size more =
+      equal_clones known.in_ok-take.field-0.now known.to_vec.result known.to_vec.ensures.value ∙ taken.1 in
+    elim known.match-from_utf8.branch [
+      | inl way ↦
+          let made = subst (λ it. elim it as (λ _. Type 0) [ Ok it ↦ IsUtf8 known.to_vec.result × (it ≡ known.to_vec.result) | Err _ ↦ (IsUtf8 known.to_vec.result → ⊥) ])
+            way.in-Ok.is known.from_utf8.ensures.value in
+          let read = text-good left more size sized taken.0 (subst IsUtf8 bytes made.0) in
+          subst (λ (it : Result texts.Text Error). wire.Reads it (specs.next_text left) known.args.r.new.left.now) (sym way.value-2-is)
+            (read ∙ ap₂ (λ a b. Some (a, b)) (sym (made.1 ∙ bytes)) (sym rest))
+      | inr way ↦
+          let never = subst (λ it. elim it as (λ _. Type 0) [ Ok it ↦ IsUtf8 known.to_vec.result × (it ≡ known.to_vec.result) | Err _ ↦ (IsUtf8 known.to_vec.result → ⊥) ])
+            way.in-Err.is known.from_utf8.ensures.value in
+          subst (λ (it : Result texts.Text Error). wire.Reads it (specs.next_text left) known.args.r.new.left.now) (sym way.value-2-is)
+            (refl, text-bad left more size sized taken.0 (λ it. never (subst IsUtf8 (sym bytes) it)))
+      ]
+
+pub saved-texts-returns-then-count-len-clause-told : goal.saved-texts-returns-then-count-len-clause-told-goal
+saved-texts-returns-then-count-len-clause-told known =
+    (refl, too-long 8 specs.next_text text-least known.args.count known.args.r.old.left.now
+      (let long = known.len.ensures.value in let test = known.if-count-len.is in omega only (long, test)))
+
+pub saved-texts-returns-clause-told : goal.saved-texts-returns-clause-told-goal
+saved-texts-returns-clause-told known =
+    let before = known.loop-labels.invariant in
+    let few = before.few in
+    let test = known.loop-labels-test.is in
+    let long = known.len-2.ensures.value in
+    let none : known.args.count - length known.loop-labels.labels ≡ 0 = omega only (few, test, long) in
+    sym before.told
+      ∙ ap (λ n. joined known.loop-labels.labels (wire.next_many specs.next_text n known.loop-labels.r.left.now)) none
+      ∙ ap₂ (λ a b. Some (a, b)) (append-nil known.loop-labels.labels) (ap (λ it. it.left.now) (sym known.end-r))
+
 pub saved-texts-loop-labels-preserved : goal.saved-texts-loop-labels-preserved-goal
 saved-texts-loop-labels-preserved known =
     let before = known.loop-labels.invariant in
@@ -2173,6 +2227,13 @@ saved-texts-loop-labels-preserved known =
     let long = known.len-2.ensures.value in
     record {
       few = omega only (longer, test, long);
+      told =
+        let less : known.args.count - length known.loop-labels.labels ≡ suc (known.args.count - length known.borrow-push.new) = omega only (longer, test, long) in
+        ap (λ it. joined it (wire.next_many specs.next_text (known.args.count - length known.borrow-push.new) known.borrow-text.new.left.now)) pushed
+          ∙ joined-step specs.next_text known.loop-labels.labels (known.args.count - length known.borrow-push.new) known.loop-labels.r.left.now
+              known.borrow-text.new.left.now value (grind only (known.text.ensures.told, known.in_ok-text.is))
+          ∙ ap (λ n. joined known.loop-labels.labels (wire.next_many specs.next_text n known.loop-labels.r.left.now)) (sym less)
+          ∙ before.told;
       held = let more = texts-snoc known.loop-labels.labels value in
         let was = before.held in grind only (was, held, pushed, more, append_assoc);
     }
@@ -2192,11 +2253,18 @@ saved-impl-Snapshot-for-FittedMixed-M-from_bytes-loop-c-preserved generics known
     let words = before.paired in
     let step : (word : Option (List texts.Text)) × (known.if-count-eq0.vocabularies ≡ known.loop-c.vocabularies ++ [ word ])
         × (known.borrow-text.new.left.now ≡ specs.vocabulary_bytes word ++ known.if-count-eq0.r-left.now)
-        × (known.if-count-eq0.numeric ≤ known.loop-c.numeric + 1) =
+        × (known.if-count-eq0.numeric ≤ known.loop-c.numeric + 1)
+        × (specs.next_vocabulary known.borrow-text.new.left.now ≡ Some (word, known.if-count-eq0.r-left.now))
+        × (known.if-count-eq0.numeric ≡ known.loop-c.numeric + lone word) =
+      let sized : wire.next_size known.borrow-text.new.left.now ≡ Some (known.in_ok-count.field-0, known.borrow-size-2.new.left.now) =
+        grind only (known.size-count.ensures.told, known.in_ok-count.is) in
       elim known.if-count-eq0.branch [
         | inl way ↦
           ( None, way.vocabularies-is ∙ way.push-then-count-eq0.ensures.value
           , count ∙ ap₂ (λ a b. wire.word a ++ b) way.if-count-eq0.is (ap (λ it. it.now) (sym way.r-left-is))
+          , (let same = way.numeric-is in let more = way.numeric.is in omega only (same, more))
+          , vocabulary-none known.borrow-text.new.left.now known.borrow-size-2.new.left.now known.in_ok-count.field-0 sized way.if-count-eq0.is
+              ∙ ap (λ it. Some (None, it)) (ap (λ it. it.now) (sym way.r-left-is))
           , (let same = way.numeric-is in let more = way.numeric.is in omega only (same, more)) )
         | inr way ↦
           let labels = way.in_ok-texts.field-0 in
@@ -2205,6 +2273,10 @@ saved-impl-Snapshot-for-FittedMixed-M-from_bytes-loop-c-preserved generics known
           let left = ap (λ it. it.now) way.r-left-is in
           ( Some labels, way.vocabularies-is ∙ way.push-else-count-eq0.ensures.value
           , (grind only (count, size, held, left, append_assoc))
+          , (let same = way.numeric-is in omega only same)
+          , vocabulary-some known.borrow-text.new.left.now known.borrow-size-2.new.left.now way.borrow-texts.new.left.now known.in_ok-count.field-0 labels
+              sized way.if-count-eq0.is (grind only (way.texts.ensures.told, way.in_ok-texts.is))
+              ∙ ap (λ it. Some (Some labels, it)) (sym left)
           , (let same = way.numeric-is in omega only same) )
       ] in
     let word = step.0 in
@@ -2215,7 +2287,25 @@ saved-impl-Snapshot-for-FittedMixed-M-from_bytes-loop-c-preserved generics known
     let was = before.few in
     let more = columns-snoc known.loop-c.names known.loop-c.vocabularies name word (words ∙ sym long) in
     let held = before.held in
+    let done = before.told.0 in
+    let column : specs.Named-column = (name, word) in
+    let one : specs.next_column known.loop-c.r.left.now ≡ Some (column, known.if-count-eq0.r-left.now) =
+      column-is known.loop-c.r.left.now known.borrow-text.new.left.now known.if-count-eq0.r-left.now name word
+        (grind only (known.text.ensures.told, known.in_ok-text.is)) step.4 in
     record {
+      plain =
+        let old = before.plain in
+        let new = step.5 in
+        let wide = plain-snoc known.loop-c.vocabularies word in
+        (omega only (old, new, wide)) ∙ ap specs.plain (sym grown);
+      told =
+        let cols = known.in_ok-cols.field-0 in
+        let less : cols - known.loop-c.c ≡ suc (cols - known.c.result) = omega only (next, test) in
+        ( done ++ [ column ]
+        , firsts-snoc done column ∙ ap (λ it. it ++ [ name ]) before.told.1 ∙ sym pushed
+        , seconds-snoc done column ∙ ap (λ it. it ++ [ word ]) before.told.2 ∙ sym grown
+        , joined-step specs.next_column done (cols - known.c.result) known.loop-c.r.left.now known.if-count-eq0.r-left.now column one
+            ∙ ap (λ n. joined done (wire.next_many specs.next_column n known.loop-c.r.left.now)) (sym less) ∙ before.told.3 );
       few = omega only (few, was, next);
       inside = omega only (test, next);
       named = omega only (longer, long, next);
@@ -2223,11 +2313,385 @@ saved-impl-Snapshot-for-FittedMixed-M-from_bytes-loop-c-preserved generics known
       held = grind only (held, named, read, pushed, grown, more, append_assoc);
     }
 
+pub saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns-then-cols-len :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns-then-cols-len-goal
+saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns-then-cols-len generics known =
+    let bytes = known.args.bytes.now in
+    let ignore = known.in_ok-byte.field-0 in
+    let cols = known.in_ok-cols.field-0 in
+    let after = known.borrow-size.new.left.now in
+    let first : wire.next_exact (82 ∷ 77 ∷ 67 ∷ 49 ∷ []) bytes ≡ Some known.borrow-expect.new.left.now =
+      grind only (known.expect.ensures.told, known.in_ok-expect.is, known.new-r.ensures.value) in
+    let second : wire.next_byte known.borrow-expect.new.left.now ≡ Some (ignore, known.borrow-byte.new.left.now) =
+      grind only (known.byte.ensures.told, known.in_ok-byte.is) in
+    let fine : pipelines.flag_fine ignore ≡ true = elim known.match-byte.branch [
+      | inl way ↦ ap pipelines.flag_fine way.in_0.is
+      | inr way ↦ ap pipelines.flag_fine way.in_1.is
+      ] in
+    let third : wire.next_size known.borrow-byte.new.left.now ≡ Some (cols, after) = grind only (known.size-cols.ensures.told, known.in_ok-cols.is) in
+    let begin = heading-is bytes known.borrow-expect.new.left.now known.borrow-byte.new.left.now after ignore cols first second fine third in
+    let Faults : wire.Parsed specs.Start → Option Error → Type 0 =
+      specs.UnloadedFrom generics.M-Snapshot.saves generics.M-Snapshot.takes generics.M-Snapshot.refuses generics.M-Snapshot.loads in
+    let none : specs.next_own bytes ≡ None = elim known.after-if-cols-eq0-2.branch [
+      | inl way ↦
+          let zero-cols : eqb cols 0 ≡ true = let is = way.if-cols-eq0.is in grind only is in
+          ap (λ it. wire.and_then it (λ start. wire.and_then (wire.next_many specs.next_column start.0.1 start.1) (specs.next_rest start.0.0)))
+            (begin ∙ ap (λ it. cond it None (Some ((ignore, cols), after))) zero-cols)
+      | inr way ↦
+          own-is bytes after ignore cols None None way.if-cols-eq0.is begin
+            (too-long 16 specs.next_column column-least cols after
+              (let long = way.len.ensures.value in let test = way.if-cols-len.is in omega only (long, test))) refl
+      ] in
+    let told = subst (λ it. Faults it (Some InvalidModel)) (sym none) refl in
+    record {
+      loaded = λ it is. absurd (grind only is);
+      given = λ it is. absurd (grind only is);
+      told = told;
+    }
+
+pub saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns-in_err-steps :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns-in_err-steps-goal
+saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns-in_err-steps generics known =
+    let bytes = known.args.bytes.now in
+    let ignore = known.in_ok-byte.field-0 in
+    let cols = known.in_ok-cols.field-0 in
+    let after = known.borrow-size.new.left.now in
+    let first : wire.next_exact (82 ∷ 77 ∷ 67 ∷ 49 ∷ []) bytes ≡ Some known.borrow-expect.new.left.now =
+      grind only (known.expect.ensures.told, known.in_ok-expect.is, known.new-r.ensures.value) in
+    let second : wire.next_byte known.borrow-expect.new.left.now ≡ Some (ignore, known.borrow-byte.new.left.now) =
+      grind only (known.byte.ensures.told, known.in_ok-byte.is) in
+    let fine : pipelines.flag_fine ignore ≡ true = elim known.match-byte.branch [
+      | inl way ↦ ap pipelines.flag_fine way.in_0.is
+      | inr way ↦ ap pipelines.flag_fine way.in_1.is
+      ] in
+    let third : wire.next_size known.borrow-byte.new.left.now ≡ Some (cols, after) = grind only (known.size-cols.ensures.told, known.in_ok-cols.is) in
+    let begin = heading-is bytes known.borrow-expect.new.left.now known.borrow-byte.new.left.now after ignore cols first second fine third in
+    let before = known.loop-c.invariant in
+    let done = before.told.0 in
+    let end = known.loop-c.r.left.now in
+    let many : wire.next_many specs.next_column cols after ≡ Some (done, end) =
+      let inside = before.inside in
+      let test = known.loop-c-test.is in
+      let none : cols - known.loop-c.c ≡ 0 = omega only (inside, test) in
+      sym before.told.3 ∙ ap (λ n. joined done (wire.next_many specs.next_column n end)) none ∙ ap (λ it. Some (it, end)) (append-nil done) in
+    let fill : wire.next_byte end ≡ Some (known.in_ok-fill.field-0, known.borrow-byte-2.new.left.now) =
+      grind only (known.byte-fill.ensures.told, known.in_ok-fill.is) in
+    let scale : wire.next_byte known.borrow-byte-2.new.left.now ≡ Some (known.in_ok-scale.field-0, known.borrow-byte-3.new.left.now) =
+      grind only (known.byte-scale.ensures.told, known.in_ok-scale.is) in
+    let count = before.plain ∙ ap specs.plain (sym before.told.2) in
+    let Faults : wire.Parsed specs.Start → Option Error → Type 0 =
+      specs.UnloadedFrom generics.M-Snapshot.saves generics.M-Snapshot.takes generics.M-Snapshot.refuses generics.M-Snapshot.loads in
+    let given : wire.Broken known.in_err-steps.field-0
+        × (pipelines.next_steps known.loop-c.numeric known.in_ok-fill.field-0 known.in_ok-scale.field-0 known.borrow-byte-3.new.left.now ≡ None) =
+      grind only (known.read-steps.ensures.told, known.in_err-steps.is) in
+    let none : specs.next_own bytes ≡ None =
+      own-is bytes after ignore cols (Some (done, end)) None known.if-cols-eq0.is begin many
+        (rest-is ignore done end known.borrow-byte-2.new.left.now known.borrow-byte-3.new.left.now known.in_ok-fill.field-0 known.in_ok-scale.field-0
+          known.loop-c.numeric None fill scale count given.1) in
+    let told = subst (λ it. Faults it (Some known.in_err-steps.field-0)) (sym none) (ap (λ (it : Error). Some it) given.0) in
+    record {
+      loaded = λ it is. absurd (grind only is);
+      given = λ it is. absurd (grind only is);
+      told = told;
+    }
+
+pub saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns-in_err-schema :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns-in_err-schema-goal
+saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns-in_err-schema generics known =
+    let bytes = known.args.bytes.now in
+    let ignore = known.in_ok-byte.field-0 in
+    let cols = known.in_ok-cols.field-0 in
+    let after = known.borrow-size.new.left.now in
+    let first : wire.next_exact (82 ∷ 77 ∷ 67 ∷ 49 ∷ []) bytes ≡ Some known.borrow-expect.new.left.now =
+      grind only (known.expect.ensures.told, known.in_ok-expect.is, known.new-r.ensures.value) in
+    let second : wire.next_byte known.borrow-expect.new.left.now ≡ Some (ignore, known.borrow-byte.new.left.now) =
+      grind only (known.byte.ensures.told, known.in_ok-byte.is) in
+    let fine : pipelines.flag_fine ignore ≡ true = elim known.match-byte.branch [
+      | inl way ↦ ap pipelines.flag_fine way.in_0.is
+      | inr way ↦ ap pipelines.flag_fine way.in_1.is
+      ] in
+    let third : wire.next_size known.borrow-byte.new.left.now ≡ Some (cols, after) = grind only (known.size-cols.ensures.told, known.in_ok-cols.is) in
+    let begin = heading-is bytes known.borrow-expect.new.left.now known.borrow-byte.new.left.now after ignore cols first second fine third in
+    let before = known.loop-c.invariant in
+    let done = before.told.0 in
+    let end = known.loop-c.r.left.now in
+    let many : wire.next_many specs.next_column cols after ≡ Some (done, end) =
+      let inside = before.inside in
+      let test = known.loop-c-test.is in
+      let none : cols - known.loop-c.c ≡ 0 = omega only (inside, test) in
+      sym before.told.3 ∙ ap (λ n. joined done (wire.next_many specs.next_column n end)) none ∙ ap (λ it. Some (it, end)) (append-nil done) in
+    let fill : wire.next_byte end ≡ Some (known.in_ok-fill.field-0, known.borrow-byte-2.new.left.now) =
+      grind only (known.byte-fill.ensures.told, known.in_ok-fill.is) in
+    let scale : wire.next_byte known.borrow-byte-2.new.left.now ≡ Some (known.in_ok-scale.field-0, known.borrow-byte-3.new.left.now) =
+      grind only (known.byte-scale.ensures.told, known.in_ok-scale.is) in
+    let count = before.plain ∙ ap specs.plain (sym before.told.2) in
+    let steps = known.in_ok-steps.field-0 in
+    let left = known.borrow-read.new.left.now in
+    let learnt : pipelines.next_steps known.loop-c.numeric known.in_ok-fill.field-0 known.in_ok-scale.field-0 known.borrow-byte-3.new.left.now
+        ≡ Some (pipelines.learnt steps, left) = grind only (known.read-steps.ensures.told, known.in_ok-steps.is) in
+    let start : specs.Start = (pipelines.learnt steps, eqb ignore 1, done) in
+    let own : specs.next_own bytes ≡ Some (start, left) =
+      own-is bytes after ignore cols (Some (done, end)) (Some (start, left)) known.if-cols-eq0.is begin many
+        (rest-is ignore done end known.borrow-byte-2.new.left.now known.borrow-byte-3.new.left.now known.in_ok-fill.field-0 known.in_ok-scale.field-0
+          known.loop-c.numeric (Some (pipelines.learnt steps, left)) fill scale count learnt) in
+    let Faults : wire.Parsed specs.Start → Option Error → Type 0 =
+      specs.UnloadedFrom generics.M-Snapshot.saves generics.M-Snapshot.takes generics.M-Snapshot.refuses generics.M-Snapshot.loads in
+    let Bad : Option Error → Type 0 = specs.Unsound (specs.firsts done) (specs.seconds done) (pipelines.learnt steps) in
+    let named : (fault : Option Error) → specs.Unsound known.loop-c.names known.loop-c.vocabularies (pipelines.learnt steps) fault → Bad fault =
+      λ fault given. subst (λ it. specs.Unsound it (specs.seconds done) (pipelines.learnt steps) fault) (sym before.told.1)
+        (subst (λ it. specs.Unsound known.loop-c.names it (pipelines.learnt steps) fault) (sym before.told.2) given) in
+    let error = known.in_err-schema.field-0 in
+    let told = subst (λ it. Faults it (Some error)) (sym own)
+      (inl (error, named (Some error) (says-err (specs.Unsound known.loop-c.names known.loop-c.vocabularies (pipelines.learnt steps))
+        known.from_parts-schema.result error known.in_err-schema.is known.from_parts-schema.ensures.told), refl)) in
+    record {
+      loaded = λ it is. absurd (grind only is);
+      given = λ it is. absurd (grind only is);
+      told = told;
+    }
+
+pub saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns-in_err-estimator :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns-in_err-estimator-goal
+saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns-in_err-estimator generics known =
+    let bytes = known.args.bytes.now in
+    let ignore = known.in_ok-byte.field-0 in
+    let cols = known.in_ok-cols.field-0 in
+    let after = known.borrow-size.new.left.now in
+    let first : wire.next_exact (82 ∷ 77 ∷ 67 ∷ 49 ∷ []) bytes ≡ Some known.borrow-expect.new.left.now =
+      grind only (known.expect.ensures.told, known.in_ok-expect.is, known.new-r.ensures.value) in
+    let second : wire.next_byte known.borrow-expect.new.left.now ≡ Some (ignore, known.borrow-byte.new.left.now) =
+      grind only (known.byte.ensures.told, known.in_ok-byte.is) in
+    let fine : pipelines.flag_fine ignore ≡ true = elim known.match-byte.branch [
+      | inl way ↦ ap pipelines.flag_fine way.in_0.is
+      | inr way ↦ ap pipelines.flag_fine way.in_1.is
+      ] in
+    let third : wire.next_size known.borrow-byte.new.left.now ≡ Some (cols, after) = grind only (known.size-cols.ensures.told, known.in_ok-cols.is) in
+    let begin = heading-is bytes known.borrow-expect.new.left.now known.borrow-byte.new.left.now after ignore cols first second fine third in
+    let before = known.loop-c.invariant in
+    let done = before.told.0 in
+    let end = known.loop-c.r.left.now in
+    let many : wire.next_many specs.next_column cols after ≡ Some (done, end) =
+      let inside = before.inside in
+      let test = known.loop-c-test.is in
+      let none : cols - known.loop-c.c ≡ 0 = omega only (inside, test) in
+      sym before.told.3 ∙ ap (λ n. joined done (wire.next_many specs.next_column n end)) none ∙ ap (λ it. Some (it, end)) (append-nil done) in
+    let fill : wire.next_byte end ≡ Some (known.in_ok-fill.field-0, known.borrow-byte-2.new.left.now) =
+      grind only (known.byte-fill.ensures.told, known.in_ok-fill.is) in
+    let scale : wire.next_byte known.borrow-byte-2.new.left.now ≡ Some (known.in_ok-scale.field-0, known.borrow-byte-3.new.left.now) =
+      grind only (known.byte-scale.ensures.told, known.in_ok-scale.is) in
+    let count = before.plain ∙ ap specs.plain (sym before.told.2) in
+    let steps = known.in_ok-steps.field-0 in
+    let left = known.borrow-read.new.left.now in
+    let learnt : pipelines.next_steps known.loop-c.numeric known.in_ok-fill.field-0 known.in_ok-scale.field-0 known.borrow-byte-3.new.left.now
+        ≡ Some (pipelines.learnt steps, left) = grind only (known.read-steps.ensures.told, known.in_ok-steps.is) in
+    let start : specs.Start = (pipelines.learnt steps, eqb ignore 1, done) in
+    let own : specs.next_own bytes ≡ Some (start, left) =
+      own-is bytes after ignore cols (Some (done, end)) (Some (start, left)) known.if-cols-eq0.is begin many
+        (rest-is ignore done end known.borrow-byte-2.new.left.now known.borrow-byte-3.new.left.now known.in_ok-fill.field-0 known.in_ok-scale.field-0
+          known.loop-c.numeric (Some (pipelines.learnt steps, left)) fill scale count learnt) in
+    let Faults : wire.Parsed specs.Start → Option Error → Type 0 =
+      specs.UnloadedFrom generics.M-Snapshot.saves generics.M-Snapshot.takes generics.M-Snapshot.refuses generics.M-Snapshot.loads in
+    let Bad : Option Error → Type 0 = specs.Unsound (specs.firsts done) (specs.seconds done) (pipelines.learnt steps) in
+    let named : (fault : Option Error) → specs.Unsound known.loop-c.names known.loop-c.vocabularies (pipelines.learnt steps) fault → Bad fault =
+      λ fault given. subst (λ it. specs.Unsound it (specs.seconds done) (pipelines.learnt steps) fault) (sym before.told.1)
+        (subst (λ it. specs.Unsound known.loop-c.names it (pipelines.learnt steps) fault) (sym before.told.2) given) in
+    let schema = known.in_ok-schema.field-0 in
+    let sound = named None (says-ok (specs.Unsound known.loop-c.names known.loop-c.vocabularies (pipelines.learnt steps)) known.from_parts-schema.result schema
+      known.in_ok-schema.is known.from_parts-schema.ensures.told) in
+    let error = known.in_err-estimator.field-0 in
+    let told = subst (λ it. Faults it (Some error)) (sym own)
+      (inr (tt, sound, tt, inl (error, says-err (generics.M-Snapshot.refuses left) known.from_bytes-estimator.result error known.in_err-estimator.is
+        known.from_bytes-estimator.ensures.told, refl))) in
+    record {
+      loaded = λ it is. absurd (grind only is);
+      given = λ it is. absurd (grind only is);
+      told = told;
+    }
+
+pub saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns-then-width-input_width :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns-then-width-input_width-goal
+saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns-then-width-input_width generics known =
+    let bytes = known.args.bytes.now in
+    let ignore = known.in_ok-byte.field-0 in
+    let cols = known.in_ok-cols.field-0 in
+    let after = known.borrow-size.new.left.now in
+    let first : wire.next_exact (82 ∷ 77 ∷ 67 ∷ 49 ∷ []) bytes ≡ Some known.borrow-expect.new.left.now =
+      grind only (known.expect.ensures.told, known.in_ok-expect.is, known.new-r.ensures.value) in
+    let second : wire.next_byte known.borrow-expect.new.left.now ≡ Some (ignore, known.borrow-byte.new.left.now) =
+      grind only (known.byte.ensures.told, known.in_ok-byte.is) in
+    let fine : pipelines.flag_fine ignore ≡ true = elim known.match-byte.branch [
+      | inl way ↦ ap pipelines.flag_fine way.in_0.is
+      | inr way ↦ ap pipelines.flag_fine way.in_1.is
+      ] in
+    let third : wire.next_size known.borrow-byte.new.left.now ≡ Some (cols, after) = grind only (known.size-cols.ensures.told, known.in_ok-cols.is) in
+    let begin = heading-is bytes known.borrow-expect.new.left.now known.borrow-byte.new.left.now after ignore cols first second fine third in
+    let before = known.loop-c.invariant in
+    let done = before.told.0 in
+    let end = known.loop-c.r.left.now in
+    let many : wire.next_many specs.next_column cols after ≡ Some (done, end) =
+      let inside = before.inside in
+      let test = known.loop-c-test.is in
+      let none : cols - known.loop-c.c ≡ 0 = omega only (inside, test) in
+      sym before.told.3 ∙ ap (λ n. joined done (wire.next_many specs.next_column n end)) none ∙ ap (λ it. Some (it, end)) (append-nil done) in
+    let fill : wire.next_byte end ≡ Some (known.in_ok-fill.field-0, known.borrow-byte-2.new.left.now) =
+      grind only (known.byte-fill.ensures.told, known.in_ok-fill.is) in
+    let scale : wire.next_byte known.borrow-byte-2.new.left.now ≡ Some (known.in_ok-scale.field-0, known.borrow-byte-3.new.left.now) =
+      grind only (known.byte-scale.ensures.told, known.in_ok-scale.is) in
+    let count = before.plain ∙ ap specs.plain (sym before.told.2) in
+    let steps = known.in_ok-steps.field-0 in
+    let left = known.borrow-read.new.left.now in
+    let learnt : pipelines.next_steps known.loop-c.numeric known.in_ok-fill.field-0 known.in_ok-scale.field-0 known.borrow-byte-3.new.left.now
+        ≡ Some (pipelines.learnt steps, left) = grind only (known.read-steps.ensures.told, known.in_ok-steps.is) in
+    let start : specs.Start = (pipelines.learnt steps, eqb ignore 1, done) in
+    let own : specs.next_own bytes ≡ Some (start, left) =
+      own-is bytes after ignore cols (Some (done, end)) (Some (start, left)) known.if-cols-eq0.is begin many
+        (rest-is ignore done end known.borrow-byte-2.new.left.now known.borrow-byte-3.new.left.now known.in_ok-fill.field-0 known.in_ok-scale.field-0
+          known.loop-c.numeric (Some (pipelines.learnt steps, left)) fill scale count learnt) in
+    let Faults : wire.Parsed specs.Start → Option Error → Type 0 =
+      specs.UnloadedFrom generics.M-Snapshot.saves generics.M-Snapshot.takes generics.M-Snapshot.refuses generics.M-Snapshot.loads in
+    let Bad : Option Error → Type 0 = specs.Unsound (specs.firsts done) (specs.seconds done) (pipelines.learnt steps) in
+    let named : (fault : Option Error) → specs.Unsound known.loop-c.names known.loop-c.vocabularies (pipelines.learnt steps) fault → Bad fault =
+      λ fault given. subst (λ it. specs.Unsound it (specs.seconds done) (pipelines.learnt steps) fault) (sym before.told.1)
+        (subst (λ it. specs.Unsound known.loop-c.names it (pipelines.learnt steps) fault) (sym before.told.2) given) in
+    let schema = known.in_ok-schema.field-0 in
+    let sound = named None (says-ok (specs.Unsound known.loop-c.names known.loop-c.vocabularies (pipelines.learnt steps)) known.from_parts-schema.result schema
+      known.in_ok-schema.is known.from_parts-schema.ensures.told) in
+    let model = known.in_ok-estimator.field-0 in
+    let clean = says-ok (generics.M-Snapshot.refuses left) known.from_bytes-estimator.result model known.in_ok-estimator.is known.from_bytes-estimator.ensures.told in
+    let loads = known.from_bytes-estimator.ensures.given model known.in_ok-estimator.is in
+    let saves = known.from_bytes-estimator.ensures.loaded model known.in_ok-estimator.is in
+    let wide : specs.spread (specs.seconds done) ≡ known.width.result =
+      ap specs.spread before.told.2 ∙ sym (known.from_parts-schema.ensures.total schema known.in_ok-schema.is) ∙ sym known.width.ensures.value in
+    let differs : needs (eqb (specs.spread (specs.seconds done)) known.input_width.result) InvalidModel ≡ Some InvalidModel =
+      let is = known.if-width-input_width.is in grind only (is, wide) in
+    let told = subst (λ it. Faults it (Some InvalidModel)) (sym own)
+      (inr (tt, sound, tt, inr (model, clean, (saves, loads), (known.input_width.result, known.input_width.ensures.width, differs)))) in
+    record {
+      loaded = λ it is. absurd (grind only is);
+      given = λ it is. absurd (grind only is);
+      told = told;
+    }
+
 pub saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns :
     ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns-goal
 saved-impl-Snapshot-for-FittedMixed-M-from_bytes-returns generics known = record {
-  given = λ _ _. tt;
-  told = tt;
+  given = λ it is.
+    let bytes = known.args.bytes.now in
+    let ignore = known.in_ok-byte.field-0 in
+    let cols = known.in_ok-cols.field-0 in
+    let after = known.borrow-size.new.left.now in
+    let first : wire.next_exact (82 ∷ 77 ∷ 67 ∷ 49 ∷ []) bytes ≡ Some known.borrow-expect.new.left.now =
+      grind only (known.expect.ensures.told, known.in_ok-expect.is, known.new-r.ensures.value) in
+    let second : wire.next_byte known.borrow-expect.new.left.now ≡ Some (ignore, known.borrow-byte.new.left.now) =
+      grind only (known.byte.ensures.told, known.in_ok-byte.is) in
+    let fine : pipelines.flag_fine ignore ≡ true = elim known.match-byte.branch [
+      | inl way ↦ ap pipelines.flag_fine way.in_0.is
+      | inr way ↦ ap pipelines.flag_fine way.in_1.is
+      ] in
+    let third : wire.next_size known.borrow-byte.new.left.now ≡ Some (cols, after) = grind only (known.size-cols.ensures.told, known.in_ok-cols.is) in
+    let begin = heading-is bytes known.borrow-expect.new.left.now known.borrow-byte.new.left.now after ignore cols first second fine third in
+    let before = known.loop-c.invariant in
+    let done = before.told.0 in
+    let end = known.loop-c.r.left.now in
+    let many : wire.next_many specs.next_column cols after ≡ Some (done, end) =
+      let inside = before.inside in
+      let test = known.loop-c-test.is in
+      let none : cols - known.loop-c.c ≡ 0 = omega only (inside, test) in
+      sym before.told.3 ∙ ap (λ n. joined done (wire.next_many specs.next_column n end)) none ∙ ap (λ it. Some (it, end)) (append-nil done) in
+    let fill : wire.next_byte end ≡ Some (known.in_ok-fill.field-0, known.borrow-byte-2.new.left.now) =
+      grind only (known.byte-fill.ensures.told, known.in_ok-fill.is) in
+    let scale : wire.next_byte known.borrow-byte-2.new.left.now ≡ Some (known.in_ok-scale.field-0, known.borrow-byte-3.new.left.now) =
+      grind only (known.byte-scale.ensures.told, known.in_ok-scale.is) in
+    let count = before.plain ∙ ap specs.plain (sym before.told.2) in
+    let steps = known.in_ok-steps.field-0 in
+    let left = known.borrow-read.new.left.now in
+    let learnt : pipelines.next_steps known.loop-c.numeric known.in_ok-fill.field-0 known.in_ok-scale.field-0 known.borrow-byte-3.new.left.now
+        ≡ Some (pipelines.learnt steps, left) = grind only (known.read-steps.ensures.told, known.in_ok-steps.is) in
+    let start : specs.Start = (pipelines.learnt steps, eqb ignore 1, done) in
+    let own : specs.next_own bytes ≡ Some (start, left) =
+      own-is bytes after ignore cols (Some (done, end)) (Some (start, left)) known.if-cols-eq0.is begin many
+        (rest-is ignore done end known.borrow-byte-2.new.left.now known.borrow-byte-3.new.left.now known.in_ok-fill.field-0 known.in_ok-scale.field-0
+          known.loop-c.numeric (Some (pipelines.learnt steps, left)) fill scale count learnt) in
+    let Faults : wire.Parsed specs.Start → Option Error → Type 0 =
+      specs.UnloadedFrom generics.M-Snapshot.saves generics.M-Snapshot.takes generics.M-Snapshot.refuses generics.M-Snapshot.loads in
+    let Bad : Option Error → Type 0 = specs.Unsound (specs.firsts done) (specs.seconds done) (pipelines.learnt steps) in
+    let named : (fault : Option Error) → specs.Unsound known.loop-c.names known.loop-c.vocabularies (pipelines.learnt steps) fault → Bad fault =
+      λ fault given. subst (λ it. specs.Unsound it (specs.seconds done) (pipelines.learnt steps) fault) (sym before.told.1)
+        (subst (λ it. specs.Unsound known.loop-c.names it (pipelines.learnt steps) fault) (sym before.told.2) given) in
+    let schema = known.in_ok-schema.field-0 in
+    let sound = named None (says-ok (specs.Unsound known.loop-c.names known.loop-c.vocabularies (pipelines.learnt steps)) known.from_parts-schema.result schema
+      known.in_ok-schema.is known.from_parts-schema.ensures.told) in
+    let model = known.in_ok-estimator.field-0 in
+    let clean = says-ok (generics.M-Snapshot.refuses left) known.from_bytes-estimator.result model known.in_ok-estimator.is known.from_bytes-estimator.ensures.told in
+    let loads = known.from_bytes-estimator.ensures.given model known.in_ok-estimator.is in
+    let saves = known.from_bytes-estimator.ensures.loaded model known.in_ok-estimator.is in
+    let wide : specs.spread (specs.seconds done) ≡ known.width.result =
+      ap specs.spread before.told.2 ∙ sym (known.from_parts-schema.ensures.total schema known.in_ok-schema.is) ∙ sym known.width.ensures.value in
+    let kept = known.from_parts-schema.ensures.kept schema known.in_ok-schema.is in
+    let flagged : eqb ignore 1 ≡ schema.ignore_unknown = elim known.match-byte.branch [
+      | inl way ↦ ap (λ it. eqb it 1) way.in_0.is ∙ sym way.ignores-is ∙ sym kept.3
+      | inr way ↦ ap (λ it. eqb it 1) way.in_1.is ∙ sym way.ignores-is ∙ sym kept.3
+      ] in
+    subst (specs.Loads generics.M-Snapshot.loads bytes) (ok-is is)
+      ( done, left
+      , own ∙ ap₂ (λ (a : pipelines.Learnt) (b : Bool). Some ((a, b, done), left)) (ap pipelines.learnt (sym kept.2)) flagged
+      , before.told.1 ∙ sym kept.0, before.told.2 ∙ sym kept.1, loads );
+  told =
+    let bytes = known.args.bytes.now in
+    let ignore = known.in_ok-byte.field-0 in
+    let cols = known.in_ok-cols.field-0 in
+    let after = known.borrow-size.new.left.now in
+    let first : wire.next_exact (82 ∷ 77 ∷ 67 ∷ 49 ∷ []) bytes ≡ Some known.borrow-expect.new.left.now =
+      grind only (known.expect.ensures.told, known.in_ok-expect.is, known.new-r.ensures.value) in
+    let second : wire.next_byte known.borrow-expect.new.left.now ≡ Some (ignore, known.borrow-byte.new.left.now) =
+      grind only (known.byte.ensures.told, known.in_ok-byte.is) in
+    let fine : pipelines.flag_fine ignore ≡ true = elim known.match-byte.branch [
+      | inl way ↦ ap pipelines.flag_fine way.in_0.is
+      | inr way ↦ ap pipelines.flag_fine way.in_1.is
+      ] in
+    let third : wire.next_size known.borrow-byte.new.left.now ≡ Some (cols, after) = grind only (known.size-cols.ensures.told, known.in_ok-cols.is) in
+    let begin = heading-is bytes known.borrow-expect.new.left.now known.borrow-byte.new.left.now after ignore cols first second fine third in
+    let before = known.loop-c.invariant in
+    let done = before.told.0 in
+    let end = known.loop-c.r.left.now in
+    let many : wire.next_many specs.next_column cols after ≡ Some (done, end) =
+      let inside = before.inside in
+      let test = known.loop-c-test.is in
+      let none : cols - known.loop-c.c ≡ 0 = omega only (inside, test) in
+      sym before.told.3 ∙ ap (λ n. joined done (wire.next_many specs.next_column n end)) none ∙ ap (λ it. Some (it, end)) (append-nil done) in
+    let fill : wire.next_byte end ≡ Some (known.in_ok-fill.field-0, known.borrow-byte-2.new.left.now) =
+      grind only (known.byte-fill.ensures.told, known.in_ok-fill.is) in
+    let scale : wire.next_byte known.borrow-byte-2.new.left.now ≡ Some (known.in_ok-scale.field-0, known.borrow-byte-3.new.left.now) =
+      grind only (known.byte-scale.ensures.told, known.in_ok-scale.is) in
+    let count = before.plain ∙ ap specs.plain (sym before.told.2) in
+    let steps = known.in_ok-steps.field-0 in
+    let left = known.borrow-read.new.left.now in
+    let learnt : pipelines.next_steps known.loop-c.numeric known.in_ok-fill.field-0 known.in_ok-scale.field-0 known.borrow-byte-3.new.left.now
+        ≡ Some (pipelines.learnt steps, left) = grind only (known.read-steps.ensures.told, known.in_ok-steps.is) in
+    let start : specs.Start = (pipelines.learnt steps, eqb ignore 1, done) in
+    let own : specs.next_own bytes ≡ Some (start, left) =
+      own-is bytes after ignore cols (Some (done, end)) (Some (start, left)) known.if-cols-eq0.is begin many
+        (rest-is ignore done end known.borrow-byte-2.new.left.now known.borrow-byte-3.new.left.now known.in_ok-fill.field-0 known.in_ok-scale.field-0
+          known.loop-c.numeric (Some (pipelines.learnt steps, left)) fill scale count learnt) in
+    let Faults : wire.Parsed specs.Start → Option Error → Type 0 =
+      specs.UnloadedFrom generics.M-Snapshot.saves generics.M-Snapshot.takes generics.M-Snapshot.refuses generics.M-Snapshot.loads in
+    let Bad : Option Error → Type 0 = specs.Unsound (specs.firsts done) (specs.seconds done) (pipelines.learnt steps) in
+    let named : (fault : Option Error) → specs.Unsound known.loop-c.names known.loop-c.vocabularies (pipelines.learnt steps) fault → Bad fault =
+      λ fault given. subst (λ it. specs.Unsound it (specs.seconds done) (pipelines.learnt steps) fault) (sym before.told.1)
+        (subst (λ it. specs.Unsound known.loop-c.names it (pipelines.learnt steps) fault) (sym before.told.2) given) in
+    let schema = known.in_ok-schema.field-0 in
+    let sound = named None (says-ok (specs.Unsound known.loop-c.names known.loop-c.vocabularies (pipelines.learnt steps)) known.from_parts-schema.result schema
+      known.in_ok-schema.is known.from_parts-schema.ensures.told) in
+    let model = known.in_ok-estimator.field-0 in
+    let clean = says-ok (generics.M-Snapshot.refuses left) known.from_bytes-estimator.result model known.in_ok-estimator.is known.from_bytes-estimator.ensures.told in
+    let loads = known.from_bytes-estimator.ensures.given model known.in_ok-estimator.is in
+    let saves = known.from_bytes-estimator.ensures.loaded model known.in_ok-estimator.is in
+    let wide : specs.spread (specs.seconds done) ≡ known.width.result =
+      ap specs.spread before.told.2 ∙ sym (known.from_parts-schema.ensures.total schema known.in_ok-schema.is) ∙ sym known.width.ensures.value in
+    let same : needs (eqb (specs.spread (specs.seconds done)) known.input_width.result) InvalidModel ≡ None =
+      let is = known.if-width-input_width.is in grind only (is, wide) in
+    subst (λ it. Faults it None) (sym own)
+      (inr (tt, sound, tt, inr (model, clean, (saves, loads), (known.input_width.result, known.input_width.ensures.width, same))));
   loaded = λ it is.
     let whole = ok-is is in
     let model = known.in_ok-estimator.field-0 in

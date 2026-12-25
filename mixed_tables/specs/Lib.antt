@@ -1,4 +1,5 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Text.Str use is_utf8
 use Rattle.counting.specs as texts
 use Rattle.numeric.specs as numbers
 use Rattle.pipelines.specs as pipelines
@@ -12,8 +13,8 @@ from RattleGenerated.Prelude use None, Option, Some, ⊤
 from RattleIeee.Float use Float
 from RattleOwnership.References use RefValue
 from native.Bool use eqb, ltb
-from native.List use get_elem?, get_or, length, take
-from std.Bool use Bool, false, not, true, ◌&&◌
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌↔◌, ◌⊎◌
 from std.Path use ◌≡◌
@@ -387,3 +388,80 @@ Saved saves takes it bytes =
       × (bytes ≡ 82 ∷ 77 ∷ 67 ∷ 49 ∷ flag it.schema.ignore_unknown ∷ wire.word (length it.schema.names)
           ++ columns_bytes it.schema.names it.schema.vocabularies ++ pipelines.flags it.schema.steps
           ++ pipelines.learned it.schema.steps ++ own)
+
+-- ---- Reading. What is there when these bytes are read, or nothing.
+
+-- A length, and then that many bytes, which have to be UTF-8.
+abbrev pub next_text : List ℕ → wire.Parsed texts.Text
+next_text left =
+    wire.and_then (wire.next_size left) (λ size.
+      cond (ltb (length size.1) size.0) None
+        (cond (is_utf8 (take size.0 size.1)) (Some (take size.0 size.1, drop size.0 size.1)) None))
+
+-- A count of labels, and then the labels. Zero marks a numeric column.
+abbrev pub next_vocabulary : List ℕ → wire.Parsed (Option (List texts.Text))
+next_vocabulary left =
+    wire.and_then (wire.next_size left) (λ count.
+      cond (eqb count.0 0) (Some (None, count.1))
+        (wire.and_then (wire.next_many next_text count.0 count.1) (λ labels. Some (Some labels.0, labels.1))))
+
+abbrev pub Named-column : Type 0
+Named-column = texts.Text × Option (List texts.Text)
+
+abbrev pub next_column : List ℕ → wire.Parsed Named-column
+next_column left =
+    wire.and_then (next_text left) (λ name.
+      wire.and_then (next_vocabulary name.1) (λ word. Some ((name.0, word.0), word.1)))
+
+abbrev pub firsts : List Named-column → List texts.Text
+firsts [] = []
+firsts (first ∷ rest) = first.0 ∷ firsts rest
+
+abbrev pub seconds : List Named-column → List (Option (List texts.Text))
+seconds [] = []
+seconds (first ∷ rest) = first.1 ∷ seconds rest
+
+-- The flag for unknown labels and the number of columns, which is not zero.
+abbrev pub next_heading : List ℕ → wire.Parsed (ℕ × ℕ)
+next_heading bytes =
+    wire.and_then (wire.next_exact (82 ∷ 77 ∷ 67 ∷ 49 ∷ []) bytes) (λ left.
+      wire.and_then (wire.next_byte left) (λ ignore.
+        cond (pipelines.flag_fine ignore.0)
+          (wire.and_then (wire.next_size ignore.1) (λ cols. cond (eqb cols.0 0) None (Some ((ignore.0, cols.0), cols.1)))) None))
+
+-- The steps hold a number for each numeric column.
+abbrev pub Start : Type 0
+Start = pipelines.Learnt × Bool × List Named-column
+
+abbrev pub next_rest : ℕ → List Named-column × List ℕ → wire.Parsed Start
+next_rest ignore columns =
+    wire.and_then (wire.next_byte columns.1) (λ fill.
+      wire.and_then (wire.next_byte fill.1) (λ scale.
+        wire.and_then (pipelines.next_steps (plain (seconds columns.0)) fill.0 scale.0 scale.1) (λ steps.
+          Some ((steps.0, eqb ignore 1, columns.0), steps.1))))
+
+-- Everything before the model's own bytes.
+abbrev pub next_own : List ℕ → wire.Parsed Start
+next_own bytes =
+    wire.and_then (next_heading bytes) (λ start.
+      wire.and_then (wire.next_many next_column start.0.1 start.1) (next_rest start.0.0))
+
+-- What was read has to make a schema. The model's own bytes are read next.
+-- Last, the model has to take what the schema lays out.
+abbrev pub UnloadedFrom : {M : Type 0} → (M → List ℕ → Type 0) → (M → ℕ → Type 0) → (List ℕ → Option Error → Type 0) → (List ℕ → M → Type 0)
+    → wire.Parsed Start → Option Error → Type 0
+UnloadedFrom saves takes refuses loads None fault = fault ≡ Some InvalidModel
+UnloadedFrom {M} saves takes refuses loads (Some it) fault =
+    Next (Unsound (firsts it.0.2) (seconds it.0.2) it.0.0) (λ (it : ⊤). ⊤) (λ _.
+      Next (refuses it.1) (λ (model : M). saves model it.1 × loads it.1 model) (λ model found.
+        (width : ℕ) × takes model width × (needs (eqb (spread (seconds it.0.2)) width) InvalidModel ≡ found))) fault
+
+abbrev pub Unloaded : {M : Type 0} → (M → List ℕ → Type 0) → (M → ℕ → Type 0) → (List ℕ → Option Error → Type 0) → (List ℕ → M → Type 0)
+    → List ℕ → Option Error → Type 0
+Unloaded saves takes refuses loads bytes = UnloadedFrom saves takes refuses loads (next_own bytes)
+
+abbrev pub Loads : {M : Type 0} → (List ℕ → M → Type 0) → List ℕ → FittedMixed M → Type 0
+Loads loads bytes it =
+    (columns : List Named-column) × (own : List ℕ)
+      × (next_own bytes ≡ Some ((pipelines.learnt it.schema.steps, it.schema.ignore_unknown, columns), own))
+      × (firsts columns ≡ it.schema.names) × (seconds columns ≡ it.schema.vocabularies) × loads own it.estimator

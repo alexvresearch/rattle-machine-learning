@@ -21,7 +21,8 @@ fn put_text(bytes: &mut Vec<u8>, text: &str)
 }
 
 fn text(r: &mut Reader) -> Result<String, Error>
-    ensures { (it : _) → result ≡ Ok it → r.old.left.now ≡ specs.text_bytes it ++ r.new.left.now }
+    ensures value { (it : _) → result ≡ Ok it → r.old.left.now ≡ specs.text_bytes it ++ r.new.left.now }
+    ensures told { wire_specs.Reads result (specs.next_text r.old.left.now) r.new.left.now }
 {
     let len = r.size()?;
     match String::from_utf8(r.take(len)?.to_vec()) {
@@ -44,6 +45,7 @@ fn put_texts(bytes: &mut Vec<u8>, texts: &[String])
 fn texts(r: &mut Reader, count: usize) -> Result<Vec<String>, Error>
     ensures long { (it : _) → result ≡ Ok it → length it ≡ count }
     ensures held { (it : _) → result ≡ Ok it → r.old.left.now ≡ specs.texts_bytes it ++ r.new.left.now }
+    ensures told { wire_specs.Reads result (wire_specs.next_many specs.next_text count r.old.left.now) r.new.left.now }
 {
     if count > r.left.len() / 8 { return Err(Error::InvalidModel); }
     let mut labels = Vec::with_capacity(count);
@@ -73,6 +75,8 @@ fn put_columns(bytes: &mut Vec<u8>, names: &[String], vocabularies: &[Option<Vec
 impl<M: Snapshot + Drop> Snapshot for FittedMixed<M> {
     ghost saves = { specs.Saved M-Snapshot.saves M-Snapshot.takes };
     ghost takes = { λ self width. width ≡ length self.schema.names };
+    ghost refuses = { specs.Unloaded M-Snapshot.saves M-Snapshot.takes M-Snapshot.refuses M-Snapshot.loads };
+    ghost loads = { specs.Loads M-Snapshot.loads };
 
     /// Number of source columns, before one-hot expansion.
     fn input_width(&self) -> usize { self.schema.names().len() }
