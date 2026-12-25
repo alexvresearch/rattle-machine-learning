@@ -83,29 +83,34 @@ from the trait that they implement.
 | [scores](scores/src/lib.rt) | Every metric equals its formula. ROC AUC is the share of pairs that the positives win, where a tie counts half. |
 | [linear_models](linear_models/src/lib.rt) | Ridge coefficients are what the stated Givens rotations and back substitution give. If a logistic fit reports that it converged, every part of its gradient is within the tolerance. Predictions and probabilities follow from the coefficients. |
 | [neighbor_models](neighbor_models/src/lib.rt) | The neighbors are the k nearest rows, and ties go to the earlier row. Classes, probabilities and means follow from their weights. |
-| [cluster_models](cluster_models/src/lib.rt) | The centers come from the reported number of Lloyd steps. Each row has the first of its nearest centers. Inertia is the sum of the squared distances. The silhouette score equals its formula. |
+| [cluster_models](cluster_models/src/lib.rt) | The centers come from the reported number of Lloyd steps. The starting rows are the ones that greedy k-means++ or farthest-first picks. Each row has the first of its nearest centers. Inertia is the sum of the squared distances. The silhouette score equals its formula. |
 | [tree_models](tree_models/src/lib.rt) | Each split is the best one among the columns that were tried. Leaves hold the class shares or the mean of their rows. Forests combine their trees as stated. |
-| [model_selection](model_selection/src/lib.rt) | Each row is tested once over all folds. Stratified folds differ by at most one row per class, and groups stay whole. Time windows train only on earlier periods. Each prediction comes from a model that was fitted on the other rows. A search returns the first of the best candidates. |
-| [pipelines](pipelines/src/lib.rt), [mixed_tables](mixed_tables/src/lib.rt) | Every step learns from the training rows alone, also inside cross-validation and backtests. Every cell of a transformed table is stated. |
+| [model_selection](model_selection/src/lib.rt) | Each row is tested once over all folds. Stratified folds differ by at most one row per class. Groups stay whole. The largest is placed first, and each goes to the smallest fold so far. Time windows train only on earlier periods. Each prediction comes from a model that was fitted on the other rows. A search returns the first of the best candidates. |
+| [pipelines](pipelines/src/lib.rt), [mixed_tables](mixed_tables/src/lib.rt) | Every step learns from the training rows alone, also inside cross-validation and backtests. Every cell of a transformed table is stated. Column names are all different. |
 | [wire](wire/src/lib.rt) and saved models | The exact bytes that are written. A file that loads is a model that saves as the same bytes. |
 
 The contracts name the exact 64-bit floating-point operations and their
 order. They make no claim about the distance to a real-number result.
 
+Contracts also say when a call fails. A function that returns a `Result`
+states the first error that its checks meet, in order, and returns `Ok` only
+when none of them do. For a saved model, that is what each byte has to be.
+Functions that take your own estimator pass on the errors that its `refuses`
+clause allows. If your type doesn't define one, any error is allowed.
+
 These have runtime tests only:
 
-- That a logistic fit converges, and how close a rounded solution is to the
-  exact one.
-- How k-means picks its starting rows, and that it keeps the start with the
-  lowest inertia. No contract says that the clustering is the best possible.
-- That grouped folds come out close in size.
-- That a file from a fitted model is accepted when it is loaded. The depth of
-  a loaded tree and the winning class of each leaf are computed again, and
-  only tests compare them with the fitted ones.
-- That repeated column names are refused.
+- That a logistic fit converges on ordinary data, and how close a rounded
+  solution is to the exact one.
+- How good a clustering is. The contracts say which rows k-means starts from
+  and that it keeps the first start with the lowest inertia, not that no
+  better clustering exists.
+- That a file from a fitted model loads again. The contracts say which bytes
+  load, and that a loaded model saves as the same bytes.
+- That a fit, a transform or a load finishes. Only the `#![total]` crates are
+  proved to.
 
-A contract says what a successful call returns. It does not say when a call
-succeeds. Example, test and benchmark programs compile with `--unproved`. See
+Example, test and benchmark programs compile with `--unproved`. See
 the [split tests](tests/split.rt), [time and group tests](tests/time.rt),
 [mixed backtests](tests/mixed_time.rt) and the
 [worker-count checks](examples/integrations/train.rt).

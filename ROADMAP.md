@@ -34,6 +34,6 @@ and separately fitted models.
 - Probability calibration, class weights and out-of-bag estimates for forests.
 - Dimensionality reduction, indexed neighbor search and incremental training.
 - Prove more of what still has [runtime tests only](CONTRIBUTING.md#proof-coverage),
-  starting with the starting rows of k-means and loading saved models.
+  starting with files from fitted models that load again.
 
 See [project history](docs/history.md) for completed work.
