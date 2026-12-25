@@ -13,7 +13,7 @@ from native.List use get_elem?, get_or, length
 from RattleIeee.Float use Float, binary64
 from RattleIeee.Arithmetic use div
 from std.Bool use false, true
-from std.List use List, ◌++◌
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
@@ -22,6 +22,8 @@ impl-KMeans-fit = record {
   loop-done = λ now. record {
     rows : (it : _) → now.best ≡ Ok it → length it.labels ≡ now.x.now.height;
     centers : (it : _) → now.best ≡ Ok it → (it.centers.height ≡ now.self.now.k) × (it.centers.width ≡ now.x.now.width);
+    tried : (n : ℕ) × (now.done ≡ suc n) × (now.done ≤ now.starts)
+      × specs.Best now.self.now now.x.now n now.seed now.draws.field-0 now.best;
   };
 }
 
@@ -119,16 +121,32 @@ seeding-farthest_first = record {
     inside : now.last < now.x.now.height;
     few : length now.seeds ≤ now.k;
     each : length now.distances ≡ now.x.now.height;
+    exact : (n : ℕ) × (before : List ℕ) × (length now.seeds ≡ suc n)
+      × (now.seeds ≡ specs.farthest_seeds now.x.now.width now.x.now.values now.x.now.height n) × (now.seeds ≡ before ++ [ now.last ])
+      × (specs.numbered now.distances
+        ≡ specs.nearness now.x.now.width now.x.now.values now.x.now.height (specs.nearer now.x.now.width now.x.now.values now.x.now.height) before (specs.unseeded now.x.now.width now.x.now.values now.x.now.height));
   };
 }
 
 abbrev pub seeding-farthest : goal.seeding-farthest-given {0}
 seeding-farthest = record {
-  loop-i = λ now. record { best : now.best < now.x.now.height; each : length now.distances.old ≡ now.x.now.height; };
+  loop-i = λ now. record {
+    best : now.best < now.x.now.height;
+    each : length now.distances.old ≡ now.x.now.height;
+    far : now.i ≤ now.x.now.height;
+    done : (j : ℕ) → j < now.i → numbers.number (numbers.item now.distances.old j)
+      ≡ numbers.item (specs.nearer now.x.now.width now.x.now.values now.x.now.height now.last (specs.numbered now.args.distances.old)) j;
+    rest : (j : ℕ) → now.i ≤ j → numbers.item now.distances.old j ≡ numbers.item now.args.distances.old j;
+    first : now.best ≡ numbers.pick numbers.smaller
+      (numbers.item (specs.nearer now.x.now.width now.x.now.values now.x.now.height now.last (specs.numbered now.args.distances.old))) now.i;
+  };
 }
 
 abbrev pub seeding-trials : goal.seeding-trials-given {0}
-seeding-trials = record { loop-n = λ now. (2 ≤ now.n) × (now.n ≤ 64); }
+seeding-trials = record {
+  loop-n = λ now. (2 ≤ now.n) × (now.n ≤ 64)
+    × (specs.count_up now.log now.n (64 - now.n) ≡ specs.trial_count now.args.k);
+}
 
 abbrev pub seeding-plus_plus : goal.seeding-plus_plus-given {0}
 seeding-plus_plus = record {
@@ -137,25 +155,40 @@ seeding-plus_plus = record {
     distances : length now.distances ≡ now.rows;
     trial : length now.trial ≡ now.rows;
     kept : length now.kept ≡ now.rows;
+    near : specs.numbered now.distances ≡ (specs.nearness now.x.now.width now.x.now.values now.x.now.height (specs.shared now.x.now.width now.x.now.values now.x.now.height) now.seeds (specs.unseeded now.x.now.width now.x.now.values now.x.now.height));
+    exact : (n : ℕ) × (length now.seeds ≡ suc n)
+      × specs.Seeded now.x.now.width now.x.now.values now.x.now.height now.trials n now.args.draws.old.field-0 now.draws.old.field-0 now.seeds;
   };
   loop-t = λ now. record {
     choice : now.choice < now.rows;
     trial : length now.trial ≡ now.rows;
     kept : length now.kept ≡ now.rows;
+    few : now.t ≤ now.trials;
+    tried : specs.Tried now.x.now.width now.x.now.values now.x.now.height (specs.numbered now.distances) now.t
+      now.draws-initial.old.field-0 now.draws.old.field-0 now.choice (numbers.number now.lowest.0, numbers.number now.lowest.1);
+    held : 0 < now.t → specs.numbered now.kept ≡ specs.shared now.x.now.width now.x.now.values now.x.now.height now.choice (specs.numbered now.distances);
   };
 }
 
 abbrev pub seeding-shorten : goal.seeding-shorten-given {0}
 seeding-shorten = record {
-  loop-i = λ now. length now.out.old ≡ now.x.now.height;
-  loop-i-2 = λ _. ⊤;
+  loop-i = λ now. record {
+    each : length now.out.old ≡ now.x.now.height;
+    inside : now.i ≤ now.x.now.height;
+    done : (j : ℕ) → j < now.i → numbers.number (numbers.item now.out.old j) ≡ numbers.item (specs.shared now.x.now.width now.x.now.values now.x.now.height now.seed (specs.numbered now.distances.now)) j;
+    total : now.total ≡ specs.added (specs.shared now.x.now.width now.x.now.values now.x.now.height now.seed (specs.numbered now.distances.now)) now.i;
+  };
+  loop-i-2 = λ now. (now.i ≤ now.x.now.height) × (now.scaled ≡ specs.scaled (specs.shared now.x.now.width now.x.now.values now.x.now.height now.seed (specs.numbered now.distances.now)) now.i);
 }
 
 abbrev pub seeding-weighted : goal.seeding-weighted-given {0}
 seeding-weighted = record {
-  loop-i = λ _. ⊤;
-  loop-i-2 = λ _. ⊤;
-  loop-i-3 = λ now. now.last < length now.weights.now;
+  loop-i = λ now. (now.i ≤ length now.weights.now) × (numbers.number now.largest ≡ specs.largest (specs.numbered now.weights.now) now.i);
+  loop-i-2 = λ now. (now.i ≤ length now.weights.now) × (now.total ≡ specs.shares (numbers.number now.largest) (specs.numbered now.weights.now) now.i);
+  loop-i-3 = λ now. (now.last < length now.weights.now) × (now.i ≤ length now.weights.now)
+    × (specs.landed (λ i. specs.share (numbers.number now.largest) (numbers.item (specs.numbered now.weights.now) i)) now.left now.last now.i
+        (length now.weights.now - now.i)
+      ≡ specs.landed (λ i. specs.share (numbers.number now.largest) (numbers.item (specs.numbered now.weights.now) i)) now.left-initial 0 0 (length now.weights.now));
 }
 
 abbrev pub silhouette-reach : goal.silhouette-reach-given {0}

@@ -3,26 +3,35 @@ mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 pub mod Lists
 pub mod Means
 pub mod Rounds
+pub mod Seeds
 pub mod Separation
 from Rattle.cluster_models.crate.proofs.Separation use
     gain-keeps, gain-takes, number-greatest, number-least, other-same, other-skip, other-take, reach-here, reach-past, same-lt
 from Rattle.core.specs.Numbers.F64.Plain use greatest, least
+from Rattle.cluster_models.crate.proofs.Seeds use
+    count-step, follows, item-numbered, landed-here, landed-pass, landed-take, nearness-snoc, numbered-long, pick-below, same-eq, same-lighter, shorten-step, write-here, write-other
+from Rattle.core.specs.Traits.Clone use all_equal, Equal, IsEquality, or_itself, same as same-number
+from RattleIeee.Compare use eq
+from RattleIeee.Float use inf
+from native.List use replicate
+from RattleIeee.Arithmetic use mul
 from Rattle.cluster_models.crate.proofs.Rounds use listed-at, listed-long, listed-next, moved, refill-next, worst-same, counted-moved
 from Rattle.tables.specs.Faults use all-clean, clean-next, number-finite, one-broken, told-err, told-ok
 use Rattle.cluster_models.crate.needs {𝓁} as goal
 use Rattle.cluster_models.specs as specs
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
 from Rattle.cluster_models.crate.proofs.Lists use below-set, below-snoc, codes-below, costs-next, few-next, nones, read, snoc, snoc-long, zeros
 from Rattle.cluster_models.crate.proofs.Means use counted-next, means-next, room, size-none
 use Rattle.numeric.specs as numbers
+use Rattle.draws.specs as draws
 from Rattle.numeric.specs.Rows use below-both
 use Rattle.tables.specs as faults
 from Rattle.tables.types use Error, Matrix
-from Rattle.tables.types.Error use NonFinite
+from Rattle.tables.types.Error use InvalidParameter, NonFinite
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
-from RattleIeee.Compare use lt
+from RattleIeee.Compare use le, lt
 use Rattle.wire.specs as wire
 from Rattle.wire.specs.Saved use joined, joined-step, words-snoc
 from Rattle.core.specs.Numbers.F64 use rounded
@@ -30,11 +39,11 @@ from RattleIntegers.Integer use pos
 from Rattle.counting.specs use Decodes
 from RattleIeee.Arithmetic use add, div, sqrt, sub
 from native.Bool use eqb, ltb
-from std.Bool use cond, false, true, ◌&&◌
+from std.Bool use cond, false, not, true, ◌&&◌, ◌||◌
 from RattleIeee.Float use Float, binary64
 from native.Nat use mul-le-mul_right
 from RattleGenerated.Prelude use Err, None, Ok, Option, Some
-from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length, length-drop, length-set, length-take_of_le, set, take
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-drop, length-set, length-take_of_le, set, take
 from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
@@ -926,3 +935,498 @@ saved-impl-Snapshot-for-KMeansModel-from_bytes-returns known = record {
     grind only (is, begin, name, k, width, n, rounds, inertia, byte, settled, cells, kept, labels, long, none, end, append-nil, append_assoc);
   told = grind default_tactic;
 }
+
+-- ---- Which rows a fit starts from
+
+itself-same : {A : Type 0} → IsEquality (or_itself (Equal {A = A}))
+itself-same a b (inl same) = same
+itself-same a b (inr same) = same-number a b same
+
+infinite : (width : ℕ) (table : List Float) (rows : ℕ) → specs.numbered (replicate rows (inf false)) ≡ specs.unseeded width table rows
+unfolding replicate
+infinite width table rows = follows (replicate rows (inf false)) (λ _. inf false) rows (long rows)
+    (λ i less. ap numbers.number (at rows i less) ∙ sym (listed-at (λ _. inf false) numbers.zero rows i less))
+  where
+    long : (n : ℕ) → length (replicate n (inf false)) ≡ n
+    long zero = refl
+    long (suc n) = ap suc (long n)
+    at : (n i : ℕ) → i < n → numbers.item (replicate n (inf false)) i ≡ inf false
+    at zero i less = absurd (omega only less)
+    at (suc n) zero less = refl
+    at (suc n) (suc i) less = at n i (omega only less)
+
+pub impl-KMeans-fit-loop-done-preserved : goal.impl-KMeans-fit-loop-done-preserved-goal
+impl-KMeans-fit-loop-done-preserved known =
+    let before = known.loop-done.invariant in
+    let x = known.args.x.now in
+    let test = known.loop-done-test.is in
+    let step = known.done.is in
+    let is : known.if-better.best ≡ specs.better known.start-next.result known.loop-done.best = grind default_tactic in
+    record {
+      rows = grind default_tactic;
+      centers = grind default_tactic;
+      tried =
+        ( suc before.tried.0, (let one = before.tried.1 in omega only (one, step)), omega only (test, step)
+        , ( known.loop-done.draws.field-0, known.loop-done.best, known.plus_plus-2.result, known.start-next.result
+        , before.tried.3, known.plus_plus-2.ensures.exact
+        , subst (λ it. specs.Starts known.args.self.now x it known.start-next.result) known.deref-3.ensures.value known.start-next.ensures.runs
+        , is ) );
+    }
+
+pub impl-KMeans-fit-returns-clause-fits : goal.impl-KMeans-fit-returns-clause-fits-goal
+impl-KMeans-fit-returns-clause-fits known =
+    let before = known.loop-done.invariant.tried in
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let seed = known.in-Some.field-0.0 in
+    let starts = known.in-Some.field-0.1 in
+    let test = known.loop-done-test.is in
+    let one = before.1 in
+    let few = before.2 in
+    let some : faults.needs (not (eqb starts 0)) InvalidParameter ≡ None =
+      let apart = known.if-starts-eq0.is in grind only apart in
+    let count : before.0 ≡ starts - 1 = omega only (test, one, few) in
+    let best : specs.Best self x (starts - 1) seed known.loop-done.draws.field-0 known.loop-done.best =
+      subst (λ n. specs.Best self x n seed known.loop-done.draws.field-0 known.loop-done.best) count before.3 in
+    subst (λ it. specs.Checked it (specs.Begins self x self.plus_plus) known.loop-done.best)
+      (sym (told-ok _ known.check.result known.in_ok-check.field-0 known.in_ok-check.is known.check.ensures.told))
+      (subst (λ it. specs.Begins self x it known.loop-done.best) (sym known.in-Some.is)
+        (subst (λ it. specs.Checked it (λ it. (last : ℕ) × specs.Best self x (starts - 1) seed last it) known.loop-done.best) (sym some)
+          (known.loop-done.draws.field-0, best)))
+
+pub seeding-farthest_first-loop-seeds-init : goal.seeding-farthest_first-loop-seeds-init-goal
+seeding-farthest_first-loop-seeds-init known =
+    let x = known.args.x.now in
+    let one : known.borrow-push.new ≡ [ 0 ] = known.push.ensures.value ∙ ap (λ it. it ++ [ 0 ]) known.with_capacity-seeds.ensures.value in
+    record {
+      inside = known.requires.some;
+      few = let long = ap length one in let many = known.requires.many in omega only (long, many);
+      each = known.vec!from_elem-distances.ensures.len ∙ known.vec!rows.ensures.value;
+      exact =
+        ( 0, [], ap length one, one, one
+        , ap specs.numbered (all_equal itself-same _ _ known.vec!from_elem-distances.ensures.elements)
+            ∙ ap (λ n. specs.numbered (replicate n (inf false))) known.vec!rows.ensures.value ∙ infinite x.width x.values x.height );
+    }
+
+pub seeding-farthest_first-loop-seeds-preserved : goal.seeding-farthest_first-loop-seeds-preserved-goal
+seeding-farthest_first-loop-seeds-preserved known =
+    let before = known.loop-seeds.invariant in
+    let x = known.args.x.now in
+    let test = known.loop-seeds-test.is in
+    let count = known.len.ensures.value in
+    let pushed = known.push-2.ensures.value in
+    let longer = ap length pushed ∙ length-append known.loop-seeds.seeds [ known.farthest-last.result ] in
+    let n = before.exact.0 in
+    let held = before.exact.1 in
+    let nearer = specs.nearer x.width x.values x.height in
+    let near : specs.nearer x.width x.values x.height known.loop-seeds.last (specs.numbered known.deref_mut.result.old)
+        ≡ specs.nearness x.width x.values x.height nearer known.loop-seeds.seeds (specs.unseeded x.width x.values x.height) =
+      ap (λ it. nearer known.loop-seeds.last (specs.numbered it)) known.deref_mut.ensures.before
+        ∙ ap (nearer known.loop-seeds.last) before.exact.5
+        ∙ sym (nearness-snoc x.width x.values x.height nearer held known.loop-seeds.last (specs.unseeded x.width x.values x.height))
+        ∙ ap (λ it. specs.nearness x.width x.values x.height nearer it (specs.unseeded x.width x.values x.height)) (sym before.exact.4) in
+    let chosen : known.farthest-last.result ≡ numbers.pick numbers.smaller
+        (numbers.item (specs.nearness x.width x.values x.height nearer (specs.farthest_seeds x.width x.values x.height n) (specs.unseeded x.width x.values x.height))) x.height =
+      known.farthest-last.ensures.first ∙ ap (λ it. numbers.pick numbers.smaller (numbers.item it) x.height) near
+        ∙ ap (λ it. numbers.pick numbers.smaller (numbers.item (specs.nearness x.width x.values x.height nearer it (specs.unseeded x.width x.values x.height))) x.height) before.exact.3 in
+    record {
+      inside = known.farthest-last.ensures.inside;
+      few = omega only (longer, test, count);
+      each = grind default_tactic;
+      exact =
+        ( suc n, known.loop-seeds.seeds, (let old = before.exact.2 in omega only (longer, old))
+        , pushed ∙ ap₂ (λ a b. a ++ [ b ]) before.exact.3 chosen, pushed
+        , ap specs.numbered (sym known.deref_mut.ensures.after) ∙ known.farthest-last.ensures.nearer ∙ near );
+    }
+
+pub seeding-farthest-loop-i-preserved : goal.seeding-farthest-loop-i-preserved-goal
+seeding-farthest-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let x = known.args.x.now in
+    let i = known.loop-i.i in
+    let last = known.args.last in
+    let old = known.args.distances.old in
+    let list = known.loop-i.distances in
+    let new = known.if-d-distances.distances in
+    let held = known.element-distances.value in
+    let d = known.squared-d.result in
+    let near = specs.nearer x.width x.values x.height last (specs.numbered old) in
+    let step = known.i.is in
+    let test = known.loop-i-test.is in
+    let rows = known.rows.ensures.value in
+    let inside : i < x.height = omega only (test, rows) in
+    let away : numbers.number d ≡ specs.away_from x.width x.values x.height last i =
+      known.squared-d.ensures.value ∙ ap₂ numbers.squared known.row.ensures.value known.row-2.ensures.value in
+    let was : numbers.number held ≡ numbers.item (specs.numbered old) i =
+      ap numbers.number (sym (read list i held numbers.zero known.element-distances.is) ∙ before.rest i omega) ∙ sym (item-numbered old i) in
+    let wrote = shorten-step list new i d held known.element-distances.is
+      (elim known.if-d-distances.branch [
+        | inl way ↦ inl (way.if-d-distances.is, way.distances-is)
+        | inr way ↦ inr (way.if-d-distances.is, way.distances-is)
+        ]) in
+    let here : numbers.number (numbers.item new i) ≡ numbers.item near i =
+      wrote.0 ∙ ap₂ (λ a b. cond (lt a b) a b) away was
+        ∙ sym (listed-at (λ i. cond (lt (specs.away_from x.width x.values x.height last i) (numbers.item (specs.numbered old) i))
+            (specs.away_from x.width x.values x.height last i) (numbers.item (specs.numbered old) i)) numbers.zero x.height i inside) in
+    let done : (j : ℕ) → j < known.i.result → numbers.number (numbers.item new j) ≡ numbers.item near j =
+      λ j less.
+        let cases : (j < i) ⊎ (j ≡ i) = omega only (less, step) in
+        elim cases [
+          | inl early ↦ ap numbers.number (wrote.1 j (λ same. omega only (early, same))) ∙ before.done j early
+          | inr at ↦ subst (λ j. numbers.number (numbers.item new j) ≡ numbers.item near j) (sym at) here
+          ] in
+    let low : known.loop-i.best ≤ i = subst (λ it. it ≤ i) (sym before.first) (pick-below numbers.smaller (numbers.item near) i) in
+    let top : numbers.number known.element-distances-3.value ≡ numbers.item near known.loop-i.best =
+      ap numbers.number (sym (read new known.loop-i.best _ numbers.zero known.element-distances-3.is)) ∙ done known.loop-i.best (omega only (low, step)) in
+    let now : numbers.number known.element-distances-2.value ≡ numbers.item near i =
+      ap numbers.number (sym (read new i _ numbers.zero known.element-distances-2.is)) ∙ here in
+    let beats : lt known.element-distances-3.value known.element-distances-2.value ≡ lt (numbers.item near known.loop-i.best) (numbers.item near i) =
+      sym (same-lt known.element-distances-3.value known.element-distances-2.value) ∙ ap₂ lt top now in
+    let best : known.if-distances-distances.best ≡ cond (lt (numbers.item near known.loop-i.best) (numbers.item near i)) i known.loop-i.best =
+      elim known.if-distances-distances.branch [
+        | inl way ↦ way.best-is ∙ sym (ap (λ b. cond b i known.loop-i.best) (sym beats ∙ way.if-distances-distances.is))
+        | inr way ↦ way.best-is ∙ sym (ap (λ b. cond b i known.loop-i.best) (sym beats ∙ way.if-distances-distances.is))
+        ] in
+    let up : suc i ≡ known.i.result = omega only step in
+    record {
+      best = grind default_tactic;
+      each = known.if-d-distances.distances-keeps_length ∙ before.each;
+      far = omega only (step, inside);
+      done = done;
+      rest = λ j past. wrote.1 j (λ same. omega only (past, same, step)) ∙ before.rest j (omega only (past, step));
+      first = best ∙ ap (λ b. cond (lt (numbers.item near b) (numbers.item near i)) i b) before.first
+        ∙ ap (numbers.pick numbers.smaller (numbers.item near)) up;
+    }
+
+pub seeding-farthest-returns-clause-nearer : goal.seeding-farthest-returns-clause-nearer-goal
+seeding-farthest-returns-clause-nearer known =
+    let before = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let rows = known.rows.ensures.value in
+    ap specs.numbered known.end-distances
+      ∙ follows known.loop-i.distances _ known.args.x.now.height before.each (λ i less. before.done i (omega only (less, test, rows)))
+
+pub seeding-trials-loop-n-preserved : goal.seeding-trials-loop-n-preserved-goal
+seeding-trials-loop-n-preserved known =
+    let before = known.loop-n.invariant in
+    let step = known.n.is in
+    let small = known.if-n-lt64.is in
+    let two = before.0 in
+    ( omega only (step, two), omega only (step, small)
+    , count-step known.float-log.result known.loop-n.n known.n.result small step
+        (ap (λ it. le it known.float-log.result) (sym known.count-then-n-lt64.ensures.value) ∙ known.if-count-log.is)
+        ∙ before.2 )
+
+pub seeding-shorten-loop-i-preserved : goal.seeding-shorten-loop-i-preserved-goal
+seeding-shorten-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let x = known.args.x.now in
+    let i = known.loop-i.i in
+    let old = known.args.distances.now in
+    let d = known.min-d.result in
+    let near = specs.shared x.width x.values x.height known.args.seed (specs.numbered old) in
+    let step = known.i.is in
+    let test = known.loop-i-test.is in
+    let rows = known.rows.ensures.value in
+    let inside : i < x.height = omega only (test, rows) in
+    let away : numbers.number known.squared.result ≡ specs.away_from x.width x.values x.height known.args.seed i =
+      known.squared.ensures.value ∙ ap₂ numbers.squared known.row.ensures.value known.row-2.ensures.value in
+    let was : numbers.number known.element-distances.value ≡ numbers.item (specs.numbered old) i =
+      ap numbers.number (sym (read old i _ numbers.zero known.element-distances.is)) ∙ sym (item-numbered old i) in
+    let is : numbers.number d ≡ numbers.item near i =
+      ap numbers.number known.min-d.ensures.value ∙ number-least known.element-distances.value known.squared.result ∙ ap₂ least was away
+        ∙ sym (listed-at (λ i. least (numbers.item (specs.numbered old) i) (specs.away_from x.width x.values x.height known.args.seed i)) numbers.zero x.height i inside) in
+    let up : suc i ≡ known.i.result = omega only step in
+    record {
+      each = length-set known.loop-i.out i d ∙ before.each;
+      inside = omega only (step, inside);
+      done = λ j less.
+        let cases : (j < i) ⊎ (j ≡ i) = omega only (less, step) in
+        elim cases [
+          | inl early ↦ ap numbers.number (write-other known.loop-i.out i j d (λ same. omega only (early, same))) ∙ before.done j early
+          | inr at ↦ subst (λ j. numbers.number (numbers.item (set known.loop-i.out i d) j) ≡ numbers.item near j) (sym at)
+              (ap numbers.number (write-here known.loop-i.out i _ d known.element-out.is) ∙ is)
+          ];
+      total = known.total.is ∙ ap₂ (add binary64) before.total (known.float.ensures.value ∙ is) ∙ ap (specs.added near) up;
+    }
+
+pub seeding-shorten-returns-then-is_finite-clause-shared : goal.seeding-shorten-returns-then-is_finite-clause-shared-goal
+seeding-shorten-returns-then-is_finite-clause-shared known =
+    let before = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let rows = known.rows.ensures.value in
+    ap specs.numbered known.end-out
+      ∙ follows known.loop-i.out _ known.args.x.now.height before.each (λ i less. before.done i (omega only (less, test, rows)))
+
+pub seeding-shorten-returns-clause-shared : goal.seeding-shorten-returns-clause-shared-goal
+seeding-shorten-returns-clause-shared known =
+    let before = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let rows = known.rows.ensures.value in
+    ap specs.numbered known.end-out
+      ∙ follows known.loop-i.out _ known.args.x.now.height before.each (λ i less. before.done i (omega only (less, test, rows)))
+
+pub seeding-shorten-loop-i-2-preserved : goal.seeding-shorten-loop-i-2-preserved-goal
+seeding-shorten-loop-i-2-preserved known =
+    let before = known.loop-i-2.invariant in
+    let x = known.args.x.now in
+    let i = known.loop-i-2.i in
+    let near = specs.shared x.width x.values x.height known.args.seed (specs.numbered known.args.distances.now) in
+    let step = known.i.is in
+    let test = known.loop-i-2-test.is in
+    let count = known.len.ensures.value in
+    let each = known.loop-i.invariant.each in
+    let over = known.loop-i-test.is in
+    let rows = known.rows.ensures.value in
+    let is : known.float-2.result ≡ numbers.item near i =
+      known.float-2.ensures.value ∙ ap numbers.number (sym (read known.loop-i.out i _ numbers.zero known.element-out.is))
+        ∙ known.loop-i.invariant.done i (omega only (test, count, each, over, rows)) in
+    let up : suc i ≡ known.i.result = omega only step in
+    ( omega only (step, test, count, each)
+    , known.scaled.is ∙ ap₂ (add binary64) before.1 (ap₂ (div binary64) is known.float-3.ensures.value) ∙ ap (specs.scaled near) up )
+
+pub seeding-weighted-loop-i-preserved : goal.seeding-weighted-loop-i-preserved-goal
+seeding-weighted-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let step = known.i.is in
+    let test = known.loop-i-test.is in
+    let count = known.len.ensures.value in
+    let weights = known.args.weights.now in
+    let up : suc known.loop-i.i ≡ known.i.result = omega only step in
+    ( omega only (step, test, count)
+    , ap numbers.number known.max-largest.ensures.value ∙ number-greatest known.loop-i.largest known.element-weights.value
+        ∙ ap₂ greatest before.1 (ap numbers.number (sym (read weights known.loop-i.i _ numbers.zero known.element-weights.is)) ∙ sym (item-numbered weights known.loop-i.i))
+        ∙ ap (specs.largest (specs.numbered weights)) up )
+
+pub seeding-weighted-loop-i-2-preserved : goal.seeding-weighted-loop-i-2-preserved-goal
+seeding-weighted-loop-i-2-preserved known =
+    let before = known.loop-i-2.invariant in
+    let step = known.i.is in
+    let test = known.loop-i-2-test.is in
+    let count = known.len-2.ensures.value in
+    let weights = known.args.weights.now in
+    let top = numbers.number known.loop-i.largest in
+    let up : suc known.loop-i-2.i ≡ known.i.result = omega only step in
+    ( omega only (step, test, count)
+    , known.total.is ∙ ap₂ (add binary64) before.1
+        (known.share.ensures.value ∙ ap (specs.share top)
+          (ap numbers.number (sym (read weights known.loop-i-2.i _ numbers.zero known.element-weights.is)) ∙ sym (item-numbered weights known.loop-i-2.i)))
+        ∙ ap (specs.shares top (specs.numbered weights)) up )
+
+pub seeding-weighted-loop-i-3-preserved : goal.seeding-weighted-loop-i-3-preserved-goal
+seeding-weighted-loop-i-3-preserved known =
+    let before = known.loop-i-3.invariant in
+    let i = known.loop-i-3.i in
+    let weights = known.args.weights.now in
+    let top = numbers.number known.loop-i.largest in
+    let weight : ℕ → Float = λ i. specs.share top (numbers.item (specs.numbered weights) i) in
+    let step = known.i.is in
+    let test = known.loop-i-3-test.is in
+    let count = known.len-3.ensures.value in
+    let inside : i < length weights = omega only (test, count) in
+    let is : known.share-weight.result ≡ weight i =
+      known.share-weight.ensures.value ∙ ap (specs.share top)
+        (ap numbers.number (sym (read weights i _ numbers.zero known.element-weights.is)) ∙ sym (item-numbered weights i)) in
+    let test-is : eq known.share-weight.result known.float-zero.result ≡ eq (weight i) numbers.zero = ap₂ eq is known.float-zero.ensures.value in
+    elim known.if-weight-zero.branch [
+      | inl way ↦
+          ( subst (λ it. it < length weights) (sym way.last-is) inside
+          , omega only (step, inside)
+          , ap₂ (λ left last. specs.landed weight left last known.i.result (length weights - known.i.result))
+              (way.left-is ∙ way.left-2.is ∙ ap (sub binary64 known.loop-i-3.left) is) way.last-is
+              ∙ landed-take weight known.loop-i-3.left known.loop-i-3.last i known.i.result (length weights) inside step
+                  (sym test-is ∙ way.if-weight-zero.is) (ap (lt known.loop-i-3.left) (sym is) ∙ way.if-left-weight.is)
+              ∙ before.2 )
+      | inr way ↦
+          ( subst (λ it. it < length weights) (sym way.last-is) before.0
+          , omega only (step, inside)
+          , ap₂ (λ left last. specs.landed weight left last known.i.result (length weights - known.i.result)) way.left-is way.last-is
+              ∙ landed-pass weight known.loop-i-3.left known.loop-i-3.last i known.i.result (length weights) inside step
+                  (sym test-is ∙ way.if-weight-zero.is)
+              ∙ before.2 )
+      ]
+
+pub seeding-weighted-returns-then-left-weight-clause-exact : goal.seeding-weighted-returns-then-left-weight-clause-exact-goal
+seeding-weighted-returns-then-left-weight-clause-exact known =
+    let before = known.loop-i-3.invariant in
+    let i = known.loop-i-3.i in
+    let weights = known.args.weights.now in
+    let near = specs.numbered weights in
+    let long = length weights in
+    let most : numbers.number known.loop-i.largest ≡ specs.largest near long =
+      let test = known.loop-i-test.is in let count = known.len.ensures.value in let few = known.loop-i.invariant.0 in
+      let end : known.loop-i.i ≡ long = omega only (test, count, few) in
+      known.loop-i.invariant.1 ∙ ap (specs.largest near) end in
+    let top = numbers.number known.loop-i.largest in
+    let weight : ℕ → Float = λ i. specs.share top (numbers.item near i) in
+    let total : known.loop-i-2.total ≡ specs.shares top near long =
+      let test = known.loop-i-2-test.is in let count = known.len-2.ensures.value in let few = known.loop-i-2.invariant.0 in
+      let end : known.loop-i-2.i ≡ long = omega only (test, count, few) in
+      known.loop-i-2.invariant.1 ∙ ap (specs.shares top near) end in
+    let start : known.left.result ≡ mul binary64 (div binary64 (rounded (pos (draws.drawn known.args.draws.new.field-0 / 2 ^ 11))) (rounded (pos (2 ^ 53)))) (specs.shares top near long) =
+      known.left.is ∙ ap₂ (mul binary64) (ap₂ (div binary64)
+        (known.cast-draw.ensures.value ∙ ap (λ it. rounded (pos (it / 2 ^ 11))) known.next.ensures.draws)
+        known.float.ensures.value) total in
+    let inside : i < long = let test = known.loop-i-3-test.is in let count = known.len-3.ensures.value in omega only (test, count) in
+    let is : known.share-weight.result ≡ weight i =
+      known.share-weight.ensures.value ∙ ap (specs.share top)
+        (ap numbers.number (sym (read weights i _ numbers.zero known.element-weights.is)) ∙ sym (item-numbered weights i)) in
+    let here : specs.landed weight known.loop-i-3.left known.loop-i-3.last i (long - i) ≡ i =
+      landed-here weight known.loop-i-3.left known.loop-i-3.last i long inside
+        (ap₂ eq (sym is) (sym known.float-zero.ensures.value) ∙ known.if-weight-zero.is)
+        (ap (lt known.loop-i-3.left) (sym is) ∙ known.if-left-weight.is) in
+    inr
+      ( ap (λ it. eq it numbers.zero) (sym most) ∙ same-eq known.loop-i.largest numbers.zero ∙ known.if-largest-eq0.is
+      , known.next.ensures.moves
+      , subst (λ top. i ≡ specs.landed (λ i. specs.share top (numbers.item near i))
+            (mul binary64 (div binary64 (rounded (pos (draws.drawn known.args.draws.new.field-0 / 2 ^ 11))) (rounded (pos (2 ^ 53)))) (specs.shares top near long)) 0 0 long)
+          most (sym here ∙ before.2 ∙ ap (λ left. specs.landed weight left 0 0 long) start) )
+
+pub seeding-weighted-returns-clause-exact : goal.seeding-weighted-returns-clause-exact-goal
+seeding-weighted-returns-clause-exact known =
+    let before = known.loop-i-3.invariant in
+    let i = known.loop-i-3.i in
+    let weights = known.args.weights.now in
+    let near = specs.numbered weights in
+    let long = length weights in
+    let most : numbers.number known.loop-i.largest ≡ specs.largest near long =
+      let test = known.loop-i-test.is in let count = known.len.ensures.value in let few = known.loop-i.invariant.0 in
+      let end : known.loop-i.i ≡ long = omega only (test, count, few) in
+      known.loop-i.invariant.1 ∙ ap (specs.largest near) end in
+    let top = numbers.number known.loop-i.largest in
+    let weight : ℕ → Float = λ i. specs.share top (numbers.item near i) in
+    let total : known.loop-i-2.total ≡ specs.shares top near long =
+      let test = known.loop-i-2-test.is in let count = known.len-2.ensures.value in let few = known.loop-i-2.invariant.0 in
+      let end : known.loop-i-2.i ≡ long = omega only (test, count, few) in
+      known.loop-i-2.invariant.1 ∙ ap (specs.shares top near) end in
+    let start : known.left.result ≡ mul binary64 (div binary64 (rounded (pos (draws.drawn known.args.draws.new.field-0 / 2 ^ 11))) (rounded (pos (2 ^ 53)))) (specs.shares top near long) =
+      known.left.is ∙ ap₂ (mul binary64) (ap₂ (div binary64)
+        (known.cast-draw.ensures.value ∙ ap (λ it. rounded (pos (it / 2 ^ 11))) known.next.ensures.draws)
+        known.float.ensures.value) total in
+    let here : specs.landed weight known.loop-i-3.left known.loop-i-3.last i (long - i) ≡ known.loop-i-3.last =
+      let test = known.loop-i-3-test.is in let count = known.len-3.ensures.value in
+      let over : long - i ≡ 0 = omega only (test, count) in
+      ap (specs.landed weight known.loop-i-3.left known.loop-i-3.last i) over in
+    inr
+      ( ap (λ it. eq it numbers.zero) (sym most) ∙ same-eq known.loop-i.largest numbers.zero ∙ known.if-largest-eq0.is
+      , known.next.ensures.moves
+      , subst (λ top. known.loop-i-3.last ≡ specs.landed (λ i. specs.share top (numbers.item near i))
+            (mul binary64 (div binary64 (rounded (pos (draws.drawn known.args.draws.new.field-0 / 2 ^ 11))) (rounded (pos (2 ^ 53)))) (specs.shares top near long)) 0 0 long)
+          most (sym here ∙ before.2 ∙ ap (λ left. specs.landed weight left 0 0 long) start) )
+
+pub seeding-plus_plus-loop-seeds-init : goal.seeding-plus_plus-loop-seeds-init-goal
+seeding-plus_plus-loop-seeds-init known =
+    let x = known.args.x.now in
+    let rows = known.rows-rows.ensures.value in
+    let first = known.index-first.result in
+    let one : known.borrow-push.new ≡ [ first ] = known.push.ensures.value ∙ ap (λ it. it ++ [ first ]) known.with_capacity-seeds.ensures.value in
+    let start : specs.numbered known.deref.result.now ≡ specs.unseeded x.width x.values x.height =
+      ap specs.numbered (known.deref.ensures.value ∙ all_equal itself-same _ _ known.vec!from_elem-distances.ensures.elements)
+        ∙ ap (λ n. specs.numbered (replicate n (inf false))) rows ∙ infinite x.width x.values x.height in
+    record {
+      few = let long = ap length one in let many = known.requires.many in omega only (long, many);
+      distances = grind default_tactic;
+      trial = grind default_tactic;
+      kept = grind default_tactic;
+      near = ap specs.numbered (known.swap.ensures.value ∙ sym known.deref_mut.ensures.after) ∙ known.shorten.ensures.shared
+        ∙ ap (specs.shared x.width x.values x.height first) start
+        ∙ ap (λ it. specs.nearness x.width x.values x.height (specs.shared x.width x.values x.height) it (specs.unseeded x.width x.values x.height)) (sym one);
+      exact =
+        ( 0, ap length one, ( first, known.index-first.ensures.drawn ∙ ap (λ n. draws.drawn known.borrow-index.new.field-0 % n) rows
+        , subst (λ n. draws.Settled n known.args.draws.old.field-0 known.borrow-index.new.field-0) rows known.index-first.ensures.settled, one ) );
+    }
+
+pub seeding-plus_plus-loop-t-preserved : goal.seeding-plus_plus-loop-t-preserved-goal
+seeding-plus_plus-loop-t-preserved known =
+    let before = known.loop-t.invariant in
+    let x = known.args.x.now in
+    let rows = known.rows-rows.ensures.value in
+    let near = specs.numbered known.loop-seeds.distances in
+    let row = known.weighted-candidate.result in
+    let cost = known.shorten-cost.result in
+    let low = known.loop-t.lowest in
+    let next = specs.shared x.width x.values x.height row near in
+    let long : length known.deref-2.result.now ≡ x.height =
+      ap length known.deref-2.ensures.value ∙ known.loop-seeds.invariant.distances ∙ rows in
+    let drawn : specs.Weighted near x.height known.loop-t.draws.field-0 row known.borrow-weighted.new.field-0 =
+      subst (λ n. specs.Weighted near n known.loop-t.draws.field-0 row known.borrow-weighted.new.field-0) long
+        (subst (λ it. specs.Weighted (specs.numbered it) (length known.deref-2.result.now) known.loop-t.draws.field-0 row known.borrow-weighted.new.field-0)
+          known.deref-2.ensures.value known.weighted-candidate.ensures.exact) in
+    let costs : (numbers.number cost.0, numbers.number cost.1) ≡ specs.burden next x.height =
+      known.shorten-cost.ensures.cost
+        ∙ ap (λ it. specs.burden (specs.shared x.width x.values x.height row (specs.numbered it)) x.height) known.deref-3.ensures.value in
+    let kept : specs.numbered known.borrow-deref_mut-2.new ≡ next =
+      ap specs.numbered (sym known.deref_mut-2.ensures.after) ∙ known.shorten-cost.ensures.shared
+        ∙ ap (λ it. specs.shared x.width x.values x.height row (specs.numbered it)) known.deref-3.ensures.value in
+    let test : eqb known.loop-t.t 0 || specs.lighter (specs.burden next x.height) (numbers.number low.0, numbers.number low.1)
+        ≡ eqb known.loop-t.t 0 || (lt cost.0 low.0 || (eq cost.0 low.0 && lt cost.1 low.1)) =
+      ap (λ b. eqb known.loop-t.t 0 || b)
+        (ap (λ it. specs.lighter it (numbers.number low.0, numbers.number low.1)) (sym costs) ∙ same-lighter cost.0 cost.1 low.0 low.1) in
+    let step = known.t.is in
+    let few = known.loop-t-test.is in
+    let up : suc known.loop-t.t ≡ known.t.result = omega only step in
+    let after = known.after-if-t-eq0 in
+    record {
+      choice = grind default_tactic;
+      trial = grind default_tactic;
+      kept = grind default_tactic;
+      few = omega only (step, few);
+      tried = subst (λ n. specs.Tried x.width x.values x.height near n known.loop-seeds.draws.field-0 known.borrow-weighted.new.field-0
+          after.choice (numbers.number after.lowest-field-0, numbers.number after.lowest-field-1)) up
+        (elim after.branch [
+          | inl way ↦
+              let yes : (eqb known.loop-t.t 0 || specs.lighter (specs.burden next x.height) (numbers.number low.0, numbers.number low.1)) ≡ true = test ∙ grind only way.after-if-t-eq0-2 in
+              ( known.loop-t.draws.field-0, known.loop-t.choice, row, (numbers.number low.0, numbers.number low.1), before.tried, drawn
+              , way.choice-is ∙ sym (ap (λ b. cond b row known.loop-t.choice) yes)
+              , ap₂ (λ a b. (numbers.number a, numbers.number b)) way.lowest-field-0-is way.lowest-field-1-is ∙ costs
+                  ∙ sym (ap (λ b. cond b (specs.burden next x.height) (numbers.number low.0, numbers.number low.1)) yes) )
+          | inr way ↦
+              let no : (eqb known.loop-t.t 0 || specs.lighter (specs.burden next x.height) (numbers.number low.0, numbers.number low.1)) ≡ false = test ∙ grind only (way.if-t-eq0.is, way.if-cost-lowest.is, way.not-then-cost-lowest) in
+              ( known.loop-t.draws.field-0, known.loop-t.choice, row, (numbers.number low.0, numbers.number low.1), before.tried, drawn
+              , way.choice-is ∙ sym (ap (λ b. cond b row known.loop-t.choice) no)
+              , ap₂ (λ a b. (numbers.number a, numbers.number b)) way.lowest-field-0-is way.lowest-field-1-is
+                  ∙ sym (ap (λ b. cond b (specs.burden next x.height) (numbers.number low.0, numbers.number low.1)) no) )
+          ]);
+      held = λ some. elim after.branch [
+        | inl way ↦ ap specs.numbered (way.kept-is ∙ way.swap-then-cost-lowest.ensures.value) ∙ kept
+            ∙ ap (λ it. specs.shared x.width x.values x.height it near) (sym way.choice-is)
+        | inr way ↦ ap specs.numbered way.kept-is
+            ∙ before.held (let apart = way.if-t-eq0.is in omega only apart)
+            ∙ ap (λ it. specs.shared x.width x.values x.height it near) (sym way.choice-is)
+        ];
+    }
+
+pub seeding-plus_plus-loop-seeds-preserved : goal.seeding-plus_plus-loop-seeds-preserved-goal
+seeding-plus_plus-loop-seeds-preserved known =
+    let before = known.loop-seeds.invariant in
+    let tries = known.loop-t.invariant in
+    let x = known.args.x.now in
+    let choice = known.loop-t.choice in
+    let shared = specs.shared x.width x.values x.height in
+    let unseeded = specs.unseeded x.width x.values x.height in
+    let pushed = known.push-2.ensures.value in
+    let longer = ap length pushed ∙ length-append known.loop-seeds.seeds [ choice ] in
+    let test = known.loop-seeds-test.is in
+    let count = known.len.ensures.value in
+    let over = known.loop-t-test.is in
+    let several = known.trials-trials.ensures.several in
+    let few = tries.few in
+    let all : known.loop-t.t ≡ known.trials-trials.result = omega only (over, few) in
+    record {
+      few = omega only (longer, test, count);
+      distances = grind default_tactic;
+      trial = grind default_tactic;
+      kept = grind default_tactic;
+      near = ap specs.numbered known.swap-2.ensures.value ∙ tries.held (omega only (over, several)) ∙ ap (shared choice) before.near
+        ∙ sym (nearness-snoc x.width x.values x.height shared known.loop-seeds.seeds choice unseeded)
+        ∙ ap (λ it. specs.nearness x.width x.values x.height shared it unseeded) (sym pushed);
+      exact =
+        ( suc before.exact.0, (let old = before.exact.1 in omega only (longer, old))
+        , ( known.loop-seeds.draws.field-0, known.loop-seeds.seeds, choice
+        , (numbers.number known.loop-t.lowest.0, numbers.number known.loop-t.lowest.1), before.exact.2
+        , subst (λ n. specs.Tried x.width x.values x.height (specs.nearness x.width x.values x.height shared known.loop-seeds.seeds unseeded) n
+              known.loop-seeds.draws.field-0 known.loop-t.draws.field-0 choice (numbers.number known.loop-t.lowest.0, numbers.number known.loop-t.lowest.1)) all
+            (subst (λ it. specs.Tried x.width x.values x.height it known.loop-t.t known.loop-seeds.draws.field-0 known.loop-t.draws.field-0 choice
+                (numbers.number known.loop-t.lowest.0, numbers.number known.loop-t.lowest.1)) before.near tries.tried)
+        , pushed ) );
+    }

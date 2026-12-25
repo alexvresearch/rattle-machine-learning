@@ -1,0 +1,131 @@
+-- The rows a fit starts from: distances to the nearest seed, and draws by weight.
+mod Seeds where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cluster_models.crate.proofs.Lists use read
+from Rattle.cluster_models.crate.proofs.Rounds use listed-at, listed-long
+from Rattle.cluster_models.crate.proofs.Separation use same-lt
+from Rattle.cluster_models.specs use count_up, landed, lighter, listed, nearness, numbered
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+use Rattle.numeric.specs as numbers
+from Rattle.numeric.specs use item, number, pick
+from RattleGenerated.Prelude use Some
+from RattleIeee.Arithmetic use sub
+from RattleIeee.Compare use eq, le, lt
+from RattleIeee.Float use Float, binary64, fin, inf, nan
+from Rattle.core.specs.Numbers.F64 use rounded
+from RattleIntegers.Integer use pos
+from native.Bool use eqb
+from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-map, set
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+pub item-numbered : (list : List Float) (i : ℕ) → item (numbered list) i ≡ number (item list i)
+item-numbered [] i = refl
+item-numbered (x ∷ rest) zero = refl
+item-numbered (x ∷ rest) (suc i) = item-numbered rest i
+
+pub numbered-long : (list : List Float) → length (numbered list) ≡ length list
+numbered-long list = length-map list number
+
+same-lists : (a b : List Float) → length a ≡ length b → ((i : ℕ) → i < length a → item a i ≡ item b i) → a ≡ b
+same-lists [] [] long at = refl
+same-lists [] (y ∷ b) long at = absurd (omega only long)
+same-lists (x ∷ a) [] long at = absurd (omega only long)
+same-lists (x ∷ a) (y ∷ b) long at =
+    ap₂ (λ x rest. x ∷ rest) (at 0 omega) (same-lists a b (omega only long) (λ i less. at (suc i) (omega only less)))
+
+-- A list whose numbers follow a rule at every place is the list of the rule.
+pub follows : (list : List Float) (gives : ℕ → Float) (n : ℕ) → length list ≡ n
+    → ((i : ℕ) → i < n → number (item list i) ≡ item (listed gives n) i) → numbered list ≡ listed gives n
+follows list gives n long at =
+    let one = numbered-long list in
+    let two = listed-long gives n in
+    same-lists (numbered list) (listed gives n) (one ∙ long ∙ sym two)
+      (λ i less. item-numbered list i ∙ at i (omega only (less, one, long)))
+
+pub nearness-snoc : (width : ℕ) (table : List Float) (rows : ℕ) (step : ℕ → List Float → List Float) (seeds : List ℕ) (seed : ℕ) (near : List Float)
+    → nearness width table rows step (seeds ++ [ seed ]) near ≡ step seed (nearness width table rows step seeds near)
+nearness-snoc width table rows step [] seed near = refl
+nearness-snoc width table rows step (first ∷ rest) seed near = nearness-snoc width table rows step rest seed (step first near)
+
+one-of : (b : Bool) (n old : ℕ) → old ≤ n → cond b n old ≤ suc n
+one-of true n old below = omega
+one-of false n old below = omega only below
+
+pub pick-below : (beats : Float → Float → Bool) (value : ℕ → Float) (n : ℕ) → pick beats value n ≤ n
+pick-below beats value zero = omega
+pick-below beats value (suc n) = one-of (beats (value (pick beats value n)) (value n)) n (pick beats value n) (pick-below beats value n)
+
+pub same-eq : (x y : Float) → eq (number x) (number y) ≡ eq x y
+same-eq (nan _ _ _) y = refl
+same-eq (inf _) (nan _ _ _) = refl
+same-eq (inf _) (inf _) = refl
+same-eq (inf _) (fin _ _ _) = refl
+same-eq (fin _ _ _) (nan _ _ _) = refl
+same-eq (fin _ _ _) (inf _) = refl
+same-eq (fin _ _ _) (fin _ _ _) = refl
+
+pub same-lighter : (a b c d : Float) → lighter (number a, number b) (number c, number d) ≡ lt a c || (eq a c && lt b d)
+same-lighter a b c d =
+    ap₂ (λ x y. x || y) (same-lt a c) (ap₂ (λ x y. x && y) (same-eq a c) (same-lt b d))
+
+-- Writing one place: that place changes and the others stay.
+pub write-here : (list : List Float) (i : ℕ) (old new : Float) → get_elem? list i ≡ Some old → item (set list i new) i ≡ new
+write-here list i old new at = get_or-set_same list i new numbers.zero (at_bound list i at)
+
+pub write-other : (list : List Float) (i j : ℕ) (new : Float) → j ≢ i → item (set list i new) j ≡ item list j
+write-other list i j new other = get_or-set-ne list i j new numbers.zero (λ same. other (sym same))
+
+-- The shorter of the old distance and the one to the new seed is kept.
+pub shorten-step : (list new : List Float) (i : ℕ) (d held : Float) → get_elem? list i ≡ Some held
+    → ((lt d held ≡ true) × (new ≡ set list i d)) ⊎ ((lt d held ≡ false) × (new ≡ list))
+    → (number (item new i) ≡ cond (lt (number d) (number held)) (number d) (number held)) × ((j : ℕ) → j ≢ i → item new j ≡ item list j)
+shorten-step list new i d held at (inl (less, is)) =
+    ( ap (λ it. number (item it i)) is ∙ ap number (write-here list i held d at)
+        ∙ sym (ap (λ b. cond b (number d) (number held)) (same-lt d held ∙ less))
+    , λ j other. ap (λ it. item it j) is ∙ write-other list i j d other )
+shorten-step list new i d held at (inr (not_, is)) =
+    ( ap (λ it. number (item it i)) is ∙ ap number (read list i held numbers.zero at)
+        ∙ sym (ap (λ b. cond b (number d) (number held)) (same-lt d held ∙ not_))
+    , λ j other. ap (λ it. item it j) is )
+
+pub count-step : (log : Float) (n next : ℕ) → n < 64 → next ≡ n + 1 → le (rounded (pos (n - 1))) log ≡ true
+    → count_up log next (64 - next) ≡ count_up log n (64 - n)
+count-step log n next small step below =
+    let up : next ≡ suc n = omega only step in
+    let left : 64 - n ≡ suc (64 - next) = omega only (step, small) in
+    ap (λ it. count_up log it (64 - next)) up
+      ∙ sym (ap (count_up log n) left ∙ ap (λ b. cond b (count_up log (suc n) (64 - next)) n) below)
+
+-- One step of the walk along the weights.
+pub landed-pass : (weight : ℕ → Float) (left : Float) (last i next count : ℕ) → i < count → next ≡ i + 1
+    → eq (weight i) numbers.zero ≡ true
+    → landed weight left last next (count - next) ≡ landed weight left last i (count - i)
+landed-pass weight left last i next count inside step none =
+    let up : next ≡ suc i = omega only step in
+    let more : count - i ≡ suc (count - next) = omega only (step, inside) in
+    ap (λ it. landed weight left last it (count - next)) up
+      ∙ sym (ap (landed weight left last i) more
+          ∙ ap (λ b. cond b (landed weight left last (suc i) (count - next))
+              (cond (lt left (weight i)) i (landed weight (sub binary64 left (weight i)) i (suc i) (count - next)))) none)
+
+pub landed-take : (weight : ℕ → Float) (left : Float) (last i next count : ℕ) → i < count → next ≡ i + 1
+    → eq (weight i) numbers.zero ≡ false → lt left (weight i) ≡ false
+    → landed weight (sub binary64 left (weight i)) i next (count - next) ≡ landed weight left last i (count - i)
+landed-take weight left last i next count inside step some past =
+    let up : next ≡ suc i = omega only step in
+    let more : count - i ≡ suc (count - next) = omega only (step, inside) in
+    ap (λ it. landed weight (sub binary64 left (weight i)) i it (count - next)) up
+      ∙ sym (ap (landed weight left last i) more
+          ∙ ap₂ (λ b c. cond b (landed weight left last (suc i) (count - next))
+              (cond c i (landed weight (sub binary64 left (weight i)) i (suc i) (count - next)))) some past)
+
+pub landed-here : (weight : ℕ → Float) (left : Float) (last i count : ℕ) → i < count
+    → eq (weight i) numbers.zero ≡ false → lt left (weight i) ≡ true → landed weight left last i (count - i) ≡ i
+landed-here weight left last i count inside some found =
+    let more : count - i ≡ suc (count - suc i) = omega only inside in
+    ap (landed weight left last i) more
+      ∙ ap₂ (λ b c. cond b (landed weight left last (suc i) (count - suc i))
+          (cond c i (landed weight (sub binary64 left (weight i)) i (suc i) (count - suc i)))) some found

@@ -6,7 +6,8 @@ use numeric::{plain, squared};
 use std::num::casts::FloatCast;
 use tables::Matrix;
 
-ghost { from Prim.Native.Nat use ◌<◌ };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ◌-◌, ◌<◌, ◌≤◌ };
 ghost { from native.List use length };
 ghost { from std.Path use ◌≡◌ };
 
@@ -14,7 +15,8 @@ ghost { from std.Path use ◌≡◌ };
 pub(crate) fn farthest_first(x: &Matrix, k: usize) -> Vec<usize>
     requires some { 0 < x.now.height }
     requires many { 0 < k }
-    ensures { length result ≡ k }
+    ensures long { length result ≡ k }
+    ensures exact { result ≡ specs.farthest_seeds x.now.width x.now.values x.now.height (k - 1) }
 {
     let mut last = 0usize;
     let mut seeds = Vec::with_capacity(k);
@@ -31,7 +33,11 @@ pub(crate) fn farthest_first(x: &Matrix, k: usize) -> Vec<usize>
 fn farthest(x: &Matrix, last: usize, distances: &mut [f64]) -> usize
     requires seed { last < x.now.height }
     requires each { length distances.old ≡ x.now.height }
-    ensures { result < x.now.height }
+    ensures inside { result < x.now.height }
+    ensures nearer { specs.numbered distances.new ≡ specs.nearer x.now.width x.now.values x.now.height last (specs.numbered distances.old) }
+    ensures first {
+        result ≡ numbers.pick numbers.smaller (numbers.item (specs.nearer x.now.width x.now.values x.now.height last (specs.numbered distances.old))) x.now.height
+    }
 {
     let mut best = 0usize;
     let mut i = 0usize;
@@ -45,7 +51,10 @@ fn farthest(x: &Matrix, last: usize, distances: &mut [f64]) -> usize
 }
 
 /// Two more than the natural logarithm, rounded down.
-fn trials(k: usize) -> usize {
+fn trials(k: usize) -> usize
+    ensures several { 2 ≤ result }
+    ensures exact { result ≡ specs.trial_count k }
+{
     let log = float(plain(count(k)).ln());
     let mut n = 2usize;
     // The logarithm of a 64-bit number is below 45.
@@ -60,7 +69,8 @@ fn trials(k: usize) -> usize {
 pub(crate) fn plus_plus(x: &Matrix, k: usize, draws: &mut Draws) -> Vec<usize>
     requires some { 0 < x.now.height }
     requires many { 0 < k }
-    ensures { length result ≡ k }
+    ensures long { length result ≡ k }
+    ensures exact { specs.Seeded x.now.width x.now.values x.now.height (specs.trial_count k) (k - 1) draws.old.field-0 draws.new.field-0 result }
 {
     let rows = x.rows();
     let trials = trials(k);
@@ -99,6 +109,11 @@ fn shorten(x: &Matrix, seed: usize, distances: &[f64], out: &mut [f64]) -> (f64,
     requires seed { seed < x.now.height }
     requires each { length distances.now ≡ x.now.height }
     requires room { length out.old ≡ x.now.height }
+    ensures shared { specs.numbered out.new ≡ specs.shared x.now.width x.now.values x.now.height seed (specs.numbered distances.now) }
+    ensures cost {
+        (numbers.number result.0, numbers.number result.1)
+          ≡ specs.burden (specs.shared x.now.width x.now.values x.now.height seed (specs.numbered distances.now)) x.now.height
+    }
 {
     let mut total = float(0.0);
     let mut i = 0usize;
@@ -122,7 +137,9 @@ fn shorten(x: &Matrix, seed: usize, distances: &[f64], out: &mut [f64]) -> (f64,
 /// Dividing by the largest weight keeps the total finite. When squared
 /// distances overflow, choose uniformly among the overflowing rows.
 #[inline]
-fn share(weight: f64, largest: f64) -> Float {
+fn share(weight: f64, largest: f64) -> Float
+    ensures { result ≡ specs.share (numbers.number largest) (numbers.number weight) }
+{
     if largest.is_finite() {
         float(weight) / float(largest)
     } else if weight.is_finite() {
@@ -135,7 +152,10 @@ fn share(weight: f64, largest: f64) -> Float {
 /// A place drawn with probability proportional to its weight.
 fn weighted(weights: &[f64], draws: &mut Draws) -> usize
     requires some { 0 < length weights.now }
-    ensures { result < length weights.now }
+    ensures inside { result < length weights.now }
+    ensures exact {
+        specs.Weighted (specs.numbered weights.now) (length weights.now) draws.old.field-0 result draws.new.field-0
+    }
 {
     let mut largest = 0.0f64;
     let mut i = 0usize;

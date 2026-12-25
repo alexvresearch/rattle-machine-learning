@@ -1,4 +1,4 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌%◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.F64 use rounded, to_bits
 from Rattle.core.specs.Numbers.F64.Plain use greatest, least
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
@@ -6,19 +6,22 @@ from Rattle.counting.specs use gathered
 from Rattle.tables.specs use finite_fault, first_fault, needs, new_fault, or_next, select_fault, width_fault
 from Rattle.tables.types use Error, Matrix
 from Rattle.tables.types.Error use Empty, InvalidModel, InvalidParameter, NonFinite
-from Rattle.numeric.specs use First, distance, farther, number, pick, row_of
+from Rattle.core.specs.Numbers.Elementary.Models.Log use ln64
+from RattleIeee.Bits use of_bits
+from Rattle.draws.specs use Settled, drawn, moved
+from Rattle.numeric.specs use First, distance, farther, item, number, pick, row_of, smaller
 use Rattle.numeric.specs as numbers
 use Rattle.wire.specs as wire
 from Rattle.cluster_models.types use KMeans, KMeansModel
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
 from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
-from RattleIeee.Compare use lt
+from RattleIeee.Compare use eq, le, lt
 from RattleIeee.Float use Float, binary64, fin, inf
 from RattleIntegers.Integer use pos
 from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, length, set
-from std.Bool use Bool, cond, false, not, true, ◌&&◌
-from std.List use List, [], ◌∷◌, ◌++◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, map, [], ◌∷◌, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
@@ -195,6 +198,136 @@ check_fault self x =
 abbrev pub Starts : KMeans → Matrix → List ℕ → Result KMeansModel Error → Type 0
 Starts self x seeds =
     Checked (select_fault x.height x.width seeds) (Runs self x (gathered x.values x.width seeds))
+
+-- ---- Which rows a fit starts from
+
+abbrev pub numbered : List Float → List Float
+numbered = map number
+
+-- `near` lists each row's squared distance to its nearest seed so far.
+mod _ (width : ℕ) (table : List Float) (rows : ℕ) where
+  abbrev pub unseeded : List Float
+  unseeded = listed (λ _. inf false) rows
+
+  abbrev pub away_from : ℕ → ℕ → Float
+  away_from seed i = numbers.squared (row_of width table i) (row_of width table seed)
+
+  -- Two ways to take in one more seed. They only differ for missing values.
+  abbrev pub nearer : ℕ → List Float → List Float
+  nearer seed near = listed (λ i. cond (lt (away_from seed i) (item near i)) (away_from seed i) (item near i)) rows
+
+  abbrev pub shared : ℕ → List Float → List Float
+  shared seed near = listed (λ i. least (item near i) (away_from seed i)) rows
+
+  abbrev pub nearness : (ℕ → List Float → List Float) → List ℕ → List Float → List Float
+  nearness step [] near = near
+  nearness step (seed ∷ rest) near = nearness step rest (step seed near)
+
+  -- Row zero, then each time the first of the rows farthest from their nearest seed.
+  abbrev pub farthest_seeds : ℕ → List ℕ
+  farthest_seeds zero = 0 ∷ []
+  farthest_seeds (suc n) =
+      farthest_seeds n ++ [ pick smaller (item (nearness nearer (farthest_seeds n) unseeded)) rows ]
+
+-- Two more than the natural logarithm of k, rounded down, and at most 64.
+abbrev pub count_up : Float → ℕ → ℕ → ℕ
+count_up log n zero = n
+count_up log n (suc more) = cond (le (rounded (pos (n - 1))) log) (count_up log (suc n) more) n
+
+abbrev pub trial_count : ℕ → ℕ
+trial_count k = count_up (number (ln64 (rounded (pos k)))) 2 62
+
+-- The first `n` weights' largest, at least zero.
+abbrev pub largest : List Float → ℕ → Float
+largest near zero = numbers.zero
+largest near (suc n) = greatest (largest near n) (item near n)
+
+-- Each weight over the largest. If that is infinite, only infinite weights count.
+abbrev pub share : Float → Float → Float
+share top weight = cond (is_finite top) (div binary64 weight top) (cond (is_finite weight) numbers.zero (fin false 1 (pos 0)))
+
+abbrev pub shares : Float → List Float → ℕ → Float
+shares top near zero = numbers.zero
+shares top near (suc n) = add binary64 (shares top near n) (share top (item near n))
+
+-- Walk along the weights until `left` is used up. Rows with no weight are
+-- passed over. If rounding leaves some, the last row with a weight is taken.
+abbrev pub landed : (weight : ℕ → Float) (left : Float) (last i more : ℕ) → ℕ
+landed weight left last i zero = last
+landed weight left last i (suc more) =
+    cond (eq (weight i) numbers.zero) (landed weight left last (suc i) more)
+      (cond (lt left (weight i)) i (landed weight (sub binary64 left (weight i)) i (suc i) more))
+
+-- A row drawn with probability proportional to its weight, from 53 random
+-- bits. With no weight anywhere, each row is as likely.
+abbrev pub Weighted : (near : List Float) (rows old row new : ℕ) → Type 0
+Weighted near rows old row new =
+    ((eq (largest near rows) numbers.zero ≡ true) × (row ≡ drawn new % rows) × Settled rows old new)
+      ⊎ ((eq (largest near rows) numbers.zero ≡ false) × (new ≡ moved old)
+          × (row ≡ landed (λ i. share (largest near rows) (item near i))
+              (mul binary64 (div binary64 (rounded (pos (drawn new / 2 ^ 11))) (rounded (pos (2 ^ 53)))) (shares (largest near rows) near rows))
+              0 0 rows))
+
+-- The sum of the distances. If that is infinite, a second sum in units of
+-- the largest float breaks ties.
+abbrev pub added : List Float → ℕ → Float
+added near zero = numbers.zero
+added near (suc n) = add binary64 (added near n) (item near n)
+
+abbrev pub scaled : List Float → ℕ → Float
+scaled near zero = numbers.zero
+scaled near (suc n) = add binary64 (scaled near n) (div binary64 (item near n) (of_bits binary64 0x7fefffffffffffff))
+
+abbrev pub burden : List Float → ℕ → Float × Float
+burden near rows = (added near rows, cond (is_finite (added near rows)) numbers.zero (scaled near rows))
+
+abbrev pub lighter : Float × Float → Float × Float → Bool
+lighter a b = lt a.0 b.0 || (eq a.0 b.0 && lt a.1 b.1)
+
+mod _ (width : ℕ) (table : List Float) (rows : ℕ) where
+  -- After so many draws, `best` is the first of the rows that leave the
+  -- smallest burden, which is `lowest`.
+  abbrev pub Tried : (near : List Float) → ℕ → (old new best : ℕ) → Float × Float → Type 0
+  Tried near zero old new best lowest = (new ≡ old) × (best ≡ 0) × (lowest ≡ (inf false, inf false))
+  Tried near (suc t) old new best lowest =
+      (draws held row : ℕ) × (low : Float × Float) × Tried near t old draws held low × Weighted near rows draws row new
+        × (best ≡ cond (eqb t 0 || lighter (burden (shared width table rows row near) rows) low) row held)
+        × (lowest ≡ cond (eqb t 0 || lighter (burden (shared width table rows row near) rows) low)
+            (burden (shared width table rows row near) rows) low)
+
+  -- Greedy k-means++. The first seed is any row, and `n` more follow.
+  abbrev pub Seeded : (trials n old new : ℕ) → List ℕ → Type 0
+  Seeded trials zero old new seeds =
+      (first : ℕ) × (first ≡ drawn new % rows) × Settled rows old new × (seeds ≡ first ∷ [])
+  Seeded trials (suc n) old new seeds =
+      (draws : ℕ) × (before : List ℕ) × (row : ℕ) × (lowest : Float × Float) × Seeded trials n old draws before
+        × Tried (nearness width table rows (shared width table rows) before (unseeded width table rows)) trials draws new row lowest
+        × (seeds ≡ before ++ [ row ])
+
+-- A later start only wins with a smaller inertia, or if all before it failed.
+abbrev pub better : (new held : Result KMeansModel Error) → Result KMeansModel Error
+better (Ok new) (Ok held) = cond (lt new.inertia held.inertia) (Ok new) (Ok held)
+better (Ok new) (Err _) = Ok new
+better (Err _) held = held
+
+-- The best of the first start and `n` more, which share one stream of draws.
+abbrev pub Best : KMeans → Matrix → (n old new : ℕ) → Result KMeansModel Error → Type 0
+Best self x zero old new best =
+    (seeds : List ℕ) × Seeded x.width x.values x.height (trial_count self.k) (self.k - 1) old new seeds × Starts self x seeds best
+Best self x (suc n) old new best =
+    (draws : ℕ) × (held : Result KMeansModel Error) × (seeds : List ℕ) × (next : Result KMeansModel Error)
+      × Best self x n old draws held
+      × Seeded x.width x.values x.height (trial_count self.k) (self.k - 1) draws new seeds
+      × Starts self x seeds next
+      × (best ≡ better next held)
+
+abbrev pub Begins : KMeans → Matrix → Option (ℕ × ℕ) → Result KMeansModel Error → Type 0
+Begins self x None result = Starts self x (farthest_seeds x.width x.values x.height (self.k - 1)) result
+Begins self x (Some (seed, starts)) result =
+    Checked (needs (not (eqb starts 0)) InvalidParameter) (λ it. (last : ℕ) × Best self x (starts - 1) seed last it) result
+
+abbrev pub Fits : KMeans → Matrix → Result KMeansModel Error → Type 0
+Fits self x result = Checked (check_fault self x) (Begins self x self.plus_plus) result
 
 abbrev pub predict_fault : KMeansModel → Matrix → Option Error
 predict_fault self x =
