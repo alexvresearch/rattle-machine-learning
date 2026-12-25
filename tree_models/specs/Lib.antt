@@ -12,13 +12,13 @@ from RattleIeee.Float use Float, binary64
 from RattleIntegers.Integer use pos
 from RattleIeee.Bits use of_bits as float_of_bits
 from native.Bool use eqb, leb, ltb
-from native.List use drop, get_elem?, get_or, length, take
+from native.List use drop, get_elem?, get_or, length, replicate, set, take
 use Rattle.numeric.specs as numbers
 use Rattle.counting.specs as counting
 use Rattle.wire.specs as wire
-from Rattle.core.specs.Numbers.F64 use to_bits
+from Rattle.core.specs.Numbers.F64 use abs, to_bits
 from Rattle.core.specs.Traits.Cmp use IsAtMost
-from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.Logic use ◌↔◌, ◌⊎◌, ◌≢◌
 from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite, least
 from std.List use List, [], ◌∷◌, ◌++◌, Perm, Permᴰ
@@ -733,3 +733,157 @@ TreesSaved saves (tree ∷ rest) bytes =
 abbrev pub ForestSaved : {M : Type 0} → (M → List ℕ → Type 0) → ℕ → List M → List ℕ → Type 0
 ForestSaved saves name trees bytes =
     (own : List ℕ) × TreesSaved saves trees own × (bytes ≡ 82 ∷ 70 ∷ name ∷ 49 ∷ wire.word (length trees) ++ own)
+
+-- ---- Loading. These give what the bytes stand for, or nothing if they
+-- cannot be loaded.
+
+-- What was read, or the one error of every reader.
+abbrev pub Gives : {A : Type 0} → Result A Error → Option A → Type 0
+Gives (Ok it) read = read ≡ Some it
+Gives (Err error) read = (error ≡ InvalidModel) × (read ≡ None)
+
+abbrev pub one : Float
+one = float_of_bits binary64 4607182418800017408
+
+-- Shares sum to one, up to four rounding steps for each.
+abbrev pub sums_to_one : Float → ℕ → Bool
+sums_to_one sum n =
+    le (abs (sub binary64 sum one))
+      (mul binary64 (mul binary64 (float_of_bits binary64 4616189618054758400) (float_of_bits binary64 4372995238176751616)) (float n))
+
+-- Class labels, each at least `least` and above the one before.
+abbrev pub labels_from : ℕ → ℕ → List ℕ → wire.Parsed (List ℕ)
+labels_from zero least left = Some ([], left)
+labels_from (suc more) least left =
+    wire.and_then (wire.next_size left) (λ label.
+      cond (ltb label.0 least) None
+        (wire.and_then (labels_from more (suc label.0) label.1) (λ rest. Some (label.0 ∷ rest.0, rest.1))))
+
+-- Entries of a leaf: rising places in the class list, each with a share above zero and up to one.
+abbrev pub entries_from : ℕ → ℕ → ℕ → List ℕ → wire.Parsed (List (ℕ × Float))
+entries_from classes zero least left = Some ([], left)
+entries_from classes (suc more) least left =
+    wire.and_then (wire.next_size left) (λ column.
+      wire.and_then (wire.next_number column.1) (λ share.
+        cond (ltb column.0 least || not (ltb column.0 classes) || le share.0 numbers.zero || lt one share.0) None
+          (wire.and_then (entries_from classes more (suc column.0) share.1) (λ rest. Some ((column.0, share.0) ∷ rest.0, rest.1)))))
+
+-- The first class with the greatest share.
+abbrev pub leader : ℕ → Float → List (ℕ × Float) → ℕ
+leader winner best [] = winner
+leader winner best (entry ∷ rest) = cond (lt best entry.1) (leader entry.0 entry.1 rest) (leader winner best rest)
+
+abbrev pub gathered_shares : Float → List (ℕ × Float) → Float
+gathered_shares sum [] = sum
+gathered_shares sum (entry ∷ rest) = gathered_shares (add binary64 sum (numbers.number entry.1)) rest
+
+abbrev pub vote_of : List (ℕ × Float) → classifier-Vote
+vote_of entries = record { winner = leader 0 numbers.zero entries; probabilities = entries; }
+
+abbrev pub read_vote : ℕ → List ℕ → wire.Parsed classifier-Vote
+read_vote classes left =
+    wire.and_then (wire.next_size left) (λ n.
+      cond (eqb n.0 0 || ltb classes n.0 || ltb (length n.1 / 16) n.0) None
+        (wire.and_then (entries_from classes n.0 0 n.1) (λ entries.
+          cond (sums_to_one (gathered_shares numbers.zero entries.0) n.0) (Some (vote_of entries.0, entries.1)) None)))
+
+abbrev pub is_share : Float → Bool
+is_share share = not (lt share numbers.zero || lt one share)
+
+abbrev pub all_shares : List Float → Bool
+all_shares [] = true
+all_shares (share ∷ rest) = is_share share && all_shares rest
+
+-- The importances of all columns: shares that sum to one, or all zero.
+abbrev pub read_importances : ℕ → List ℕ → wire.Parsed (List Float)
+read_importances width left =
+    wire.and_then (wire.next_many wire.next_number width left) (λ shares.
+      cond (all_shares shares.0
+          && (eq (total shares.0 (length shares.0)) numbers.zero || sums_to_one (total shares.0 (length shares.0)) width))
+        (Some shares) None)
+
+-- A node is a zero and its leaf, or a one, a column and a cut. A split takes
+-- the next two places for its children.
+abbrev pub read_split : {L : Type 0} → ℕ → ℕ → List ℕ → wire.Parsed (Node L)
+read_split width next left =
+    wire.and_then (wire.next_size left) (λ feature.
+      cond (ltb feature.0 width)
+        (wire.and_then (wire.next_number feature.1) (λ threshold. Some (Split feature.0 threshold.0 next, threshold.1)))
+        None)
+
+abbrev pub read_node : {L : Type 0} → (List ℕ → wire.Parsed L) → ℕ → ℕ → List ℕ → wire.Parsed (Node L)
+read_node read width next left =
+    wire.and_then (wire.next_byte left) (λ kind.
+      cond (eqb kind.0 0) (wire.and_then (read kind.1) (λ leaf. Some (Leaf leaf.0, leaf.1)))
+        (cond (eqb kind.0 1) (read_split width next kind.1) None))
+
+-- Nodes until every place is taken. Each takes a byte or more, so there are
+-- at most `fuel` when that many bytes are left.
+abbrev pub read_nodes : {L : Type 0} → (List ℕ → wire.Parsed L) → ℕ → ℕ → ℕ → ℕ → List ℕ → wire.Parsed (List (Node L))
+read_nodes read width zero placed next left = cond (ltb placed next) None (Some ([], left))
+read_nodes read width (suc fuel) placed next left =
+    cond (ltb placed next)
+      (wire.and_then (read_node read width next left) (λ node.
+        wire.and_then (read_nodes read width fuel (suc placed) (after next node.0) node.1) (λ rest. Some (node.0 ∷ rest.0, rest.1))))
+      (Some ([], left))
+
+-- The level of the last node. A level ends at the last place that was taken when it began.
+abbrev pub levels : {L : Type 0} → ℕ → ℕ → ℕ → ℕ → List (Node L) → ℕ
+levels placed next end depth [] = depth
+levels placed next end depth (node ∷ rest) =
+    cond (eqb placed end) (levels (suc placed) (after next node) next (suc depth) rest) (levels (suc placed) (after next node) end depth rest)
+
+abbrev pub splits_on : {L : Type 0} → ℕ → List (Node L) → Bool
+splits_on feature [] = false
+splits_on feature (Leaf _ ∷ rest) = splits_on feature rest
+splits_on feature (Split column _ _ ∷ rest) = eqb column feature || splits_on feature rest
+
+-- Columns that no node splits on have no importance.
+abbrev pub idle_clear : {L : Type 0} → List (Node L) → List Float → ℕ → Bool
+idle_clear nodes importances zero = true
+idle_clear nodes importances (suc j) =
+    idle_clear nodes importances j && (splits_on j nodes || eq (numbers.item importances j) numbers.zero)
+
+-- Every cut lies inside the limits that the cuts above it leave, so each leaf can be reached.
+abbrev pub path_ok : {L : Type 0} → Option (Node L) → List (Float × Float) → (ℕ → List (Float × Float) → Bool) → Bool
+path_ok None limits below = false
+path_ok (Some (Leaf _)) limits below = true
+path_ok (Some (Split j cut left)) limits below =
+    not (le cut (get_or limits j (numbers.zero, numbers.zero)).0) && not (le (get_or limits j (numbers.zero, numbers.zero)).1 cut)
+      && below left (set limits j ((get_or limits j (numbers.zero, numbers.zero)).0, cut))
+      && below (left + 1) (set limits j (cut, (get_or limits j (numbers.zero, numbers.zero)).1))
+
+abbrev pub paths_ok : {L : Type 0} → List (Node L) → ℕ → ℕ → List (Float × Float) → Bool
+paths_ok nodes zero i limits = false
+paths_ok nodes (suc fuel) i limits = path_ok (get_elem? nodes i) limits (paths_ok nodes fuel)
+
+-- Above minus infinity and up to the greatest number.
+abbrev pub any_cut : Float × Float
+any_cut = (float_of_bits binary64 18442240474082181120, float_of_bits binary64 9218868437227405311)
+
+abbrev pub reachable : {L : Type 0} → List (Node L) → ℕ → Bool
+reachable nodes width = paths_ok nodes (length nodes) 0 (replicate width any_cut)
+
+abbrev pub head_fits : Bool → ℕ → ℕ → ℕ → Bool
+head_fits classifier width count words =
+    not (eqb width 0) && not (ltb words width) && not (ltb (words - width) count) && cond classifier (ltb 0 count) (eqb count 0)
+
+abbrev pub tree_of : {L : Type 0} → ℕ → List ℕ → List Float → List (Node L) → List ℕ → Option (grow-Tree L × List ℕ)
+tree_of width classes importances nodes left =
+    cond (eqb (length left) 0 && idle_clear nodes importances width && reachable nodes width)
+      (Some (record { nodes = nodes; depth = levels 0 1 1 0 nodes; importances = importances; }, classes)) None
+
+abbrev pub read_body : {L : Type 0} → (List ℕ → wire.Parsed L) → ℕ → ℕ → List ℕ → Option (grow-Tree L × List ℕ)
+read_body read width count left =
+    wire.and_then (labels_from count 0 left) (λ classes.
+      wire.and_then (read_importances width classes.1) (λ importances.
+        wire.and_then (read_nodes read width (length importances.1) 0 1 importances.1) (λ nodes.
+          tree_of width classes.0 importances.0 nodes.0 nodes.1)))
+
+-- The tree and the classes that a whole file holds.
+abbrev pub read_tree : {L : Type 0} → (ℕ → List ℕ → wire.Parsed L) → Bool → List ℕ → Option (grow-Tree L × List ℕ)
+read_tree read classifier bytes =
+    wire.and_then (wire.next_exact (82 ∷ 77 ∷ 84 ∷ 49 ∷ []) bytes) (λ start.
+      wire.and_then (wire.next_size start) (λ width.
+        wire.and_then (wire.next_size width.1) (λ count.
+          cond (head_fits classifier width.0 count.0 (length count.1 / 8)) (read_body (read count.0) width.0 count.0 count.1) None)))

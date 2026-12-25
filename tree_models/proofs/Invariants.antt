@@ -3,13 +3,15 @@ mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.tree_models.crate.given {𝓁} as goal
 use Rattle.tree_models.specs as specs
 use Rattle.wire.specs as wire
+from Rattle.wire.specs.Saved use joined
+from Rattle.tree_models.crate.proofs.Loading use all_enough, stacked, walked
 use Rattle.tables.specs as faults
 use Rattle.tree_models.types as types
 use Rattle.numeric.specs as numbers
 from Rattle.core.specs.Traits.Cmp use IsAtMost
 from RattleIeee.Float use Float, is_nan
 from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
-from Rattle.numeric.types use Leaf, Split
+from Rattle.numeric.types use Leaf, Node, Split
 from RattleGenerated.Prelude use Ok, Option, None, Some, ⊤
 from native.List use drop, get_elem?, get_or, length, take
 from RattleIeee.Arithmetic use add, div
@@ -49,6 +51,12 @@ classifier-impl-Answer-for-Vote-read = record {
     under : (i : ℕ) (item : ℕ × Float) → get_elem? now.probabilities i ≡ Some item → item.0 < now.first;
     rising : specs.Ordered (λ (one two : ℕ × Float). one.0 ≤ two.0) now.probabilities;
     held : now.r-initial.old.left.now ≡ specs.shares now.probabilities ++ now.r.old.left.now;
+    read : (more : ℕ) × (length now.probabilities + more ≡ now.n)
+      × (specs.entries_from now.classes now.n 0 now.r-initial.old.left.now
+          ≡ joined now.probabilities (specs.entries_from now.classes more now.first now.r.old.left.now));
+    leads : (rest : List (ℕ × Float)) → specs.leader 0 numbers.zero (now.probabilities ++ rest) ≡ specs.leader now.winner now.best rest;
+    sums : (rest : List (ℕ × Float))
+      → specs.gathered_shares numbers.zero (now.probabilities ++ rest) ≡ specs.gathered_shares now.sum rest;
   };
 }
 
@@ -544,14 +552,22 @@ saved-check_paths generics = record {
     long : length now.limits ≡ now.width;
     steps : (i : ℕ) (step : types.saved-Step) → get_elem? now.work i ≡ Some step
       → specs.Allowed (length now.nodes.now) now.width step;
+    walk : (pending : List (ℕ × types.saved-Step)) × (now.work ≡ stacked pending) × all_enough (length now.nodes.now) pending
+      × (specs.reachable now.nodes.now now.width ≡ walked now.nodes.now pending now.limits);
   };
 }
 
 abbrev pub saved-read_classes : goal.saved-read_classes-given {0}
 saved-read_classes = record { 
   loop-classes = λ now. (length now.classes ≤ now.count)
-    × (now.args.r.old.left.now ≡ wire.words now.classes ++ now.r.old.left.now);
+    × (now.args.r.old.left.now ≡ wire.words now.classes ++ now.r.old.left.now)
+    × (more : ℕ) × (least : ℕ) × (length now.classes + more ≡ now.count)
+    × (((length now.classes ≡ 0) × (least ≡ 0)) ⊎ ((0 < length now.classes) × (least ≡ suc now.least)))
+    × (specs.labels_from now.count 0 now.args.r.old.left.now ≡ joined now.classes (specs.labels_from more least now.r.old.left.now));
 }
+
+abbrev pub saved-read_shares : goal.saved-read_shares-given {0}
+saved-read_shares = record { loop-i = λ now. specs.all_shares now.shares ≡ specs.all_shares (drop now.i now.shares); }
 
 abbrev pub saved-decode : (generics : _) → goal.saved-decode-given {0} generics
 saved-decode generics = record {
@@ -566,8 +582,15 @@ saved-decode generics = record {
     linked : specs.Linked now.nodes;
     places : now.next ≡ specs.reach 1 now.nodes;
     held : (own : List ℕ) × specs.NodesSaved generics.L-Answer.saves 1 now.nodes own × (now.r-initial.left.now ≡ own ++ now.r.left.now);
+    read : (fuel : ℕ) × (length now.r.left.now ≤ fuel)
+      × (specs.read_tree generics.L-Answer.reads now.classifier now.bytes.now
+          ≡ wire.and_then (joined now.nodes (specs.read_nodes (generics.L-Answer.reads now.count) now.width fuel (length now.nodes) now.next now.r.left.now))
+              (λ nodes. specs.tree_of now.width now.classes now.importances nodes.0 nodes.1));
+    depths : (rest : List (Node generics.L.Value))
+      → specs.levels 0 1 1 0 (now.nodes ++ rest) ≡ specs.levels (length now.nodes) now.next now.level_end now.depth rest;
+    marks : (feature : ℕ) → feature < now.width → get_or now.used feature false ≡ specs.splits_on feature now.nodes;
   };
-  loop-j = λ _. ⊤;
+  loop-j = λ now. specs.idle_clear now.nodes now.importances now.j ≡ true;
 }
 
 abbrev pub saved-encode : (generics : _) → goal.saved-encode-given {0} generics

@@ -15,9 +15,11 @@ use wire::{floats, put_size, sizes, Reader, Snapshot};
 
 ghost { use Rattle.numeric.specs as numbers };
 ghost { use Rattle.wire.specs as wire_specs };
+ghost { use Rattle.tables.types as tables_types };
+ghost { from std.Bool use false, true };
 ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
 ghost { from Rattle.numeric.types use Leaf };
-ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from RattleGenerated.Prelude use Err, Ok, Some };
 ghost { from native.List use get_elem?, length };
 ghost { from std.List use [], ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
@@ -50,7 +52,9 @@ fn encode<L: Answer>(tree: &Tree<L>, classes: &[usize]) -> Vec<u8>
 }
 
 /// Whether shares add up to one, up to rounding.
-pub(crate) fn normalized(sum: f64, n: usize) -> bool {
+pub(crate) fn normalized(sum: f64, n: usize) -> bool
+    ensures { result ≡ specs.sums_to_one (numbers.number sum) n }
+{
     plain(float(sum) - float(1.0)).abs() <= plain(float(4.0) * float(f64::EPSILON) * count(n))
 }
 
@@ -66,6 +70,12 @@ enum Step {
 // Visit iteratively so a deep snapshot cannot exhaust the call stack.
 fn check_paths<L>(nodes: &[Node<L>], width: usize) -> Result<(), Error>
     requires tree { numbers.IsTree width nodes.now }
+    ensures told {
+        elim result [
+          | Err error ↦ (error ≡ tables_types.Error.InvalidModel) × (specs.reachable nodes.now width ≡ false)
+          | Ok _ ↦ specs.reachable nodes.now width ≡ true
+          ]
+    }
 {
     let mut limits = vec![(f64::NEG_INFINITY, f64::MAX); width];
     let mut work = vec![Step::Visit(0)];
@@ -93,6 +103,7 @@ fn check_paths<L>(nodes: &[Node<L>], width: usize) -> Result<(), Error>
 fn read_classes(r: &mut Reader, count: usize) -> Result<Vec<usize>, Error>
     ensures long { (it : _) → result ≡ Ok it → length it ≡ count }
     ensures held { (it : _) → result ≡ Ok it → r.old.left.now ≡ wire_specs.words it ++ r.new.left.now }
+    ensures told { wire_specs.Reads result (specs.labels_from count 0 r.old.left.now) r.new.left.now }
 {
     let mut classes = Vec::with_capacity(count);
     let mut least = 0usize;
@@ -109,6 +120,7 @@ fn read_classes(r: &mut Reader, count: usize) -> Result<Vec<usize>, Error>
 fn read_shares(r: &mut Reader, width: usize) -> Result<Vec<f64>, Error>
     ensures long { (it : _) → result ≡ Ok it → length it ≡ width }
     ensures held { (it : _) → result ≡ Ok it → r.old.left.now ≡ wire_specs.packed it ++ r.new.left.now }
+    ensures told { wire_specs.Reads result (specs.read_importances width r.old.left.now) r.new.left.now }
 {
     let shares = r.vector(width)?;
     let mut i = 0usize;
@@ -131,6 +143,7 @@ fn decode<L: Answer + Drop>(bytes: &[u8], classifier: bool) -> Result<(Tree<L>, 
     ensures none { (it : _) → result ≡ Ok it → classifier ≡ false → it.1 ≡ [] }
     ensures linked { (it : _) → result ≡ Ok it → specs.Linked it.0.nodes }
     ensures loaded { (it : _) → result ≡ Ok it → specs.TreeSaved L-Answer.saves it.1 it.0 bytes.now }
+    ensures told { specs.Gives result (specs.read_tree L-Answer.reads classifier bytes.now) }
 {
     let mut r = Reader::new(bytes);
     r.expect(&[b'R', b'M', b'T', b'1'])?;

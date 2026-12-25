@@ -8,6 +8,7 @@ use tables::{Error, Matrix};
 use wire::Reader;
 
 ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.wire.specs as wire_specs };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌ };
 ghost { from RattleIeee.Float use Float };
 ghost { from Rattle.numeric.types use Leaf };
@@ -26,6 +27,9 @@ pub(crate) trait Answer {
     // The bytes that it writes.
     ghost saves: { Self → List ℕ → Type 0 };
 
+    // What bytes stand for with this many classes, and the bytes after it.
+    ghost reads: { ℕ → List ℕ → wire_specs.Parsed Self };
+
     fn write(&self, out: &mut Vec<u8>)
         ensures saved { (own : List ℕ) × saves self.now own × (out.new ≡ out.old ++ own) };
 
@@ -33,7 +37,8 @@ pub(crate) trait Answer {
         ensures { (it : _) → result ≡ Ok it → fits classes it }
         ensures loaded {
             (it : _) → result ≡ Ok it → (own : List ℕ) × saves it own × (r.old.left.now ≡ own ++ r.new.left.now)
-        };
+        }
+        ensures told { wire_specs.Reads result (reads classes r.old.left.now) r.new.left.now };
 }
 
 #[derive(Clone, Debug, Drop)]

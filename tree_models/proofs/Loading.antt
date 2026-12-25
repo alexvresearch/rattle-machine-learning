@@ -1,0 +1,424 @@
+-- What bytes load as, read piece by piece.
+mod Loading where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.numeric.specs as numbers
+use Rattle.tree_models.specs as specs
+use Rattle.wire.specs as wire
+from Rattle.tables.types use Error
+from Rattle.tables.types.Error use InvalidModel
+from Rattle.wire.specs.Saved use joined
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from RattleIeee.Arithmetic use add
+from RattleIeee.Compare use eq, le, lt
+from RattleIeee.Float use Float, binary64, fin, inf, nan
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, set, take
+from Rattle.numeric.types use Leaf, Node, Split
+from Rattle.tree_models.types use Set, Visit, saved-Step
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+-- One more item moves from the rest to what was read before.
+pub join-more : {A : Type 0} (before : List A) (value : A) (parsed : wire.Parsed (List A))
+    → joined (before ++ [ value ]) parsed ≡ joined before (wire.and_then parsed (λ rest. Some (value ∷ rest.0, rest.1)))
+join-more before value None = refl
+join-more before value (Some (list, bytes)) = ap (λ it. Some (it, bytes)) (append_assoc before [ value ] list)
+
+pub joined-none : {A : Type 0} (parsed : wire.Parsed (List A)) → joined [] parsed ≡ parsed
+joined-none None = refl
+joined-none (Some (list, bytes)) = refl
+
+-- What a reader gave, as what its parser says.
+pub gave : {A : Type 0} (result : Result A Error) (it : A) (parsed : wire.Parsed A) (left : List ℕ) → result ≡ Ok it
+    → wire.Reads result parsed left → parsed ≡ Some (it, left)
+gave {A = A} result it parsed left is told = subst (λ (it : Result A Error). wire.Reads it parsed left) is told
+
+pub refused : {A : Type 0} (result : Result A Error) (error : Error) (parsed : wire.Parsed A) (left : List ℕ) → result ≡ Err error
+    → wire.Reads result parsed left → (error ≡ InvalidModel) × (parsed ≡ None)
+refused {A = A} result error parsed left is told = subst (λ (it : Result A Error). wire.Reads it parsed left) is told
+
+-- ---- Class labels
+
+pub labels-step : (more least label : ℕ) (left rest : List ℕ) → wire.next_size left ≡ Some (label, rest) → least ≤ label
+    → specs.labels_from (suc more) least left ≡ wire.and_then (specs.labels_from more (suc label) rest) (λ it. Some (label ∷ it.0, it.1))
+labels-step more least label left rest is up =
+    let fine : ltb label least ≡ false = grind only up in grind only (is, fine)
+
+pub labels-ended : (more least : ℕ) (left : List ℕ) → wire.next_size left ≡ None → specs.labels_from (suc more) least left ≡ None
+labels-ended more least left is = grind only is
+
+pub labels-low : (more least label : ℕ) (left rest : List ℕ) → wire.next_size left ≡ Some (label, rest) → label < least
+    → specs.labels_from (suc more) least left ≡ None
+labels-low more least label left rest is down =
+    let low : ltb label least ≡ true = grind only down in grind only (is, low)
+
+-- ---- The entries of a leaf
+
+abbrev pub bad_entry : ℕ → ℕ → ℕ → Float → Bool
+bad_entry classes least column share = ltb column least || not (ltb column classes) || le share numbers.zero || lt specs.one share
+
+pub entries-step : (classes more least column : ℕ) (share : Float) (left middle rest : List ℕ)
+    → wire.next_size left ≡ Some (column, middle) → wire.next_number middle ≡ Some (share, rest) → bad_entry classes least column share ≡ false
+    → specs.entries_from classes (suc more) least left
+      ≡ wire.and_then (specs.entries_from classes more (suc column) rest) (λ it. Some ((column, share) ∷ it.0, it.1))
+entries-step classes more least column share left middle rest one two fine = grind only (one, two, fine)
+
+pub entries-bad : (classes more least column : ℕ) (share : Float) (left middle rest : List ℕ)
+    → wire.next_size left ≡ Some (column, middle) → wire.next_number middle ≡ Some (share, rest) → bad_entry classes least column share ≡ true
+    → specs.entries_from classes (suc more) least left ≡ None
+entries-bad classes more least column share left middle rest one two bad = grind only (one, two, bad)
+
+pub entries-ended : (classes more least : ℕ) (left : List ℕ) → wire.next_size left ≡ None → specs.entries_from classes (suc more) least left ≡ None
+entries-ended classes more least left is = grind only is
+
+pub entries-cut : (classes more least column : ℕ) (left middle : List ℕ) → wire.next_size left ≡ Some (column, middle)
+    → wire.next_number middle ≡ None → specs.entries_from classes (suc more) least left ≡ None
+entries-cut classes more least column left middle one two = grind only (one, two)
+
+-- ---- Importances
+
+pub equal-number : (x y : Float) → eq (numbers.number x) y ≡ eq x y
+equal-number (fin _ _ _) y = refl
+equal-number (inf _) y = refl
+equal-number (nan _ _ _) y = refl
+
+-- ---- Nodes
+
+pub node-leaf : {L : Type 0} (read : List ℕ → wire.Parsed L) (width next kind : ℕ) (leaf : L) (left middle rest : List ℕ)
+    → wire.next_byte left ≡ Some (kind, middle) → kind ≡ 0 → read middle ≡ Some (leaf, rest)
+    → specs.read_node read width next left ≡ Some (Leaf leaf, rest)
+node-leaf read width next kind leaf left middle rest one zero-kind two = grind only (one, zero-kind, two)
+
+pub node-split : {L : Type 0} (read : List ℕ → wire.Parsed L) (width next kind feature : ℕ) (cut : Float) (left middle after rest : List ℕ)
+    → wire.next_byte left ≡ Some (kind, middle) → kind ≡ 1 → wire.next_size middle ≡ Some (feature, after) → feature < width
+    → wire.next_number after ≡ Some (cut, rest) → specs.read_node read width next left ≡ Some (Split feature cut next, rest)
+node-split read width next kind feature cut left middle after rest one is two small three =
+    let fine : ltb feature width ≡ true = grind only small in grind only (one, is, two, fine, three)
+
+pub node-ended : {L : Type 0} (read : List ℕ → wire.Parsed L) (width next : ℕ) (left : List ℕ) → wire.next_byte left ≡ None
+    → specs.read_node read width next left ≡ None
+node-ended read width next left is = grind only is
+
+pub node-no-leaf : {L : Type 0} (read : List ℕ → wire.Parsed L) (width next kind : ℕ) (left middle : List ℕ)
+    → wire.next_byte left ≡ Some (kind, middle) → kind ≡ 0 → read middle ≡ None → specs.read_node read width next left ≡ None
+node-no-leaf read width next kind left middle one is two = grind only (one, is, two)
+
+pub node-no-split : {L : Type 0} (read : List ℕ → wire.Parsed L) (width next kind : ℕ) (left middle : List ℕ)
+    → wire.next_byte left ≡ Some (kind, middle) → kind ≡ 1 → specs.read_split {L = L} width next middle ≡ None
+    → specs.read_node read width next left ≡ None
+node-no-split read width next kind left middle one is two = grind only (one, is, two)
+
+pub node-other : {L : Type 0} (read : List ℕ → wire.Parsed L) (width next kind : ℕ) (left middle : List ℕ)
+    → wire.next_byte left ≡ Some (kind, middle) → kind ≢ 0 → kind ≢ 1 → specs.read_node read width next left ≡ None
+node-other read width next kind left middle one zero-kind one-kind =
+    let a = (eqb-eq-false_iff kind 0).1 zero-kind in let b = (eqb-eq-false_iff kind 1).1 one-kind in grind only (one, a, b)
+
+pub split-ended : {L : Type 0} (width next : ℕ) (left : List ℕ) → wire.next_size left ≡ None → specs.read_split {L = L} width next left ≡ None
+split-ended width next left is = grind only is
+
+pub split-wide : {L : Type 0} (width next feature : ℕ) (left rest : List ℕ) → wire.next_size left ≡ Some (feature, rest) → width ≤ feature
+    → specs.read_split {L = L} width next left ≡ None
+split-wide width next feature left rest is over = let bad : ltb feature width ≡ false = grind only over in grind only (is, bad)
+
+pub split-cut : {L : Type 0} (width next feature : ℕ) (left rest : List ℕ) → wire.next_size left ≡ Some (feature, rest)
+    → wire.next_number rest ≡ None → specs.read_split {L = L} width next left ≡ None
+split-cut width next feature left rest one two = grind
+
+pub nodes-step : {L : Type 0} (read : List ℕ → wire.Parsed L) (width fuel placed next : ℕ) (left rest : List ℕ) (node : Node L)
+    → placed < next → length left ≤ fuel → length rest < length left → specs.read_node read width next left ≡ Some (node, rest)
+    → (less : ℕ) × (length rest ≤ less) × (specs.read_nodes read width fuel placed next left
+        ≡ wire.and_then (specs.read_nodes read width less (suc placed) (specs.after next node) rest) (λ it. Some (node ∷ it.0, it.1)))
+nodes-step read width zero placed next left rest node room most fewer is = absurd (omega only (most, fewer))
+nodes-step read width (suc fuel) placed next left rest node room most fewer is =
+    let more : ltb placed next ≡ true = grind only room in
+    (fuel, omega only (most, fewer), grind only (more, is))
+
+pub nodes-broken : {L : Type 0} (read : List ℕ → wire.Parsed L) (width fuel placed next : ℕ) (left : List ℕ)
+    → placed < next → specs.read_node read width next left ≡ None → specs.read_nodes read width fuel placed next left ≡ None
+nodes-broken read width zero placed next left room is = let more : ltb placed next ≡ true = grind only room in grind only more
+nodes-broken read width (suc fuel) placed next left room is = let more : ltb placed next ≡ true = grind only room in grind only (more, is)
+
+pub nodes-ended : {L : Type 0} (read : List ℕ → wire.Parsed L) (width fuel placed next : ℕ) (left : List ℕ) → next ≤ placed
+    → specs.read_nodes read width fuel placed next left ≡ Some ([], left)
+nodes-ended read width zero placed next left full = let more : ltb placed next ≡ false = grind only full in grind only more
+nodes-ended read width (suc fuel) placed next left full = let more : ltb placed next ≡ false = grind only full in grind only more
+
+-- ---- Columns that are split on
+
+pub splits-leaf : {L : Type 0} (feature : ℕ) (nodes : List (Node L)) (leaf : L)
+    → specs.splits_on feature (nodes ++ [ Leaf leaf ]) ≡ specs.splits_on feature nodes
+splits-leaf feature [] leaf = refl
+splits-leaf feature (Leaf _ ∷ rest) leaf = splits-leaf feature rest leaf
+splits-leaf feature (Split column _ _ ∷ rest) leaf = ap (λ it. eqb column feature || it) (splits-leaf feature rest leaf)
+
+pub splits-split : {L : Type 0} (feature : ℕ) (nodes : List (Node L)) (column left : ℕ) (cut : Float)
+    → specs.splits_on feature (nodes ++ [ Split column cut left ]) ≡ (specs.splits_on feature nodes || eqb column feature)
+splits-split feature [] column left cut = or-false (eqb column feature)
+  where
+    or-false : (it : Bool) → (it || false) ≡ it
+    or-false true = refl
+    or-false false = refl
+splits-split feature (Leaf _ ∷ rest) column left cut = splits-split feature rest column left cut
+splits-split feature (Split other _ _ ∷ rest) column left cut =
+    ap (λ it. eqb other feature || it) (splits-split feature rest column left cut)
+      ∙ turn (eqb other feature) (specs.splits_on feature rest) (eqb column feature)
+  where
+    turn : (a b c : Bool) → (a || (b || c)) ≡ ((a || b) || c)
+    turn true b c = refl
+    turn false b c = refl
+
+pub marked : (used : List Bool) (column feature : ℕ) (split : Bool) → column < length used → get_or used feature false ≡ split
+    → get_or (set used column true) feature false ≡ (split || eqb column feature)
+marked used column feature split inside before = elim (same_or_not column feature) [
+    | inl same ↦
+        let hit : eqb column feature ≡ true = (eqb-eq-true_iff column feature).1 same in
+        ap (λ it. get_or (set used column true) it false) (sym same) ∙ get_or-set_same used column true false inside
+          ∙ sym (ap (λ it. split || it) hit ∙ or-true split)
+    | inr apart ↦
+        let miss : eqb column feature ≡ false = (eqb-eq-false_iff column feature).1 apart in
+        get_or-set-ne used column feature true false apart ∙ before ∙ sym (ap (λ it. split || it) miss ∙ or-false split)
+    ]
+  where
+    or-true : (it : Bool) → (it || true) ≡ true
+    or-true true = refl
+    or-true false = refl
+    or-false : (it : Bool) → (it || false) ≡ it
+    or-false true = refl
+    or-false false = refl
+
+pub idle-broken : {L : Type 0} (nodes : List (Node L)) (importances : List Float) (width j : ℕ) → j < width
+    → (specs.splits_on j nodes || eq (numbers.item importances j) numbers.zero) ≡ false → specs.idle_clear nodes importances width ≡ false
+idle-broken nodes importances zero j below bad = absurd (omega only below)
+idle-broken nodes importances (suc width) j below bad = elim (same_or_not j width) [
+    | inl same ↦ ap (λ it. specs.idle_clear nodes importances width && (specs.splits_on it nodes || eq (numbers.item importances it) numbers.zero)) (sym same)
+        ∙ ap (λ it. specs.idle_clear nodes importances width && it) bad ∙ and-false (specs.idle_clear nodes importances width)
+    | inr apart ↦ ap (λ it. it && (specs.splits_on width nodes || eq (numbers.item importances width) numbers.zero))
+        (idle-broken nodes importances width j (omega only (below, apart)) bad)
+    ]
+  where
+    and-false : (it : Bool) → (it && false) ≡ false
+    and-false true = refl
+    and-false false = refl
+
+-- ---- Paths
+
+-- The steps to come, the next one last.
+abbrev pub stacked : List (ℕ × saved-Step) → List saved-Step
+stacked [] = []
+stacked (step ∷ rest) = stacked rest ++ [ step.1 ]
+
+-- What the steps to come find.
+abbrev pub walked : {L : Type 0} → List (Node L) → List (ℕ × saved-Step) → List (Float × Float) → Bool
+walked nodes [] limits = true
+walked nodes ((fuel, Visit i) ∷ rest) limits = specs.paths_ok nodes fuel i limits && walked nodes rest limits
+walked nodes ((fuel, Set feature low high) ∷ rest) limits = walked nodes rest (set limits feature (low, high))
+
+abbrev pub enough : ℕ → ℕ × saved-Step → Type 0
+enough count (fuel, Visit i) = count ≤ i + fuel
+enough count (fuel, Set feature low high) = 0 ≤ fuel
+
+abbrev pub all_enough : ℕ → List (ℕ × saved-Step) → Type 0
+all_enough count [] = 0 ≤ count
+all_enough count (step ∷ rest) = enough count step × all_enough count rest
+
+take-old : {A : Type 0} (list : List A) (last : A) → take (length list) (list ++ [ last ]) ≡ list
+take-old [] last = refl
+take-old (first ∷ rest) last = ap (λ (it : List _). first ∷ it) (take-old rest last)
+
+at-last : {A : Type 0} (list : List A) (last : A) → get_elem? (list ++ [ last ]) (length list) ≡ Some last
+at-last [] last = refl
+at-last (first ∷ rest) last = at-last rest last
+
+less-one : {A : Type 0} (list : List A) (last : A) → length (list ++ [ last ]) - 1 ≡ length list
+less-one list last = let long = length-append list [ last ] in omega only long
+
+pub popped : (work : List saved-Step) (pending : List (ℕ × saved-Step)) (step : saved-Step) → work ≡ stacked pending
+    → get_elem? work (length work - 1) ≡ Some step
+    → (fuel : ℕ) × (rest : List (ℕ × saved-Step)) × (pending ≡ (fuel, step) ∷ rest) × (take (length work - 1) work ≡ stacked rest)
+popped work [] step is at = absurd (grind only (ap (λ it. get_elem? it (length it - 1)) (sym is) ∙ at))
+popped work ((fuel, top) ∷ rest) step is at =
+    let place = less-one (stacked rest) top in
+    let same : top ≡ step = some-same (sym (at-last (stacked rest) top) ∙ ap (get_elem? (stacked rest ++ [ top ])) (sym place)
+      ∙ ap (λ it. get_elem? it (length it - 1)) (sym is) ∙ at) in
+    (fuel, rest, ap (λ it. (fuel, it) ∷ rest) same
+      , ap (λ it. take (length it - 1) it) is ∙ ap (λ it. take it (stacked rest ++ [ top ])) place ∙ take-old (stacked rest) top)
+  where
+    some-same : {a b : saved-Step} → Some a ≡ Some b → a ≡ b
+    some-same is = grind only is
+
+pub none-stacked : (pending : List (ℕ × saved-Step)) → stacked pending ≡ [] → pending ≡ []
+none-stacked [] is = refl
+none-stacked (step ∷ rest) is = absurd (let long = ap length is in let more = length-append (stacked rest) [ step.1 ] in omega only (long, more))
+
+pub leaf-walked : {L : Type 0} (nodes : List (Node L)) (fuel i : ℕ) (leaf : L) (limits : List (Float × Float)) (rest : List (ℕ × saved-Step))
+    → length nodes ≤ i + fuel → get_elem? nodes i ≡ Some (Leaf leaf)
+    → walked nodes ((fuel, Visit i) ∷ rest) limits ≡ walked nodes rest limits
+leaf-walked nodes zero i leaf limits rest most at = absurd (let inside = at_bound nodes i at in omega only (inside, most))
+leaf-walked nodes (suc fuel) i leaf limits rest most at =
+    ap (λ it. specs.path_ok it limits (specs.paths_ok nodes fuel) && walked nodes rest limits) at
+
+-- The steps that a split adds.
+abbrev pub children : ℕ → ℕ → Float → ℕ → Float × Float → List (ℕ × saved-Step) → List (ℕ × saved-Step)
+children fuel j cut left bounds rest =
+    (0, Set j bounds.0 cut) ∷ (fuel, Visit left) ∷ (0, Set j cut bounds.1) ∷ (fuel, Visit (left + 1)) ∷ (0, Set j bounds.0 bounds.1) ∷ rest
+
+set-twice : {A : Type 0} (list : List A) (i : ℕ) (a b : A) → set (set list i a) i b ≡ set list i b
+set-twice [] i a b = refl
+set-twice (first ∷ rest) zero a b = refl
+set-twice (first ∷ rest) (suc i) a b = ap (λ (it : List _). first ∷ it) (set-twice rest i a b)
+
+set-back : {A : Type 0} (list : List A) (i : ℕ) (a : A) → get_elem? list i ≡ Some a → set list i a ≡ list
+set-back [] i a at = refl
+set-back (first ∷ rest) zero a at = let same : first ≡ a = grind only at in ap (λ it. it ∷ rest) (sym same)
+set-back (first ∷ rest) (suc i) a at = ap (λ (it : List _). first ∷ it) (set-back rest i a at)
+
+pub read-there : {A : Type 0} (list : List A) (i : ℕ) (a default : A) → get_elem? list i ≡ Some a → get_or list i default ≡ a
+read-there [] i a default at = absurd (grind only at)
+read-there (first ∷ rest) zero a default at = grind only at
+read-there (first ∷ rest) (suc i) a default at = read-there rest i a default at
+
+pub split-walked : {L : Type 0} (nodes : List (Node L)) (fuel i j left : ℕ) (cut : Float) (bounds : Float × Float) (limits : List (Float × Float))
+    (rest : List (ℕ × saved-Step))
+    → length nodes ≤ i + fuel → get_elem? nodes i ≡ Some (Split j cut left) → i < left → get_elem? limits j ≡ Some bounds
+    → le cut bounds.0 ≡ false → le bounds.1 cut ≡ false
+    → (less : ℕ) × (length nodes ≤ left + less) × (walked nodes ((fuel, Visit i) ∷ rest) limits ≡ walked nodes (children less j cut left bounds rest) limits)
+split-walked nodes zero i j left cut bounds limits rest most at down here low high = absurd (let inside = at_bound nodes i at in omega only (inside, most))
+split-walked nodes (suc fuel) i j left cut bounds limits rest most at down here low high =
+    let there = read-there limits j bounds (numbers.zero, numbers.zero) here in
+    let first = set limits j (bounds.0, cut) in
+    let second = set limits j (cut, bounds.1) in
+    let one = specs.paths_ok nodes fuel left first in
+    let two = specs.paths_ok nodes fuel (left + 1) second in
+    let again : set first j (cut, bounds.1) ≡ second = set-twice limits j (bounds.0, cut) (cut, bounds.1) in
+    let back : set (set first j (cut, bounds.1)) j (bounds.0, bounds.1) ≡ limits =
+      ap (λ it. set it j (bounds.0, bounds.1)) again ∙ set-twice limits j (cut, bounds.1) (bounds.0, bounds.1) ∙ set-back limits j bounds here in
+    ( fuel, omega only (most, down)
+    , ap (λ it. specs.path_ok it limits (specs.paths_ok nodes fuel) && walked nodes rest limits) at
+        ∙ ap (λ (it : Float × Float). (not (le cut it.0) && not (le it.1 cut) && specs.paths_ok nodes fuel left (set limits j (it.0, cut))
+              && specs.paths_ok nodes fuel (left + 1) (set limits j (cut, it.1))) && walked nodes rest limits) there
+        ∙ ap₂ (λ a b. (not a && not b && one && two) && walked nodes rest limits) low high
+        ∙ grouped one two (walked nodes rest limits)
+        ∙ ap₂ (λ a b. one && (specs.paths_ok nodes fuel (left + 1) a && walked nodes rest b)) (sym again) (sym back) )
+  where
+    grouped : (a b c : Bool) → ((true && true && a && b) && c) ≡ (a && (b && c))
+    grouped true b c = refl
+    grouped false b c = refl
+
+pub split-off : {L : Type 0} (nodes : List (Node L)) (fuel i j left : ℕ) (cut : Float) (bounds : Float × Float) (limits : List (Float × Float))
+    (rest : List (ℕ × saved-Step))
+    → get_elem? nodes i ≡ Some (Split j cut left) → get_elem? limits j ≡ Some bounds → (le cut bounds.0 ≡ true) ⊎ (le bounds.1 cut ≡ true)
+    → walked nodes ((fuel, Visit i) ∷ rest) limits ≡ false
+split-off nodes zero i j left cut bounds limits rest at here bad = refl
+split-off nodes (suc fuel) i j left cut bounds limits rest at here bad =
+    let there = read-there limits j bounds (numbers.zero, numbers.zero) here in
+    ap (λ it. specs.path_ok it limits (specs.paths_ok nodes fuel) && walked nodes rest limits) at
+      ∙ ap (λ (it : Float × Float). (not (le cut it.0) && not (le it.1 cut) && specs.paths_ok nodes fuel left (set limits j (it.0, cut))
+            && specs.paths_ok nodes fuel (left + 1) (set limits j (cut, it.1))) && walked nodes rest limits) there
+      ∙ off (le cut bounds.0) (le bounds.1 cut) (specs.paths_ok nodes fuel left (set limits j (bounds.0, cut)))
+          (specs.paths_ok nodes fuel (left + 1) (set limits j (cut, bounds.1))) (walked nodes rest limits) bad
+  where
+    off : (a b c d e : Bool) → (a ≡ true) ⊎ (b ≡ true) → ((not a && not b && c && d) && e) ≡ false
+    off true b c d e bad = refl
+    off false true c d e bad = refl
+    off false false c d e (inl is) = absurd (grind only is)
+    off false false c d e (inr is) = absurd (grind only is)
+
+-- ---- The loop over the nodes
+
+pub nodes-stop : {L B : Type 0} (read : List ℕ → wire.Parsed L) (width fuel placed next : ℕ) (left : List ℕ) (nodes : List (Node L))
+    (then-do : List (Node L) × List ℕ → Option B) → placed < next → specs.read_node read width next left ≡ None
+    → wire.and_then (joined nodes (specs.read_nodes read width fuel placed next left)) then-do ≡ None
+nodes-stop read width fuel placed next left nodes then-do room is =
+    ap (λ it. wire.and_then (joined nodes it) then-do) (nodes-broken read width fuel placed next left room is)
+
+pub nodes-go : {L B : Type 0} (read : List ℕ → wire.Parsed L) (width fuel placed next : ℕ) (left rest : List ℕ) (nodes : List (Node L)) (node : Node L)
+    (then-do : List (Node L) × List ℕ → Option B) → placed < next → length left ≤ fuel → length rest < length left
+    → specs.read_node read width next left ≡ Some (node, rest)
+    → (less : ℕ) × (length rest ≤ less)
+      × (wire.and_then (joined nodes (specs.read_nodes read width fuel placed next left)) then-do
+          ≡ wire.and_then (joined (nodes ++ [ node ]) (specs.read_nodes read width less (suc placed) (specs.after next node) rest)) then-do)
+nodes-go read width fuel placed next left rest nodes node then-do room most fewer is =
+    let (less, enough-left, step) = nodes-step read width fuel placed next left rest node room most fewer is in
+    (less, enough-left, ap (λ it. wire.and_then it then-do) (ap (joined nodes) step ∙ sym (join-more nodes node _)))
+
+pub nodes-end : {L B : Type 0} (read : List ℕ → wire.Parsed L) (width fuel placed next : ℕ) (left : List ℕ) (nodes : List (Node L))
+    (then-do : List (Node L) × List ℕ → Option B) → next ≤ placed
+    → wire.and_then (joined nodes (specs.read_nodes read width fuel placed next left)) then-do ≡ then-do (nodes, left)
+nodes-end read width fuel placed next left nodes then-do full =
+    ap (λ it. wire.and_then (joined nodes it) then-do) (nodes-ended read width fuel placed next left full)
+      ∙ ap (λ it. then-do (it, left)) (append-nil nodes)
+
+pub level-one : {L : Type 0} (placed next end depth placed-on next-on end-on depth-on : ℕ) (node : Node L) (rest : List (Node L))
+    → ((placed ≡ end) × (end-on ≡ next) × (depth-on ≡ suc depth)) ⊎ ((placed ≢ end) × (end-on ≡ end) × (depth-on ≡ depth))
+    → placed-on ≡ suc placed → next-on ≡ specs.after next node
+    → specs.levels placed next end depth (node ∷ rest) ≡ specs.levels placed-on next-on end-on depth-on rest
+level-one placed next end depth placed-on next-on end-on depth-on node rest (inl (here, ends, deeper)) one two =
+    ap (λ it. cond it (specs.levels (suc placed) (specs.after next node) next (suc depth) rest) (specs.levels (suc placed) (specs.after next node) end depth rest))
+        ((eqb-eq-true_iff placed end).1 here)
+      ∙ ap₂ (λ a b. specs.levels a b next (suc depth) rest) (sym one) (sym two)
+      ∙ ap₂ (λ a b. specs.levels placed-on next-on a b rest) (sym ends) (sym deeper)
+level-one placed next end depth placed-on next-on end-on depth-on node rest (inr (here, ends, deeper)) one two =
+    ap (λ it. cond it (specs.levels (suc placed) (specs.after next node) next (suc depth) rest) (specs.levels (suc placed) (specs.after next node) end depth rest))
+        ((eqb-eq-false_iff placed end).1 here)
+      ∙ ap₂ (λ a b. specs.levels a b end depth rest) (sym one) (sym two)
+      ∙ ap₂ (λ a b. specs.levels placed-on next-on a b rest) (sym ends) (sym deeper)
+
+-- ---- The whole file
+
+pub head-read : (classifier : Bool) (width count words : ℕ) → width ≢ 0 → width ≤ words → count ≤ words - width
+    → cond classifier (ltb 0 count) (eqb count 0) ≡ true → specs.head_fits classifier width count words ≡ true
+head-read classifier width count words any wide room kind = grind
+
+pub kind-is : (classifier : Bool) (count : ℕ) → ((classifier ≡ true) × (0 < count)) ⊎ ((classifier ≡ false) × (count ≡ 0))
+    → cond classifier (ltb 0 count) (eqb count 0) ≡ true
+kind-is classifier count (inl (yes-it, some-it)) = grind
+kind-is classifier count (inr (no-it, none-it)) = grind
+
+pub file-opened : {L : Type 0} (read : ℕ → List ℕ → wire.Parsed L) (classifier : Bool) (bytes a b c d e : List ℕ) (width count : ℕ)
+    (classes : List ℕ) (importances : List Float)
+    → wire.next_exact (82 ∷ 77 ∷ 84 ∷ 49 ∷ []) bytes ≡ Some a → wire.next_size a ≡ Some (width, b) → wire.next_size b ≡ Some (count, c)
+    → specs.head_fits classifier width count (length c / 8) ≡ true
+    → specs.labels_from count 0 c ≡ Some (classes, d) → specs.read_importances width d ≡ Some (importances, e)
+    → specs.read_tree read classifier bytes
+      ≡ wire.and_then (specs.read_nodes (read count) width (length e) 0 1 e) (λ nodes. specs.tree_of width classes importances nodes.0 nodes.1)
+file-opened read classifier bytes a b c d e width count classes importances one two three fits four five =
+    ap (λ it. wire.and_then it (λ start. wire.and_then (wire.next_size start) (λ width. wire.and_then (wire.next_size width.1) (λ count.
+          cond (specs.head_fits classifier width.0 count.0 (length count.1 / 8)) (specs.read_body (read count.0) width.0 count.0 count.1) None)))) one
+      ∙ ap (λ it. wire.and_then it (λ width. wire.and_then (wire.next_size width.1) (λ count.
+          cond (specs.head_fits classifier width.0 count.0 (length count.1 / 8)) (specs.read_body (read count.0) width.0 count.0 count.1) None))) two
+      ∙ ap (λ it. wire.and_then it (λ count.
+          cond (specs.head_fits classifier width count.0 (length count.1 / 8)) (specs.read_body (read count.0) width count.0 count.1) None)) three
+      ∙ ap (λ it. cond it (specs.read_body (read count) width count c) None) fits
+      ∙ ap (λ it. wire.and_then it (λ classes. wire.and_then (specs.read_importances width classes.1) (λ importances.
+          wire.and_then (specs.read_nodes (read count) width (length importances.1) 0 1 importances.1) (λ nodes.
+            specs.tree_of width classes.0 importances.0 nodes.0 nodes.1)))) four
+      ∙ ap (λ it. wire.and_then it (λ importances.
+          wire.and_then (specs.read_nodes (read count) width (length importances.1) 0 1 importances.1) (λ nodes.
+            specs.tree_of width classes importances.0 nodes.0 nodes.1))) five
+
+pub tree-refused : {L : Type 0} (width : ℕ) (classes : List ℕ) (importances : List Float) (nodes : List (Node L)) (left : List ℕ)
+    → (eqb (length left) 0 && specs.idle_clear nodes importances width && specs.reachable nodes width) ≡ false
+    → specs.tree_of width classes importances nodes left ≡ None
+tree-refused width classes importances nodes left bad =
+    ap (λ it. cond it (Some (record { nodes = nodes; depth = specs.levels 0 1 1 0 nodes; importances = importances; }, classes)) None) bad
+
+pub tree-loaded : {L : Type 0} (width : ℕ) (classes : List ℕ) (importances : List Float) (nodes : List (Node L)) (left : List ℕ)
+    → (eqb (length left) 0 && specs.idle_clear nodes importances width && specs.reachable nodes width) ≡ true
+    → specs.tree_of width classes importances nodes left
+      ≡ Some (record { nodes = nodes; depth = specs.levels 0 1 1 0 nodes; importances = importances; }, classes)
+tree-loaded width classes importances nodes left good =
+    ap (λ it. cond it (Some (record { nodes = nodes; depth = specs.levels 0 1 1 0 nodes; importances = importances; }, classes)) None) good
+
+pub all-of : (a b c : Bool) → a ≡ true → b ≡ true → c ≡ true → (a && b && c) ≡ true
+all-of a b c one two three = grind only (one, two, three)
+
+pub one-off : (a b c : Bool) → (a ≡ false) ⊎ ((b ≡ false) ⊎ (c ≡ false)) → (a && b && c) ≡ false
+one-off false b c is = refl
+one-off true false c is = refl
+one-off true true c (inl is) = absurd (grind only is)
+one-off true true c (inr (inl is)) = absurd (grind only is)
+one-off true true c (inr (inr is)) = is

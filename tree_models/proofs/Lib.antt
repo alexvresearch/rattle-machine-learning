@@ -23,6 +23,9 @@ pub mod Trees
 pub mod Models
 pub mod Forests
 pub mod Refusals
+pub mod Loading
+from Rattle.tree_models.crate.proofs.Loading use all-of, file-opened, head-read, kind-is, level-one, nodes-end, nodes-go, nodes-stop, one-off, tree-loaded, tree-refused, bad_entry, entries-bad, entries-cut, entries-ended, entries-step, joined-none, equal-number, gave, join-more, idle-broken, leaf-walked, marked, node-ended, node-leaf, node-no-leaf, node-no-split, node-other, node-split, nodes-broken, nodes-ended, nodes-step, none-stacked, popped, read-there, split-cut, split-ended, split-off, split-walked, split-wide, splits-leaf, splits-split, children, stacked, walked, all_enough, labels-ended, labels-low, labels-step, refused
+from Rattle.wire.specs.Saved use joined
 from Rattle.tree_models.crate.proofs.Refusals use after-broken, after-clean, carried, member-first, some-trees, list-same, made, matched, ok-fault, ok-step, shares-told, total-pools, when-err, when-ok
 from Rattle.tables.specs.Faults use told-err, told-ok
 use Rattle.tables.specs as faults
@@ -44,6 +47,7 @@ from Rattle.tree_models.crate.proofs.Buckets use
     back-at, front-at, ordered-none, gathered-found, gathered-long, gathered-perm, joined-at, kept-put, level-step, lists-equal, next-step, numbered-apart, one-pass, ordered-moved, picked-tally, placed-step, put-other, rows-ascend, two-passes, valued-moved, valued-perm, valued-snoc
 use Rattle.numeric.specs as numbers
 use Rattle.numeric.types as numbers-types
+from Rattle.tree_models.types use Set, Visit
 from Rattle.numeric.types use Leaf, Split
 from Rattle.tree_models.crate.proofs.Trees use
     Apart, apart-more, deepest-more, earned-more, positive-is, range-kept, ruled-more, two-more
@@ -65,7 +69,7 @@ from native.Bits use bit_and-two-pow-sub-one, two-pow-lt-two-pow, two-pow-pos
 from RattleLanguage.Target use address_space
 from Prim.Native.Nat use bit_and
 from native.List use get_elem?-eq-get_or, drop, drop_of_length-le, get_elem?, get_or, get_or-eq_default, get_or-set-ne, get_or-set_same, length, length-append, length-set, length-take_of_le, Perm-length-eq, replicate, set, take
-from std.Bool use Bool, cond, false, not, true
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use append-nil, append_assoc, List, [], ◌∷◌, ◌++◌, Perm, Permᴰ
 use std.List.Perm
 use std.List.Permᴰ
@@ -1304,6 +1308,13 @@ classifier-impl-Labels-new-invariant_of-result known = record {
     named = codes-below known.encode-classes.result.0 known.encode-classes.result.1 known.args.y.now known.encode-classes.ensures.decodes;
   }
 
+one-less : (more long all : ℕ) → long + more ≡ all → long < all → (rest : ℕ) × (more ≡ suc rest)
+one-less zero long all sum less = absurd (omega only (sum, less))
+one-less (suc rest) long all sum less = (rest, refl)
+
+none-left : (more long all : ℕ) → long + more ≡ all → all ≤ long → more ≡ 0
+none-left more long all sum most = omega only (sum, most)
+
 pub classifier-impl-Answer-for-Vote-read-loop-probabilities-preserved :
     goal.classifier-impl-Answer-for-Vote-read-loop-probabilities-preserved-goal
 classifier-impl-Answer-for-Vote-read-loop-probabilities-preserved known =
@@ -1334,6 +1345,31 @@ classifier-impl-Answer-for-Vote-read-loop-probabilities-preserved known =
         (rising-more list (column, share) before.rising (λ i item at. let less = before.under i item at in omega only (less, up)));
       held = let was = before.held in let more = shares-snoc list (column, share) in
         grind only (was, one, two, pushed, more, append_assoc);
+      read =
+        let (some-more, size, is) = before.read in
+        let (more, step) = one-less some-more (length list) known.in_ok-n.field-0 size (omega only (test, long)) in
+        ( more, omega only (longer, size, step)
+        , is ∙ ap (joined list) (ap (λ it. specs.entries_from known.args.classes it known.loop-probabilities.first known.loop-probabilities.r.left.now) step
+              ∙ entries-step known.args.classes more known.loop-probabilities.first column share _ _ _
+                  (gave known.size-column.result column _ _ known.in_ok-column.is known.size-column.ensures.told)
+                  (gave known.number-p.result share _ _ known.in_ok-p.is known.number-p.ensures.told)
+                  (let low = known.if-p-le0.is in let high = known.if-p-gt.is in grind only (up, small, low, high)))
+            ∙ sym (join-more list (column, share) _)
+            ∙ ap₂ (λ list first. joined list (specs.entries_from known.args.classes more first known.borrow-number.new.left.now)) (sym pushed)
+                (let over : suc column ≡ known.first.result = omega only next in over) );
+      leads = λ rest.
+        ap (specs.leader 0 numbers.zero) (ap (λ it. it ++ rest) pushed ∙ append_assoc list [ (column, share) ] rest)
+          ∙ before.leads ((column, share) ∷ rest)
+          ∙ elim known.if-p-best.branch [
+            | inl way ↦ ap (λ it. cond it (specs.leader column share rest) (specs.leader known.loop-probabilities.winner known.loop-probabilities.best rest)) way.if-p-best.is
+                ∙ ap₂ (λ a b. specs.leader a b rest) (sym way.winner-is) (sym way.best-is)
+            | inr way ↦ ap (λ it. cond it (specs.leader column share rest) (specs.leader known.loop-probabilities.winner known.loop-probabilities.best rest)) way.if-p-best.is
+                ∙ ap₂ (λ a b. specs.leader a b rest) (sym way.winner-is) (sym way.best-is)
+            ];
+      sums = λ rest.
+        ap (specs.gathered_shares numbers.zero) (ap (λ it. it ++ rest) pushed ∙ append_assoc list [ (column, share) ] rest)
+          ∙ before.sums ((column, share) ∷ rest)
+          ∙ ap (λ it. specs.gathered_shares it rest) (ap (λ it. add binary64 known.loop-probabilities.sum it) (sym known.float.ensures.value) ∙ sym known.sum.is);
     }
 
 -- ---- Leaves
@@ -3470,21 +3506,86 @@ forest-impl-RegressorModel-for-RegressionForest-predict-loop-i-preserved known =
                 ∙ ap numbers.number (get-last values _ i numbers.zero (here ∙ sym before.1)) ∙ new.2 )
         ] )
 
+and-true : (it : Bool) → (it && true) ≡ it
+and-true true = refl
+and-true false = refl
+
+nothing : {A : Type 0} (list : List A) → length list ≡ 0 → list ≡ []
+nothing [] is = refl
+nothing (first ∷ rest) is = absurd (omega only is)
+
+first-only : (i : ℕ) (step only : types.saved-Step) → get_elem? [ only ] i ≡ Some step → only ≡ step
+first-only zero step only at = grind only at
+first-only (suc i) step only at = absurd (grind only at)
+
+or-same : {A : Type 0} {R : A → A → Type 0} → IsEquality R → IsEquality (or_itself R)
+or-same exact a b (inl same) = same
+or-same exact a b (inr same) = exact a b same
+
+pub saved-check_paths-loop-work-init : goal.saved-check_paths-loop-work-init-goal
+saved-check_paths-loop-work-init generics known =
+    let nodes = known.args.nodes.now in
+    let work = known.vec!from_array-work.ensures.value in
+    let start : known.vec!from_elem-limits.result ≡ replicate known.args.width specs.any_cut =
+      all_equal (or-same (law (float-copies.tuple-impl-Clone-for-A-B-derived Float Float (float-copies.clone-impl-Clone-for-T-members Float)
+        (float-copies.clone-impl-Clone-for-T-members Float)).exact refl)) _ _ known.vec!from_elem-limits.ensures.elements in
+    record {
+      long = known.vec!from_elem-limits.ensures.len;
+      steps = λ i step at.
+        let there = ap (λ it. get_elem? it i) (sym work) ∙ at in
+        subst (specs.Allowed (length nodes) known.args.width) (first-only i step (Visit 0) there) known.requires.tree.0;
+      walk =
+        ( [ (length nodes, Visit 0) ], work, (omega, omega)
+        , sym (and-true _) ∙ ap (λ it. specs.paths_ok nodes (length nodes) 0 it && true) (sym start) );
+    }
+
+pub saved-check_paths-returns-then-cut-high-clause-told : goal.saved-check_paths-returns-then-cut-high-clause-told-goal
+saved-check_paths-returns-then-cut-high-clause-told generics known =
+    let nodes = known.args.nodes.now in
+    let limits = known.loop-work.limits in
+    let (pending, is, fuels, walk) = known.loop-work.invariant.walk in
+    let (fuel, rest, top, under) = popped known.loop-work.work pending known.in-Some.field-0 is (sym known.pop.ensures.last ∙ known.in-Some.is) in
+    let at = known.element-nodes.is ∙ ap (λ it. Some it) known.in-Split.is in
+    let here = ap (λ it. get_elem? it known.in-Split.feature) (sym known.deref-low.ensures.value) ∙ known.element-value.is in
+    ( refl
+    , walk ∙ ap (λ it. walked nodes it limits) (top ∙ ap (λ it. (fuel, it) ∷ rest) known.in-Visit.is)
+        ∙ split-off nodes fuel known.in-Visit.field-0 known.in-Split.feature known.in-Split.left known.in-Split.threshold known.element-value.value limits rest at here
+            (elim known.after-if-cut-low-in-Split.branch [ | inl way ↦ inl way.if-cut-low.is | inr way ↦ inr way.if-cut-high.is ]) )
+
+pub saved-check_paths-returns-clause-told : goal.saved-check_paths-returns-clause-told-goal
+saved-check_paths-returns-clause-told generics known =
+    let (pending, is, fuels, walk) = known.loop-work.invariant.walk in
+    let gone = known.pop.ensures.some known.in-None.is in
+    let empty : known.loop-work.work ≡ [] = nothing known.loop-work.work gone in
+    walk ∙ ap (λ it. walked known.args.nodes.now it known.loop-work.limits) (none-stacked pending (sym is ∙ empty))
+
 pub saved-check_paths-loop-work-preserved : goal.saved-check_paths-loop-work-preserved-goal
 saved-check_paths-loop-work-preserved generics known =
     let before = known.loop-work.invariant in
     let nodes = length known.args.nodes.now in
     let width = known.args.width in
     let OK = λ (step : types.saved-Step). specs.Allowed nodes width step in
-    let popped : Each OK known.borrow-pop.new =
+    let kept : Each OK known.borrow-pop.new =
       subst (Each OK) (sym known.pop.ensures.rest) (each-take {P = OK} (length known.loop-work.work - 1) known.loop-work.work before.steps) in
     let step : OK known.in-Some.field-0 =
       before.steps (length known.loop-work.work - 1) known.in-Some.field-0 (sym known.pop.ensures.last ∙ known.in-Some.is) in
+    let all = known.args.nodes.now in
+    let limits = known.loop-work.limits in
+    let (pending, is, fuels, walk) = before.walk in
+    let (fuel, rest, top, under) = popped known.loop-work.work pending known.in-Some.field-0 is (sym known.pop.ensures.last ∙ known.in-Some.is) in
+    let below : known.borrow-pop.new ≡ stacked rest = known.pop.ensures.rest ∙ under in
+    let tops = subst (all_enough nodes) top fuels in
     elim known.match-step.branch [
       | inl way ↦ record {
           long = ap length way.limits-is ∙ sym (ap length way.deref_mut.ensures.after) ∙ way.deref_mut.range-last_length
             ∙ ap length way.deref_mut.ensures.before ∙ before.long;
-          steps = subst (Each OK) (sym way.work-is) popped;
+          steps = subst (Each OK) (sym way.work-is) kept;
+          walk =
+            ( rest, way.work-is ∙ below, tops.1
+            , walk ∙ ap (λ it. walked all it limits) (top ∙ ap (λ it. (fuel, it) ∷ rest) way.in-Set.is)
+                ∙ ap (walked all rest)
+                    (ap (λ it. set it way.in-Set.field-0 (way.in-Set.field-1, way.in-Set.field-2)) (sym way.deref_mut.ensures.before)
+                      ∙ sym way.end-value ∙ way.deref_mut.ensures.after ∙ sym way.limits-is) );
         }
       | inr way ↦ record {
           long = ap length way.limits-is ∙ before.long;
@@ -3493,7 +3594,7 @@ saved-check_paths-loop-work-preserved generics known =
                   let at = way.element-nodes.is ∙ ap (λ it. Some it) split.in-Split.is in
                   let tree = known.requires.tree.1 way.in-Visit.field-0 split.in-Split.feature split.in-Split.left split.in-Split.threshold at in
                   let left : split.in-Split.left < nodes = let last = tree.2 in omega only last in
-                  let one = subst (Each OK) (sym split.push.ensures.value) (each-snoc {P = OK} known.borrow-pop.new _ tree.0 popped) in
+                  let one = subst (Each OK) (sym split.push.ensures.value) (each-snoc {P = OK} known.borrow-pop.new _ tree.0 kept) in
                   let two = subst (Each OK) (sym split.push-in-Split.ensures.value) (each-snoc {P = OK} split.borrow-push.new _ tree.2 one) in
                   let three = subst (Each OK) (sym split.push-in-Split-2.ensures.value)
                     (each-snoc {P = OK} split.borrow-push-in-Split.new _ tree.0 two) in
@@ -3501,8 +3602,36 @@ saved-check_paths-loop-work-preserved generics known =
                     (each-snoc {P = OK} split.borrow-push-in-Split-2.new _ left three) in
                   subst (Each OK) (sym (split.work-is ∙ split.push-in-Split-4.ensures.value))
                     (each-snoc {P = OK} split.borrow-push-in-Split-3.new _ tree.0 four)
-              | inr leaf ↦ subst (Each OK) (sym leaf.work-is) popped
+              | inr leaf ↦ subst (Each OK) (sym leaf.work-is) kept
               ]);
+          walk =
+            let i = way.in-Visit.field-0 in
+            let visit = ap (λ it. (fuel, it) ∷ rest) way.in-Visit.is in
+            let most = (subst (all_enough nodes) (visit) tops).0 in
+            let old = walk ∙ ap (λ it. walked all it limits) (top ∙ visit) in
+            elim way.after-match-nodes.branch [
+              | inl split ↦
+                  let j = split.in-Split.feature in
+                  let cut = split.in-Split.threshold in
+                  let left = split.in-Split.left in
+                  let bounds = split.element-value.value in
+                  let at = way.element-nodes.is ∙ ap (λ it. Some it) split.in-Split.is in
+                  let tree = known.requires.tree.1 i j left cut at in
+                  let here = ap (λ it. get_elem? it j) (sym split.deref-low.ensures.value) ∙ split.element-value.is in
+                  let (less, room, is) = split-walked all fuel i j left cut bounds limits rest most at tree.1 here split.if-cut-low.is split.if-cut-high.is in
+                  ( children less j cut left bounds rest
+                  , way.work-is ∙ split.work-is ∙ split.push-in-Split-4.ensures.value
+                      ∙ ap (λ it. it ++ [ Set j bounds.0 cut ]) (split.push-in-Split-3.ensures.value
+                        ∙ ap (λ it. it ++ [ Visit left ]) (split.push-in-Split-2.ensures.value
+                          ∙ ap (λ it. it ++ [ Set j cut bounds.1 ]) (split.push-in-Split.ensures.value
+                            ∙ ap (λ it. it ++ [ Visit (left + 1) ]) (split.push.ensures.value ∙ ap (λ it. it ++ [ Set j bounds.0 bounds.1 ]) below))))
+                  , (omega, (room, (omega, (omega only room, (omega, (subst (all_enough nodes) visit tops).1)))))
+                  , old ∙ is ∙ ap (walked all (children less j cut left bounds rest)) (sym way.limits-is) )
+              | inr leaf ↦
+                  ( rest, way.work-is ∙ leaf.work-is ∙ below, tops.1
+                  , old ∙ leaf-walked all fuel i leaf.in-Leaf.field-0 limits rest most (way.element-nodes.is ∙ ap (λ it. Some it) leaf.in-Leaf.is)
+                      ∙ ap (walked all rest) (sym way.limits-is) )
+              ];
         }
       ]
 
@@ -4009,6 +4138,266 @@ grow-grow-loop-nodes-preserved-2 generics known =
             ∙ ap (λ it. specs.earned it (cuts ++ [ best ]) feature (length it)) (sym node) );
     }
 
+pub saved-decode-returns-in_err-byte-clause-told : goal.saved-decode-returns-in_err-byte-clause-told-goal
+saved-decode-returns-in_err-byte-clause-told generics known =
+    let before = known.loop-nodes.invariant in
+    let count = known.len-2.ensures.value in
+    let test = known.loop-nodes-test.is in
+    let nodes = known.loop-nodes.nodes in
+    let width = known.in_ok-width.field-0 in
+    let next = known.loop-nodes.next in
+    let reads = generics.L-Answer.reads known.in_ok-count.field-0 in
+    let (fuel, most, is) = before.read in
+    let tail = λ (nodes : List (numbers-types.Node generics.L.Value) × List ℕ). specs.tree_of width known.in_ok-classes.field-0 known.in_ok-importances.field-0 nodes.0 nodes.1 in
+    let bad = refused known.byte.result known.in_err-byte.field-0 _ _ known.in_err-byte.is known.byte.ensures.told in
+    ( bad.0, is ∙ nodes-stop reads width fuel (length nodes) next known.loop-nodes.r.left.now nodes tail (omega only (count, test))
+        (node-ended reads width next _ bad.1) )
+
+pub saved-decode-returns-in_err-leaf-clause-told : goal.saved-decode-returns-in_err-leaf-clause-told-goal
+saved-decode-returns-in_err-leaf-clause-told generics known =
+    let before = known.loop-nodes.invariant in
+    let count = known.len-2.ensures.value in
+    let test = known.loop-nodes-test.is in
+    let nodes = known.loop-nodes.nodes in
+    let width = known.in_ok-width.field-0 in
+    let next = known.loop-nodes.next in
+    let reads = generics.L-Answer.reads known.in_ok-count.field-0 in
+    let (fuel, most, is) = before.read in
+    let tail = λ (nodes : List (numbers-types.Node generics.L.Value) × List ℕ). specs.tree_of width known.in_ok-classes.field-0 known.in_ok-importances.field-0 nodes.0 nodes.1 in
+    let bad = refused known.read-leaf.result known.in_err-leaf.field-0 _ _ known.in_err-leaf.is known.read-leaf.ensures.told in
+    ( bad.0, is ∙ nodes-stop reads width fuel (length nodes) next known.loop-nodes.r.left.now nodes tail (omega only (count, test))
+        (node-no-leaf reads width next known.in_ok-byte.field-0 _ _ (gave known.byte.result known.in_ok-byte.field-0 _ _ known.in_ok-byte.is known.byte.ensures.told) known.in_0.is bad.1) )
+
+pub saved-decode-returns-in_err-feature-clause-told : goal.saved-decode-returns-in_err-feature-clause-told-goal
+saved-decode-returns-in_err-feature-clause-told generics known =
+    let before = known.loop-nodes.invariant in
+    let count = known.len-2.ensures.value in
+    let test = known.loop-nodes-test.is in
+    let nodes = known.loop-nodes.nodes in
+    let width = known.in_ok-width.field-0 in
+    let next = known.loop-nodes.next in
+    let reads = generics.L-Answer.reads known.in_ok-count.field-0 in
+    let (fuel, most, is) = before.read in
+    let tail = λ (nodes : List (numbers-types.Node generics.L.Value) × List ℕ). specs.tree_of width known.in_ok-classes.field-0 known.in_ok-importances.field-0 nodes.0 nodes.1 in
+    let bad = refused known.size-feature.result known.in_err-feature.field-0 _ _ known.in_err-feature.is known.size-feature.ensures.told in
+    ( bad.0, is ∙ nodes-stop reads width fuel (length nodes) next known.loop-nodes.r.left.now nodes tail (omega only (count, test))
+        (node-no-split reads width next known.in_ok-byte.field-0 _ _ (gave known.byte.result known.in_ok-byte.field-0 _ _ known.in_ok-byte.is known.byte.ensures.told) known.in_1.is (split-ended width next _ bad.1)) )
+
+pub saved-decode-returns-then-feature-width-clause-told : goal.saved-decode-returns-then-feature-width-clause-told-goal
+saved-decode-returns-then-feature-width-clause-told generics known =
+    let before = known.loop-nodes.invariant in
+    let count = known.len-2.ensures.value in
+    let test = known.loop-nodes-test.is in
+    let nodes = known.loop-nodes.nodes in
+    let width = known.in_ok-width.field-0 in
+    let next = known.loop-nodes.next in
+    let reads = generics.L-Answer.reads known.in_ok-count.field-0 in
+    let (fuel, most, is) = before.read in
+    let tail = λ (nodes : List (numbers-types.Node generics.L.Value) × List ℕ). specs.tree_of width known.in_ok-classes.field-0 known.in_ok-importances.field-0 nodes.0 nodes.1 in
+    ( refl, is ∙ nodes-stop reads width fuel (length nodes) next known.loop-nodes.r.left.now nodes tail (omega only (count, test))
+        (node-no-split reads width next known.in_ok-byte.field-0 _ _ (gave known.byte.result known.in_ok-byte.field-0 _ _ known.in_ok-byte.is known.byte.ensures.told) known.in_1.is (split-wide width next known.in_ok-feature.field-0 _ _ (gave known.size-feature.result known.in_ok-feature.field-0 _ _ known.in_ok-feature.is known.size-feature.ensures.told) known.if-feature-width.is)) )
+
+pub saved-decode-returns-in_err-threshold-clause-told : goal.saved-decode-returns-in_err-threshold-clause-told-goal
+saved-decode-returns-in_err-threshold-clause-told generics known =
+    let before = known.loop-nodes.invariant in
+    let count = known.len-2.ensures.value in
+    let test = known.loop-nodes-test.is in
+    let nodes = known.loop-nodes.nodes in
+    let width = known.in_ok-width.field-0 in
+    let next = known.loop-nodes.next in
+    let reads = generics.L-Answer.reads known.in_ok-count.field-0 in
+    let (fuel, most, is) = before.read in
+    let tail = λ (nodes : List (numbers-types.Node generics.L.Value) × List ℕ). specs.tree_of width known.in_ok-classes.field-0 known.in_ok-importances.field-0 nodes.0 nodes.1 in
+    let bad = refused known.number-threshold.result known.in_err-threshold.field-0 _ _ known.in_err-threshold.is known.number-threshold.ensures.told in
+    ( bad.0, is ∙ nodes-stop reads width fuel (length nodes) next known.loop-nodes.r.left.now nodes tail (omega only (count, test))
+        (node-no-split reads width next known.in_ok-byte.field-0 _ _ (gave known.byte.result known.in_ok-byte.field-0 _ _ known.in_ok-byte.is known.byte.ensures.told) known.in_1.is (split-cut width next known.in_ok-feature.field-0 _ _ (gave known.size-feature.result known.in_ok-feature.field-0 _ _ known.in_ok-feature.is known.size-feature.ensures.told) bad.1)) )
+
+pub saved-decode-returns-in_default-clause-told : goal.saved-decode-returns-in_default-clause-told-goal
+saved-decode-returns-in_default-clause-told generics known =
+    let before = known.loop-nodes.invariant in
+    let count = known.len-2.ensures.value in
+    let test = known.loop-nodes-test.is in
+    let nodes = known.loop-nodes.nodes in
+    let width = known.in_ok-width.field-0 in
+    let next = known.loop-nodes.next in
+    let reads = generics.L-Answer.reads known.in_ok-count.field-0 in
+    let (fuel, most, is) = before.read in
+    let tail = λ (nodes : List (numbers-types.Node generics.L.Value) × List ℕ). specs.tree_of width known.in_ok-classes.field-0 known.in_ok-importances.field-0 nodes.0 nodes.1 in
+    ( refl, is ∙ nodes-stop reads width fuel (length nodes) next known.loop-nodes.r.left.now nodes tail (omega only (count, test))
+        (node-other reads width next known.in_ok-byte.field-0 _ _ (gave known.byte.result known.in_ok-byte.field-0 _ _ known.in_ok-byte.is known.byte.ensures.told) (let other = known.in_default.is in grind) (let other = known.in_default.is in grind)) )
+
+pub saved-decode-returns-then-len-ne0-clause-told : goal.saved-decode-returns-then-len-ne0-clause-told-goal
+saved-decode-returns-then-len-ne0-clause-told generics known =
+    let before = known.loop-nodes.invariant in
+    let count = known.len-2.ensures.value in
+    let test = known.loop-nodes-test.is in
+    let nodes = known.loop-nodes.nodes in
+    let width = known.in_ok-width.field-0 in
+    let next = known.loop-nodes.next in
+    let reads = generics.L-Answer.reads known.in_ok-count.field-0 in
+    let (fuel, most, is) = before.read in
+    let tail = λ (nodes : List (numbers-types.Node generics.L.Value) × List ℕ). specs.tree_of width known.in_ok-classes.field-0 known.in_ok-importances.field-0 nodes.0 nodes.1 in
+    let whole = is ∙ nodes-end reads width fuel (length nodes) next known.loop-nodes.r.left.now nodes tail (omega only (count, test)) in
+    let left = known.loop-nodes.r.left.now in
+    let classes = known.in_ok-classes.field-0 in
+    let importances = known.in_ok-importances.field-0 in
+    let some-left = known.if-len-ne0.is in
+    let long = known.len-4.ensures.value in
+    let bad : eqb (length left) 0 ≡ false = (eqb-eq-false_iff (length left) 0).1 (λ none-left. some-left (long ∙ none-left)) in
+    (refl, whole ∙ tree-refused width classes importances nodes left (one-off (eqb (length left) 0) (specs.idle_clear nodes importances width) (specs.reachable nodes width) (inl bad)))
+
+pub saved-decode-returns-then-deref-ne0-clause-told : goal.saved-decode-returns-then-deref-ne0-clause-told-goal
+saved-decode-returns-then-deref-ne0-clause-told generics known =
+    let before = known.loop-nodes.invariant in
+    let count = known.len-2.ensures.value in
+    let test = known.loop-nodes-test.is in
+    let nodes = known.loop-nodes.nodes in
+    let width = known.in_ok-width.field-0 in
+    let next = known.loop-nodes.next in
+    let reads = generics.L-Answer.reads known.in_ok-count.field-0 in
+    let (fuel, most, is) = before.read in
+    let tail = λ (nodes : List (numbers-types.Node generics.L.Value) × List ℕ). specs.tree_of width known.in_ok-classes.field-0 known.in_ok-importances.field-0 nodes.0 nodes.1 in
+    let whole = is ∙ nodes-end reads width fuel (length nodes) next known.loop-nodes.r.left.now nodes tail (omega only (count, test)) in
+    let left = known.loop-nodes.r.left.now in
+    let classes = known.in_ok-classes.field-0 in
+    let importances = known.in_ok-importances.field-0 in
+    let j = known.loop-j.j in
+    let mark = before.marks j known.loop-j-test.is in
+    let used = read-there known.loop-nodes.used j known.element-value.value false (ap (λ it. get_elem? it j) (sym known.deref.ensures.value) ∙ known.element-value.is) in
+    let share = known.element-value-2.value in
+    let there = read-there importances j share numbers.zero (ap (λ it. get_elem? it j) (sym known.deref-then-not-deref.ensures.value) ∙ known.element-value-2.is) in
+    let one = sym mark ∙ used ∙ known.if-not-deref.is in
+    let two = ap (λ it. eq it numbers.zero) there ∙ known.if-deref-ne0.is in
+    let bad = idle-broken nodes importances width j known.loop-j-test.is (ap₂ (λ a b. a || b) one two) in
+    (refl, whole ∙ tree-refused width classes importances nodes left (one-off (eqb (length left) 0) (specs.idle_clear nodes importances width) (specs.reachable nodes width) (inr (inl bad))))
+
+pub saved-decode-loop-j-preserved : goal.saved-decode-loop-j-preserved-goal
+saved-decode-loop-j-preserved generics known =
+    let before = known.loop-nodes.invariant in
+    let nodes = known.loop-nodes.nodes in
+    let importances = known.in_ok-importances.field-0 in
+    let j = known.loop-j.j in
+    let mark = before.marks j known.loop-j-test.is in
+    let used = read-there known.loop-nodes.used j known.element-value.value false (ap (λ it. get_elem? it j) (sym known.deref.ensures.value) ∙ known.element-value.is) in
+    let clear : (specs.splits_on j nodes || eq (numbers.item importances j) numbers.zero) ≡ true = elim known.not-then-not-deref.branch [
+      | inl way ↦ ap (λ it. it || eq (numbers.item importances j) numbers.zero) (sym mark ∙ used ∙ way.if-not-deref.is)
+      | inr way ↦
+          let there = read-there importances j way.element-value-2.value numbers.zero
+            (ap (λ it. get_elem? it j) (sym way.deref-then-not-deref.ensures.value) ∙ way.element-value-2.is) in
+          ap₂ (λ a b. a || b) (sym mark ∙ used ∙ way.if-not-deref.is) (ap (λ it. eq it numbers.zero) there ∙ way.if-deref-ne0.is)
+      ] in
+    ap (specs.idle_clear nodes importances) (let next = known.j.is in let up : known.j.result ≡ suc j = omega only next in up)
+      ∙ ap₂ (λ a b. a && b) known.loop-j.invariant clear
+
+pub saved-decode-returns-in_err-check_paths-clause-told : goal.saved-decode-returns-in_err-check_paths-clause-told-goal
+saved-decode-returns-in_err-check_paths-clause-told generics known =
+    let before = known.loop-nodes.invariant in
+    let count = known.len-2.ensures.value in
+    let test = known.loop-nodes-test.is in
+    let nodes = known.loop-nodes.nodes in
+    let width = known.in_ok-width.field-0 in
+    let next = known.loop-nodes.next in
+    let reads = generics.L-Answer.reads known.in_ok-count.field-0 in
+    let (fuel, most, is) = before.read in
+    let tail = λ (nodes : List (numbers-types.Node generics.L.Value) × List ℕ). specs.tree_of width known.in_ok-classes.field-0 known.in_ok-importances.field-0 nodes.0 nodes.1 in
+    let whole = is ∙ nodes-end reads width fuel (length nodes) next known.loop-nodes.r.left.now nodes tail (omega only (count, test)) in
+    let left = known.loop-nodes.r.left.now in
+    let classes = known.in_ok-classes.field-0 in
+    let importances = known.in_ok-importances.field-0 in
+    let empty : eqb (length left) 0 ≡ true = (eqb-eq-true_iff (length left) 0).1 (sym known.len-4.ensures.value ∙ known.if-len-ne0.is) in
+    let shown = ap (λ it. specs.reachable it width) (sym known.deref-2.ensures.value) in
+    let told = when-err known.check_paths.result known.in_err-check_paths.field-0 known.in_err-check_paths.is known.check_paths.ensures.told in
+    (told.0, whole ∙ tree-refused width classes importances nodes left (one-off (eqb (length left) 0) (specs.idle_clear nodes importances width) (specs.reachable nodes width) (inr (inr (shown ∙ told.1)))))
+
+idle-most : {L : Type 0} (nodes : List (numbers-types.Node L)) (importances : List Float) (width j : ℕ) → width ≤ j
+    → specs.idle_clear nodes importances j ≡ true → specs.idle_clear nodes importances width ≡ true
+idle-most nodes importances width zero most all = let none-left : width ≡ 0 = omega only most in ap (specs.idle_clear nodes importances) none-left
+idle-most nodes importances width (suc j) most all = elim (same_or_not width (suc j)) [
+    | inl same ↦ ap (specs.idle_clear nodes importances) same ∙ all
+    | inr apart ↦ idle-most nodes importances width j (omega only (most, apart)) (first (specs.idle_clear nodes importances j) _ all)
+    ]
+  where
+    first : (a b : Bool) → (a && b) ≡ true → a ≡ true
+    first true b is = refl
+    first false b is = is
+
+pub saved-decode-returns-clause-told : goal.saved-decode-returns-clause-told-goal
+saved-decode-returns-clause-told generics known =
+    let before = known.loop-nodes.invariant in
+    let count = known.len-2.ensures.value in
+    let test = known.loop-nodes-test.is in
+    let nodes = known.loop-nodes.nodes in
+    let width = known.in_ok-width.field-0 in
+    let next = known.loop-nodes.next in
+    let reads = generics.L-Answer.reads known.in_ok-count.field-0 in
+    let (fuel, most, is) = before.read in
+    let tail = λ (nodes : List (numbers-types.Node generics.L.Value) × List ℕ). specs.tree_of width known.in_ok-classes.field-0 known.in_ok-importances.field-0 nodes.0 nodes.1 in
+    let whole = is ∙ nodes-end reads width fuel (length nodes) next known.loop-nodes.r.left.now nodes tail (omega only (count, test)) in
+    let left = known.loop-nodes.r.left.now in
+    let classes = known.in_ok-classes.field-0 in
+    let importances = known.in_ok-importances.field-0 in
+    let empty : eqb (length left) 0 ≡ true = (eqb-eq-true_iff (length left) 0).1 (sym known.len-4.ensures.value ∙ known.if-len-ne0.is) in
+    let shown = ap (λ it. specs.reachable it width) (sym known.deref-2.ensures.value) in
+    let told = when-ok known.check_paths.result known.in_ok-check_paths.field-0 known.in_ok-check_paths.is known.check_paths.ensures.told in
+    let idle = idle-most nodes importances width known.loop-j.j known.loop-j-test.is known.loop-j.invariant in
+    let depth = ap (specs.levels 0 1 1 0) (sym (append-nil nodes)) ∙ before.depths [] in
+    whole ∙ tree-loaded width classes importances nodes left (all-of (eqb (length left) 0) (specs.idle_clear nodes importances width) (specs.reachable nodes width) empty idle (shown ∙ told))
+      ∙ ap (λ depth. Some (record { nodes = nodes; depth = depth; importances = importances; }, classes)) depth
+
+blank : (width feature : ℕ) → get_or (replicate width false) feature false ≡ false
+unfolding replicate
+blank zero feature = refl
+blank (suc width) zero = refl
+blank (suc width) (suc feature) = blank width feature
+
+pub saved-decode-loop-nodes-init : goal.saved-decode-loop-nodes-init-goal
+saved-decode-loop-nodes-init generics known =
+    let empty = known.new-nodes.ensures.value in
+    let long = ap length empty in
+    let width = known.in_ok-width.field-0 in
+    let count = known.in_ok-count.field-0 in
+    let classifier = known.args.classifier in
+    let reads = generics.L-Answer.reads in
+    let words = known.words.is in
+    let size = known.len.ensures.value in
+    let wide = known.if-width-words.is in
+    let room = known.if-count-words.is in
+    let left = known.borrow-read_shares.new.left.now in
+    let used : known.vec!from_zero-used.result ≡ replicate width false = known.vec!from_zero-used.ensures.elements in
+    let fits : specs.head_fits classifier width count (length known.borrow-size-2.new.left.now / 8) ≡ true =
+      ap (specs.head_fits classifier width count) (ap (λ it. it / 8) (sym size) ∙ sym words)
+        ∙ head-read classifier width count known.words.result known.if-width-eq0.is wide room
+          (kind-is classifier count (let same = known.if-count-classifier.is in grind only same)) in
+    record {
+      order = omega only long;
+      some = omega;
+      room = omega;
+      depth = omega;
+      used = known.vec!from_zero-used.ensures.len;
+      splits = subst (specs.Splits width 1) (sym empty) (no-splits _ _);
+      leaves = subst (specs.Leaves (generics.L-Answer.fits (length known.in_ok-classes.field-0))) (sym empty) (no-leaves _);
+      linked = subst specs.Linked (sym empty) no-links;
+      places = ap (specs.reach 1) (sym empty);
+      held = ([], subst (λ it. specs.NodesSaved generics.L-Answer.saves 1 it []) (sym empty) refl, refl);
+      read =
+        ( length left, omega
+        , file-opened reads classifier known.args.bytes.now known.borrow-expect.new.left.now known.borrow-size.new.left.now known.borrow-size-2.new.left.now
+              known.borrow-read_classes.new.left.now left width count known.in_ok-classes.field-0 known.in_ok-importances.field-0
+              (ap (λ (it : _). wire.next_exact (82 ∷ 77 ∷ 84 ∷ 49 ∷ []) it.now) (sym known.new-r.ensures.value)
+                ∙ when-ok known.expect.result known.in_ok-expect.field-0 known.in_ok-expect.is known.expect.ensures.told)
+              (gave known.size-width.result width _ _ known.in_ok-width.is known.size-width.ensures.told)
+              (gave known.size-count.result count _ _ known.in_ok-count.is known.size-count.ensures.told) fits
+              (gave known.read_classes-classes.result known.in_ok-classes.field-0 _ _ known.in_ok-classes.is known.read_classes-classes.ensures.told)
+              (gave known.read_shares-importances.result known.in_ok-importances.field-0 _ _ known.in_ok-importances.is known.read_shares-importances.ensures.told)
+            ∙ ap (λ it. wire.and_then it (λ nodes. specs.tree_of width known.in_ok-classes.field-0 known.in_ok-importances.field-0 nodes.0 nodes.1))
+                (sym (joined-none (specs.read_nodes (reads count) width (length left) 0 1 left)))
+            ∙ ap (λ (it : List (numbers-types.Node generics.L.Value)). wire.and_then (joined it (specs.read_nodes (reads count) width (length left) (length it) 1 left))
+                (λ nodes. specs.tree_of width known.in_ok-classes.field-0 known.in_ok-importances.field-0 nodes.0 nodes.1)) (sym empty) );
+      depths = λ rest. ap (λ (it : List (numbers-types.Node generics.L.Value)). specs.levels 0 1 1 0 (it ++ rest)) empty
+        ∙ ap (λ (it : List (numbers-types.Node generics.L.Value)). specs.levels (length it) 1 1 0 rest) (sym empty);
+      marks = λ feature less. ap (λ it. get_or it feature false) used ∙ blank width feature ∙ ap (specs.splits_on feature) (sym empty);
+    }
+
 pub saved-decode-loop-nodes-preserved : goal.saved-decode-loop-nodes-preserved-goal
 saved-decode-loop-nodes-preserved generics known =
     let before = known.loop-nodes.invariant in
@@ -4026,6 +4415,19 @@ saved-decode-loop-nodes-preserved generics known =
         ] in
     let named = known.read_classes-classes.ensures.long known.in_ok-classes.field-0 known.in_ok-classes.is in
     let fits = generics.L-Answer.fits (length known.in_ok-classes.field-0) in
+    let (fuel, most, is) = before.read in
+    let reads = generics.L-Answer.reads known.in_ok-count.field-0 in
+    let tail = λ (nodes : List (numbers-types.Node generics.L.Value) × List ℕ). specs.tree_of width known.in_ok-classes.field-0 known.in_ok-importances.field-0 nodes.0 nodes.1 in
+    let room-left : old < known.loop-nodes.next = omega only (count, test) in
+    let byte-is = gave known.byte.result known.in_ok-byte.field-0 _ _ known.in_ok-byte.is known.byte.ensures.told in
+    let byte-long = ap length (known.byte.ensures.held known.in_ok-byte.field-0 known.in_ok-byte.is) in
+    let spot = known.len-3.ensures.value in
+    let level : ((old ≡ known.loop-nodes.level_end) × (known.if-len-level_end.level_end ≡ known.loop-nodes.next) × (known.if-len-level_end.depth ≡ suc known.loop-nodes.depth))
+        ⊎ ((old ≢ known.loop-nodes.level_end) × (known.if-len-level_end.level_end ≡ known.loop-nodes.level_end) × (known.if-len-level_end.depth ≡ known.loop-nodes.depth)) =
+      elim known.if-len-level_end.branch [
+        | inl way ↦ inl (sym spot ∙ way.if-len-level_end.is, way.level_end-is, (let is = way.depth-is in let up = way.depth.is in omega only (is, up)))
+        | inr way ↦ inr (λ same. way.if-len-level_end.is (spot ∙ same), way.level_end-is, way.depth-is)
+        ] in
     elim known.match-byte.branch [
       | inl way ↦
           let node = way.nodes-is ∙ way.push.ensures.value in
@@ -4052,6 +4454,20 @@ saved-decode-loop-nodes-preserved generics known =
               , subst (λ it. specs.NodesSaved generics.L-Answer.saves 1 it (own ++ (0 ∷ leaf))) (sym node)
                   (nodes-snoc generics.L-Answer.saves 1 nodes (Leaf way.in_ok-leaf.field-0) own (0 ∷ leaf) saves (leaf, wrote, refl))
               , (grind only (is, byte, kind, read, left, append_assoc)) );
+            read =
+              let (less, enough-left, step) = nodes-go reads width fuel old known.loop-nodes.next known.loop-nodes.r.left.now way.borrow-read.new.left.now nodes (Leaf way.in_ok-leaf.field-0) tail room-left most
+                (let (own, wrote, read) = way.read-leaf.ensures.loaded way.in_ok-leaf.field-0 way.in_ok-leaf.is in let long = ap length read ∙ length-append own way.borrow-read.new.left.now in omega only (long, byte-long)) (node-leaf reads width known.loop-nodes.next known.in_ok-byte.field-0 way.in_ok-leaf.field-0 _ _ _ byte-is way.in_0.is (gave way.read-leaf.result way.in_ok-leaf.field-0 _ _ way.in_ok-leaf.is way.read-leaf.ensures.told)) in
+              ( less, subst (λ it. length it.now ≤ less) (sym way.r-left-is) enough-left
+              , is ∙ step
+                  ∙ ap₂ (λ nodes left. wire.and_then (joined nodes (specs.read_nodes reads width less (suc old) (specs.after {L = generics.L.Value} known.loop-nodes.next (Leaf way.in_ok-leaf.field-0)) left)) tail)
+                      (sym node) (ap (λ (it : _). it.now) (sym way.r-left-is))
+                  ∙ ap₂ (λ placed next. wire.and_then (joined known.match-byte.nodes (specs.read_nodes reads width less placed next known.match-byte.r-left.now)) tail)
+                      (omega only longer) (sym way.next-is) );
+            depths = λ rest.
+              ap (specs.levels 0 1 1 0) (ap (λ it. it ++ rest) node ∙ append_assoc nodes [ (Leaf way.in_ok-leaf.field-0) ] rest) ∙ before.depths ((Leaf way.in_ok-leaf.field-0) ∷ rest)
+                ∙ level-one old known.loop-nodes.next known.loop-nodes.level_end known.loop-nodes.depth (length known.match-byte.nodes) known.match-byte.next
+                    known.if-len-level_end.level_end known.if-len-level_end.depth (Leaf way.in_ok-leaf.field-0) rest level (omega only longer) way.next-is;
+            marks = λ feature less. ap (λ it. get_or it feature false) way.used-is ∙ before.marks feature less ∙ sym (splits-leaf feature nodes way.in_ok-leaf.field-0) ∙ ap (specs.splits_on feature) (sym node);
             leaves = subst (specs.Leaves fits) (sym node)
               (leaf-leaves {fits = fits} known.loop-nodes.nodes way.in_ok-leaf.field-0
                 (subst (λ it. generics.L-Answer.fits it way.in_ok-leaf.field-0) (sym named)
@@ -4089,15 +4505,155 @@ saved-decode-loop-nodes-preserved generics known =
               , subst (λ it. specs.NodesSaved generics.L-Answer.saves 1 it (own ++ more)) (sym node)
                   (nodes-snoc generics.L-Answer.saves 1 nodes (Split feature cut known.loop-nodes.next) own more saves (before.places, refl))
               , (grind only (is, byte, kind, one, two, left, append_assoc)) );
+            read =
+              let (less, enough-left, step) = nodes-go reads width fuel old known.loop-nodes.next known.loop-nodes.r.left.now way.borrow-number.new.left.now nodes (Split way.in_ok-feature.field-0 way.in_ok-threshold.field-0 known.loop-nodes.next) tail room-left most
+                (let one = ap length (way.size-feature.ensures.held way.in_ok-feature.field-0 way.in_ok-feature.is) ∙ length-append (wire.word way.in_ok-feature.field-0) way.borrow-size-in_1.new.left.now in let two = ap length (way.number-threshold.ensures.held way.in_ok-threshold.field-0 way.in_ok-threshold.is) ∙ length-append (wire.word (to_bits way.in_ok-threshold.field-0)) way.borrow-number.new.left.now in omega only (one, two, byte-long)) (node-split reads width known.loop-nodes.next known.in_ok-byte.field-0 way.in_ok-feature.field-0 way.in_ok-threshold.field-0 _ _ _ _ byte-is way.in_1.is (gave way.size-feature.result way.in_ok-feature.field-0 _ _ way.in_ok-feature.is way.size-feature.ensures.told) way.if-feature-width.is (gave way.number-threshold.result way.in_ok-threshold.field-0 _ _ way.in_ok-threshold.is way.number-threshold.ensures.told)) in
+              ( less, subst (λ it. length it.now ≤ less) (sym way.r-left-is) enough-left
+              , is ∙ step
+                  ∙ ap₂ (λ nodes left. wire.and_then (joined nodes (specs.read_nodes reads width less (suc old) (specs.after {L = generics.L.Value} known.loop-nodes.next (Split way.in_ok-feature.field-0 way.in_ok-threshold.field-0 known.loop-nodes.next)) left)) tail)
+                      (sym node) (ap (λ (it : _). it.now) (sym way.r-left-is))
+                  ∙ ap₂ (λ placed next. wire.and_then (joined known.match-byte.nodes (specs.read_nodes reads width less placed next known.match-byte.r-left.now)) tail)
+                      (omega only longer) (sym next) );
+            depths = λ rest.
+              ap (specs.levels 0 1 1 0) (ap (λ it. it ++ rest) node ∙ append_assoc nodes [ (Split way.in_ok-feature.field-0 way.in_ok-threshold.field-0 known.loop-nodes.next) ] rest) ∙ before.depths ((Split way.in_ok-feature.field-0 way.in_ok-threshold.field-0 known.loop-nodes.next) ∷ rest)
+                ∙ level-one old known.loop-nodes.next known.loop-nodes.level_end known.loop-nodes.depth (length known.match-byte.nodes) known.match-byte.next
+                    known.if-len-level_end.level_end known.if-len-level_end.depth (Split way.in_ok-feature.field-0 way.in_ok-threshold.field-0 known.loop-nodes.next) rest level (omega only longer) next;
+            marks = λ feature less. ap (λ it. get_or it feature false) (way.used-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value ∙ ap (λ it. set it way.in_ok-feature.field-0 true) way.deref_mut.ensures.before) ∙ marked known.loop-nodes.used way.in_ok-feature.field-0 feature (specs.splits_on feature nodes) (let small = way.if-feature-width.is in let long = before.used in omega only (small, long)) (before.marks feature less) ∙ sym (splits-split feature nodes way.in_ok-feature.field-0 known.loop-nodes.next way.in_ok-threshold.field-0) ∙ ap (specs.splits_on feature) (sym node);
             leaves = subst (specs.Leaves fits) (sym node)
               (split-leaves known.loop-nodes.nodes way.in_ok-feature.field-0 known.loop-nodes.next way.in_ok-threshold.field-0
                 before.leaves);
           }
       ]
 
+share-next : (shares : List Float) (i : ℕ) (share : Float) → get_elem? shares i ≡ Some share
+    → specs.all_shares (drop i shares) ≡ (specs.is_share share && specs.all_shares (drop (suc i) shares))
+share-next shares i share at = ap specs.all_shares (drop-next shares i share at)
+
+pub saved-read_shares-loop-i-preserved : goal.saved-read_shares-loop-i-preserved-goal
+saved-read_shares-loop-i-preserved known =
+    let shares = known.in_ok-shares.field-0 in
+    let i = known.loop-i.i in
+    let share = known.element-value.value in
+    let one = ap (λ it. get_elem? it i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let two = ap (λ it. get_elem? it i) (sym known.deref-else-deref-lt0.ensures.value) ∙ known.element-value-2.is in
+    let same : known.element-value-2.value ≡ share = grind only (one, two) in
+    let low = known.if-deref-lt0.is in
+    let high = ap (λ it. lt specs.one it) (sym same) ∙ known.if-deref-gt.is in
+    let fine : specs.is_share share ≡ true = grind only (low, high) in
+    known.loop-i.invariant ∙ share-next shares i share one ∙ ap (λ it. it && specs.all_shares (drop (suc i) shares)) fine
+      ∙ ap (λ it. specs.all_shares (drop it shares)) (let next = known.i.is in let up : suc i ≡ known.i.result = omega only next in up)
+
+shares-bad : (width : ℕ) (left rest : List ℕ) (shares : List Float) → wire.next_many wire.next_number width left ≡ Some (shares, rest)
+    → specs.all_shares shares ≡ false → specs.read_importances width left ≡ None
+shares-bad width left rest shares is bad = grind only (is, bad)
+
+pub saved-read_shares-returns-then-deref-gt-clause-told : goal.saved-read_shares-returns-then-deref-gt-clause-told-goal
+saved-read_shares-returns-then-deref-gt-clause-told known =
+    let shares = known.in_ok-shares.field-0 in
+    let i = known.loop-i.i in
+    let share = known.element-value.value in
+    let one = ap (λ it. get_elem? it i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let bad : specs.is_share share ≡ false = elim known.after-if-deref-lt0-2.branch [
+      | inl way ↦ let low = way.if-deref-lt0.is in grind only low
+      | inr way ↦
+          let two = ap (λ it. get_elem? it i) (sym way.deref-else-deref-lt0.ensures.value) ∙ way.element-value-2.is in
+          let same : way.element-value-2.value ≡ share = grind only (one, two) in
+          let high = ap (λ it. lt specs.one it) (sym same) ∙ way.if-deref-gt.is in grind only high
+      ] in
+    (refl, shares-bad known.args.width _ _ shares (gave known.vector-shares.result shares _ _ known.in_ok-shares.is known.vector-shares.ensures.told)
+      (known.loop-i.invariant ∙ share-next shares i share one ∙ ap (λ it. it && specs.all_shares (drop (suc i) shares)) bad))
+
+abbrev near_total : ℕ → List Float → Bool
+near_total width shares = eq (specs.total shares (length shares)) numbers.zero || specs.sums_to_one (specs.total shares (length shares)) width
+
+shares-off : (width : ℕ) (left rest : List ℕ) (shares : List Float) → wire.next_many wire.next_number width left ≡ Some (shares, rest)
+    → near_total width shares ≡ false → specs.read_importances width left ≡ None
+shares-off width left rest shares is bad = grind
+
+shares-read : (width : ℕ) (left rest : List ℕ) (shares : List Float) → wire.next_many wire.next_number width left ≡ Some (shares, rest)
+    → specs.all_shares shares ≡ true → near_total width shares ≡ true → specs.read_importances width left ≡ Some (shares, rest)
+shares-read width left rest shares is one two = grind
+
+pub saved-read_shares-returns-then-not-normalized-clause-told : goal.saved-read_shares-returns-then-not-normalized-clause-told-goal
+saved-read_shares-returns-then-not-normalized-clause-told known =
+    let shares = known.in_ok-shares.field-0 in
+    let sum : numbers.number known.total-sum.result ≡ specs.total shares (length shares) =
+      known.total-sum.ensures.value ∙ ap (λ it. specs.total it (length it)) known.deref-2.ensures.value in
+    let one = ap (λ it. eq it numbers.zero) (sym sum) ∙ equal-number known.total-sum.result numbers.zero ∙ known.if-sum-ne0.is in
+    let two = ap (λ it. specs.sums_to_one it known.args.width) (sym sum) ∙ sym known.normalized.ensures.value ∙ known.if-not-normalized.is in
+    (refl, shares-off known.args.width _ _ shares (gave known.vector-shares.result shares _ _ known.in_ok-shares.is known.vector-shares.ensures.told)
+      (ap₂ (λ a b. a || b) one two))
+
+pub saved-read_shares-returns-clause-told : goal.saved-read_shares-returns-clause-told-goal
+saved-read_shares-returns-clause-told known =
+    let shares = known.in_ok-shares.field-0 in
+    let test = known.loop-i-test.is in
+    let count = known.len.ensures.value in
+    let sum : numbers.number known.total-sum.result ≡ specs.total shares (length shares) =
+      known.total-sum.ensures.value ∙ ap (λ it. specs.total it (length it)) known.deref-2.ensures.value in
+    let near : near_total known.args.width shares ≡ true = elim known.not-then-sum-ne0.branch [
+      | inl way ↦
+          let one = ap (λ it. eq it numbers.zero) (sym sum) ∙ equal-number known.total-sum.result numbers.zero ∙ way.if-sum-ne0.is in
+          ap (λ it. it || specs.sums_to_one (specs.total shares (length shares)) known.args.width) one
+      | inr way ↦
+          let one = ap (λ it. eq it numbers.zero) (sym sum) ∙ equal-number known.total-sum.result numbers.zero ∙ way.if-sum-ne0.is in
+          let two = ap (λ it. specs.sums_to_one it known.args.width) (sym sum) ∙ sym way.normalized.ensures.value ∙ way.if-not-normalized.is in
+          ap₂ (λ a b. a || b) one two
+      ] in
+    shares-read known.args.width _ _ shares (gave known.vector-shares.result shares _ _ known.in_ok-shares.is known.vector-shares.ensures.told)
+      (known.loop-i.invariant ∙ ap specs.all_shares (drop_of_length-le shares (omega only (test, count)))) near
+
 pub saved-read_classes-returns-clause-held : goal.saved-read_classes-returns-clause-held-goal
 saved-read_classes-returns-clause-held known it is =
     known.loop-classes.invariant.1 ∙ ap₂ (λ a b. wire.words a ++ b) (saved-is is) (ap (λ r. r.left.now) (sym known.end-r))
+
+pub saved-read_classes-loop-classes-init : goal.saved-read_classes-loop-classes-init-goal
+saved-read_classes-loop-classes-init known =
+    let empty = known.with_capacity-classes.ensures.value in
+    let long = ap length empty in
+    let count = known.args.count in
+    let left = known.args.r.old.left.now in
+    ( omega only long
+    , ap (λ it. wire.words it ++ left) (sym empty)
+    , count, 0, omega only long, inl (long, refl)
+    , sym (joined-none (specs.labels_from count 0 left)) ∙ ap (λ it. joined it (specs.labels_from count 0 left)) (sym empty) )
+
+pub saved-read_classes-returns-in_err-label-clause-told : goal.saved-read_classes-returns-in_err-label-clause-told-goal
+saved-read_classes-returns-in_err-label-clause-told known =
+    let test = known.loop-classes-test.is in
+    let long = known.len.ensures.value in
+    let classes = known.loop-classes.classes in
+    let (few, held, some-more, least, size, from, is) = known.loop-classes.invariant in
+    let (more, step) = one-less some-more (length classes) known.args.count size (omega only (test, long)) in
+    let bad = refused known.size-label.result known.in_err-label.field-0 _ _ known.in_err-label.is known.size-label.ensures.told in
+    (bad.0, is ∙ ap (joined classes) (ap (λ it. specs.labels_from it least known.loop-classes.r.left.now) step ∙ labels-ended more least _ bad.1))
+
+pub saved-read_classes-returns-then-label-least-clause-told : goal.saved-read_classes-returns-then-label-least-clause-told-goal
+saved-read_classes-returns-then-label-least-clause-told known =
+    let test = known.loop-classes-test.is in
+    let long = known.len.ensures.value in
+    let any = known.if-len-gt0.is in
+    let count = known.len-2.ensures.value in
+    let low = known.if-label-least.is in
+    let classes = known.loop-classes.classes in
+    let label = known.in_ok-label.field-0 in
+    let (few, held, some-more, least, size, from, is) = known.loop-classes.invariant in
+    let (more, step) = one-less some-more (length classes) known.args.count size (omega only (test, long)) in
+    (refl, is ∙ ap (joined classes) (ap (λ it. specs.labels_from it least known.loop-classes.r.left.now) step
+      ∙ labels-low more least label _ _ (gave known.size-label.result label _ _ known.in_ok-label.is known.size-label.ensures.told)
+          (elim from [
+            | inl start ↦ let no = start.0 in absurd (omega only (no, any, count))
+            | inr later ↦ let after = later.1 in omega only (low, after)
+            ])))
+
+pub saved-read_classes-returns-clause-told : goal.saved-read_classes-returns-clause-told-goal
+saved-read_classes-returns-clause-told known =
+    let test = known.loop-classes-test.is in
+    let long = known.len.ensures.value in
+    let classes = known.loop-classes.classes in
+    let (few, held, some-more, least, size, from, is) = known.loop-classes.invariant in
+    is ∙ ap (λ it. joined classes (specs.labels_from it least known.loop-classes.r.left.now)) (none-left some-more (length classes) known.args.count size (omega only (test, long)))
+      ∙ ap₂ (λ list left. Some (list, left)) (append-nil classes) (ap (λ r. r.left.now) (sym known.end-r))
 
 pub saved-read_classes-loop-classes-preserved : goal.saved-read_classes-loop-classes-preserved-goal
 saved-read_classes-loop-classes-preserved known =
@@ -4109,9 +4665,22 @@ saved-read_classes-loop-classes-preserved known =
     let longer = ap length pushed ∙ snoc-long classes label in
     let test = known.loop-classes-test.is in
     let long = known.len.ensures.value in
+    let (few, wrote, some-more, least, size, from, is) = before in
+    let (more, step) = one-less some-more (length classes) known.args.count size (omega only (test, long)) in
     ( omega only (longer, test, long)
     , before.1 ∙ ap (λ it. wire.words classes ++ it) held ∙ sym (append_assoc (wire.words classes) (wire.word label) known.borrow-size.new.left.now)
-        ∙ ap (λ it. it ++ known.borrow-size.new.left.now) (sym (words-snoc classes label) ∙ ap wire.words (sym pushed)) )
+        ∙ ap (λ it. it ++ known.borrow-size.new.left.now) (sym (words-snoc classes label) ∙ ap wire.words (sym pushed))
+    , more, suc label, omega only (longer, size, step), inr (omega only longer, refl)
+       , is ∙ ap (joined classes) (ap (λ it. specs.labels_from it least known.loop-classes.r.left.now) step
+             ∙ labels-step more least label _ _ (gave known.size-label.result label _ _ known.in_ok-label.is known.size-label.ensures.told)
+                 (elim from [
+                   | inl start ↦ let zero-least = start.1 in omega only zero-least
+                   | inr later ↦ let any = later.0 in let after = later.1 in elim known.not-then-len-gt0.branch [
+                       | inl way ↦ let no = way.if-len-gt0.is in let count = known.len-2.ensures.value in absurd (omega only (no, count, any))
+                       | inr way ↦ let up = way.if-label-least.is in omega only (up, after)
+                       ]
+                   ]))
+           ∙ sym (join-more classes label _) ∙ ap (λ it. joined it (specs.labels_from more (suc label) known.borrow-size.new.left.now)) (sym pushed) )
 
 pub saved-encode-loop-i-init : goal.saved-encode-loop-i-init-goal
 saved-encode-loop-i-init generics known = record {
@@ -4275,6 +4844,110 @@ saved-decode-returns-clause-loaded generics known it is =
 pub classifier-impl-Answer-for-Vote-write-loop-i-preserved : goal.classifier-impl-Answer-for-Vote-write-loop-i-preserved-goal
 classifier-impl-Answer-for-Vote-write-loop-i-preserved known = grind (default_tactic, drop-next, append-nil, append_assoc)
 
+leaf-broken : (classes n : ℕ) (left rest : List ℕ) → wire.next_size left ≡ Some (n, rest) → specs.entries_from classes n 0 rest ≡ None
+    → specs.read_vote classes left ≡ None
+leaf-broken classes n left rest one empty = grind only (one, empty)
+
+leaf-read : (classes n : ℕ) (left rest : List ℕ) → wire.next_size left ≡ Some (n, rest)
+    → (eqb n 0 || ltb classes n || ltb (length rest / 16) n) ≡ false → {list : List (ℕ × Float)} {end : List ℕ}
+    → specs.entries_from classes n 0 rest ≡ Some (list, end)
+    → specs.sums_to_one (specs.gathered_shares numbers.zero list) n ≡ true → specs.read_vote classes left ≡ Some (specs.vote_of list, end)
+leaf-read classes n left rest one sized two fine = grind only (one, sized, two, fine)
+
+leaf-off : (classes n : ℕ) (left rest : List ℕ) → wire.next_size left ≡ Some (n, rest) → {list : List (ℕ × Float)} {end : List ℕ}
+    → specs.entries_from classes n 0 rest ≡ Some (list, end)
+    → specs.sums_to_one (specs.gathered_shares numbers.zero list) n ≡ false → specs.read_vote classes left ≡ None
+leaf-off classes n left rest one two off = grind only (one, two, off)
+
+pub classifier-impl-Answer-for-Vote-read-returns-in_err-column : goal.classifier-impl-Answer-for-Vote-read-returns-in_err-column-goal
+classifier-impl-Answer-for-Vote-read-returns-in_err-column known =
+    let n = known.in_ok-n.field-0 in
+    let classes = known.args.classes in
+    let begin = gave known.size-n.result n _ _ known.in_ok-n.is known.size-n.ensures.told in
+    let list = known.loop-probabilities.probabilities in
+    let test = known.loop-probabilities-test.is in
+    let long = known.len-2.ensures.value in
+    let (some-more, size, is) = known.loop-probabilities.invariant.read in
+    let (more, step) = one-less some-more (length list) n size (omega only (test, long)) in
+    let first = known.loop-probabilities.first in
+    let now = ap (λ it. specs.entries_from classes it first known.loop-probabilities.r.left.now) step in
+    let bad = refused known.size-column.result known.in_err-column.field-0 _ _ known.in_err-column.is known.size-column.ensures.told in
+    record {
+      value = λ it is. absurd (grind only is);
+      loaded = λ it is. absurd (grind only is);
+      told = (bad.0, leaf-broken classes n _ _ begin (is ∙ ap (joined list) (now ∙ entries-ended classes more first _ bad.1)));
+    }
+
+pub classifier-impl-Answer-for-Vote-read-returns-in_err-p : goal.classifier-impl-Answer-for-Vote-read-returns-in_err-p-goal
+classifier-impl-Answer-for-Vote-read-returns-in_err-p known =
+    let n = known.in_ok-n.field-0 in
+    let classes = known.args.classes in
+    let begin = gave known.size-n.result n _ _ known.in_ok-n.is known.size-n.ensures.told in
+    let list = known.loop-probabilities.probabilities in
+    let test = known.loop-probabilities-test.is in
+    let long = known.len-2.ensures.value in
+    let (some-more, size, is) = known.loop-probabilities.invariant.read in
+    let (more, step) = one-less some-more (length list) n size (omega only (test, long)) in
+    let first = known.loop-probabilities.first in
+    let now = ap (λ it. specs.entries_from classes it first known.loop-probabilities.r.left.now) step in
+    let bad = refused known.number-p.result known.in_err-p.field-0 _ _ known.in_err-p.is known.number-p.ensures.told in
+    record {
+      value = λ it is. absurd (grind only is);
+      loaded = λ it is. absurd (grind only is);
+      told = (bad.0, leaf-broken classes n _ _ begin (is ∙ ap (joined list) (now ∙ entries-cut classes more first known.in_ok-column.field-0 _ _ (gave known.size-column.result known.in_ok-column.field-0 _ _ known.in_ok-column.is known.size-column.ensures.told) bad.1)));
+    }
+
+pub classifier-impl-Answer-for-Vote-read-returns-then-p-gt : goal.classifier-impl-Answer-for-Vote-read-returns-then-p-gt-goal
+classifier-impl-Answer-for-Vote-read-returns-then-p-gt known =
+    let n = known.in_ok-n.field-0 in
+    let classes = known.args.classes in
+    let begin = gave known.size-n.result n _ _ known.in_ok-n.is known.size-n.ensures.told in
+    let list = known.loop-probabilities.probabilities in
+    let test = known.loop-probabilities-test.is in
+    let long = known.len-2.ensures.value in
+    let (some-more, size, is) = known.loop-probabilities.invariant.read in
+    let (more, step) = one-less some-more (length list) n size (omega only (test, long)) in
+    let first = known.loop-probabilities.first in
+    let now = ap (λ it. specs.entries_from classes it first known.loop-probabilities.r.left.now) step in
+    let column = known.in_ok-column.field-0 in
+    let share = known.in_ok-p.field-0 in
+    let wrong : bad_entry classes first column share ≡ true = elim known.after-if-column-first-2.branch [
+      | inl way ↦ elim way.after-if-column-first-3.branch [
+          | inl way ↦ elim way.after-if-column-first-4.branch [
+              | inl way ↦ let one = way.if-column-first.is in grind only one
+              | inr way ↦ let one = way.if-column-first.is in let two = way.if-column-classes.is in grind only (one, two)
+              ]
+          | inr way ↦ let one = way.if-p-le0.is in grind only one
+          ]
+      | inr way ↦ let one = way.if-p-gt.is in grind only one
+      ] in
+    record {
+      value = λ it is. absurd (grind only is);
+      loaded = λ it is. absurd (grind only is);
+      told = (refl, leaf-broken classes n _ _ begin (is ∙ ap (joined list) (now ∙ entries-bad classes more first column share _ _ _ (gave known.size-column.result known.in_ok-column.field-0 _ _ known.in_ok-column.is known.size-column.ensures.told) (gave known.number-p.result share _ _ known.in_ok-p.is known.number-p.ensures.told) wrong)));
+    }
+
+pub classifier-impl-Answer-for-Vote-read-returns-then-not-normalized : goal.classifier-impl-Answer-for-Vote-read-returns-then-not-normalized-goal
+classifier-impl-Answer-for-Vote-read-returns-then-not-normalized known =
+    let n = known.in_ok-n.field-0 in
+    let classes = known.args.classes in
+    let begin = gave known.size-n.result n _ _ known.in_ok-n.is known.size-n.ensures.told in
+    let list = known.loop-probabilities.probabilities in
+    let test = known.loop-probabilities-test.is in
+    let long = known.len-2.ensures.value in
+    let (some-more, size, is) = known.loop-probabilities.invariant.read in
+    let done = none-left some-more (length list) n size (omega only (test, long)) in
+    let all : specs.entries_from classes n 0 known.borrow-size.new.left.now ≡ Some (list, known.loop-probabilities.r.left.now) =
+      is ∙ ap (λ it. joined list (specs.entries_from classes it known.loop-probabilities.first known.loop-probabilities.r.left.now)) done
+        ∙ ap (λ it. Some (it, known.loop-probabilities.r.left.now)) (append-nil list) in
+    let sums = ap (specs.gathered_shares numbers.zero) (sym (append-nil list)) ∙ known.loop-probabilities.invariant.sums [] in
+    let near = ap (λ it. specs.sums_to_one it n) (sums ∙ sym known.plain.ensures.value) ∙ sym known.normalized.ensures.value ∙ known.if-not-normalized.is in
+    record {
+      value = λ it is. absurd (grind only is);
+      loaded = λ it is. absurd (grind only is);
+      told = (refl, leaf-off classes n _ _ begin all near);
+    }
+
 pub classifier-impl-Answer-for-Vote-read-returns : goal.classifier-impl-Answer-for-Vote-read-returns-goal
 classifier-impl-Answer-for-Vote-read-returns known =
     let before = known.loop-probabilities.invariant in
@@ -4294,6 +4967,27 @@ classifier-impl-Answer-for-Vote-read-returns known =
           ( wire.word (length list) ++ specs.shares list
           , (list, Permᴰ.refl list, before.rising, refl)
           , (grind only (count, shares, long, end, append_assoc)) );
+      told =
+        let n = known.in_ok-n.field-0 in
+        let classes = known.args.classes in
+        let begin = gave known.size-n.result n _ _ known.in_ok-n.is known.size-n.ensures.told in
+        let long = known.len-2.ensures.value in
+        let (some-more, size, is) = before.read in
+        let done = none-left some-more (length list) n size (omega only (test, long)) in
+        let all : specs.entries_from classes n 0 known.borrow-size.new.left.now ≡ Some (list, known.loop-probabilities.r.left.now) =
+          is ∙ ap (λ it. joined list (specs.entries_from classes it known.loop-probabilities.first known.loop-probabilities.r.left.now)) done
+            ∙ ap (λ it. Some (it, known.loop-probabilities.r.left.now)) (append-nil list) in
+        let sums = ap (specs.gathered_shares numbers.zero) (sym (append-nil list)) ∙ known.loop-probabilities.invariant.sums [] in
+        let near = ap (λ it. specs.sums_to_one it n) (sums ∙ sym known.plain.ensures.value) ∙ sym known.normalized.ensures.value ∙ known.if-not-normalized.is in
+        let any = known.if-n-eq0.is in
+        let few = known.if-n-classes.is in
+        let wide = known.if-n-len.is in
+        let held = known.len.ensures.value in
+        let sized : (eqb n 0 || ltb classes n || ltb (length known.borrow-size.new.left.now / 16) n) ≡ false = grind only (any, few, wide, held) in
+        let leads : specs.leader 0 numbers.zero list ≡ known.loop-probabilities.winner =
+          ap (specs.leader 0 numbers.zero) (sym (append-nil list)) ∙ before.leads [] in
+        leaf-read classes n _ _ begin sized all near
+          ∙ ap₂ (λ winner left. Some (record { winner = winner; probabilities = list; }, left)) leads (ap (λ r. r.left.now) (sym end));
     }
 
 pub classifier-impl-Answer-for-Vote-write-returns : goal.classifier-impl-Answer-for-Vote-write-returns-goal
