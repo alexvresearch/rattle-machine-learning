@@ -25,6 +25,24 @@ or go directly to [features](#features), [estimators](#estimators),
 | `StandardScaler::fit(x)` | `transform(x)` centers and scales. `inverse_transform(x)` reverses it. Inspect `means()` and `scales()`. Variances use the population denominator. |
 | `OneHotEncoder::fit(labels)` | Fit one `&[&str]` column. `categories()` gives output order. `transform(labels)` rejects unknowns. `transform_or_zero(labels)` encodes an unknown as a row of zeros. |
 
+### Fewer columns
+
+`Pca::fit(x, count)` finds the `count` directions along which the rows differ
+most. It needs two rows, finite cells and at least `count` columns.
+
+| Call | Result |
+| --- | --- |
+| `transform(x)` | Each row's place along the directions, one column per direction. |
+| `inverse_transform(places)` | Rows from their places. What the other directions held is lost. |
+| `components()` | One direction per row, the one with the largest variance first. The largest coordinate of each is positive. |
+| `variances()`, `ratios()` | The variance along each direction, over the number of rows less one, and its part of the total. |
+| `means()`, `total_variance()` | The mean of each column, and the variance of all columns together. |
+
+Columns are centered but not scaled. Fit a `StandardScaler` first if their
+units differ. A table whose values are too large to square returns
+`Error::NonFinite`, and one whose directions do not settle returns
+`Error::NoConvergence`.
+
 ### Mixed columns
 
 Import [learning::mixed](src/mixed.rt). `Table::new(fields)` takes a

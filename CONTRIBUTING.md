@@ -82,6 +82,7 @@ from the trait that they implement.
 | [scaling](scaling/src/lib.rt) | The learned means, scales and categories, and every cell of a transform. |
 | [scores](scores/src/lib.rt) | Every metric equals its formula. ROC AUC is the share of pairs that the positives win, where a tie counts half. |
 | [linear_models](linear_models/src/lib.rt) | Ridge coefficients are what the stated Givens rotations and back substitution give. If a logistic fit reports that it converged, every part of its gradient is within the tolerance. Predictions and probabilities follow from the coefficients. |
+| [reductions](reductions/src/lib.rt) | Directions are the eigenvectors that the stated rotations give for the centered table, largest variance first, with their signs fixed. Transforms are the stated sums. How near a direction is to the exact one only has runtime tests. |
 | [neighbor_models](neighbor_models/src/lib.rt) | The neighbors are the k nearest rows, and ties go to the earlier row. Classes, probabilities and means follow from their weights. |
 | [cluster_models](cluster_models/src/lib.rt) | The centers come from the reported number of Lloyd steps. The starting rows are the ones that greedy k-means++ or farthest-first picks. Each row has the first of its nearest centers. Inertia is the sum of the squared distances. The silhouette score equals its formula. |
 | [tree_models](tree_models/src/lib.rt) | Each split is the best one among the columns that were tried. Leaves hold the class shares or the mean of their rows. Forests combine their trees as stated. |

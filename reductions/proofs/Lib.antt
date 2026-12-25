@@ -1,0 +1,554 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.matrices.specs as grids
+use Rattle.numeric.specs as numbers
+use Rattle.reductions.crate.needs {𝓁} as goal
+use Rattle.reductions.specs as specs
+use Rattle.spectra.specs as spectra
+use Rattle.tables.specs as faults
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Numbers.F64 use abs
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.matrices.specs.Cells use Filled, filled-cell
+from Rattle.matrices.types use Error as Reason, Matrix as Square
+from Rattle.numeric.specs.Rows use number-twice
+from Rattle.scaling.specs use running, scaler_fault
+from Rattle.spectra.types use Eigen
+from Rattle.tables.specs.Faults use infinite-refused, new-sized, number-finite, told-err, told-ok
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use Empty, InvalidParameter
+from RattleGenerated.Prelude use Err, None, Ok, Result, Some
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Compare use eq, lt
+from RattleIeee.Float use Float, binary64, fin, inf, nan, neg
+from native.Bool use eqb, eqb-eq-false_iff, ltb, ltb-eq-false_iff
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-take, length, length-append, length-drop, length-take_of_le, take
+from native.Nat use mul-le-mul_right
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+pub ruleset default_tactic = (auto, length-append)
+
+read : (list : List Float) (i : ℕ) (x : Float) → get_elem? list i ≡ Some x → numbers.item list i ≡ x
+read list i x at =
+    let same = get_elem?-eq-get_or list numbers.zero (at_bound list i at) in grind only (same, at)
+
+-- The same, through a slice of the whole list.
+seen : (list now : List Float) (i : ℕ) (x : Float) → now ≡ list → get_elem? now i ≡ Some x → numbers.item list i ≡ x
+seen list now i x same at = read list i x (ap (λ it. get_elem? it i) (sym same) ∙ at)
+
+last-or : (k i : ℕ) → k < suc i → (k < i) ⊎ (k ≡ i)
+last-or k i less = omega only less
+
+pushed-old : (list new : List Float) (x : Float) (k : ℕ) → new ≡ list ++ x ∷ [] → k < length list → numbers.item new k ≡ numbers.item list k
+pushed-old list new x k push less = ap (λ it. numbers.item it k) push ∙ get_or-append list (x ∷ []) numbers.zero k less
+
+pushed-new : (list new : List Float) (x : Float) (k : ℕ) → new ≡ list ++ x ∷ [] → k ≡ length list → numbers.item new k ≡ x
+pushed-new list new x k push same =
+    let past : length list ≤ k = omega only same in
+    let offset : k - length list ≡ 0 = omega only same in
+    ap (λ it. numbers.item it k) push ∙ get_or-append_right list (x ∷ []) numbers.zero k past ∙ ap (numbers.item (x ∷ [])) offset
+
+-- One more item of a list whose items are known.
+longer-by : (Is : ℕ → Float → Type 0) (list new : List Float) (x : Float) (k k-new : ℕ) → k-new ≡ k + 1 → new ≡ list ++ x ∷ []
+    → length list ≡ k → ((i : ℕ) → i < k → Is i (numbers.item list i)) → Is k x
+    → (length new ≡ k-new) × ((i : ℕ) → i < k-new → Is i (numbers.item new i))
+longer-by Is list new x k k-new next push long before now =
+    ( ap length push ∙ joined ∙ omega only (long, next)
+    , λ i less. elim (last-or i k (omega only (less, next))) [
+        | inl under ↦ subst (Is i) (sym (pushed-old list new x i push (omega only (under, long)))) (before i under)
+        | inr same ↦ subst (Is i) (sym (pushed-new list new x i push (omega only (same, long)))) (subst (λ it. Is it x) (sym same) now)
+        ] )
+  where
+    joined : length (list ++ x ∷ []) ≡ length list + 1
+    joined = length-append list (x ∷ [])
+
+-- One more cell of a table that is built in order.
+grown : (size : ℕ) (see : Float → Float) (grid : grids.Grid) (i j j-new : ℕ) (list new : List Float) (value : Float)
+    → j < size → j-new ≡ j + 1 → new ≡ list ++ value ∷ [] → see value ≡ grid i j
+    → Filled size see grid i j list → Filled size see grid i j-new new
+grown size see grid i j j-new list new value inside next push gives before =
+    let next' : suc j ≡ j-new = omega only next in
+    subst (λ it. Filled size see grid i it new) next'
+      (subst (λ it. Filled size see grid i (suc j) it) (sym push) (filled-cell size see grid i j list value inside before gives))
+
+-- A row of a table has as many cells as the table has columns.
+row-long : (table : List Float) (height width i : ℕ) → height * width ≡ length table → i < height
+    → length (take width (drop (i * width) table)) ≡ width
+row-long table height width i shape inside =
+    let rows : suc i * width ≤ height * width = mul-le-mul_right width inside in
+    let step : suc i * width ≡ i * width + width = grind in
+    let left = length-drop (i * width) table in
+    length-take_of_le width (drop (i * width) table) (omega only (rows, step, shape, left))
+
+-- A cell of a row that was cut out of a table.
+cut : (table row : List Float) (width i j : ℕ) → row ≡ take width (drop (i * width) table) → j < width
+    → numbers.item row j ≡ grids.cells width table i j
+cut table row width i j is inside =
+    ap (λ it. numbers.item it j) is ∙ get_or-take width (drop (i * width) table) j numbers.zero inside
+      ∙ get_or-drop (i * width) table j numbers.zero
+
+pub copied-loop-i-preserved : goal.copied-loop-i-preserved-goal
+copied-loop-i-preserved known =
+    let old = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let values = known.args.values.now in
+    let next = known.i.is in
+    let inside = at_bound values i known.element-values.is in
+    let more = longer-by (λ k x. x ≡ numbers.item values k) known.loop-i.out known.borrow-push.new known.element-values.value i known.i.result
+      next known.push.ensures.value old.long old.same (sym (read values i known.element-values.value known.element-values.is)) in
+    record { inside = omega only (inside, next); long = more.0; same = more.1; }
+
+pub finish-returns-in_err-out-clause-told : goal.finish-returns-in_err-out-clause-told-goal
+finish-returns-in_err-out-clause-told known =
+    let args = known.args in
+    let error = known.in_err-out.field-0 in
+    infinite-refused args.cells error
+      (sym (new-sized args.rows args.cols args.cells known.requires.fits.0 known.requires.fits.1)
+        ∙ told-err (faults.new_fault args.rows args.cols args.cells) known.new-out.result error known.in_err-out.is known.new-out.ensures.told)
+
+pub centered-loop-j-preserved : goal.centered-loop-j-preserved-goal
+centered-loop-j-preserved known =
+    let old = known.loop-j.invariant in
+    let x = known.args.x.now in
+    let means = known.args.means.now in
+    let i = known.loop-i.i in
+    let j = known.loop-j.j in
+    let test = known.loop-j-test.is in
+    let wide = known.cols.ensures.value in
+    let next = known.j.is in
+    let inside : j < x.width = omega only (test, wide) in
+    let cell : known.float.result ≡ numbers.number (grids.cells x.width x.values i j) =
+      known.float.ensures.value
+      ∙ ap numbers.number (sym (seen x.values known.data-2.result.now (i * known.cols-2.result + j) known.element-value.value known.data-2.ensures.value known.element-value.is)
+        ∙ ap (λ it. numbers.item x.values (i * it + j)) known.cols-2.ensures.value) in
+    let mean : known.float-2.result ≡ numbers.number (numbers.item means j) =
+      known.float-2.ensures.value ∙ ap numbers.number (sym (read means j known.element-means.value known.element-means.is)) in
+    record {
+      inside = omega only (inside, next);
+      done = grown x.width numbers.number (specs.gap x means) i j known.j.result known.loop-j.out known.borrow-push.new known.plain.result
+        inside next known.push.ensures.value (known.plain.ensures.value ∙ ap₂ (sub binary64) cell mean) old.done;
+    }
+
+-- Sums of products only depend on the numbers in the cells.
+product-same : (left right left' right' : grids.Grid) (count i j : ℕ)
+    → ((k : ℕ) → k < count → numbers.number (left i k) ≡ numbers.number (left' i k))
+    → ((k : ℕ) → k < count → numbers.number (right k j) ≡ numbers.number (right' k j))
+    → grids.product left right count i j ≡ grids.product left' right' count i j
+product-same left right left' right' zero i j _ _ = refl
+product-same left right left' right' (suc count) i j lefts rights =
+    ap₂ (add binary64)
+      (product-same left right left' right' count i j (λ k less. lefts k (omega only less)) (λ k less. rights k (omega only less)))
+      (ap₂ (mul binary64) (lefts count (omega)) (rights count (omega)))
+
+abbrev Scattered : Matrix → List Float → Result Square Error → Type 0
+Scattered x means result = elim result [ Err _ ↦ ℕ | Ok it ↦ specs.Scatter x means it ]
+
+pub scatter-returns-clause-cells : goal.scatter-returns-clause-cells-goal
+scatter-returns-clause-cells known it same =
+    let x = known.args.x.now in
+    let means = known.args.means.now in
+    let gaps = known.in-Ok.field-0 in
+    let turned = known.transpose.result in
+    let made = known.new.ensures.kept gaps known.in-Ok.is in
+    let high : gaps.height ≡ x.height = made.0 ∙ known.rows.ensures.value in
+    let broad : gaps.width ≡ x.width = made.1 ∙ known.cols.ensures.value in
+    let flat = known.transpose.ensures.value in
+    let cell : (i j : ℕ) → i < x.height → j < x.width → numbers.number (grids.cell gaps i j) ≡ specs.gap x means i j =
+      λ i j i-in j-in. ap₂ (λ w l. numbers.number (grids.cells w l i j)) broad made.2 ∙ known.centered.ensures.cells i j i-in j-in in
+    let again : (i j : ℕ) → i < x.height → j < x.width → numbers.number (grids.cell gaps i j) ≡ numbers.number (specs.gap x means i j) =
+      λ i j i-in j-in. sym (number-twice (grids.cell gaps i j)) ∙ ap numbers.number (cell i j i-in j-in) in
+    elim known.match-multiply.branch [
+      | inl way ↦
+          let out = way.in-Ok-multiply.field-0 in
+          let held = known.multiply.ensures.cells out way.in-Ok-multiply.is in
+          let sum : (i j : ℕ) → i < x.width → j < x.width
+            → numbers.number (grids.cell out i j) ≡ grids.product (λ j i. specs.gap x means i j) (specs.gap x means) x.height i j =
+            λ i j i-in j-in.
+              held.2 i j (subst (λ n. i < n) (sym (flat.0 ∙ broad)) i-in) (subst (λ n. j < n) (sym broad) j-in)
+                ∙ ap (λ n. grids.product (grids.cell turned) (grids.cell gaps) n i j) (flat.1 ∙ high)
+                ∙ product-same (grids.cell turned) (grids.cell gaps) (λ j i. specs.gap x means i j) (specs.gap x means) x.height i j
+                    (λ k less. ap numbers.number (flat.2 i k (subst (λ n. i < n) (sym broad) i-in) (subst (λ n. k < n) (sym high) less)) ∙ again k i less i-in)
+                    (λ k less. again k j less j-in) in
+          let whole : specs.Scatter x means out = (held.0 ∙ flat.0 ∙ broad, held.1 ∙ broad, sum) in
+          subst (Scattered x means) (sym way.value-is ∙ same) whole
+      | inr way ↦ absurd (grind only (way.value-is, same))
+      ]
+
+pub variances-loop-k-preserved : goal.variances-loop-k-preserved-goal
+variances-loop-k-preserved known =
+    let old = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let values = known.args.values.now in
+    let next = known.k.is in
+    let test = known.loop-k-test.is in
+    let cell : known.element-values.value ≡ numbers.item values (specs.from_last (length values) k) =
+      sym (read values (known.len.result - 1 - k) known.element-values.value known.element-values.is)
+      ∙ ap (λ it. numbers.item values (it - 1 - k)) known.len.ensures.value in
+    let more = longer-by (λ k x. numbers.number x ≡ specs.variance known.args.freedom (numbers.item values (specs.from_last (length values) k)))
+      known.loop-k.out known.borrow-push.new known.variance.result k known.k.result
+      next known.push.ensures.value old.long old.done (known.variance.ensures.value ∙ ap (specs.variance known.args.freedom) cell) in
+    record { inside = omega only (test, next); long = more.0; done = more.1; }
+
+pub total-loop-k-preserved : goal.total-loop-k-preserved-goal
+total-loop-k-preserved known =
+    let old = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let values = known.args.values.now in
+    let freedom = known.args.freedom in
+    let next : known.k.result ≡ suc k = omega only known.k.is in
+    let inside = at_bound values k known.element-values.is in
+    let term : known.float.result ≡ specs.variance freedom (numbers.item values k) =
+      known.float.ensures.value ∙ known.variance.ensures.value
+      ∙ ap (specs.variance freedom) (sym (read values k known.element-values.value known.element-values.is)) in
+    record {
+      inside = omega only (inside, next);
+      done = known.sum.is ∙ ap₂ (add binary64) old.done term ∙ sym (ap (specs.total freedom (numbers.item values)) next);
+    }
+
+pub downward-loop-j-preserved : goal.downward-loop-j-preserved-goal
+downward-loop-j-preserved known =
+    let old = known.loop-j.invariant in
+    let vectors = known.args.vectors.now in
+    let column = known.args.column in
+    let line : ℕ → Float = λ i. grids.cell vectors i column in
+    let j = known.loop-j.j in
+    let best = known.loop-j.best in
+    let test = known.loop-j-test.is in
+    let tall = known.rows.ensures.value in
+    let next : known.j.result ≡ suc j = omega only known.j.is in
+    let held = old.best in
+    let at : (row : ℕ) (value : Float) → get_elem? known.data-table.result.now (row * known.cols-width.result + column) ≡ Some value → value ≡ line row =
+      λ row value is.
+        sym (seen vectors.values known.data-table.result.now (row * known.cols-width.result + column) value known.data-table.ensures.value is)
+          ∙ ap (λ it. numbers.item vectors.values (row * it + column)) known.cols-width.ensures.value in
+    let so-far = numbers.pick specs.longer line j in
+    let choice : lt known.abs-2.result known.abs.result ≡ specs.longer (line so-far) (line j) =
+      ap₂ lt (known.abs-2.ensures.value ∙ ap abs (at best known.element-table-2.value known.element-table-2.is) ∙ ap (λ it. abs (line it)) old.done)
+        (known.abs.ensures.value ∙ ap abs (at j known.element-table.value known.element-table.is)) in
+    let grow = ap (numbers.pick specs.longer line) next in
+    elim known.if-abs-abs.branch [
+      | inl way ↦
+          let chosen = way.best-is in
+          record {
+            inside = omega only (test, tall, next);
+            best = omega only (chosen, test, tall);
+            done = chosen ∙ sym (ap (λ it. cond it j so-far) (sym choice ∙ way.if-abs-abs.is)) ∙ sym grow;
+          }
+      | inr way ↦
+          let chosen = way.best-is in
+          record {
+            inside = omega only (test, tall, next);
+            best = omega only (chosen, held);
+            done = chosen ∙ old.done ∙ sym (ap (λ it. cond it j so-far) (sym choice ∙ way.if-abs-abs.is)) ∙ sym grow;
+          }
+      ]
+
+pub downward-returns : goal.downward-returns-goal
+downward-returns known =
+    let old = known.loop-j.invariant in
+    let vectors = known.args.vectors.now in
+    let column = known.args.column in
+    let line : ℕ → Float = λ i. grids.cell vectors i column in
+    let test = known.loop-j-test.is in
+    let tall = known.rows.ensures.value in
+    let inside = old.inside in
+    let whole : known.loop-j.j ≡ vectors.height = omega only (test, tall, inside) in
+    ap (λ it. lt it numbers.zero)
+      (sym (seen vectors.values known.data-table.result.now (known.loop-j.best * known.cols-width.result + column) known.element-table.value
+          known.data-table.ensures.value known.element-table.is)
+        ∙ ap (λ it. numbers.item vectors.values (known.loop-j.best * it + column)) known.cols-width.ensures.value
+        ∙ ap line (old.done ∙ ap (numbers.pick specs.longer line) whole))
+
+pub axes-loop-j-preserved : goal.axes-loop-j-preserved-goal
+axes-loop-j-preserved known =
+    let old = known.loop-j.invariant in
+    let vectors = known.args.vectors.now in
+    let width = vectors.width in
+    let k = known.loop-k.k in
+    let j = known.loop-j.j in
+    let test = known.loop-j-test.is in
+    let wide = known.cols-size.ensures.value in
+    let next = known.j.is in
+    let inside : j < width = omega only (test, wide) in
+    let column-is : known.column.result ≡ specs.from_last width k = known.column.is ∙ ap (λ it. it - 1 - k) wide in
+    let cell : known.element-value.value ≡ grids.cell vectors j (specs.from_last width k) =
+      sym (seen vectors.values known.data-value.result.now (j * known.cols-size.result + known.column.result) known.element-value.value known.data-value.ensures.value known.element-value.is)
+      ∙ ap₂ (λ w c. numbers.item vectors.values (j * w + c)) wide column-is in
+    let flip = specs.downward (λ i. grids.cell vectors i (specs.from_last width k)) width in
+    let flip-is : known.downward-flip.result ≡ flip =
+      known.downward-flip.ensures.value
+      ∙ ap₂ (λ c n. specs.downward (λ i. grids.cell vectors i c) n) column-is known.requires.square.0 in
+    let value : Float = grids.cell vectors j (specs.from_last width k) in
+    let gives : known.if-flip.value ≡ specs.axis (grids.cell vectors) width k j = elim known.if-flip.branch [
+      | inl way ↦ way.value-is ∙ ap neg cell ∙ sym (ap (λ it. cond it (neg value) value) (sym flip-is ∙ way.if-flip.is))
+      | inr way ↦ way.value-is ∙ cell ∙ sym (ap (λ it. cond it (neg value) value) (sym flip-is ∙ way.if-flip.is))
+      ] in
+    record {
+      inside = omega only (inside, next);
+      done = grown width (λ value. value) (specs.axis (grids.cell vectors) width) k j known.j.result known.loop-j.out known.borrow-push.new known.if-flip.value
+        inside next known.push.ensures.value gives old.done;
+    }
+
+number-of : (list : List Float) (j : ℕ) (value got : Float) → got ≡ numbers.number value → get_elem? list j ≡ Some value
+    → got ≡ numbers.number (numbers.item list j)
+number-of list j value got is at = is ∙ ap numbers.number (sym (read list j value at))
+
+pub score-loop-j-preserved : goal.score-loop-j-preserved-goal
+score-loop-j-preserved known =
+    let old = known.loop-j.invariant in
+    let j = known.loop-j.j in
+    let row = known.args.row.now in
+    let means = known.args.means.now in
+    let axis = known.args.axis.now in
+    let next : known.j.result ≡ suc j = omega only known.j.is in
+    let inside = at_bound row j known.element-row.is in
+    record {
+      inside = omega only (inside, next);
+      done = known.sum.is
+        ∙ ap₂ (add binary64) old.done
+            (ap₂ (mul binary64)
+              (ap₂ (sub binary64) (number-of row j known.element-row.value known.float.result known.float.ensures.value known.element-row.is)
+                (number-of means j known.element-means.value known.float-2.result known.float-2.ensures.value known.element-means.is))
+              (number-of axis j known.element-axis.value known.float-3.result known.float-3.ensures.value known.element-axis.is))
+        ∙ sym (ap (specs.score (numbers.item row) (numbers.item means) (numbers.item axis)) next);
+    }
+
+pub rebuilt-loop-k-preserved : goal.rebuilt-loop-k-preserved-goal
+rebuilt-loop-k-preserved known =
+    let old = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let scores = known.args.scores.now in
+    let axes = known.args.axes.now in
+    let column = known.args.column in
+    let next : known.k.result ≡ suc k = omega only known.k.is in
+    let inside = at_bound scores k known.element-scores.is in
+    let cell : known.float-2.result ≡ numbers.number (grids.cells axes.width axes.values k column) =
+      known.float-2.ensures.value
+      ∙ ap numbers.number
+          (sym (seen axes.values known.data-table.result.now (k * known.cols-width.result + column) known.element-table.value known.data-table.ensures.value known.element-table.is)
+            ∙ ap (λ it. numbers.item axes.values (k * it + column)) known.cols-width.ensures.value) in
+    record {
+      inside = omega only (inside, next);
+      done = known.sum.is
+        ∙ ap₂ (add binary64) old.done
+            (ap₂ (mul binary64) (number-of scores k known.element-scores.value known.float.result known.float.ensures.value known.element-scores.is) cell)
+        ∙ sym (ap (specs.rebuilt known.args.mean (numbers.item scores) (λ k. grids.cells axes.width axes.values k column)) next);
+    }
+
+score-same : (row row' means axis axis' : ℕ → Float) (count : ℕ) → ((j : ℕ) → j < count → row j ≡ row' j) → ((j : ℕ) → j < count → axis j ≡ axis' j)
+    → specs.score row means axis count ≡ specs.score row' means axis' count
+score-same row row' means axis axis' zero _ _ = refl
+score-same row row' means axis axis' (suc count) rows axes =
+    ap₂ (add binary64)
+      (score-same row row' means axis axis' count (λ j less. rows j (omega only less)) (λ j less. axes j (omega only less)))
+      (ap₂ (λ a b. mul binary64 (sub binary64 (numbers.number a) (numbers.number (means count))) (numbers.number b)) (rows count (omega)) (axes count (omega)))
+
+rebuilt-same : (mean : Float) (scores scores' along : ℕ → Float) (count : ℕ) → ((k : ℕ) → k < count → scores k ≡ scores' k)
+    → specs.rebuilt mean scores along count ≡ specs.rebuilt mean scores' along count
+rebuilt-same mean scores scores' along zero _ = refl
+rebuilt-same mean scores scores' along (suc count) same =
+    ap₂ (add binary64) (rebuilt-same mean scores scores' along count (λ k less. same k (omega only less)))
+      (ap (λ it. mul binary64 (numbers.number it) (numbers.number (along count))) (same count (omega)))
+
+pub scored-loop-k-preserved : goal.scored-loop-k-preserved-goal
+scored-loop-k-preserved known =
+    let old = known.loop-k.invariant in
+    let x = known.args.x.now in
+    let axes = known.args.axes.now in
+    let means = known.args.means.now in
+    let row = known.row-row.result.now in
+    let axis = known.row.result.now in
+    let i = known.loop-i.i in
+    let k = known.loop-k.k in
+    let test = known.loop-k-test.is in
+    let tall = known.rows-2.ensures.value in
+    let next = known.k.is in
+    let inside : k < axes.height = omega only (test, tall) in
+    let i-test = known.loop-i-test.is in
+    let i-tall = known.rows.ensures.value in
+    let i-in : i < x.height = omega only (i-test, i-tall) in
+    let same-width = known.requires.paired.1 in
+    let long : length row ≡ x.width = ap length known.row-row.ensures.value ∙ row-long x.values x.height x.width i known.ranges.x-invariant.shape i-in in
+    let gives = known.score.ensures.value
+      ∙ ap (specs.score (numbers.item row) (numbers.item means) (numbers.item axis)) long
+      ∙ score-same (numbers.item row) (grids.cells x.width x.values i) (numbers.item means) (numbers.item axis) (grids.cells axes.width axes.values k) x.width
+          (λ j less. cut x.values row x.width i j known.row-row.ensures.value less)
+          (λ j less. cut axes.values axis axes.width k j known.row.ensures.value (subst (λ n. j < n) (sym same-width) less)) in
+    record {
+      inside = omega only (inside, next);
+      done = grown axes.height numbers.number
+        (λ i k. specs.score (grids.cells x.width x.values i) (numbers.item means) (grids.cells axes.width axes.values k) x.width)
+        i k known.k.result known.loop-k.out known.borrow-push.new known.score.result inside next known.push.ensures.value gives old.done;
+    }
+
+pub unscored-loop-j-preserved : goal.unscored-loop-j-preserved-goal
+unscored-loop-j-preserved known =
+    let old = known.loop-j.invariant in
+    let x = known.args.x.now in
+    let axes = known.args.axes.now in
+    let means = known.args.means.now in
+    let row = known.row-row.result.now in
+    let i = known.loop-i.i in
+    let j = known.loop-j.j in
+    let test = known.loop-j-test.is in
+    let wide = known.cols.ensures.value in
+    let next = known.j.is in
+    let inside : j < axes.width = omega only (test, wide) in
+    let i-test = known.loop-i-test.is in
+    let i-tall = known.rows.ensures.value in
+    let i-in : i < x.height = omega only (i-test, i-tall) in
+    let along : ℕ → Float = λ k. grids.cells axes.width axes.values k j in
+    let long : length row ≡ x.width = ap length known.row-row.ensures.value ∙ row-long x.values x.height x.width i known.ranges.x-invariant.shape i-in in
+    let gives = known.rebuilt.ensures.value
+      ∙ ap (λ it. specs.rebuilt it (numbers.item row) along (length row)) (sym (read means j known.element-means.value known.element-means.is))
+      ∙ ap (specs.rebuilt (numbers.item means j) (numbers.item row) along) long
+      ∙ rebuilt-same (numbers.item means j) (numbers.item row) (grids.cells x.width x.values i) along x.width
+          (λ k less. cut x.values row x.width i k known.row-row.ensures.value less) in
+    record {
+      inside = omega only (inside, next);
+      done = grown axes.width numbers.number
+        (λ i j. specs.rebuilt (numbers.item means j) (grids.cells x.width x.values i) (λ k. grids.cells axes.width axes.values k j) x.width)
+        i j known.j.result known.loop-j.out known.borrow-push.new known.rebuilt.result inside next known.push.ensures.value gives old.done;
+    }
+
+pub impl-Pca-ratios-loop-k-preserved : goal.impl-Pca-ratios-loop-k-preserved-goal
+impl-Pca-ratios-loop-k-preserved known =
+    let old = known.loop-k.invariant in
+    let step = known.args.self.now in
+    let k = known.loop-k.k in
+    let next = known.k.is in
+    let test = known.loop-k-test.is in
+    let count = known.len-2.ensures.value in
+    let part : Float = div binary64 (numbers.number (numbers.item step.variances k)) (numbers.number step.total) in
+    let gives : numbers.number known.if-total-eq0.value ≡ specs.share step.total (numbers.item step.variances k) = elim known.if-total-eq0.branch [
+      | inl way ↦ ap numbers.number way.value-is ∙ sym (ap (λ it. cond it numbers.zero part) way.if-total-eq0.is)
+      | inr way ↦
+          ap numbers.number way.value-is ∙ way.plain.ensures.value
+            ∙ ap₂ (div binary64)
+                (way.float.ensures.value
+                  ∙ ap numbers.number (sym (seen step.variances way.deref.result.now k way.element-value.value way.deref.ensures.value way.element-value.is)))
+                way.float-else-total-eq0.ensures.value
+            ∙ sym (ap (λ it. cond it numbers.zero part) way.if-total-eq0.is)
+      ] in
+    let more = longer-by (λ k x. numbers.number x ≡ specs.share step.total (numbers.item step.variances k))
+      known.loop-k.out known.borrow-push.new known.if-total-eq0.value k known.k.result next known.push.ensures.value old.long old.done gives in
+    record { inside = omega only (test, count, next); long = more.0; done = more.1; }
+
+-- Every check before the work on the columns together has passed.
+early-passed : (x : Matrix) (count : ℕ) → scaler_fault x ≡ None → 2 ≤ x.height → count ≢ 0 → count ≤ x.width → specs.room_fault x.width ≡ None
+    → specs.early_fault x count ≡ None
+early-passed x count scaled tall some few room =
+    ap (λ it. faults.or_next it (cond (ltb x.height 2) (Some Empty) (cond (eqb count 0 || ltb x.width count) (Some InvalidParameter) (specs.room_fault x.width)))) scaled
+      ∙ ap (λ it. cond it (Some Empty) (cond (eqb count 0 || ltb x.width count) (Some InvalidParameter) (specs.room_fault x.width))) ((ltb-eq-false_iff x.height 2).1 tall)
+      ∙ ap₂ (λ a b. cond (a || b) (Some InvalidParameter) (specs.room_fault x.width)) ((eqb-eq-false_iff count 0).1 some) ((ltb-eq-false_iff x.width count).1 few)
+      ∙ room
+
+means-kept : (x : Matrix) (held given list : List Float) → length held ≡ x.width
+    → ((j : ℕ) → j < x.width → numbers.number (numbers.item held j) ≡ (running x.values x.width j x.height).0)
+    → given ≡ held → length list ≡ length given → ((i : ℕ) → i < length given → numbers.item list i ≡ numbers.item given i)
+    → specs.Means x list
+means-kept x held given list long steps same as-long each =
+    let wide : length given ≡ x.width = ap length same ∙ long in
+    ( as-long ∙ wide
+    , λ j less. ap numbers.number (each j (subst (λ n. j < n) (sym wide) less) ∙ ap (λ it. numbers.item it j) same) ∙ steps j less )
+
+abbrev Reasoned : Square → Result Eigen Reason → Type 0
+Reasoned table result = elim result [ Err error ↦ spectra.Refused table error | Ok _ ↦ table.height ≡ table.width ]
+
+pub impl-Pca-fit-returns-in-Err-clause-told : goal.impl-Pca-fit-returns-in-Err-clause-told-goal
+impl-Pca-fit-returns-in-Err-clause-told known =
+    let x = known.args.x.now in
+    let count = known.args.count in
+    let scaler = known.in_ok-scaler.field-0 in
+    let means = known.copied-means.result in
+    let table = known.in_ok-table.field-0 in
+    let wide = known.cols.ensures.value in
+    let rows = known.rows.ensures.value in
+    let two = known.if-rows-lt2.is in
+    let few = known.if-count-cols.is in
+    let early : specs.early_fault x count ≡ None =
+      early-passed x count (told-ok (scaler_fault x) known.fit-scaler.result scaler known.in_ok-scaler.is known.fit-scaler.ensures.told)
+        (omega only (rows, two)) known.if-count-eq0.is (omega only (wide, few))
+        (told-ok (specs.room_fault x.width) known.scatter-table.result table known.in_ok-table.is known.scatter-table.ensures.told) in
+    let centers : specs.Means x means =
+      means-kept x scaler.means known.means.result.now means (known.fit-scaler.ensures.width scaler known.in_ok-scaler.is)
+        (known.fit-scaler.ensures.means scaler known.in_ok-scaler.is) known.means.ensures.value known.copied-means.ensures.long known.copied-means.ensures.same in
+    let sums : specs.Scatter x means table =
+      subst (λ it. specs.Scatter x it table) known.deref.ensures.value (known.scatter-table.ensures.cells table known.in_ok-table.is) in
+    inr (inl (early, (means, table, known.in-Err.field-0, centers, sums,
+      subst (Reasoned table) known.in-Err.is known.new.ensures.told, known.failed.ensures.value)))
+
+-- The eigenvalues are as many as the columns.
+values-long : (x : Matrix) (means : List Float) (table : Square) (values : List Float) (vectors : Square)
+    → specs.Spectrum x means table values vectors → (length values ≡ x.width) × (vectors.width ≡ x.width)
+values-long x means table values vectors (_, sums, (_, _, _, _, _, _, long, _, wide, _, _)) = (long ∙ sums.0, wide ∙ sums.0)
+
+pub impl-Pca-fit-returns-then-not-is_finite-clause-told : goal.impl-Pca-fit-returns-then-not-is_finite-clause-told-goal
+impl-Pca-fit-returns-then-not-is_finite-clause-told known =
+    let x = known.args.x.now in
+    let count = known.args.count in
+    let scaler = known.in_ok-scaler.field-0 in
+    let means = known.copied-means.result in
+    let table = known.in_ok-table.field-0 in
+    let wide = known.cols.ensures.value in
+    let rows = known.rows.ensures.value in
+    let two = known.if-rows-lt2.is in
+    let few = known.if-count-cols.is in
+    let early : specs.early_fault x count ≡ None =
+      early-passed x count (told-ok (scaler_fault x) known.fit-scaler.result scaler known.in_ok-scaler.is known.fit-scaler.ensures.told)
+        (omega only (rows, two)) known.if-count-eq0.is (omega only (wide, few))
+        (told-ok (specs.room_fault x.width) known.scatter-table.result table known.in_ok-table.is known.scatter-table.ensures.told) in
+    let centers : specs.Means x means =
+      means-kept x scaler.means known.means.result.now means (known.fit-scaler.ensures.width scaler known.in_ok-scaler.is)
+        (known.fit-scaler.ensures.means scaler known.in_ok-scaler.is) known.means.ensures.value known.copied-means.ensures.long known.copied-means.ensures.same in
+    let sums : specs.Scatter x means table =
+      subst (λ it. specs.Scatter x it table) known.deref.ensures.value (known.scatter-table.ensures.cells table known.in_ok-table.is) in
+    let found = known.in-Ok.field-0 in
+    let spectrum : specs.Spectrum x means table found.values found.vectors = (centers, sums, known.new.ensures.found found known.in-Ok.is) in
+    let sized = values-long x means table found.values found.vectors spectrum in
+    let freedom : known.freedom.result ≡ x.height - 1 = known.freedom.is ∙ ap (λ it. it - 1) known.rows-2.ensures.value in
+    let sum : numbers.number known.total-total.result ≡ specs.total (x.height - 1) (numbers.item found.values) x.width =
+      known.total-total.ensures.value
+      ∙ ap₂ (λ f l. specs.total f (numbers.item l) (length l)) freedom known.values.ensures.value
+      ∙ ap (specs.total (x.height - 1) (numbers.item found.values)) sized.0 in
+    let bad = ap is_finite (sym sum) ∙ number-finite known.total-total.result ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is in
+    inr (inr (early, (means, table, found.values, found.vectors, spectrum, inl (refl, bad))))
+
+pub impl-Pca-fit-returns-in_err-components-clause-told : goal.impl-Pca-fit-returns-in_err-components-clause-told-goal
+impl-Pca-fit-returns-in_err-components-clause-told known =
+    let x = known.args.x.now in
+    let count = known.args.count in
+    let scaler = known.in_ok-scaler.field-0 in
+    let means = known.copied-means.result in
+    let table = known.in_ok-table.field-0 in
+    let wide = known.cols.ensures.value in
+    let rows = known.rows.ensures.value in
+    let two = known.if-rows-lt2.is in
+    let few = known.if-count-cols.is in
+    let early : specs.early_fault x count ≡ None =
+      early-passed x count (told-ok (scaler_fault x) known.fit-scaler.result scaler known.in_ok-scaler.is known.fit-scaler.ensures.told)
+        (omega only (rows, two)) known.if-count-eq0.is (omega only (wide, few))
+        (told-ok (specs.room_fault x.width) known.scatter-table.result table known.in_ok-table.is known.scatter-table.ensures.told) in
+    let centers : specs.Means x means =
+      means-kept x scaler.means known.means.result.now means (known.fit-scaler.ensures.width scaler known.in_ok-scaler.is)
+        (known.fit-scaler.ensures.means scaler known.in_ok-scaler.is) known.means.ensures.value known.copied-means.ensures.long known.copied-means.ensures.same in
+    let sums : specs.Scatter x means table =
+      subst (λ it. specs.Scatter x it table) known.deref.ensures.value (known.scatter-table.ensures.cells table known.in_ok-table.is) in
+    let found = known.in-Ok.field-0 in
+    let spectrum : specs.Spectrum x means table found.values found.vectors = (centers, sums, known.new.ensures.found found known.in-Ok.is) in
+    let sized = values-long x means table found.values found.vectors spectrum in
+    let list = known.axes.result in
+    let error = known.in_err-components.field-0 in
+    let made = subst (λ v. (length list ≡ count * v.width)
+        × ((k j : ℕ) → k < count → j < v.width → grids.cells v.width list k j ≡ specs.axis (grids.cell v) v.width k j))
+      known.vectors.ensures.value (known.axes.ensures.long, known.axes.ensures.cells) in
+    let cells = subst (λ w. (length list ≡ count * w)
+        × ((k j : ℕ) → k < count → j < w → grids.cells w list k j ≡ specs.axis (grids.cell found.vectors) w k j))
+      sized.1 made in
+    inr (inr (early, (means, table, found.values, found.vectors, spectrum,
+      inr (list, cells.0, cells.1, told-err (faults.finite_fault list) known.finish-components.result error known.in_err-components.is known.finish-components.ensures.told))))

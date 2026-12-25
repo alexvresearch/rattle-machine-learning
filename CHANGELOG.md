@@ -2,6 +2,15 @@
 
 [Installation](docs/install.md) · [User guide](docs/README.md) · [Roadmap](ROADMAP.md) · [Project history](docs/history.md)
 
+## Unreleased
+
+- Add `Pca`, principal component analysis with variances, ratios, `transform`
+  and `inverse_transform`. Every public function has a proved contract.
+- Build ridge and logistic regression on the
+  [linear algebra library](https://github.com/alexvresearch/rattle-linear-algebra).
+  Results are the same bit for bit.
+- Add `Error::NoConvergence`. A `match` that lists every error needs it.
+
 ## 0.4.0
 
 - Prove when each public function fails and which error it gives, from a

@@ -1,0 +1,362 @@
+//! Fewer columns that keep as much of the variance as possible.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use numeric::plain;
+use scaling::StandardScaler;
+use spectra::Eigen;
+use std::num::MaybeNan;
+use std::num::casts::FloatCast;
+use tables::{Error, Matrix};
+
+ghost { use Rattle.matrices.specs as grids };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.tables.specs as faults };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use get_or, length };
+ghost { from std.Path use ◌≡◌ };
+
+type Float = MaybeNan<f64>;
+
+fn float(value: f64) -> Float
+    ensures { result ≡ numbers.number value }
+{ MaybeNan::new(value) }
+
+fn failed(error: matrices::Error) -> Error
+    ensures { result ≡ specs.failed error }
+{
+    match error {
+        matrices::Error::Shape => Error::Shape,
+        matrices::Error::InvalidPenalty => Error::InvalidParameter,
+        matrices::Error::NonFinite => Error::NonFinite,
+        matrices::Error::NotPositive | matrices::Error::Singular => Error::Singular,
+        matrices::Error::NoConvergence => Error::NoConvergence,
+    }
+}
+
+fn copied(values: &[f64]) -> Vec<f64>
+    ensures long { length result ≡ length values.now }
+    ensures same { (i : ℕ) → i < length values.now → numbers.item result i ≡ numbers.item values.now i }
+{
+    let mut out = Vec::with_capacity(values.len());
+    let mut i = 0usize;
+    while i < values.len() {
+        out.push(values[i]);
+        i += 1;
+    }
+    out
+}
+
+/// A table of finished cells. Any cell that is not finite refuses it.
+fn finish(rows: usize, cols: usize, cells: Vec<f64>) -> Result<Matrix, Error>
+    requires fits { (0 < cols) × (rows * cols ≡ length cells) }
+    ensures kept { (it : _) → result ≡ Ok it → (it.height ≡ rows) × (it.width ≡ cols) × (it.values ≡ cells) }
+    ensures told { elim result [ Err error ↦ faults.finite_fault cells ≡ Some error | Ok _ ↦ faults.finite_fault cells ≡ None ] }
+{
+    let out = Matrix::new(rows, cols, cells)?;
+    out.validate()?;
+    Ok(out)
+}
+
+/// Every cell less its column's mean.
+fn centered(x: &Matrix, means: &[f64]) -> Vec<f64>
+    requires paired { length means.now ≡ x.now.width }
+    ensures long { length result ≡ x.now.height * x.now.width }
+    ensures cells {
+        (i j : ℕ) → i < x.now.height → j < x.now.width
+        → numbers.number (grids.cells x.now.width result i j) ≡ specs.gap x.now means.now i j
+    }
+{
+    let mut out = Vec::with_capacity(x.data().len());
+    let mut i = 0usize;
+    while i < x.rows() {
+        let mut j = 0usize;
+        while j < x.cols() {
+            out.push(plain(float(x.data()[i * x.cols() + j]) - float(means[j])));
+            j += 1;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The sum of products of every two centered columns.
+fn scatter(x: &Matrix, means: &[f64]) -> Result<matrices::Matrix, Error>
+    requires paired { length means.now ≡ x.now.width }
+    ensures cells { (it : _) → result ≡ Ok it → specs.Scatter x.now means.now it }
+    ensures told { elim result [ Err error ↦ specs.room_fault x.now.width ≡ Some error | Ok _ ↦ specs.room_fault x.now.width ≡ None ] }
+{
+    let gaps = match matrices::Matrix::new(x.rows(), x.cols(), centered(x, means)) {
+        Ok(it) => it,
+        Err(error) => return Err(failed(error)),
+    };
+    match gaps.transpose().multiply(&gaps) {
+        Ok(it) => Ok(it),
+        Err(error) => Err(failed(error)),
+    }
+}
+
+/// The variance along a direction, from its eigenvalue. Never below zero.
+fn variance(value: f64, freedom: usize) -> f64
+    ensures { numbers.number result ≡ specs.variance freedom value }
+{
+    let freedom: Float = FloatCast::cast(freedom);
+    plain((float(value) / freedom).max(float(0.0)))
+}
+
+/// The variances of the last `count` eigenvalues, largest first.
+fn variances(values: &[f64], count: usize, freedom: usize) -> Vec<f64>
+    requires inside { count ≤ length values.now }
+    ensures long { length result ≡ count }
+    ensures cells {
+        (k : ℕ) → k < count
+        → numbers.number (numbers.item result k) ≡ specs.variance freedom (numbers.item values.now (specs.from_last (length values.now) k))
+    }
+{
+    let mut out = Vec::with_capacity(count);
+    let mut k = 0usize;
+    while k < count {
+        out.push(variance(values[values.len() - 1 - k], freedom));
+        k += 1;
+    }
+    out
+}
+
+/// The variance along all directions together.
+fn total(values: &[f64], freedom: usize) -> f64
+    ensures { numbers.number result ≡ specs.total freedom (numbers.item values.now) (length values.now) }
+{
+    let mut sum = float(0.0);
+    let mut k = 0usize;
+    while k < values.len() {
+        sum = sum + float(variance(values[k], freedom));
+        k += 1;
+    }
+    plain(sum)
+}
+
+/// Is the first of the largest coordinates of this column negative?
+fn downward(vectors: &matrices::Matrix, column: usize) -> bool
+    requires inside { (column < vectors.now.width) × (0 < vectors.now.height) }
+    ensures { result ≡ specs.downward (λ j. grids.cell vectors.now j column) vectors.now.height }
+{
+    let table = vectors.data();
+    let width = vectors.cols();
+    let mut best = 0usize;
+    let mut j = 0usize;
+    while j < vectors.rows() {
+        if table[j * width + column].abs() > table[best * width + column].abs() {
+            best = j;
+        }
+        j += 1;
+    }
+    table[best * width + column] < 0.0
+}
+
+/// The last `count` eigenvectors as rows, the last one first. The largest
+/// coordinate of each is positive.
+fn axes(vectors: &matrices::Matrix, count: usize) -> Vec<f64>
+    requires square { (vectors.now.height ≡ vectors.now.width) × (0 < vectors.now.width) }
+    requires inside { count ≤ vectors.now.width }
+    ensures long { length result ≡ count * vectors.now.width }
+    ensures cells {
+        (k j : ℕ) → k < count → j < vectors.now.width
+        → grids.cells vectors.now.width result k j ≡ specs.axis (grids.cell vectors.now) vectors.now.width k j
+    }
+{
+    let size = vectors.cols();
+    let mut out = Vec::new();
+    let mut k = 0usize;
+    while k < count {
+        let column = size - 1 - k;
+        let flip = downward(vectors, column);
+        let mut j = 0usize;
+        while j < size {
+            let value = vectors.data()[j * size + column];
+            out.push(if flip { -value } else { value });
+            j += 1;
+        }
+        k += 1;
+    }
+    out
+}
+
+/// How far a row lies along an axis from the means.
+fn score(row: &[f64], means: &[f64], axis: &[f64]) -> f64
+    requires paired { (length means.now ≡ length row.now) × (length axis.now ≡ length row.now) }
+    ensures {
+        numbers.number result
+          ≡ specs.score (numbers.item row.now) (numbers.item means.now) (numbers.item axis.now) (length row.now)
+    }
+{
+    let mut sum = float(0.0);
+    let mut j = 0usize;
+    while j < row.len() {
+        sum = sum + (float(row[j]) - float(means[j])) * float(axis[j]);
+        j += 1;
+    }
+    plain(sum)
+}
+
+/// One cell from the scores of its row.
+fn rebuilt(mean: f64, scores: &[f64], axes: &Matrix, column: usize) -> f64
+    requires inside { (length scores.now ≡ axes.now.height) × (column < axes.now.width) }
+    ensures {
+        numbers.number result
+          ≡ specs.rebuilt mean (numbers.item scores.now) (λ k. grids.cells axes.now.width axes.now.values k column) (length scores.now)
+    }
+{
+    let table = axes.data();
+    let width = axes.cols();
+    let mut sum = float(mean);
+    let mut k = 0usize;
+    while k < scores.len() {
+        sum = sum + float(scores[k]) * float(table[k * width + column]);
+        k += 1;
+    }
+    plain(sum)
+}
+
+fn scored(x: &Matrix, means: &[f64], axes: &Matrix) -> Vec<f64>
+    requires paired { (length means.now ≡ x.now.width) × (axes.now.width ≡ x.now.width) }
+    ensures { specs.Scored x.now means.now axes.now result }
+{
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < x.rows() {
+        let row = x.row(i);
+        let mut k = 0usize;
+        while k < axes.rows() {
+            out.push(score(row, means, axes.row(k)));
+            k += 1;
+        }
+        i += 1;
+    }
+    out
+}
+
+fn unscored(x: &Matrix, means: &[f64], axes: &Matrix) -> Vec<f64>
+    requires paired { (length means.now ≡ axes.now.width) × (axes.now.height ≡ x.now.width) }
+    ensures { specs.Unscored x.now means.now axes.now result }
+{
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < x.rows() {
+        let row = x.row(i);
+        let mut j = 0usize;
+        while j < axes.cols() {
+            out.push(rebuilt(means[j], row, axes, j));
+            j += 1;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Principal component analysis: the directions along which rows differ most.
+#[derive(Clone, Debug, Drop)]
+pub struct Pca {
+    means: Vec<f64>,
+    components: Matrix,
+    variances: Vec<f64>,
+    total: f64,
+    ghost wide: { length means ≡ components.width },
+    ghost tall: { (0 < components.height) × (length variances ≡ components.height) },
+}
+
+impl Pca {
+    /// Learn the first `count` directions. This needs two rows, and as many
+    /// columns as directions.
+    pub fn fit(x: &Matrix, count: usize) -> Result<Self, Error>
+        ensures fitted { (it : _) → result ≡ Ok it → specs.Fitted x.now count it }
+        ensures told { elim result [ Err error ↦ specs.Refused x.now count error | Ok _ ↦ specs.early_fault x.now count ≡ None ] }
+    {
+        let scaler = StandardScaler::fit(x)?;
+        if x.rows() < 2 {
+            return Err(Error::Empty);
+        }
+        if count == 0 || count > x.cols() {
+            return Err(Error::InvalidParameter);
+        }
+        let means = copied(scaler.means());
+        let table = scatter(x, &means)?;
+        let found = match Eigen::new(&table) {
+            Ok(it) => it,
+            Err(error) => return Err(failed(error)),
+        };
+        let freedom = x.rows() - 1;
+        let total = total(found.values(), freedom);
+        if !total.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        let variances = variances(found.values(), count, freedom);
+        let components = finish(count, x.cols(), axes(found.vectors(), count))?;
+        Ok(Pca { means, components, variances, total })
+    }
+
+    /// The mean of each column.
+    pub fn means(&self) -> &[f64]
+        ensures { result.now ≡ self.now.means }
+    { &self.means }
+
+    /// One direction in each row, the one with the largest variance first.
+    pub fn components(&self) -> &Matrix
+        ensures { result.now ≡ self.now.components }
+    { &self.components }
+
+    /// The variance along each direction, over the number of rows less one.
+    pub fn variances(&self) -> &[f64]
+        ensures { result.now ≡ self.now.variances }
+    { &self.variances }
+
+    /// The variance of all columns together.
+    pub fn total_variance(&self) -> f64
+        ensures { result ≡ self.now.total }
+    { self.total }
+
+    /// Each direction's part of the total. Zero if nothing varies.
+    pub fn ratios(&self) -> Vec<f64>
+        ensures long { length result ≡ length self.now.variances }
+        ensures parts {
+            (k : ℕ) → k < length self.now.variances
+            → numbers.number (numbers.item result k) ≡ specs.share self.now.total (numbers.item self.now.variances k)
+        }
+    {
+        let mut out = Vec::with_capacity(self.variances.len());
+        let mut k = 0usize;
+        while k < self.variances.len() {
+            out.push(if self.total == 0.0 { 0.0 } else { plain(float(self.variances[k]) / float(self.total)) });
+            k += 1;
+        }
+        out
+    }
+
+    /// Each row's place along the directions.
+    pub fn transform(&self, x: &Matrix) -> Result<Matrix, Error>
+        ensures scored {
+            (it : _) → result ≡ Ok it
+            → (it.height ≡ x.now.height) × (it.width ≡ self.now.components.height)
+                × specs.Scored x.now self.now.means self.now.components it.values
+        }
+        ensures told { elim result [ Err error ↦ specs.ScoreRefused self.now x.now error | Ok it ↦ specs.Accepted self.now.components.width x.now it ] }
+    {
+        x.check_width(self.components.cols())?;
+        finish(x.rows(), self.components.rows(), scored(x, &self.means, &self.components))
+    }
+
+    /// Rows from their places along the directions. What the other directions
+    /// held is lost.
+    pub fn inverse_transform(&self, x: &Matrix) -> Result<Matrix, Error>
+        ensures rebuilt {
+            (it : _) → result ≡ Ok it
+            → (it.height ≡ x.now.height) × (it.width ≡ self.now.components.width)
+                × specs.Unscored x.now self.now.means self.now.components it.values
+        }
+        ensures told { elim result [ Err error ↦ specs.UnscoreRefused self.now x.now error | Ok it ↦ specs.Accepted self.now.components.height x.now it ] }
+    {
+        x.check_width(self.components.rows())?;
+        finish(x.rows(), self.components.cols(), unscored(x, &self.means, &self.components))
+    }
+}

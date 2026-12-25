@@ -59,7 +59,7 @@ prove_from_source() {
 
 # The linear algebra library that this one is built on, at a fixed commit. Set
 # LINEAR_ALGEBRA_SOURCE to your own checkout to use that instead.
-linear_algebra=02216d1c19cbf0096ca0ad1e0a1c9e0f0902ff99
+linear_algebra=e4af6d1519944c02892949861d7a1332b79249a5
 
 # Puts it in .work/packages as an archive with a linear-algebra folder.
 fetch_packages() {
@@ -77,6 +77,6 @@ fetch_packages() {
         git -C "$checkout" fetch -q --depth=1 https://github.com/alexvresearch/rattle-linear-algebra.git "$linear_algebra"
     fi
     part=$(mktemp .work/packages/part.XXXXXX)
-    git -C "$checkout" archive --prefix=linear-algebra/ "$linear_algebra" MODULE.bazel BUILD.bazel src matrices factors squares > "$part"
+    git -C "$checkout" archive --prefix=linear-algebra/ "$linear_algebra" MODULE.bazel BUILD.bazel src matrices factors spectra squares > "$part"
     mv "$part" "$package"
 }

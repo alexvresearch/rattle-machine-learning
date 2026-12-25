@@ -11,6 +11,7 @@ and separately fitted models.
 | --- | --- | --- |
 | [Features](API.md#mixed-columns) | Numeric imputation and scaling, named columns and one-hot vocabularies learned inside each split | A dense indicator matrix can be expensive for high-cardinality data. |
 | [Classification and regression](API.md#estimators) | Ridge, binary logistic regression, exact neighbors, decision trees and seeded random forests | Logistic regression requires two labels. Forests, trees and neighbors support multiple classes. |
+| [Fewer columns](API.md#fewer-columns) | Principal component analysis with variances, ratios and the way back | Dense data only. Not a pipeline step yet. |
 | [Clustering](API.md#clustering) | K-means with farthest-first, explicit or repeated greedy k-means++ starts, inertia and silhouette scoring | Dense Euclidean data only. |
 | [Validation](API.md#selection) | Ordered, shuffled, stratified and grouped folds, forward-only evaluation with expanding or rolling windows | Groups and time are separate constraints. |
 | [Model selection](API.md#time-windows) | Accuracy or mean squared error, predictions with row indices and candidate refitting | Automated search uses numeric matrices and same-type candidates. |
@@ -19,8 +20,7 @@ and separately fitted models.
 
 ## Next
 
-1. Add principal component analysis, multiclass linear classification, class
-   weights and metrics for class imbalance.
+1. Add multiclass linear classification, class weights and metrics for class imbalance.
 2. Add gradient boosting on the existing trees.
 3. Add sparse feature storage and support high-cardinality one-hot inputs
    without allocating a dense matrix for every training fold.

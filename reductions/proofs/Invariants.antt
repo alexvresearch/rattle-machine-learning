@@ -1,0 +1,129 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.matrices.specs as grids
+use Rattle.numeric.specs as numbers
+use Rattle.reductions.crate.given {𝓁} as goal
+use Rattle.reductions.specs as specs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.matrices.specs.Cells use Filled
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub copied : goal.copied-given {0}
+copied = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.values.now;
+    long : length now.out ≡ now.i;
+    same : (k : ℕ) → k < now.i → numbers.item now.out k ≡ numbers.item now.values.now k;
+  };
+}
+
+abbrev pub centered : goal.centered-given {0}
+centered = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ now.x.now.height;
+    done : Filled now.x.now.width numbers.number (specs.gap now.x.now now.means.now) now.i 0 now.out;
+  };
+  loop-j = λ now. record {
+    inside : now.j ≤ now.x.now.width;
+    done : Filled now.x.now.width numbers.number (specs.gap now.x.now now.means.now) now.i now.j now.out;
+  };
+}
+
+abbrev pub variances : goal.variances-given {0}
+variances = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ now.count;
+    long : length now.out ≡ now.k;
+    done : (k : ℕ) → k < now.k
+      → numbers.number (numbers.item now.out k) ≡ specs.variance now.freedom (numbers.item now.values.now (specs.from_last (length now.values.now) k));
+  };
+}
+
+abbrev pub total : goal.total-given {0}
+total = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ length now.values.now;
+    done : now.sum ≡ specs.total now.freedom (numbers.item now.values.now) now.k;
+  };
+}
+
+abbrev pub downward : goal.downward-given {0}
+downward = record {
+  loop-j = λ now. record {
+    inside : now.j ≤ now.vectors.now.height;
+    best : now.best < now.vectors.now.height;
+    done : now.best ≡ numbers.pick specs.longer (λ i. grids.cell now.vectors.now i now.column) now.j;
+  };
+}
+
+abbrev pub axes : goal.axes-given {0}
+axes = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ now.count;
+    done : Filled now.vectors.now.width (λ value. value) (specs.axis (grids.cell now.vectors.now) now.vectors.now.width) now.k 0 now.out;
+  };
+  loop-j = λ now. record {
+    inside : now.j ≤ now.vectors.now.width;
+    done : Filled now.vectors.now.width (λ value. value) (specs.axis (grids.cell now.vectors.now) now.vectors.now.width) now.k now.j now.out;
+  };
+}
+
+abbrev pub score : goal.score-given {0}
+score = record {
+  loop-j = λ now. record {
+    inside : now.j ≤ length now.row.now;
+    done : now.sum ≡ specs.score (numbers.item now.row.now) (numbers.item now.means.now) (numbers.item now.axis.now) now.j;
+  };
+}
+
+abbrev pub rebuilt : goal.rebuilt-given {0}
+rebuilt = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ length now.scores.now;
+    done : now.sum ≡ specs.rebuilt now.mean (numbers.item now.scores.now)
+      (λ k. grids.cells now.axes.now.width now.axes.now.values k now.column) now.k;
+  };
+}
+
+abbrev pub scored : goal.scored-given {0}
+scored = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ now.x.now.height;
+    done : Filled now.axes.now.height numbers.number
+      (λ i k. specs.score (grids.cells now.x.now.width now.x.now.values i) (numbers.item now.means.now)
+        (grids.cells now.axes.now.width now.axes.now.values k) now.x.now.width) now.i 0 now.out;
+  };
+  loop-k = λ now. record {
+    inside : now.k ≤ now.axes.now.height;
+    done : Filled now.axes.now.height numbers.number
+      (λ i k. specs.score (grids.cells now.x.now.width now.x.now.values i) (numbers.item now.means.now)
+        (grids.cells now.axes.now.width now.axes.now.values k) now.x.now.width) now.i now.k now.out;
+  };
+}
+
+abbrev pub unscored : goal.unscored-given {0}
+unscored = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ now.x.now.height;
+    done : Filled now.axes.now.width numbers.number
+      (λ i j. specs.rebuilt (numbers.item now.means.now j) (grids.cells now.x.now.width now.x.now.values i)
+        (λ k. grids.cells now.axes.now.width now.axes.now.values k j) now.x.now.width) now.i 0 now.out;
+  };
+  loop-j = λ now. record {
+    inside : now.j ≤ now.axes.now.width;
+    done : Filled now.axes.now.width numbers.number
+      (λ i j. specs.rebuilt (numbers.item now.means.now j) (grids.cells now.x.now.width now.x.now.values i)
+        (λ k. grids.cells now.axes.now.width now.axes.now.values k j) now.x.now.width) now.i now.j now.out;
+  };
+}
+
+abbrev pub impl-Pca-ratios : goal.impl-Pca-ratios-given {0}
+impl-Pca-ratios = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ length now.self.now.variances;
+    long : length now.out ≡ now.k;
+    done : (k : ℕ) → k < now.k
+      → numbers.number (numbers.item now.out k) ≡ specs.share now.self.now.total (numbers.item now.self.now.variances k);
+  };
+}
