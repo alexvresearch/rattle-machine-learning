@@ -1,8 +1,8 @@
 -- Lists of rows, and what sorting and splitting keep of them.
 mod Lists where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
-from Rattle.counting.specs use counting
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.counting.specs use Among, counting
 from Rattle.model_selection.specs use Below, Rising, seconds
 from RattleGenerated.Prelude use Some
 from native.Bridge use le_prop
@@ -174,3 +174,42 @@ rising-le list i j x y rising order first second = elim (closer i j order) [
         let there = ap (λ it. get_elem? list it) same ∙ second in
         let equal : x ≡ y = grind only (first, there) in omega only equal
     ]
+
+-- A rising list that has every item of another has each at least as far along.
+pub rising-later : (a b : List ℕ) → Rising a → Rising b → ((x : ℕ) → Among x a → Among x b)
+    → (i x : ℕ) → get_elem? a i ≡ Some x → (j : ℕ) × (i ≤ j) × (get_elem? b j ≡ Some x)
+rising-later a b up-a up-b all zero x at = let found = all x (zero, at) in (found.0, omega, found.1)
+rising-later a b up-a up-b all (suc i) x at =
+    let there = at_bound a (suc i) at in
+    let before = has_some a i (omega only there) in
+    let old = rising-later a b up-a up-b all i before.0 before.1 in
+    let more = up-a i (suc i) before.0 x omega before.1 at in
+    let found = all x (suc i, at) in
+    let cases : (suc i ≤ found.0) ⊎ (found.0 ≤ old.0) = let far = old.1 in omega only far in
+    elim cases [
+      | inl fine ↦ (found.0, fine, found.1)
+      | inr back ↦ let small = rising-le b found.0 old.0 x before.0 up-b back found.1 old.2 in absurd (omega only (small, more))
+      ]
+
+pub rising-fits : (a b : List ℕ) → Rising a → Rising b → ((x : ℕ) → Among x a → Among x b) → length a ≤ length b
+rising-fits [] b up-a up-b all = omega
+rising-fits (first ∷ rest) b up-a up-b all =
+    let last = has_some (first ∷ rest) (length rest) omega in
+    let found = rising-later (first ∷ rest) b up-a up-b all (length rest) last.0 last.1 in
+    let there = at_bound b found.0 found.2 in
+    let far = found.1 in omega only (there, far)
+
+rising-high : (list : List ℕ) → Rising list → (i x : ℕ) → get_elem? list i ≡ Some x → i ≤ x
+rising-high list rising zero x at = omega
+rising-high list rising (suc i) x at =
+    let there = at_bound list (suc i) at in
+    let before = has_some list i (omega only there) in
+    let low = rising-high list rising i before.0 before.1 in
+    let more = rising i (suc i) before.0 x omega before.1 at in omega only (low, more)
+
+pub rising-few : (limit : ℕ) (list : List ℕ) → Rising list → Below limit list → length list ≤ limit
+rising-few limit [] rising below = omega
+rising-few limit (first ∷ rest) rising below =
+    let last = has_some (first ∷ rest) (length rest) omega in
+    let high = rising-high (first ∷ rest) rising (length rest) last.0 last.1 in
+    let small = below (length rest) last.0 last.1 in omega only (high, small)

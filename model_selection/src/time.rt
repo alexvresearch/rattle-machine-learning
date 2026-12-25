@@ -6,6 +6,7 @@ use tables::Error;
 
 ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌, ◌-◌ };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from Rattle.tables.types use InvalidSplit };
 ghost { from native.List use get_elem?, length };
 ghost { from std.Path use ◌≡◌ };
 
@@ -48,6 +49,7 @@ fn beginnings<T: Ord>(timestamps: &[T]) -> Result<Vec<usize>, Error>
     ensures inside { (it : _) → result ≡ Ok it → specs.Below (length timestamps.now) it }
     ensures in_time { (it : _) → result ≡ Ok it → specs.InTime T-PartialOrd.partial_cmp timestamps.now }
     ensures fresh { (it : _) → result ≡ Ok it → specs.Starts T-PartialEq.eq timestamps.now it }
+    ensures told { (error : _) → result ≡ Err error → (error ≡ InvalidSplit) × (specs.InTime T-PartialOrd.partial_cmp timestamps.now → ⊥) }
 {
     let mut starts = vec![0usize];
     let mut i = 1usize;
@@ -71,6 +73,14 @@ impl TimePlan {
         ensures in_time { (it : _) → result ≡ Ok it → specs.InTime T-PartialOrd.partial_cmp timestamps.now }
         ensures planned {
             (it : _) → result ≡ Ok it → specs.Planned T-PartialEq.eq timestamps.now k horizon gap max_train it.windows
+        }
+        ensures told {
+            elim result [
+              | Err error ↦
+                  (error ≡ InvalidSplit)
+                    × (specs.Fits T-PartialEq.eq T-PartialOrd.partial_cmp timestamps.now k horizon gap max_train → ⊥)
+              | Ok _ ↦ specs.Fits T-PartialEq.eq T-PartialOrd.partial_cmp timestamps.now k horizon gap max_train
+              ]
         }
     {
         let Some(held) = k.checked_mul(horizon) else { return Err(Error::InvalidSplit); };

@@ -40,7 +40,7 @@ from Rattle.tables.specs use After, needs
 from Rattle.tables.types use Error, InvalidSplit
 from Rattle.model_selection.crate.proofs.Blocks use block-at, is, one-fold, one-place, positions-at, put-other, put-same, weighs, weighs-perm
 from Rattle.model_selection.crate.proofs.Lists use
-    back-below, counting-long, Each, each-snoc, front-below, once-below, once-long, read, rising-le, rising-one, rising-snoc,
+    back-below, counting-long, Each, each-snoc, front-below, once-below, once-long, read, rising-few, rising-fits, rising-le, rising-one, rising-snoc,
     seconds-perm, seconds-snoc, shuffled, snoc-at, snoc-long, split-once, take-all, take-next
 from RattleGenerated.Prelude use None, Ok, Option, Result, Some
 from RattleLanguage.Options use is_some
@@ -1276,8 +1276,10 @@ pub time-beginnings-returns-clause-fresh : goal.time-beginnings-returns-clause-f
 time-beginnings-returns-clause-fresh generics known it is =
     let test = known.loop-i-test.is in
     let long = known.len.ensures.value in
+    let inside = known.loop-i.invariant.inside in
     subst (specs.Starts generics.T-PartialEq.eq known.args.timestamps.now) (ok-is is)
-      (λ row less. known.loop-i.invariant.fresh row (omega only (less, test, long)))
+      ( λ j item at. let small = known.loop-i.invariant.items j item at in omega only (small, inside)
+      , λ row less. known.loop-i.invariant.fresh row (omega only (less, test, long)) )
 
 pub time-beginnings-returns-clause-in_time : goal.time-beginnings-returns-clause-in_time-goal
 time-beginnings-returns-clause-in_time generics known it is row x y at-x at-y =
@@ -1383,6 +1385,68 @@ padded [] last zero = refl
 padded [] last (suc i) = refl
 padded (first ∷ rest) last zero = refl
 padded (first ∷ rest) last (suc i) = padded rest last i
+
+-- Windows that fit need fewer timestamps than there are.
+fits-few : {T : Type 0} (eq : T → T → Bool) (stamps : List T) (starts : List ℕ) (need : ℕ) → specs.Rising starts → specs.Starts eq stamps starts
+    → need < length starts → need < length stamps
+fits-few eq stamps starts need rising is enough =
+    let few = rising-few (length stamps) starts rising is.0 in omega only (few, enough)
+
+-- There is one list of the rows where a new timestamp begins.
+starts-long : {T : Type 0} (eq : T → T → Bool) (stamps : List T) (one other : List ℕ) → specs.Rising one → specs.Starts eq stamps one
+    → specs.Rising other → specs.Starts eq stamps other → length one ≤ length other
+starts-long eq stamps one other up-1 is-1 up-2 is-2 =
+    rising-fits one other up-1 up-2 (λ x among.
+      let inside = is-1.0 among.0 x among.1 in (is-2.1 x inside).1 ((is-1.1 x inside).0 among))
+
+pub time-impl-TimePlan-new-returns-else-checked_mul-clause-told : goal.time-impl-TimePlan-new-returns-else-checked_mul-clause-told-goal
+time-impl-TimePlan-new-returns-else-checked_mul-clause-told generics known = (refl, λ fits.
+    let (two, wide, most, in-time, found) = fits in let (starts, rising, is, enough) = found in
+    let held = known.args.k * known.args.horizon in
+    let big : 2 ^ 64 ≤ held = let made = known.checked_mul-held.ensures.value in let none = known.in-None.is in grind in
+    let few = fits-few generics.T-PartialEq.eq known.args.timestamps.now starts held rising is (omega only enough) in
+    let long = known.ranges.timestamps-length in
+    let words = known.wide_words.address_space in
+    omega only (big, few, long, words))
+
+pub time-impl-TimePlan-new-returns-then-most-eq0-clause-told : goal.time-impl-TimePlan-new-returns-then-most-eq0-clause-told-goal
+time-impl-TimePlan-new-returns-then-most-eq0-clause-told generics known = (refl, λ fits.
+    let (two, wide, most, in-time, found) = fits in let (starts, rising, is, enough) = found in
+    let held : known.in-Some.field-0 ≡ known.args.k * known.args.horizon =
+      let made = known.checked_mul-held.ensures.value in let more = known.in-Some.is in grind in
+    let few = fits-few generics.T-PartialEq.eq known.args.timestamps.now starts (known.args.k * known.args.horizon) rising is (omega only enough) in
+    let none : known.args.max_train ≢ Some 0 → known.unwrap_or-most.result ≢ 0 =
+      λ apart zero-is. zero-most known.args.max_train known.unwrap_or-most.result known.unwrap_or-most.ensures.chooses apart zero-is in
+    elim known.after-if-k-lt2-2.branch [
+      | inl early ↦ elim early.after-if-k-lt2-3.branch [
+          | inl sooner ↦ elim sooner.after-if-k-lt2-4.branch [
+              | inl first ↦ let less = first.if-k-lt2.is in omega only (less, two)
+              | inr next ↦ let zero-is = next.if-horizon-eq0.is in omega only (zero-is, wide)
+              ]
+          | inr full ↦ let over = full.if-held-len.is in let long = full.len.ensures.value in omega only (over, long, held, few)
+          ]
+      | inr last ↦ none most last.if-most-eq0.is
+      ])
+  where
+    zero-most : (most : Option ℕ) (value : ℕ) → value ≡ elim most [ | Some it ↦ it | None ↦ 18446744073709551615 ] → most ≢ Some 0 → value ≢ 0
+    zero-most None value chosen apart zero-is = omega only (chosen, zero-is)
+    zero-most (Some it) value chosen apart zero-is = apart (ap Some (sym chosen ∙ zero-is))
+
+pub time-impl-TimePlan-new-returns-then-len-gap-clause-told : goal.time-impl-TimePlan-new-returns-then-len-gap-clause-told-goal
+time-impl-TimePlan-new-returns-then-len-gap-clause-told generics known = (refl, λ fits.
+    let (two, wide, most, in-time, found) = fits in let (starts, rising, is, enough) = found in
+    let held : known.in-Some.field-0 ≡ known.args.k * known.args.horizon =
+      let made = known.checked_mul-held.ensures.value in let more = known.in-Some.is in grind in
+    let mine = known.in_ok-starts.field-0 in
+    let same = starts-long generics.T-PartialEq.eq known.args.timestamps.now starts mine rising is
+      (known.beginnings-starts.ensures.rising mine known.in_ok-starts.is) (known.beginnings-starts.ensures.fresh mine known.in_ok-starts.is) in
+    let long = known.len-2.ensures.value in
+    elim known.after-if-len-held-2.branch [
+      | inl short ↦ let less = short.if-len-held.is in omega only (less, same, held, long, enough)
+      | inr close ↦
+          let less = close.if-len-gap.is in
+          let count = close.len-else-len-held.ensures.value in omega only (less, count, same, held, enough)
+      ])
 
 pub time-impl-TimePlan-new-returns-clause-planned : goal.time-impl-TimePlan-new-returns-clause-planned-goal
 time-impl-TimePlan-new-returns-clause-planned generics known it is =

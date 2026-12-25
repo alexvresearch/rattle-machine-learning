@@ -222,7 +222,8 @@ Fresh eq stamps i =
 
 -- The rows where a new timestamp begins.
 abbrev pub Starts : {T : Type 0} → (T → T → Bool) → List T → List ℕ → Type 0
-Starts eq stamps starts = (i : ℕ) → i < length stamps → counts.Among i starts ↔ Fresh eq stamps i
+Starts eq stamps starts =
+    Below (length stamps) starts × ((i : ℕ) → i < length stamps → counts.Among i starts ↔ Fresh eq stamps i)
 
 -- Where the period with this number begins. The one after the last begins at the end.
 abbrev pub edge : (rows : ℕ) → List ℕ → ℕ → ℕ
@@ -254,3 +255,10 @@ Planned eq stamps count horizon gap most windows =
 abbrev pub InTime : {T : Type 0} → (T → T → Option Ordering) → List T → Type 0
 InTime compare stamps =
     (i : ℕ) (x y : _) → get_elem? stamps i ≡ Some x → get_elem? stamps (i + 1) ≡ Some y → compare y x ≢ Some Less
+
+-- The timestamps are in time, and there are enough of them for these windows
+-- and for at least one period to train on.
+abbrev pub Fits : {T : Type 0} → (T → T → Bool) → (T → T → Option Ordering) → List T → (count horizon gap : ℕ) → Option ℕ → Type 0
+Fits eq compare stamps count horizon gap most =
+    (2 ≤ count) × (0 < horizon) × (most ≢ Some 0) × InTime compare stamps
+      × ((starts : List ℕ) × Rising starts × Starts eq stamps starts × (count * horizon + gap < length starts))
