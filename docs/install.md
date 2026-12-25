@@ -6,7 +6,7 @@ Use Git, tar and Docker with Linux x86-64 and AVX2 support. On Apple silicon
 the Linux container runs under translation. The community macOS port is untested.
 
 ```sh
-git clone --branch v0.4.0 https://github.com/alexvresearch/rattle-machine-learning.git
+git clone --branch v0.5.0 https://github.com/alexvresearch/rattle-machine-learning.git
 cd rattle-machine-learning
 ./run
 ```
@@ -55,18 +55,28 @@ standard library too.
 
 Use a [working Rattle Bazel toolchain](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source).
 The tested compiler revision is [3237c14](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56).
-Keep your application and this checkout in sibling directories.
+Keep your application, this checkout and a checkout of the
+[linear algebra library](https://github.com/alexvresearch/rattle-linear-algebra)
+in sibling directories. This version is tested with linear algebra 0.1.0.
 
-In your application's `MODULE.bazel`, declare the module.
+```sh
+git clone --branch v0.1.0 https://github.com/alexvresearch/rattle-linear-algebra.git
+```
+
+In your application's `MODULE.bazel`, declare both modules.
 
 ```starlark
 module(name = "sample")
 
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattle_machine_learning", version = "0.4.0")
+bazel_dep(name = "rattle_machine_learning", version = "0.5.0")
 local_path_override(
     module_name = "rattle_machine_learning",
     path = "../rattle-machine-learning",
+)
+local_path_override(
+    module_name = "rattle_linear_algebra",
+    path = "../rattle-linear-algebra",
 )
 ```
 
@@ -96,8 +106,8 @@ bazel build --override_module=rattle="$RATTLE_MODULE" //:sample
 ./bazel-bin/sample
 ```
 
-The sample imports `learning`. The library uses Rattle's standard library and
-the crates in this repository. Run `./run prove` to check its
+The sample imports `learning`. The library uses Rattle's standard library,
+the linear algebra library and the crates in this repository. Run `./run prove` to check its
 [contracts](../CONTRIBUTING.md#proof-coverage). A project of your own can also
 be proved. If it has its own model types, each `predict` must return one value
 per row.

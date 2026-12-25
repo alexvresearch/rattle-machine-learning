@@ -2,10 +2,13 @@
 
 [Installation](docs/install.md) · [User guide](docs/README.md) · [Roadmap](ROADMAP.md) · [Project history](docs/history.md)
 
-## Unreleased
+## 0.5.0
 
 - Add `Pca`, principal component analysis with variances, ratios, `transform`
   and `inverse_transform`. Every public function has a proved contract.
+- Projects that import the library also need the linear algebra library. The
+  [install page](docs/install.md#add-the-library-to-a-rattle-project) has both.
+  `./run` fetches it by itself.
 - Build ridge and logistic regression on the
   [linear algebra library](https://github.com/alexvresearch/rattle-linear-algebra).
   Results are the same bit for bit.

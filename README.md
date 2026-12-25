@@ -33,7 +33,7 @@ You can also [use a compiler that you built](docs/install.md#use-a-compiler-that
 from Anthropic's source, without Docker.
 
 ```sh
-git clone --branch v0.4.0 https://github.com/alexvresearch/rattle-machine-learning.git
+git clone --branch v0.5.0 https://github.com/alexvresearch/rattle-machine-learning.git
 cd rattle-machine-learning
 ./run
 ```
@@ -82,6 +82,7 @@ fn main() {
 | Compare ridge penalties across folds | [regression.rt](examples/regression.rt) | [Model selection](docs/README.md#compare-models) |
 | Train and reload a forest on mixed columns | [forest.rt](examples/forest.rt) | [Saving a model](docs/README.md#save-a-model) |
 | Forecast orders with a reporting delay | [forecast.rt](examples/forecast.rt) | [Time windows](docs/README.md#forecast-with-a-reporting-delay) |
+| Replace four columns with two | [reduce.rt](examples/reduce.rt) | [Fewer columns](API.md#fewer-columns) |
 | Compare K-means starts on data with outliers | [cluster_starts.rt](examples/cluster_starts.rt) | [Starting centers](docs/README.md#choose-k-means-starting-centers) |
 
 Run `./run examples/forest.rt` or choose another file from [examples/](examples/). The [CSV workflow](examples/integrations/train.rt)

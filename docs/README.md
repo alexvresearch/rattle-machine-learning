@@ -13,6 +13,7 @@
 | Train a forest on named numeric and categorical columns | `MixedPipeline`, `RandomForestClassifier` | [Group machines and save a model](../examples/forest.rt) |
 | Predict a future observation | `TimePlan`, `backtest_regressor` | [Forecast daily orders](../examples/forecast.rt) |
 | Cluster unlabelled observations | `KMeans` | [Cluster and score six points](../examples/clusters.rt) |
+| Replace many related columns with a few | `Pca` | [Keep two of four columns](../examples/reduce.rt) |
 | Distinguish two models with the same accuracy | `confusion_matrix`, `classification_report`, `roc_auc_score` | [Scoring examples](../tests/metrics.rt) |
 
 Run a program from the repository root, for example `./run examples/regression.rt`.
