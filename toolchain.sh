@@ -56,3 +56,27 @@ library_from_source() {
 prove_from_source() {
     bazel_from_source build "$@"
 }
+
+# The linear algebra library that this one is built on, at a fixed commit. Set
+# LINEAR_ALGEBRA_SOURCE to your own checkout to use that instead.
+linear_algebra=02216d1c19cbf0096ca0ad1e0a1c9e0f0902ff99
+
+# Puts it in .work/packages as an archive with a linear-algebra folder.
+fetch_packages() {
+    mkdir -p .work/packages
+    package=.work/packages/linear-algebra-$linear_algebra.tar
+    if [ -n "${LINEAR_ALGEBRA_SOURCE-}" ]; then
+        linear_algebra=HEAD
+        package=.work/packages/linear-algebra-local.tar
+        checkout=$LINEAR_ALGEBRA_SOURCE
+    elif [ -f "$package" ]; then
+        return
+    else
+        checkout=.work/packages/linear-algebra.git
+        if [ ! -d "$checkout" ]; then git init -q --bare "$checkout"; fi
+        git -C "$checkout" fetch -q --depth=1 https://github.com/alexvresearch/rattle-linear-algebra.git "$linear_algebra"
+    fi
+    part=$(mktemp .work/packages/part.XXXXXX)
+    git -C "$checkout" archive --prefix=linear-algebra/ "$linear_algebra" MODULE.bazel BUILD.bazel src matrices factors squares > "$part"
+    mv "$part" "$package"
+}

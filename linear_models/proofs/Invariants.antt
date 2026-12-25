@@ -6,12 +6,12 @@ use Rattle.numeric.specs as numbers
 use Rattle.tables.specs as faults
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
-from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Arithmetic use add, mul
 from RattleIeee.Compare use le
 from RattleIeee.Float use binary64
 from RattleGenerated.Prelude use Some
 from Rattle.core.specs.Numbers.F64 use abs
-from std.Bool use Bool, false, true
+from std.Bool use false, true
 from native.List use drop, get_elem?, get_or, length
 from std.Logic use ◌⊎◌, ◌≢◌
 from std.Path use ◌≡◌
@@ -21,72 +21,12 @@ all_finite = record {
   loop-i = λ now. faults.finite_fault (drop now.i now.values.now) ≡ faults.finite_fault now.values.now;
 }
 
-abbrev pub triangle : goal.triangle-given {0}
-triangle = record {
-  loop-i = λ now. record {
-    some : 0 < now.i;
-    long : length now.out ≡ now.size * (now.size + 1);
-    done : (k : ℕ) → 0 < k → k < now.i → k < now.size → specs.cells now.size now.out k k ≡ now.ridge;
-    rest : (k l : ℕ) → k < now.size → l < now.size + 1 → (k ≡ 0) ⊎ ((now.i ≤ k) ⊎ (k ≢ l))
-      → specs.cells now.size now.out k l ≡ numbers.zero;
-  };
-}
-
 abbrev pub absorb : goal.absorb-given {0}
 absorb = record {
   loop-j = λ now. record {
     long : length now.row.old ≡ length now.features.now + 2;
     inside : now.j ≤ length now.features.now;
     done : (k : ℕ) → k ≤ now.j → numbers.item now.row.old k ≡ specs.entry now.features.now now.weight now.response k;
-  };
-  loop-i = λ now. record {
-    long : length now.row.old ≡ length now.features.now + 2;
-    tall : length now.triangle.old ≡ (length now.features.now + 1) * (length now.features.now + 2);
-    inside : now.i ≤ now.size;
-    same : (grid : specs.Grid) → specs.Agrees now.size grid now.args.triangle.old
-      → specs.Agrees now.size (specs.rotations now.i grid (specs.entry now.features.now now.weight now.response)).0 now.triangle.old
-        × specs.AgreesLine now.size (specs.rotations now.i grid (specs.entry now.features.now now.weight now.response)).1 now.row.old;
-  };
-  loop-j-then-not-b-float = λ now. record {
-    long : length now.row.old ≡ length now.features.now + 2;
-    tall : length now.triangle.old ≡ (length now.features.now + 1) * (length now.features.now + 2);
-    past : now.i < now.j;
-    inside : now.j ≤ now.span;
-    turned : (k : ℕ) → now.i < k → k < now.j → numbers.item now.triangle.old (now.start + k)
-      ≡ add binary64 (mul binary64 now.c (numbers.item now.triangle-initial.old (now.start + k))) (mul binary64 now.s (numbers.item now.row-initial.old k));
-    carried : (k : ℕ) → now.i < k → k < now.j → numbers.item now.row.old k
-      ≡ sub binary64 (mul binary64 now.c (numbers.item now.row-initial.old k)) (mul binary64 now.s (numbers.item now.triangle-initial.old (now.start + k)));
-    kept : (n : ℕ) → (n ≤ now.start + now.i) ⊎ (now.start + now.j ≤ n) → numbers.item now.triangle.old n ≡ numbers.item now.triangle-initial.old n;
-    held : (k : ℕ) → (k ≤ now.i) ⊎ (now.j ≤ k) → numbers.item now.row.old k ≡ numbers.item now.row-initial.old k;
-  };
-}
-
-abbrev pub solve : goal.solve-given {0}
-solve = record {
-  loop-i = λ now. record {
-    inside : now.i ≤ now.size;
-    long : length now.params ≡ now.size;
-    done : (k : ℕ) → now.i ≤ k → k < now.size
-      → numbers.number (numbers.item now.params k)
-        ≡ div binary64
-            (specs.remaining (specs.cells now.size now.triangle.now) now.params k (suc k) (now.size - suc k) (specs.cells now.size now.triangle.now k now.size))
-            (specs.cells now.size now.triangle.now k k);
-    clear : (k : ℕ) → now.i ≤ k → k < now.size
-      → specs.Sound (specs.cells now.size now.triangle.now) k (k + 1)
-        × (specs.flat now.size now.args.rows (specs.cells now.size now.triangle.now) k ≡ false);
-    fine : (k : ℕ) → now.i ≤ k → k < now.size → is_finite (numbers.item now.params k) ≡ true;
-  };
-  loop-j = λ now. record {
-    inside : now.j ≤ now.i + 1;
-    sound : specs.Sound (specs.cells now.size now.triangle.now) now.i now.j;
-    scale : now.scale ≡ specs.largest (specs.cells now.size now.triangle.now) now.i now.j;
-  };
-  loop-j-2 = λ now. record {
-    past : now.i < now.j;
-    inside : now.j ≤ now.size;
-    same : specs.remaining (specs.cells now.size now.triangle.now) now.params now.i now.j (now.size - now.j) now.rest
-      ≡ specs.remaining (specs.cells now.size now.triangle.now) now.params now.i (suc now.i) (now.size - suc now.i)
-          (specs.cells now.size now.triangle.now now.i now.size);
   };
 }
 
@@ -104,12 +44,12 @@ impl-RidgeModel-scores = record {
 abbrev pub impl-Regressor-for-Ridge-fit : goal.impl-Regressor-for-Ridge-fit-given {0}
 impl-Regressor-for-Ridge-fit = record {
   loop-i = λ now. record {
-    upper : length now.upper ≡ now.size * (now.size + 1);
+    upper : now.upper.size ≡ now.size;
     row : length now.row ≡ now.size + 1;
     inside : now.i ≤ length now.y.now;
     gathered : specs.Agrees now.size
       (specs.gathered now.self.now.alpha (numbers.row_of now.x.now.width now.x.now.values) (λ _. specs.float 1)
-        (λ i. numbers.number (numbers.item now.y.now i)) now.i) now.upper;
+        (λ i. numbers.number (numbers.item now.y.now i)) now.i) now.upper.cells;
   };
 }
 
@@ -158,14 +98,14 @@ step = record {
     done : (k : ℕ) → k < now.j → k < now.size → numbers.item now.grad k ≡ specs.penalty now.alpha now.params.now k;
   };
   loop-i = λ now. record {
-    upper : length now.upper ≡ now.size * (now.size + 1);
+    upper : now.upper.size ≡ now.size;
     buffer : length now.buffer ≡ now.size + 1;
     grad : length now.grad ≡ now.size;
     inside : now.i ≤ length now.y.now;
     done : (k : ℕ) → k < now.size → numbers.item now.grad k
       ≡ specs.gradient now.alpha now.positive now.x.now.width now.x.now.values now.y.now now.params.now now.i k;
     clean : (k : ℕ) → k < now.i → is_finite (specs.score_of now.params.now now.x.now.width now.x.now.values k) ≡ true;
-    grid : specs.Agrees now.size (specs.newton_grid now.alpha now.positive now.x.now.width now.x.now.values now.y.now now.params.now now.i) now.upper;
+    grid : specs.Agrees now.size (specs.newton_grid now.alpha now.positive now.x.now.width now.x.now.values now.y.now now.params.now now.i) now.upper.cells;
   };
   loop-j-2 = λ now. record {
     long : length now.grad ≡ now.size;

@@ -4,27 +4,29 @@ pub mod Grids
 use Rattle.linear_models.crate.needs {𝓁} as goal
 use Rattle.linear_models.specs as specs
 from Rattle.linear_models.crate.proofs.Grids use
-    entry-feature, entry-last, in-table, is-below, is-same, not-below, not-same, order-of, other-cell, remaining-same, solves-same, turn-none, turn-one
+    entry-feature, entry-last, is-below, is-same, not-below, not-same, order-of
 use Rattle.numeric.specs as numbers
+use Rattle.squares.specs as squares
+from Rattle.matrices.types use Error as Reason
+from Rattle.squares.specs.Lemmas use clear-same, solves-same, stuck-same
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
 from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite
 from RattleIeee.Compare use lt
-from Rattle.core.specs.Numbers.Elementary.Models.Power use hypot
 from Rattle.core.specs.Numbers.Elementary.Models.Exp use exp64
 from Rattle.core.specs.Numbers.Elementary.Models.Log use ln_1p
 from RattleIeee.Float use Float, binary64, fin, inf, nan, neg
 from native.Bool use eqb, ltb
 from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-replicate, get_or-set-ne, get_or-set_same, drop, length, replicate, length-take_of_le, set, take, length-append, length-drop, length-set, drop_of_length-le
-from RattleGenerated.Prelude use Err, None, Ok, Option, Some, ⊤, usize_bits
+from RattleGenerated.Prelude use Err, None, Ok, Result, Some, ⊤, usize_bits
 use Rattle.tables.specs as faults
 from Rattle.tables.specs.Faults use tabled-broken, tabled-clean
 from Rattle.tables.types use Error
 from Rattle.tables.types.Error use InvalidParameter, NonFinite, Shape, Singular
 from Rattle.tables.types use Matrix
 from Rattle.linear_models.types use LogisticRegression, Ridge
-from std.Bool use cond, false, true
+from std.Bool use cond, true
 from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
 from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
 from Prim.Native.Nat use min
@@ -165,166 +167,16 @@ impl-LogisticModel-labels-loop-i-preserved known =
               known.loop-i.labels i known.if-deref-gt0.value before.long before.done label k (omega only (below, next));
     }
 
--- The distance of two values does not depend on which NaN either is.
-same-reach : (a b : Float) → hypot a b ≡ hypot (numbers.number a) (numbers.number b)
-unfolding hypot
-same-reach (fin _ _ _) (fin _ _ _) = refl
-same-reach (fin _ _ _) (inf _) = refl
-same-reach (fin _ _ _) (nan _ _ _) = refl
-same-reach (inf _) (fin _ _ _) = refl
-same-reach (inf _) (inf _) = refl
-same-reach (inf _) (nan _ _ _) = refl
-same-reach (nan _ _ _) (fin _ _ _) = refl
-same-reach (nan _ _ _) (inf _) = refl
-same-reach (nan _ _ _) (nan _ _ _) = refl
-
 twice : (x : Float) → numbers.number (numbers.number x) ≡ numbers.number x
 twice (fin _ _ _) = refl
 twice (inf _) = refl
 twice (nan _ _ _) = refl
 
-elsewhere : (k l i j : ℕ) → j ≡ i + 1 → 0 < i → (k ≡ 0) ⊎ ((j ≤ k) ⊎ (k ≢ l)) → (k ≢ i) ⊎ (l ≢ i)
-elsewhere k l i j next some (inl first) = inl (λ same. absurd (omega only (first, some, same)))
-elsewhere k l i j next some (inr (inl later)) = inl (λ same. absurd (omega only (later, next, same)))
-elsewhere k l i j next some (inr (inr differ)) = elim (order-of l i) [
-  | inl less ↦ inr (λ same. absurd (omega only (less, same)))
-  | inr rest ↦ elim rest [
-      | inl equal ↦ inl (λ same. absurd (differ (same ∙ sym equal)))
-      | inr more ↦ inr (λ same. absurd (omega only (more, same)))
-      ]
-  ]
-
-start-cell : (alpha : Float) (k l : ℕ)
-    → specs.start alpha (suc k) l ≡ cond (eqb (suc k) l) (sqrt binary64 (numbers.number alpha)) numbers.zero
-start-cell alpha k l =
-    ap (λ it. cond it (cond (eqb (suc k) l) (sqrt binary64 (numbers.number alpha)) numbers.zero) numbers.zero)
-      (is-below 0 (suc k) (omega))
-
-sooner : (k l i j : ℕ) → j ≡ i + 1 → (k ≡ 0) ⊎ ((j ≤ k) ⊎ (k ≢ l)) → (k ≡ 0) ⊎ ((i ≤ k) ⊎ (k ≢ l))
-sooner k l i j next (inl first) = inl first
-sooner k l i j next (inr (inl later)) = inr (inl (omega only (later, next)))
-sooner k l i j next (inr (inr differ)) = inr (inr differ)
-
-pub reach-returns : goal.reach-returns-goal
-reach-returns known =
-    let exact = known.hypot.ensures.same
-      ∙ same-reach known.plain.result known.plain-2.result
-      ∙ ap₂ hypot known.plain.ensures.value known.plain-2.ensures.value in
-    known.float.ensures.value ∙ sym (twice known.hypot.result) ∙ ap numbers.number exact
-
 first-or : (i k : ℕ) → i ≤ k → (i ≡ k) ⊎ (i < k)
 first-or i k less = omega only less
 
-wider : (i size : ℕ) → i < size → i < size + 1
-wider i size less = omega only less
-
-within : (k span j : ℕ) → k < span → span ≤ j → k < j
-within k span j less most = omega only (less, most)
-
-after-end : (n start base span j : ℕ) {size : ℕ} → start ≡ base → base + span ≤ n → j ≤ size → size ≡ span → start + j ≤ n
-after-end n start base span j same high most span-is = omega only (same, high, most, span-is)
-
-ends : (k span j : ℕ) {size : ℕ} → span ≤ k → j ≤ size → size ≡ span → j ≤ k
-ends k span j high most span-is = omega only (high, most, span-is)
-
-area : (size count : ℕ) → size ≡ count + 1 → size * (size + 1) ≡ (count + 1) * (count + 2)
-area size count same = ap (λ it. it * (it + 1)) same ∙ (grind)
-
 plus-one : (i : ℕ) → i + 1 ≡ suc i
 plus-one i = omega
-
-pub triangle-loop-i-init : goal.triangle-loop-i-init-goal
-triangle-loop-i-init known =
-    let size = known.args.size in
-    let cells = known.in-Some-checked_mul.field-0 in
-    let cells-is : cells ≡ size * (size + 1) =
-      let one = known.checked_add-span.ensures.value in
-      let two = known.checked_mul-cells.ensures.value in
-      let some = known.in-Some.is in
-      let more = known.in-Some-checked_mul.is in grind in
-    let out-is = equal_copies (replicate cells known.vec!float.result) known.vec!from_elem-out.result known.vec!from_elem-out.ensures.elements in
-    record {
-      some = omega;
-      long = known.vec!from_elem-out.ensures.len ∙ cells-is;
-      done = λ k some less _. absurd (omega only (some, less));
-      rest = λ k l row column _.
-        ap (λ it. specs.cells size it k l) out-is
-          ∙ get_or-replicate known.vec!float.result numbers.zero cells
-              (subst (λ it. k * (size + 1) + l < it) (sym cells-is) (in-table size k l row column))
-          ∙ known.vec!float.ensures.value;
-    }
-
-pub triangle-loop-i-preserved : goal.triangle-loop-i-preserved-goal
-triangle-loop-i-preserved known =
-    let i = known.loop-i.i in
-    let size = known.args.size in
-    let span = known.in-Some.field-0 in
-    let out = known.loop-i.out in
-    let ridge = known.sqrt-ridge.result in
-    let before = known.loop-i.invariant in
-    let next = known.i.is in
-    let inside = known.loop-i-test.is in
-    let span-is : span ≡ size + 1 =
-      let one = known.checked_add-span.ensures.value in
-      let some = known.in-Some.is in grind in
-    let new-is : known.borrow-deref_mut.new ≡ set out (i * (size + 1) + i) ridge =
-      sym known.deref_mut.ensures.after ∙ known.end-value
-        ∙ ap₂ (λ it at. set it (i * at + i) ridge) known.deref_mut.ensures.before span-is in
-    record {
-      some = omega only next;
-      long = ap length new-is ∙ length-set out (i * (size + 1) + i) ridge ∙ before.long;
-      done = λ k some less row. elim (last-or k i (subst (λ it. k < it) next less)) [
-        | inl old ↦
-            ap (λ it. specs.cells size it k k) new-is
-              ∙ get_or-set-ne out (i * (size + 1) + i) (k * (size + 1) + k) ridge numbers.zero
-                  (other-cell (size + 1) k k i i (wider k size row) (wider i size inside) (inl (λ same. absurd (omega only (same, old)))))
-              ∙ before.done k some old row
-        | inr new ↦
-            ap₂ (λ it at. specs.cells size it at at) new-is new
-              ∙ get_or-set_same out (i * (size + 1) + i) ridge numbers.zero
-                  (subst (λ it. i * (size + 1) + i < it) (sym before.long) (in-table size i i inside (wider i size inside)))
-        ];
-      rest = λ k l row column away.
-        ap (λ it. specs.cells size it k l) new-is
-          ∙ get_or-set-ne out (i * (size + 1) + i) (k * (size + 1) + l) ridge numbers.zero
-              (other-cell (size + 1) k l i i column (wider i size inside) (elsewhere k l i known.i.result next before.some away))
-          ∙ before.rest k l row column (sooner k l i known.i.result next away);
-    }
-
--- The triangle holds the root of the penalty on its diagonal.
-pub triangle-returns-clause-start : goal.triangle-returns-clause-start-goal
-triangle-returns-clause-start known it is =
-    let size = known.args.size in
-    let out = known.loop-i.out in
-    let before = known.loop-i.invariant in
-    let test = known.loop-i-test.is in
-    let same : out ≡ it = grind only is in
-    let ridge : known.sqrt-ridge.result ≡ sqrt binary64 (numbers.number known.args.alpha) =
-      known.sqrt-ridge.ensures.value ∙ ap (sqrt binary64) known.float.ensures.value in
-    let all : specs.Agrees size (specs.start known.args.alpha) out = λ k l row column.
-      first-line k l row column (λ some equal.
-          ap (λ at. numbers.item out (k * (size + 1) + at)) (sym equal)
-            ∙ before.done k some (omega only (row, test)) row ∙ ridge)
-        (λ away. before.rest k l row column away) in
-    subst (specs.Agrees size (specs.start known.args.alpha)) same all
-  where
-    first-line : {value : Float} (k l : ℕ) {size : ℕ} → k < size → l < size + 1
-        → (0 < k → k ≡ l → value ≡ sqrt binary64 (numbers.number known.args.alpha))
-        → ((k ≡ 0) ⊎ ((known.loop-i.i ≤ k) ⊎ (k ≢ l)) → value ≡ numbers.zero)
-        → value ≡ specs.start known.args.alpha k l
-    first-line zero l row column on off = off (inl refl)
-    first-line (suc k) l row column on off = elim (order-of (suc k) l) [
-      | inl less ↦ off (inr (inr (λ same. absurd (omega only (less, same)))))
-          ∙ sym (start-cell known.args.alpha k l ∙ ap (λ it. cond it (sqrt binary64 (numbers.number known.args.alpha)) numbers.zero)
-              (not-same (suc k) l (λ same. absurd (omega only (less, same)))))
-      | inr rest ↦ elim rest [
-          | inl same ↦ on (omega) same
-              ∙ sym (start-cell known.args.alpha k l ∙ ap (λ it. cond it (sqrt binary64 (numbers.number known.args.alpha)) numbers.zero) (is-same (suc k) l same))
-          | inr more ↦ off (inr (inr (λ same. absurd (omega only (more, same)))))
-              ∙ sym (start-cell known.args.alpha k l ∙ ap (λ it. cond it (sqrt binary64 (numbers.number known.args.alpha)) numbers.zero)
-                  (not-same (suc k) l (λ same. absurd (omega only (more, same)))))
-          ]
-      ]
 
 pub absorb-loop-j-preserved : goal.absorb-loop-j-preserved-goal
 absorb-loop-j-preserved known =
@@ -334,7 +186,7 @@ absorb-loop-j-preserved known =
     let before = known.loop-j.invariant in
     let next = known.j.is in
     let test = known.loop-j-test.is in
-    let size = known.len-2.ensures.value in
+    let size = known.len.ensures.value in
     let long = before.long in
     let value = mul binary64 known.float.result known.args.weight in
     let inside : j < length features = omega only (test, size) in
@@ -358,385 +210,6 @@ absorb-loop-j-preserved known =
         ];
     }
 
-pub absorb-loop-i-init : goal.absorb-loop-i-init-goal
-absorb-loop-i-init known =
-    let row = known.loop-j.row in
-    let features = known.args.features.now in
-    let before = known.loop-j.invariant in
-    let test = known.loop-j-test.is in
-    let count = known.len.ensures.value in
-    let count-2 = known.len-2.ensures.value in
-    let size = known.size.is in
-    let long = before.long in
-    let inside = before.inside in
-    let at : known.size.result ≡ suc (length features) = omega only (size, count) in
-    let room : known.size.result < length row = omega only (at, long) in
-    record {
-      long = length-set row known.size.result known.args.response ∙ long;
-      tall = known.requires.tall;
-      inside = omega;
-      same = λ grid given.
-        ( given
-        , λ k column. elim (last-or k known.size.result column) [
-            | inl old ↦
-                get_or-set-ne row known.size.result k known.args.response numbers.zero (λ same. absurd (omega only (same, old)))
-                  ∙ before.done k (omega only (old, at, test, count-2))
-            | inr new ↦
-                ap (numbers.item (set row known.size.result known.args.response)) new
-                  ∙ get_or-set_same row known.size.result known.args.response numbers.zero room
-                  ∙ sym (entry-last features known.args.weight known.args.response)
-                  ∙ ap (specs.entry features known.args.weight known.args.response) (sym (new ∙ at))
-            ] );
-    }
-
-pub absorb-loop-j-then-not-b-float-preserved : goal.absorb-loop-j-then-not-b-float-preserved-goal
-absorb-loop-j-then-not-b-float-preserved known =
-    let inner = known.loop-j-then-not-b-float in
-    let i = known.loop-i.i in
-    let j = inner.j in
-    let start = known.start.result in
-    let before = inner.invariant in
-    let next = known.j-2.is in
-    let test = known.loop-j-then-not-b-float-test.is in
-    let past = before.past in
-    let count = known.len.ensures.value in
-    let size = known.size.is in
-    let span = known.span.is in
-    let long = before.long in
-    let c = known.c.result in
-    let s = known.s.result in
-    let u = known.element-triangle-2.value in
-    let v = known.element-row-4.value in
-    let first = add binary64 (mul binary64 c u) (mul binary64 s v) in
-    let second = sub binary64 (mul binary64 c v) (mul binary64 s u) in
-    let u-is = sym (read inner.triangle (start + j) u numbers.zero known.element-triangle-2.is)
-      ∙ before.kept (start + j) (inr (omega)) in
-    let v-is = sym (read inner.row j v numbers.zero known.element-row-4.is) ∙ before.held j (inr (omega)) in
-    let in-row = at_bound inner.row j known.element-row-4.is in
-    let in-triangle = at_bound inner.triangle (start + j) known.element-triangle-2.is in
-    record {
-      long = length-set inner.row j second ∙ long;
-      tall = length-set inner.triangle (start + j) first ∙ before.tall;
-      past = omega only (past, next);
-      inside = omega only (test, next);
-      turned = λ k low high. elim (last-or k j (subst (λ it. k < it) next high)) [
-        | inl old ↦
-            get_or-set-ne inner.triangle (start + j) (start + k) first numbers.zero (λ same. absurd (omega only (same, old)))
-              ∙ before.turned k low old
-        | inr new ↦
-            ap (λ it. numbers.item (set inner.triangle (start + j) first) (start + it)) new
-              ∙ get_or-set_same inner.triangle (start + j) first numbers.zero in-triangle
-              ∙ ap₂ (λ a b. add binary64 (mul binary64 c a) (mul binary64 s b)) u-is v-is
-              ∙ ap (λ it. add binary64
-                    (mul binary64 c (numbers.item (set known.loop-i.triangle (start + i) known.reach-r.result) (start + it)))
-                    (mul binary64 s (numbers.item known.loop-i.row it))) (sym new)
-        ];
-      carried = λ k low high. elim (last-or k j (subst (λ it. k < it) next high)) [
-        | inl old ↦
-            get_or-set-ne inner.row j k second numbers.zero (λ same. absurd (omega only (same, old)))
-              ∙ before.carried k low old
-        | inr new ↦
-            ap (numbers.item (set inner.row j second)) new
-              ∙ get_or-set_same inner.row j second numbers.zero in-row
-              ∙ ap₂ (λ a b. sub binary64 (mul binary64 c b) (mul binary64 s a)) u-is v-is
-              ∙ ap (λ it. sub binary64
-                    (mul binary64 c (numbers.item known.loop-i.row it))
-                    (mul binary64 s (numbers.item (set known.loop-i.triangle (start + i) known.reach-r.result) (start + it)))) (sym new)
-        ];
-      kept = λ n away. elim away [
-        | inl low ↦
-            get_or-set-ne inner.triangle (start + j) n first numbers.zero (λ same. absurd (omega only (same, low, past)))
-              ∙ before.kept n (inl low)
-        | inr high ↦
-            get_or-set-ne inner.triangle (start + j) n first numbers.zero (λ same. absurd (omega only (same, high, next)))
-              ∙ before.kept n (inr (omega only (high, next)))
-        ];
-      held = λ k away. elim away [
-        | inl low ↦
-            get_or-set-ne inner.row j k second numbers.zero (λ same. absurd (omega only (same, low, past)))
-              ∙ before.held k (inl low)
-        | inr high ↦
-            get_or-set-ne inner.row j k second numbers.zero (λ same. absurd (omega only (same, high, next)))
-              ∙ before.held k (inr (omega only (high, next)))
-        ];
-    }
-
-pub absorb-loop-i-preserved : goal.absorb-loop-i-preserved-goal
-absorb-loop-i-preserved known =
-    let i = known.loop-i.i in
-    let size = known.size.result in
-    let span = known.span.is in
-    let table = known.loop-i.triangle in
-    let row = known.loop-i.row in
-    let features = known.args.features.now in
-    let line = specs.entry features known.args.weight known.args.response in
-    let before = known.loop-i.invariant in
-    let next = known.i.is ∙ plus-one i in
-    let test = known.loop-i-test.is in
-    let count = known.len.ensures.value in
-    let size-is : size ≡ length features + 1 = known.size.is ∙ ap (λ it. it + 1) count in
-    let b-is : numbers.item row i ≡ known.element-row-3.value = read row i known.element-row-3.value numbers.zero known.element-row-3.is in
-    let long : length table ≡ size * (size + 1) = before.tall ∙ sym (area size (length features) size-is) in
-    let after = known.if-not-b-float in
-    let result : (grid : specs.Grid) → specs.Agrees size grid known.args.triangle.old
-        → specs.Agrees size (specs.rotations (suc i) grid line).0 after.triangle
-          × specs.AgreesLine size (specs.rotations (suc i) grid line).1 after.row = λ grid given.
-      let now = before.same grid given in
-      let old = specs.rotations i grid line in
-      elim after.branch [
-        | inr way ↦
-            let none : eq (old.1 i) numbers.zero ≡ true =
-              ap₂ eq (sym (now.1 i (wider i size test)) ∙ b-is) (sym known.float-2.ensures.value) ∙ way.if-not-b-float.is in
-            let kept = turn-none size i old.0 old.1 table row none now.0 now.1 in
-            ( subst (λ it. specs.Agrees size (specs.rotations (suc i) grid line).0 it) (sym way.triangle-is) kept.0
-            , subst (λ it. specs.AgreesLine size (specs.rotations (suc i) grid line).1 it) (sym way.row-is) kept.1 )
-        | inl way ↦
-            let inner = way.loop-j-then-not-b-float in
-            let facts = inner.invariant in
-            let start-is : way.start.result ≡ i * (size + 1) = way.start.is ∙ ap (λ it. i * it) span in
-            let place = λ (k : ℕ). ap (λ it. it + k) start-is in
-            let a-is : way.element-triangle.value ≡ specs.cells size table i i =
-              sym (read table (way.start.result + i) way.element-triangle.value numbers.zero way.element-triangle.is)
-                ∙ ap (numbers.item table) (place i) in
-            let r-is : way.reach-r.result ≡ specs.reach (specs.cells size table i i) (numbers.item row i) =
-              way.reach-r.ensures.value ∙ ap₂ specs.reach a-is (sym b-is) in
-            let c-is : way.c.result ≡ div binary64 (specs.cells size table i i) (specs.reach (specs.cells size table i i) (numbers.item row i)) =
-              way.c.is ∙ ap₂ (div binary64) a-is r-is in
-            let s-is : way.s.result ≡ div binary64 (numbers.item row i) (specs.reach (specs.cells size table i i) (numbers.item row i)) =
-              way.s.is ∙ ap₂ (div binary64) (sym b-is) r-is in
-            let table-is : set table (way.start.result + i) way.reach-r.result
-                ≡ set table (i * (size + 1) + i) (specs.reach (specs.cells size table i i) (numbers.item row i)) =
-              ap₂ (set table) (place i) r-is in
-            let done : size + 1 ≤ inner.j = subst (λ it. it ≤ inner.j) span way.loop-j-then-not-b-float-test.is in
-            let some : eq (numbers.item row i) numbers.zero ≡ false =
-              ap₂ eq b-is (sym known.float-2.ensures.value) ∙ way.if-not-b-float.is in
-            let moved = turn-one size i old.0 old.1 table inner.triangle row inner.row test long some now.0 now.1
-              (λ k low column.
-                ap (numbers.item inner.triangle) (sym (place k)) ∙ facts.turned k low (within k (size + 1) inner.j column done)
-                  ∙ ap₂ (λ p q. add binary64 (mul binary64 p (numbers.item (set table (way.start.result + i) way.reach-r.result) (way.start.result + k)))
-                        (mul binary64 q (numbers.item row k))) c-is s-is
-                  ∙ ap₂ (λ l at. add binary64
-                        (mul binary64 (div binary64 (specs.cells size table i i) (specs.reach (specs.cells size table i i) (numbers.item row i))) (numbers.item l at))
-                        (mul binary64 (div binary64 (numbers.item row i) (specs.reach (specs.cells size table i i) (numbers.item row i))) (numbers.item row k)))
-                      table-is (place k))
-              (λ k low column.
-                facts.carried k low (within k (size + 1) inner.j column done)
-                  ∙ ap₂ (λ p q. sub binary64 (mul binary64 p (numbers.item row k))
-                        (mul binary64 q (numbers.item (set table (way.start.result + i) way.reach-r.result) (way.start.result + k)))) c-is s-is
-                  ∙ ap₂ (λ l at. sub binary64
-                        (mul binary64 (div binary64 (specs.cells size table i i) (specs.reach (specs.cells size table i i) (numbers.item row i))) (numbers.item row k))
-                        (mul binary64 (div binary64 (numbers.item row i) (specs.reach (specs.cells size table i i) (numbers.item row i))) (numbers.item l at)))
-                      table-is (place k))
-              (λ n away.
-                facts.kept n (elim away [
-                    | inl low ↦ inl (subst (λ it. n ≤ it) (sym (place i)) low)
-                    | inr high ↦ inr (after-end n (way.start.result) (i * (size + 1)) (size + 1) inner.j start-is high
-                        (facts.inside) span)
-                    ])
-                  ∙ ap (λ it. numbers.item it n) table-is)
-              (λ k away. facts.held k (elim away [
-                  | inl low ↦ inl low
-                  | inr high ↦ inr (ends k (size + 1) inner.j high facts.inside span)
-                  ])) in
-            ( subst (λ it. specs.Agrees size (specs.rotations (suc i) grid line).0 it) (sym way.triangle-is) moved.0
-            , subst (λ it. specs.AgreesLine size (specs.rotations (suc i) grid line).1 it) (sym way.row-is) moved.1 )
-        ] in
-    record {
-      long = after.row-keeps_length ∙ before.long;
-      tall = after.triangle-keeps_length ∙ before.tall;
-      inside = subst (λ it. it ≤ size) (sym next) test;
-      same = λ grid given. subst
-        (λ it. specs.Agrees size (specs.rotations it grid line).0 after.triangle × specs.AgreesLine size (specs.rotations it grid line).1 after.row)
-        (sym next) (result grid given);
-    }
-
-pub absorb-returns-clause-absorbed : goal.absorb-returns-clause-absorbed-goal
-absorb-returns-clause-absorbed known grid given =
-    let features = known.args.features.now in
-    let count = known.len.ensures.value in
-    let size-is : known.size.result ≡ length features + 1 = known.size.is ∙ ap (λ it. it + 1) count in
-    let before = known.loop-i.invariant in
-    let test = known.loop-i-test.is in
-    let inside = before.inside in
-    let whole : known.loop-i.i ≡ known.size.result = omega only (test, inside) in
-    let line = specs.entry features known.args.weight known.args.response in
-    let all = (before.same grid (subst (λ it. specs.Agrees it grid known.args.triangle.old) (sym size-is) given)).0 in
-    subst (specs.Agrees (length features + 1) (specs.absorbed grid features known.args.weight known.args.response)) (sym known.end-triangle) (subst (λ it. specs.Agrees it (specs.rotations it grid line).0 known.loop-i.triangle) size-is
-      (subst (λ it. specs.Agrees known.size.result (specs.rotations it grid line).0 known.loop-i.triangle) whole all))
-
-pub solve-loop-j-2-init : goal.solve-loop-j-2-init-goal
-solve-loop-j-2-init known =
-    let i = known.i.result in
-    let size = known.args.size in
-    let table = known.args.triangle.now in
-    let grid = specs.cells size table in
-    let next = known.j.is ∙ plus-one i in
-    let inside = known.loop-i.invariant.inside in
-    let low = known.i.is in
-    let some = known.loop-i-test.is in
-    let at : known.element-triangle-2.value ≡ grid i size =
-      sym (read table (known.start.result + size) known.element-triangle-2.value numbers.zero known.element-triangle-2.is)
-        ∙ ap (λ it. numbers.item table (it + size)) known.start.is in
-    record {
-      past = omega only next;
-      inside = omega only (next, inside, low, some);
-      same = ap₂ (λ j total. specs.remaining grid known.loop-i.params i j (size - j) total) next at;
-    }
-
-pub solve-loop-j-2-preserved : goal.solve-loop-j-2-preserved-goal
-solve-loop-j-2-preserved known =
-    let i = known.i.result in
-    let j = known.loop-j-2.j in
-    let size = known.args.size in
-    let table = known.args.triangle.now in
-    let grid = specs.cells size table in
-    let params = known.loop-i.params in
-    let before = known.loop-j-2.invariant in
-    let next = known.j-2.is ∙ plus-one j in
-    let test = known.loop-j-2-test.is in
-    let past = before.past in
-    let cell : known.element-triangle-3.value ≡ grid i j =
-      sym (read table (known.start.result + j) known.element-triangle-3.value numbers.zero known.element-triangle-3.is)
-        ∙ ap (λ it. numbers.item table (it + j)) known.start.is in
-    let param : known.float-2.result ≡ numbers.number (numbers.item params j) =
-      known.float-2.ensures.value ∙ ap numbers.number
-        (sym (read params j known.element-value.value numbers.zero
-          (ap (λ it. get_elem? it j) (sym known.deref.ensures.value) ∙ known.element-value.is))) in
-    let count : size - j ≡ suc (size - suc j) = omega only test in
-    record {
-      past = omega only (past, next);
-      inside = omega only (test, next);
-      same =
-        ap₂ (λ at total. specs.remaining grid params i at (size - at) total) next
-            (known.rest.is ∙ ap₂ (λ a b. sub binary64 known.loop-j-2.rest (mul binary64 a b)) cell param)
-          ∙ sym (ap (λ it. specs.remaining grid params i j it known.loop-j-2.rest) count)
-          ∙ before.same;
-    }
-
-pub solve-loop-j-init : goal.solve-loop-j-init-goal
-solve-loop-j-init known = record {
-    inside = omega;
-    sound = λ j never. absurd (omega only never);
-    scale = known.float-scale.ensures.value;
-  }
-
-pub solve-loop-j-preserved : goal.solve-loop-j-preserved-goal
-solve-loop-j-preserved known =
-    let i = known.i.result in
-    let size = known.args.size in
-    let rows = known.args.rows in
-    let table = known.args.triangle.now in
-    let grid = specs.cells size table in
-    let outer = known.loop-i.invariant in
-    let low = known.i.is in
-    let some = known.loop-i-test.is in
-    let most = outer.inside in
-    let inside : i < size = omega only (low, some, most) in
-    let j = known.loop-j.j in
-    let before = known.loop-j.invariant in
-    let next = known.j.is in
-    let at : known.element-triangle.value ≡ grid j i = sym (read table (j * (size + 1) + i) known.element-triangle.value numbers.zero known.element-triangle.is) in
-    let fine : is_finite (grid j i) ≡ true =
-      ap is_finite (sym at ∙ sym known.plain.ensures.value) ∙ finite-number known.plain.result
-        ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is in
-    record {
-      inside = omega only (known.loop-j-test.is, next);
-      sound = λ k less. elim (last-or k j (omega only (less, next))) [
-        | inl old ↦ before.sound k old
-        | inr new ↦ ap (λ it. is_finite (grid it i)) new ∙ fine
-        ];
-      scale = known.max-scale.ensures.value ∙ ap₂ greatest before.scale (known.abs.ensures.value ∙ ap abs at)
-        ∙ ap (specs.largest grid i) (sym (next ∙ plus-one j));
-    }
-
-pub solve-returns-then-not-is_finite-clause-told : goal.solve-returns-then-not-is_finite-clause-told-goal
-solve-returns-then-not-is_finite-clause-told known =
-    let i = known.i.result in
-    let size = known.args.size in
-    let rows = known.args.rows in
-    let table = known.args.triangle.now in
-    let grid = specs.cells size table in
-    let outer = known.loop-i.invariant in
-    let low = known.i.is in
-    let some = known.loop-i-test.is in
-    let most = outer.inside in
-    let inside : i < size = omega only (low, some, most) in
-    let j = known.loop-j.j in
-    let at : known.element-triangle.value ≡ grid j i = sym (read table (j * (size + 1) + i) known.element-triangle.value numbers.zero known.element-triangle.is) in
-    let bad : is_finite (grid j i) ≡ false =
-      ap is_finite (sym at ∙ sym known.plain.ensures.value) ∙ finite-number known.plain.result
-        ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is in
-    (i, known.loop-i.params, inside, (λ k after less. outer.done k (omega only (after, low)) less), inl (refl, (j, omega only known.loop-j-test.is, bad)))
-
-pub solve-returns-then-abs-tolerance-clause-told : goal.solve-returns-then-abs-tolerance-clause-told-goal
-solve-returns-then-abs-tolerance-clause-told known =
-    let i = known.i.result in
-    let size = known.args.size in
-    let rows = known.args.rows in
-    let table = known.args.triangle.now in
-    let grid = specs.cells size table in
-    let outer = known.loop-i.invariant in
-    let low = known.i.is in
-    let some = known.loop-i-test.is in
-    let most = outer.inside in
-    let inside : i < size = omega only (low, some, most) in
-    let wide : known.if-rows-size.most ≡ cond (ltb size rows) rows size = elim known.if-rows-size.branch [
-      | inl way ↦ way.most-is ∙ sym (ap (λ it. cond it rows size) (is-below size rows way.if-rows-size.is))
-      | inr way ↦ way.most-is ∙ sym (ap (λ it. cond it rows size) (not-below size rows way.if-rows-size.is))
-      ] in
-    let tolerance : known.tolerance.result ≡ specs.tolerance size rows =
-      known.tolerance.is ∙ ap₂ (mul binary64) known.float.ensures.value (known.count.ensures.value ∙ ap specs.float wide) in
-    let past = known.loop-j-test.is in
-    let column = known.loop-j.invariant in
-    let end = column.inside in
-    let through : known.loop-j.j ≡ i + 1 = omega only (past, end) in
-    let sound : specs.Sound grid i (i + 1) = subst (specs.Sound grid i) through column.sound in
-    let scale : known.loop-j.scale ≡ specs.largest grid i (i + 1) = column.scale ∙ ap (specs.largest grid i) through in
-    let pivot : known.element-triangle.value ≡ grid i i =
-      sym (read table (known.start.result + i) known.element-triangle.value numbers.zero known.element-triangle.is)
-        ∙ ap (λ it. numbers.item table (it + i)) known.start.is in
-    let is-flat : specs.flat size rows grid i ≡ le known.abs-2.result (mul binary64 known.tolerance.result known.loop-j.scale) =
-      sym (ap₂ le (known.abs-2.ensures.value ∙ ap abs pivot) (ap₂ (mul binary64) tolerance scale)) in
-    (i, known.loop-i.params, inside, (λ k after less. outer.done k (omega only (after, low)) less), inr (inl (refl, sound, is-flat ∙ known.if-abs-tolerance.is)))
-
-pub solve-returns-then-not-is_finite-2-clause-told : goal.solve-returns-then-not-is_finite-2-clause-told-goal
-solve-returns-then-not-is_finite-2-clause-told known =
-    let i = known.i.result in
-    let size = known.args.size in
-    let rows = known.args.rows in
-    let table = known.args.triangle.now in
-    let grid = specs.cells size table in
-    let outer = known.loop-i.invariant in
-    let low = known.i.is in
-    let some = known.loop-i-test.is in
-    let most = outer.inside in
-    let inside : i < size = omega only (low, some, most) in
-    let wide : known.if-rows-size.most ≡ cond (ltb size rows) rows size = elim known.if-rows-size.branch [
-      | inl way ↦ way.most-is ∙ sym (ap (λ it. cond it rows size) (is-below size rows way.if-rows-size.is))
-      | inr way ↦ way.most-is ∙ sym (ap (λ it. cond it rows size) (not-below size rows way.if-rows-size.is))
-      ] in
-    let tolerance : known.tolerance.result ≡ specs.tolerance size rows =
-      known.tolerance.is ∙ ap₂ (mul binary64) known.float.ensures.value (known.count.ensures.value ∙ ap specs.float wide) in
-    let past = known.loop-j-test.is in
-    let column = known.loop-j.invariant in
-    let end = column.inside in
-    let through : known.loop-j.j ≡ i + 1 = omega only (past, end) in
-    let sound : specs.Sound grid i (i + 1) = subst (specs.Sound grid i) through column.sound in
-    let scale : known.loop-j.scale ≡ specs.largest grid i (i + 1) = column.scale ∙ ap (specs.largest grid i) through in
-    let pivot : known.element-triangle.value ≡ grid i i =
-      sym (read table (known.start.result + i) known.element-triangle.value numbers.zero known.element-triangle.is)
-        ∙ ap (λ it. numbers.item table (it + i)) known.start.is in
-    let is-flat : specs.flat size rows grid i ≡ le known.abs-2.result (mul binary64 known.tolerance.result known.loop-j.scale) =
-      sym (ap₂ le (known.abs-2.ensures.value ∙ ap abs pivot) (ap₂ (mul binary64) tolerance scale)) in
-    let params = known.loop-i.params in
-    let none : size - known.loop-j-2.j ≡ 0 = let test = known.loop-j-2-test.is in omega only test in
-    let rest : known.loop-j-2.rest ≡ specs.remaining grid params i (suc i) (size - suc i) (grid i size) =
-      sym (ap (λ it. specs.remaining grid params i known.loop-j-2.j it known.loop-j-2.rest) none) ∙ known.loop-j-2.invariant.same in
-    let bad : is_finite (specs.quotient size grid params i) ≡ false =
-      ap is_finite (sym (known.plain-value.ensures.value ∙ ap₂ (div binary64) rest pivot)) ∙ finite-number known.plain-value.result
-        ∙ sym known.is_finite-2.ensures.value ∙ known.if-not-is_finite-2.is in
-    (i, params, inside, (λ k after less. outer.done k (omega only (after, low)) less), inr (inr (refl, sound, is-flat ∙ known.if-abs-tolerance.is, bad)))
-
 all-fine : (values : List Float) → ((k : ℕ) → k < length values → is_finite (numbers.item values k) ≡ true) → faults.finite_fault values ≡ None
 all-fine [] each = refl
 all-fine (value ∷ rest) each =
@@ -744,93 +217,67 @@ all-fine (value ∷ rest) each =
     let more = all-fine rest (λ k less. each (suc k) (omega only less)) in
     grind only (first, more)
 
+pub absorb-returns-clause-absorbed : goal.absorb-returns-clause-absorbed-goal
+absorb-returns-clause-absorbed known grid given =
+    let features = known.args.features.now in
+    let row = known.loop-j.row in
+    let weight = known.args.weight in
+    let response = known.args.response in
+    let before = known.loop-j.invariant in
+    let test = known.loop-j-test.is in
+    let count = known.len.ensures.value in
+    let long = before.long in
+    let size = length features + 1 in
+    let tall : known.args.upper.old.size ≡ size = known.requires.tall in
+    let line = specs.entry features weight response in
+    let filled = set row (known.len-2.result + 1) response in
+    let at : known.len-2.result + 1 ≡ suc (length features) = ap (λ it. it + 1) known.len-2.ensures.value ∙ plus-one (length features) in
+    let loaded : specs.AgreesLine size line filled = λ k column. elim (last-or k size column) [
+      | inl old ↦
+          get_or-set-ne row (known.len-2.result + 1) k response numbers.zero (λ same. absurd (omega only (same, old, at)))
+            ∙ before.done k (omega only (old, test, count))
+      | inr new ↦
+          ap (numbers.item filled) (new ∙ plus-one (length features) ∙ sym at)
+            ∙ get_or-set_same row (known.len-2.result + 1) response numbers.zero (omega only (at, long))
+            ∙ sym (entry-last features weight response)
+            ∙ ap line (sym (new ∙ plus-one (length features)))
+      ] in
+    let cells = known.args.upper.old.cells in
+    let new = known.args.upper.new.cells in
+    subst (λ it. specs.Agrees it (squares.absorbed it grid line) new) tall
+      (known.absorb.ensures.absorbed grid line
+        (subst (λ it. specs.Agrees it grid cells) (sym tall) given)
+        (subst (λ it. specs.AgreesLine it line filled) (sym tall) loaded))
+
+abbrev Solver : ℕ → ℕ → specs.Grid → Result (List Float) Reason → Type 0
+Solver size rows grid result = elim result [
+  | Err reason ↦ squares.Stuck size rows grid reason
+  | Ok it ↦ specs.Clear size rows grid × squares.Finite it
+  ]
+
+abbrev Told : ℕ → ℕ → specs.Grid → Result (List Float) Error → Type 0
+Told size rows grid result = elim result [
+  | Err error ↦ specs.Stuck size rows grid error
+  | Ok it ↦ specs.Clear size rows grid × (faults.finite_fault it ≡ None)
+  ]
+
 pub solve-returns-clause-told : goal.solve-returns-clause-told-goal
 solve-returns-clause-told known =
-    let test = known.loop-i-test.is in
-    let done = known.loop-i.invariant in
-    ( λ k less. done.clear k (omega only test) less
-    , all-fine known.loop-i.params (λ k less. done.fine k (omega only test) (subst (λ it. k < it) done.long less)) )
-
-pub solve-loop-i-preserved : goal.solve-loop-i-preserved-goal
-solve-loop-i-preserved known =
-    let i = known.i.result in
-    let size = known.args.size in
-    let table = known.args.triangle.now in
-    let grid = specs.cells size table in
-    let params = known.loop-i.params in
-    let value = known.plain-value.result in
-    let outer = known.loop-i.invariant in
-    let inner = known.loop-j-2.invariant in
-    let low = known.i.is in
-    let some = known.loop-i-test.is in
-    let most = outer.inside in
-    let test = known.loop-j-2-test.is in
-    let end = inner.inside in
-    let inside : i < size = omega only (low, some, most) in
-    let new-is : known.borrow-deref_mut.new ≡ set params i value =
-      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it i value) known.deref_mut.ensures.before in
-    let pivot : known.element-triangle.value ≡ grid i i =
-      sym (read table (known.start.result + i) known.element-triangle.value numbers.zero known.element-triangle.is)
-        ∙ ap (λ it. numbers.item table (it + i)) known.start.is in
-    let none : size - known.loop-j-2.j ≡ 0 = omega only test in
-    let rest : known.loop-j-2.rest ≡ specs.remaining grid params i (suc i) (size - suc i) (grid i size) =
-      sym (ap (λ it. specs.remaining grid params i known.loop-j-2.j it known.loop-j-2.rest) none) ∙ inner.same in
-    let later : (k : ℕ) → i ≤ k
-        → specs.remaining grid params k (suc k) (size - suc k) (grid k size)
-          ≡ specs.remaining grid (set params i value) k (suc k) (size - suc k) (grid k size) = λ k less.
-      remaining-same grid grid params (set params i value) k (suc k) (size - suc k) (grid k size) (λ _ _ _. refl)
-        (λ j past _. sym (get_or-set-ne params i j value numbers.zero (λ same. absurd (omega only (same, past, less))))) in
-    let all : (k : ℕ) → i ≤ k → k < size
-        → numbers.number (numbers.item (set params i value) k)
-          ≡ div binary64 (specs.remaining grid (set params i value) k (suc k) (size - suc k) (grid k size)) (grid k k) = λ k from less.
-      elim (first-or i k from) [
-        | inl same ↦ subst
-            (λ it. numbers.number (numbers.item (set params i value) it)
-              ≡ div binary64 (specs.remaining grid (set params i value) it (suc it) (size - suc it) (grid it size)) (grid it it)) same
-            (ap numbers.number (get_or-set_same params i value numbers.zero (subst (λ it. i < it) (sym outer.long) inside))
-              ∙ known.plain-value.ensures.value
-              ∙ ap₂ (div binary64) (rest ∙ later i (omega)) pivot)
-        | inr after ↦
-            ap numbers.number (get_or-set-ne params i k value numbers.zero (λ same. absurd (omega only (same, after))))
-              ∙ outer.done k (omega only (after, low)) less
-              ∙ ap (λ it. div binary64 it (grid k k)) (later k from)
-        ] in
+    let upper = known.args.upper.now in
     let rows = known.args.rows in
-    let wide : known.if-rows-size.most ≡ cond (ltb size rows) rows size = elim known.if-rows-size.branch [
-      | inl way ↦ way.most-is ∙ sym (ap (λ it. cond it rows size) (is-below size rows way.if-rows-size.is))
-      | inr way ↦ way.most-is ∙ sym (ap (λ it. cond it rows size) (not-below size rows way.if-rows-size.is))
-      ] in
-    let tolerance : known.tolerance.result ≡ specs.tolerance size rows =
-      known.tolerance.is ∙ ap₂ (mul binary64) known.float.ensures.value (known.count.ensures.value ∙ ap specs.float wide) in
-    let past = known.loop-j-test.is in
-    let column = known.loop-j.invariant in
-    let end = column.inside in
-    let through : known.loop-j.j ≡ i + 1 = omega only (past, end) in
-    let sound : specs.Sound grid i (i + 1) = subst (specs.Sound grid i) through column.sound in
-    let scale : known.loop-j.scale ≡ specs.largest grid i (i + 1) = column.scale ∙ ap (specs.largest grid i) through in
-    let pivot : known.element-triangle.value ≡ grid i i =
-      sym (read table (known.start.result + i) known.element-triangle.value numbers.zero known.element-triangle.is)
-        ∙ ap (λ it. numbers.item table (it + i)) known.start.is in
-    let is-flat : specs.flat size rows grid i ≡ le known.abs-2.result (mul binary64 known.tolerance.result known.loop-j.scale) =
-      sym (ap₂ le (known.abs-2.ensures.value ∙ ap abs pivot) (ap₂ (mul binary64) tolerance scale)) in
-    let fine : is_finite value ≡ true = sym known.is_finite-2.ensures.value ∙ known.if-not-is_finite-2.is in
-    record {
-      inside = omega only inside;
-      long = ap length new-is ∙ length-set params i value ∙ outer.long;
-      clear = λ k from less. elim (first-or i k from) [
-        | inl same ↦ subst (λ it. specs.Sound grid it (it + 1) × (specs.flat size rows grid it ≡ false)) same (sound, is-flat ∙ known.if-abs-tolerance.is)
-        | inr after ↦ outer.clear k (omega only (after, low)) less
-        ];
-      fine = λ k from less. ap (λ it. is_finite (numbers.item it k)) new-is ∙ elim (first-or i k from) [
-        | inl same ↦ ap (λ it. is_finite (numbers.item (set params i value) it)) (sym same)
-            ∙ ap is_finite (get_or-set_same params i value numbers.zero (subst (λ it. i < it) (sym outer.long) inside)) ∙ fine
-        | inr after ↦ ap is_finite (get_or-set-ne params i k value numbers.zero (λ same. absurd (omega only (same, after))))
-            ∙ outer.fine k (omega only (after, low)) less
-        ];
-      done = subst (λ it. (k : ℕ) → i ≤ k → k < size
-          → numbers.number (numbers.item it k)
-            ≡ div binary64 (specs.remaining grid it k (suc k) (size - suc k) (grid k size)) (grid k k)) (sym new-is) all;
-    }
+    let grid = specs.cells upper.size upper.cells in
+    elim known.match-solve.branch [
+      | inl way ↦
+          let it = way.in-Ok.field-0 in
+          let told : specs.Clear upper.size rows grid × squares.Finite it =
+            subst (Solver upper.size rows grid) way.in-Ok.is known.solve.ensures.told in
+          subst (Told upper.size rows grid) (sym way.value-is) (told.0, all-fine it told.1)
+      | inr way ↦
+          let reason = way.in-Err.field-0 in
+          let stuck : squares.Stuck upper.size rows grid reason =
+            subst (Solver upper.size rows grid) way.in-Err.is known.solve.ensures.told in
+          subst (Told upper.size rows grid) (sym way.value-is) (reason, stuck, way.failed.ensures.value)
+      ]
 
 one-row : (height width : ℕ) (values : List Float) (i : ℕ) → height * width ≡ length values → i < height
     → length (take width (drop (i * width) values)) ≡ width
@@ -839,44 +286,24 @@ one-row height width values i shape inside =
     let rest = length-drop (i * width) values in
     length-take_of_le width (drop (i * width) values) (grind only (wide, rest, shape))
 
--- Two grids that agree on the table stop back substitution at the same place.
-mod _ (size rows : ℕ) (one two : specs.Grid) (same : (i j : ℕ) → i < size → j < size + 1 → one i j ≡ two i j) where
-  largest-same : (i count : ℕ) → i < size → count ≤ size → specs.largest one i count ≡ specs.largest two i count
-  largest-same i zero inside room = refl
-  largest-same i (suc count) inside room =
-      ap₂ (λ a b. greatest a (abs b)) (largest-same i count inside (omega only room)) (same count i (omega only room) (omega only inside))
+-- What the solver says of its triangle holds of a grid that agrees with it.
+stuck-moved : (size width rows : ℕ) (grid : specs.Grid) (cells : List Float) (error : Error) → size ≡ width → specs.Agrees width grid cells
+    → specs.Stuck size rows (specs.cells size cells) error → specs.Stuck width rows grid error
+stuck-moved size width rows grid cells error wide same (reason, stuck, is) =
+    ( reason
+    , stuck-same width rows (specs.cells width cells) grid same reason
+        (subst (λ it. squares.Stuck it rows (specs.cells it cells) reason) wide stuck)
+    , is )
 
-  sound-same : (i : ℕ) → i < size → specs.Sound one i (i + 1) → specs.Sound two i (i + 1)
-  sound-same i inside sound j less = ap is_finite (sym (same j i (omega only (less, inside)) (omega only inside))) ∙ sound j less
+clear-moved : (size width rows : ℕ) (grid : specs.Grid) (cells : List Float) → size ≡ width → specs.Agrees width grid cells
+    → specs.Clear size rows (specs.cells size cells) → specs.Clear width rows grid
+clear-moved size width rows grid cells wide same clear =
+    clear-same width rows (specs.cells width cells) grid same (subst (λ it. specs.Clear it rows (specs.cells it cells)) wide clear)
 
-  flat-same : (i : ℕ) → i < size → specs.flat size rows one i ≡ specs.flat size rows two i
-  flat-same i inside =
-      ap₂ (λ a b. le (abs a) (mul binary64 (specs.tolerance size rows) b)) (same i i inside (omega only inside))
-        (largest-same i (i + 1) inside (omega only inside))
-
-  quotient-same : (params : List Float) (i : ℕ) → i < size → specs.quotient size one params i ≡ specs.quotient size two params i
-  quotient-same params i inside =
-      ap₂ (div binary64)
-        (remaining-same one two params params i (suc i) (size - suc i) (one i size)
-            (λ j from less. same i j inside (omega only (less, inside))) (λ _ _ _. refl)
-          ∙ ap (specs.remaining two params i (suc i) (size - suc i)) (same i size inside (omega)))
-        (same i i inside (omega only inside))
-
-  stuck-same : (error : Error) → specs.Stuck size rows one error → specs.Stuck size rows two error
-  stuck-same error (i, params, inside, later, why) =
-      ( i, params, inside
-      , λ k past less. later k past less ∙ quotient-same params k less
-      , elim why [
-          | inl (kind, (j, less, bad)) ↦ inl (kind, (j, less, ap is_finite (sym (same j i (omega only (less, inside)) (omega only inside))) ∙ bad))
-          | inr rest ↦ elim rest [
-              | inl (kind, sound, is) ↦ inr (inl (kind, sound-same i inside sound, sym (flat-same i inside) ∙ is))
-              | inr (kind, sound, is, bad) ↦ inr (inr
-                  (kind, sound-same i inside sound, sym (flat-same i inside) ∙ is, ap is_finite (sym (quotient-same params i inside)) ∙ bad))
-              ]
-          ] )
-
-  clear-same : specs.Clear size rows one → specs.Clear size rows two
-  clear-same clear i inside = (sound-same i inside (clear i inside).0, sym (flat-same i inside) ∙ (clear i inside).1)
+solves-moved : (size width : ℕ) (grid : specs.Grid) (cells params : List Float) → size ≡ width → specs.Agrees width grid cells
+    → specs.Solves size (specs.cells size cells) params → specs.Solves width grid params
+solves-moved size width grid cells params wide same solved =
+    solves-same width grid cells params same (subst (λ it. specs.Solves it (specs.cells it cells) params) wide solved)
 
 pub impl-Regressor-for-Ridge-fit-loop-i-preserved : goal.impl-Regressor-for-Ridge-fit-loop-i-preserved-goal
 impl-Regressor-for-Ridge-fit-loop-i-preserved known =
@@ -900,9 +327,9 @@ impl-Regressor-for-Ridge-fit-loop-i-preserved known =
     let size-is : length row + 1 ≡ size = ap (λ it. it + 1) wide ∙ span-is in
     let rows = numbers.row_of x.width x.values in
     let grid = specs.gathered known.args.self.now.alpha rows (λ _. specs.float 1) (λ i. numbers.number (numbers.item y i)) in
-    let old : specs.Agrees (length row + 1) (grid i) known.deref_mut.result.old =
-      subst (λ it. specs.Agrees it (grid i) known.deref_mut.result.old) (sym size-is)
-        (subst (specs.Agrees size (grid i)) (sym known.deref_mut.ensures.before) before.gathered) in
+    let cells = known.borrow-absorb.new.cells in
+    let old : specs.Agrees (length row + 1) (grid i) known.loop-i.upper.cells =
+      subst (λ it. specs.Agrees it (grid i) known.loop-i.upper.cells) (sym size-is) before.gathered in
     let new = known.absorb.ensures.absorbed (grid i) old in
     let target : known.float-2.result ≡ numbers.number (numbers.item y i) =
       known.float-2.ensures.value ∙ ap numbers.number (sym (read y i known.element-y.value numbers.zero known.element-y.is)) in
@@ -910,13 +337,12 @@ impl-Regressor-for-Ridge-fit-loop-i-preserved known =
       ap (λ it. specs.absorbed (grid i) it known.float.result known.float-2.result) known.row.ensures.value
         ∙ ap₂ (specs.absorbed (grid i) (rows i)) known.float.ensures.value target in
     record {
-      upper = ap length (sym known.deref_mut.ensures.after) ∙ known.deref_mut.range-last_length ∙ ap length known.deref_mut.ensures.before ∙ before.upper;
-      row = ap length (sym known.deref_mut-2.ensures.after) ∙ known.deref_mut-2.range-last_length ∙ ap length known.deref_mut-2.ensures.before ∙ before.row;
+      upper = known.absorb.ensures.kept ∙ before.upper;
+      row = ap length (sym known.deref_mut.ensures.after) ∙ known.deref_mut.range-last_length ∙ ap length known.deref_mut.ensures.before ∙ before.row;
       inside = subst (λ it. it ≤ length y) (sym next) inside;
-      gathered = subst (λ it. specs.Agrees size (grid it) known.borrow-deref_mut.new) (sym next)
-        (subst (λ it. specs.Agrees size it known.borrow-deref_mut.new) same
-          (subst (λ it. specs.Agrees it (specs.absorbed (grid i) row known.float.result known.float-2.result) known.borrow-deref_mut.new) size-is
-            (subst (specs.Agrees (length row + 1) (specs.absorbed (grid i) row known.float.result known.float-2.result)) known.deref_mut.ensures.after new)));
+      gathered = subst (λ it. specs.Agrees size (grid it) cells) (sym next)
+        (subst (λ it. specs.Agrees size it cells) same
+          (subst (λ it. specs.Agrees it (specs.absorbed (grid i) row known.float.result known.float-2.result) cells) size-is new));
     }
 
 checks-pass : (self : Ridge) (x : Matrix) (y : List Float) → faults.fit_fault (length y) x ≡ None → faults.finite_fault y ≡ None
@@ -956,13 +382,13 @@ impl-Regressor-for-Ridge-fit-returns-in_err-params known = record {
       let inside = known.loop-i.invariant.inside in
       let whole : known.loop-i.i ≡ length y = omega only (test, count, inside) in
       let grid = specs.gathered self.alpha (numbers.row_of x.width x.values) (λ _. specs.float 1) (λ i. numbers.number (numbers.item y i)) (length y) in
-      let upper : specs.Agrees size grid known.deref.result.now =
-        subst (specs.Agrees size grid) (sym known.deref.ensures.value)
-          (subst (λ it. specs.Agrees size (specs.gathered self.alpha (numbers.row_of x.width x.values) (λ _. specs.float 1) (λ i. numbers.number (numbers.item y i)) it) known.loop-i.upper) whole known.loop-i.invariant.gathered) in
+      let upper : specs.Agrees size grid known.loop-i.upper.cells =
+        subst (λ it. specs.Agrees size (specs.gathered self.alpha (numbers.row_of x.width x.values) (λ _. specs.float 1) (λ i. numbers.number (numbers.item y i)) it) known.loop-i.upper.cells) whole known.loop-i.invariant.gathered in
       let error = known.in_err-params.field-0 in
-      let stuck : specs.Stuck size known.rows-2.result (specs.cells size known.deref.result.now) error =
+      let cells = known.loop-i.upper.cells in
+      let stuck : specs.Stuck known.loop-i.upper.size known.rows-2.result (specs.cells known.loop-i.upper.size cells) error =
         grind only (known.solve-params.ensures.told, known.in_err-params.is) in
-      let moved = stuck-same size known.rows-2.result (specs.cells size known.deref.result.now) grid upper error stuck in
+      let moved = stuck-moved known.loop-i.upper.size size known.rows-2.result grid cells error known.loop-i.invariant.upper upper stuck in
       subst (λ it. specs.After it (specs.Solving (x.width + 1) x.height grid) (Some error)) (sym none)
         (subst (λ it. specs.Stuck it x.height grid error) (sym span-is)
           (subst (λ it. specs.Stuck size it grid error) known.rows-2.ensures.value moved));
@@ -996,12 +422,12 @@ impl-Regressor-for-Ridge-fit-returns known = record { told =
     let inside = known.loop-i.invariant.inside in
     let whole : known.loop-i.i ≡ length y = omega only (test, count, inside) in
     let grid = specs.gathered self.alpha (numbers.row_of x.width x.values) (λ _. specs.float 1) (λ i. numbers.number (numbers.item y i)) (length y) in
-    let upper : specs.Agrees size grid known.deref.result.now =
-      subst (specs.Agrees size grid) (sym known.deref.ensures.value)
-        (subst (λ it. specs.Agrees size (specs.gathered self.alpha (numbers.row_of x.width x.values) (λ _. specs.float 1) (λ i. numbers.number (numbers.item y i)) it) known.loop-i.upper) whole known.loop-i.invariant.gathered) in
-    let clear : specs.Clear size known.rows-2.result (specs.cells size known.deref.result.now) =
+    let upper : specs.Agrees size grid known.loop-i.upper.cells =
+      subst (λ it. specs.Agrees size (specs.gathered self.alpha (numbers.row_of x.width x.values) (λ _. specs.float 1) (λ i. numbers.number (numbers.item y i)) it) known.loop-i.upper.cells) whole known.loop-i.invariant.gathered in
+    let cells = known.loop-i.upper.cells in
+    let clear : specs.Clear known.loop-i.upper.size known.rows-2.result (specs.cells known.loop-i.upper.size cells) =
       grind only (known.solve-params.ensures.told, known.in_ok-params.is) in
-    let moved = clear-same size known.rows-2.result (specs.cells size known.deref.result.now) grid upper clear in
+    let moved = clear-moved known.loop-i.upper.size size known.rows-2.result grid cells known.loop-i.invariant.upper upper clear in
     subst (λ it. specs.After it (specs.Solving (x.width + 1) x.height grid) None) (sym none)
       (subst (λ it. specs.Clear it x.height grid) (sym span-is)
         (subst (λ it. specs.Clear size it grid) known.rows-2.ensures.value moved));
@@ -1021,13 +447,12 @@ impl-Regressor-for-Ridge-fit-returns known = record { told =
     let inside = before.inside in
     let whole : known.loop-i.i ≡ length y = omega only (test, count, inside) in
     let grid = specs.gathered known.args.self.now.alpha (numbers.row_of x.width x.values) (λ _. specs.float 1) (λ i. numbers.number (numbers.item y i)) in
-    let upper : specs.Agrees size (grid (length y)) known.deref.result.now =
-      subst (specs.Agrees size (grid (length y))) (sym known.deref.ensures.value)
-        (subst (λ it. specs.Agrees size (grid it) known.loop-i.upper) whole before.gathered) in
-    let solved = solves-same size (grid (length y)) known.deref.result.now params upper
+    let upper : specs.Agrees size (grid (length y)) known.loop-i.upper.cells =
+      subst (λ it. specs.Agrees size (grid it) known.loop-i.upper.cells) whole before.gathered in
+    let solved = solves-moved known.loop-i.upper.size size (grid (length y)) known.loop-i.upper.cells params before.upper upper
       (known.solve-params.ensures.solved params known.in_ok-params.is) in
     let same : model ≡ it = grind only is in
-    let params-is : params ≡ model.intercept ∷ model.coefficients = sym known.deref-2.ensures.value ∙ known.of.ensures.whole in
+    let params-is : params ≡ model.intercept ∷ model.coefficients = sym known.deref.ensures.value ∙ known.of.ensures.whole in
     subst (λ it. specs.LeastSquares known.args.self.now.alpha x.width x.values y (it.intercept ∷ it.coefficients)) same
       (subst (specs.LeastSquares known.args.self.now.alpha x.width x.values y) params-is
         (subst (λ it. specs.Solves it (grid (length y)) params) (sym span-is) solved));
@@ -1446,8 +871,7 @@ step-absorb-requires-clause-tall known =
     let inside : i < x.height = omega only (known.loop-i-test.is, known.len.ensures.value, known.requires.rows) in
     let broad : length known.row-row.result.now ≡ x.width = ap length known.row-row.ensures.value
       ∙ one-row x.height x.width x.values i known.ranges.x-invariant.shape inside in
-    ap length known.deref_mut-4.ensures.before ∙ known.loop-i.invariant.upper
-      ∙ area known.len-size.result (length known.row-row.result.now) (omega only (known.len-size.ensures.value, known.requires.wide, broad))
+    known.loop-i.invariant.upper ∙ (omega only (known.len-size.ensures.value, known.requires.wide, broad))
 
 pub step-loop-i-preserved : goal.step-loop-i-preserved-goal
 step-loop-i-preserved known =
@@ -1490,17 +914,17 @@ step-loop-i-preserved known =
     let target-is : target ≡ specs.response high (get_or y i 0) score =
       ap₂ (add binary64) (ap₂ (mul binary64) (known.float-5.ensures.value ∙ ap numbers.number z-is) w-is) (ap₂ (div binary64) r-is w-is) in
     let grid = specs.newton_grid alpha high x.width x.values y params in
-    let old : specs.Agrees (length row + 1) (grid i) known.deref_mut-4.result.old =
-      subst (λ it. specs.Agrees it (grid i) known.deref_mut-4.result.old) (sym size-is)
-        (subst (specs.Agrees size (grid i)) (sym known.deref_mut-4.ensures.before) before.grid) in
+    let cells = known.borrow-absorb.new.cells in
+    let old : specs.Agrees (length row + 1) (grid i) known.loop-i.upper.cells =
+      subst (λ it. specs.Agrees it (grid i) known.loop-i.upper.cells) (sym size-is) before.grid in
     let new = known.absorb.ensures.absorbed (grid i) old in
     let same : specs.absorbed (grid i) row w target ≡ grid (suc i) =
       ap (λ it. specs.absorbed (grid i) it w target) known.row-row.ensures.value
         ∙ ap₂ (specs.absorbed (grid i) (numbers.row_of x.width x.values i)) w-is target-is in
     let all : known.loop-j-2.j ≡ x.width = omega only (known.loop-j-2-test.is, known.len-2.ensures.value, broad, inner.inside) in
     record {
-      upper = ap length (sym known.deref_mut-4.ensures.after) ∙ known.deref_mut-4.range-last_length ∙ ap length known.deref_mut-4.ensures.before ∙ before.upper;
-      buffer = ap length (sym known.deref_mut-5.ensures.after) ∙ known.deref_mut-5.range-last_length ∙ ap length known.deref_mut-5.ensures.before ∙ before.buffer;
+      upper = known.absorb.ensures.kept ∙ before.upper;
+      buffer = ap length (sym known.deref_mut-4.ensures.after) ∙ known.deref_mut-4.range-last_length ∙ ap length known.deref_mut-4.ensures.before ∙ before.buffer;
       grad = inner.long;
       inside = omega only (inside, known.i.is);
       done = λ k less. inner.done k (omega only (less, all, known.len-size.ensures.value, known.requires.wide))
@@ -1509,10 +933,9 @@ step-loop-i-preserved known =
         | inl past ↦ before.clean k past
         | inr now ↦ ap (λ it. is_finite (specs.score_of params x.width x.values it)) now ∙ ap is_finite (sym z-is) ∙ fine
         ];
-      grid = subst (λ it. specs.Agrees size (grid it) known.borrow-deref_mut-4.new) (sym next)
-        (subst (λ it. specs.Agrees size it known.borrow-deref_mut-4.new) same
-          (subst (λ it. specs.Agrees it (specs.absorbed (grid i) row w target) known.borrow-deref_mut-4.new) size-is
-            (subst (specs.Agrees (length row + 1) (specs.absorbed (grid i) row w target)) known.deref_mut-4.ensures.after new)));
+      grid = subst (λ it. specs.Agrees size (grid it) cells) (sym next)
+        (subst (λ it. specs.Agrees size it cells) same
+          (subst (λ it. specs.Agrees it (specs.absorbed (grid i) row w target) cells) size-is new));
     }
 
 pub step-returns-then-not-is_finite-2-clause-told : goal.step-returns-then-not-is_finite-2-clause-told-goal
@@ -1577,9 +1000,9 @@ step-returns-clause-onward known it is =
           let below : j < known.len-size.result = omega only (less, known.loop-j-3.invariant.inside) in
           ( (j, omega only (below, known.len-size.ensures.value)
             , ap (λ it. le (abs it) known.args.tolerance) (sym (known.loop-i.invariant.done j below ∙ ap (λ it. gradient it j) whole)) ∙ large)
-          , subst (λ n. specs.Agrees n (specs.newton_grid known.args.alpha known.args.positive x.width x.values y params (length y)) it) known.len-size.ensures.value
-              (subst (specs.Agrees known.len-size.result (specs.newton_grid known.args.alpha known.args.positive x.width x.values y params (length y))) same
-                (subst (λ n. specs.Agrees known.len-size.result (specs.newton_grid known.args.alpha known.args.positive x.width x.values y params n) known.loop-i.upper) whole
+          , subst (λ n. specs.Agrees n (specs.newton_grid known.args.alpha known.args.positive x.width x.values y params (length y)) it.cells) known.len-size.ensures.value
+              (subst (λ upper. specs.Agrees known.len-size.result (specs.newton_grid known.args.alpha known.args.positive x.width x.values y params (length y)) upper.cells) same
+                (subst (λ n. specs.Agrees known.len-size.result (specs.newton_grid known.args.alpha known.args.positive x.width x.values y params n) known.loop-i.upper.cells) whole
                   known.loop-i.invariant.grid)) )
       ]
 
@@ -1702,15 +1125,16 @@ impl-Classifier-for-LogisticRegression-fit-returns-in_err-first known =
     let unsettled : specs.Unsettled alpha tolerance high x.width x.values y params =
       subst (specs.Unsettled alpha tolerance high x.width x.values y) read-params onward.0 in
     let rest : specs.Unfinished alpha tolerance high x.width x.values y most params = (ready, unsettled) in
-    let upper : specs.Agrees size (grid params (length y)) known.deref-3.result.now =
-      subst (specs.Agrees size (grid params (length y))) (sym known.deref-3.ensures.value)
-        (subst (λ n. specs.Agrees n (grid params (length y)) known.in-Some-step.field-0) before.long
-          (subst (λ it. specs.Agrees (length it) (grid it (length y)) known.in-Some-step.field-0) read-params onward.1)) in
+    let upper : specs.Agrees size (grid params (length y)) known.in-Some-step.field-0.cells =
+        subst (λ n. specs.Agrees n (grid params (length y)) known.in-Some-step.field-0.cells) before.long
+          (subst (λ it. specs.Agrees (length it) (grid it (length y)) known.in-Some-step.field-0.cells) read-params onward.1) in
     let few : rounds < most = strictly rounds most before.few known.if-rounds-max_iter.is in
     let error = known.in_err-first.field-0 in
-    let stuck : specs.Stuck size known.rows.result (specs.cells size known.deref-3.result.now) error =
+    let made = known.in-Some-step.field-0 in
+    let stuck : specs.Stuck made.size known.rows.result (specs.cells made.size made.cells) error =
       grind only (known.solve-first.ensures.told, known.in_err-first.is) in
-    let moved = stuck-same size known.rows.result (specs.cells size known.deref-3.result.now) (grid params (length y)) upper error stuck in
+    let moved = stuck-moved made.size size known.rows.result (grid params (length y)) made.cells error
+      (known.step.ensures.sized made stepped ∙ ap length read-params ∙ before.long) upper stuck in
     let placed = subst (λ n. specs.Stuck n (length y) (grid params (length y)) error) (sym before.long)
       (subst (λ n. specs.Stuck size n (grid params (length y)) error) (known.rows.ensures.value ∙ tall) moved) in
     let failed : specs.Failed alpha tolerance high x.width x.values y most error =
@@ -1752,14 +1176,13 @@ impl-Classifier-for-LogisticRegression-fit-returns-then-not-is_finite known =
     let unsettled : specs.Unsettled alpha tolerance high x.width x.values y params =
       subst (specs.Unsettled alpha tolerance high x.width x.values y) read-params onward.0 in
     let rest : specs.Unfinished alpha tolerance high x.width x.values y most params = (ready, unsettled) in
-    let upper : specs.Agrees size (grid params (length y)) known.deref-3.result.now =
-      subst (specs.Agrees size (grid params (length y))) (sym known.deref-3.ensures.value)
-        (subst (λ n. specs.Agrees n (grid params (length y)) known.in-Some-step.field-0) before.long
-          (subst (λ it. specs.Agrees (length it) (grid it (length y)) known.in-Some-step.field-0) read-params onward.1)) in
+    let upper : specs.Agrees size (grid params (length y)) known.in-Some-step.field-0.cells =
+        subst (λ n. specs.Agrees n (grid params (length y)) known.in-Some-step.field-0.cells) before.long
+          (subst (λ it. specs.Agrees (length it) (grid it (length y)) known.in-Some-step.field-0.cells) read-params onward.1) in
     let few : rounds < most = strictly rounds most before.few known.if-rounds-max_iter.is in
     let first = known.in_ok-first.field-0 in
     let after = known.search-candidate.result.0 in
-    let solved = solves-same size (grid params (length y)) known.deref-3.result.now first upper
+    let solved = solves-moved known.in-Some-step.field-0.size size (grid params (length y)) known.in-Some-step.field-0.cells first (known.step.ensures.sized known.in-Some-step.field-0 stepped ∙ ap length read-params ∙ before.long) upper
       (known.solve-first.ensures.solved first known.in_ok-first.is) in
     let total = specs.total_loss alpha tolerance high x.width x.values y most in
     let most-is : 2 ^ usize_bits ≡ 2 ^ 64 = sym known.target-width ∙ known.wide_words.address_space in
@@ -1770,7 +1193,7 @@ impl-Classifier-for-LogisticRegression-fit-returns-then-not-is_finite known =
         ∙ ap₂ (λ a b. add binary64 b (mul binary64 a b))
             (ap₂ (mul binary64) (ap₂ (mul binary64) known.float.ensures.value known.float-2.ensures.value) (known.count-terms.ensures.value ∙ ap specs.float terms))
             before.objective in
-    let searched = subst (λ it. specs.Searched total known.bound.result it first after) known.deref-4.ensures.value known.search-candidate.ensures.searched in
+    let searched = subst (λ it. specs.Searched total known.bound.result it first after) known.deref-3.ensures.value known.search-candidate.ensures.searched in
     let proposed : specs.Proposed alpha tolerance high x.width x.values y most params after =
       ( rest
       , ( first
@@ -1851,14 +1274,13 @@ impl-Classifier-for-LogisticRegression-fit-loop-x-preserved known =
     let unsettled : specs.Unsettled alpha tolerance high x.width x.values y params =
       subst (specs.Unsettled alpha tolerance high x.width x.values y) read-params onward.0 in
     let rest : specs.Unfinished alpha tolerance high x.width x.values y most params = (ready, unsettled) in
-    let upper : specs.Agrees size (grid params (length y)) known.deref-3.result.now =
-      subst (specs.Agrees size (grid params (length y))) (sym known.deref-3.ensures.value)
-        (subst (λ n. specs.Agrees n (grid params (length y)) known.in-Some-step.field-0) before.long
-          (subst (λ it. specs.Agrees (length it) (grid it (length y)) known.in-Some-step.field-0) read-params onward.1)) in
+    let upper : specs.Agrees size (grid params (length y)) known.in-Some-step.field-0.cells =
+        subst (λ n. specs.Agrees n (grid params (length y)) known.in-Some-step.field-0.cells) before.long
+          (subst (λ it. specs.Agrees (length it) (grid it (length y)) known.in-Some-step.field-0.cells) read-params onward.1) in
     let few : rounds < most = strictly rounds most before.few known.if-rounds-max_iter.is in
     let first = known.in_ok-first.field-0 in
     let after = known.search-candidate.result.0 in
-    let solved = solves-same size (grid params (length y)) known.deref-3.result.now first upper
+    let solved = solves-moved known.in-Some-step.field-0.size size (grid params (length y)) known.in-Some-step.field-0.cells first (known.step.ensures.sized known.in-Some-step.field-0 stepped ∙ ap length read-params ∙ before.long) upper
       (known.solve-first.ensures.solved first known.in_ok-first.is) in
     let total = specs.total_loss alpha tolerance high x.width x.values y most in
     let most-is : 2 ^ usize_bits ≡ 2 ^ 64 = sym known.target-width ∙ known.wide_words.address_space in
@@ -1869,7 +1291,7 @@ impl-Classifier-for-LogisticRegression-fit-loop-x-preserved known =
         ∙ ap₂ (λ a b. add binary64 b (mul binary64 a b))
             (ap₂ (mul binary64) (ap₂ (mul binary64) known.float.ensures.value known.float-2.ensures.value) (known.count-terms.ensures.value ∙ ap specs.float terms))
             before.objective in
-    let searched = subst (λ it. specs.Searched total known.bound.result it first after) known.deref-4.ensures.value known.search-candidate.ensures.searched in
+    let searched = subst (λ it. specs.Searched total known.bound.result it first after) known.deref-3.ensures.value known.search-candidate.ensures.searched in
     let proposed : specs.Proposed alpha tolerance high x.width x.values y most params after =
       ( rest
       , ( first
@@ -1879,7 +1301,7 @@ impl-Classifier-for-LogisticRegression-fit-loop-x-preserved known =
       known.is_finite.ensures.value ∙ sym (finite-number known.plain.result) ∙ ap is_finite (known.plain.ensures.value ∙ known.search-candidate.ensures.loss) in
     let improved : known.accepted.result ≡ specs.improves alpha tolerance high x.width x.values y most params after =
       known.accepted.ensures.value ∙ ap₂ specs.accepted known.search-candidate.ensures.loss bound in
-    let long : length after ≡ size = known.search-candidate.ensures.long ∙ ap length known.deref-4.ensures.value ∙ before.long in
+    let long : length after ≡ size = known.search-candidate.ensures.long ∙ ap length known.deref-3.ensures.value ∙ before.long in
     let next = known.rounds.is ∙ plus-one rounds in
     record {
       long = long;
@@ -1920,7 +1342,7 @@ impl-Classifier-for-LogisticRegression-fit-returns known =
     let read-params = known.deref-2.ensures.value in
     let model = known.of.result in
     let converged = known.after-loop-x.converged in
-    let split : params ≡ model.intercept ∷ model.coefficients = sym known.deref-5.ensures.value ∙ known.of.ensures.whole in
+    let split : params ≡ model.intercept ∷ model.coefficients = sym known.deref-4.ensures.value ∙ known.of.ensures.whole in
     let Settles = specs.Settled alpha tolerance high x.width x.values y in
     let stopped : specs.Finished alpha tolerance high x.width x.values y most rounds converged params × (converged ≡ true → Settles params) =
       elim known.after-loop-x.branch [
@@ -1946,14 +1368,13 @@ impl-Classifier-for-LogisticRegression-fit-returns known =
             let unsettled : specs.Unsettled alpha tolerance high x.width x.values y params =
               subst (specs.Unsettled alpha tolerance high x.width x.values y) read-params onward.0 in
             let rest : specs.Unfinished alpha tolerance high x.width x.values y most params = (ready, unsettled) in
-            let upper : specs.Agrees size (grid params (length y)) way.deref-3.result.now =
-              subst (specs.Agrees size (grid params (length y))) (sym way.deref-3.ensures.value)
-                (subst (λ n. specs.Agrees n (grid params (length y)) way.in-Some-step.field-0) before.long
-                  (subst (λ it. specs.Agrees (length it) (grid it (length y)) way.in-Some-step.field-0) read-params onward.1)) in
+            let upper : specs.Agrees size (grid params (length y)) way.in-Some-step.field-0.cells =
+                subst (λ n. specs.Agrees n (grid params (length y)) way.in-Some-step.field-0.cells) before.long
+                  (subst (λ it. specs.Agrees (length it) (grid it (length y)) way.in-Some-step.field-0.cells) read-params onward.1) in
             let few : rounds < most = strictly rounds most before.few way.if-rounds-max_iter.is in
             let first = way.in_ok-first.field-0 in
             let after = way.search-candidate.result.0 in
-            let solved = solves-same size (grid params (length y)) way.deref-3.result.now first upper
+            let solved = solves-moved way.in-Some-step.field-0.size size (grid params (length y)) way.in-Some-step.field-0.cells first (known.step.ensures.sized way.in-Some-step.field-0 stepped ∙ ap length read-params ∙ before.long) upper
               (way.solve-first.ensures.solved first way.in_ok-first.is) in
             let total = specs.total_loss alpha tolerance high x.width x.values y most in
             let most-is : 2 ^ usize_bits ≡ 2 ^ 64 = sym known.target-width ∙ known.wide_words.address_space in
@@ -1964,7 +1385,7 @@ impl-Classifier-for-LogisticRegression-fit-returns known =
                 ∙ ap₂ (λ a b. add binary64 b (mul binary64 a b))
                     (ap₂ (mul binary64) (ap₂ (mul binary64) way.float.ensures.value way.float-2.ensures.value) (way.count-terms.ensures.value ∙ ap specs.float terms))
                     before.objective in
-            let searched = subst (λ it. specs.Searched total way.bound.result it first after) way.deref-4.ensures.value way.search-candidate.ensures.searched in
+            let searched = subst (λ it. specs.Searched total way.bound.result it first after) way.deref-3.ensures.value way.search-candidate.ensures.searched in
             let proposed : specs.Proposed alpha tolerance high x.width x.values y most params after =
               ( rest
               , ( first

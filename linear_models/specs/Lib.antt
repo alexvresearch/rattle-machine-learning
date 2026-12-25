@@ -1,5 +1,9 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
 use Rattle.core.specs as core
+use Rattle.squares.specs as squares
+pub from Rattle.squares.specs use Agrees, AgreesLine, Clear, Grid, Line, Solves, cells, start
+from Rattle.matrices.types.Error use InvalidPenalty, NotPositive, NonFinite as Unsound, Shape as Misfit, Singular as Dependent
+from Rattle.matrices.types use Error as Reason
 use Rattle.wire.specs as wire
 from Rattle.core.specs.Numbers.F64 use abs, to_bits
 from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite
@@ -41,88 +45,21 @@ float n = of_int binary64 (pos n)
 abbrev pub usual_tolerance : Float
 usual_tolerance = div binary64 (float 1) (float 100000000)
 
--- The solver's triangle by row and column, and a line that is rotated into it.
-abbrev pub Grid : Type 0
-Grid = ℕ → ℕ → Float
-
-abbrev pub Line : Type 0
-Line = ℕ → Float
-
--- `size` rows of `size + 1` cells, one row after the other.
-abbrev pub cells : ℕ → List Float → Grid
-cells size list i j = item list (i * (size + 1) + j)
-
-abbrev pub Agrees : ℕ → Grid → List Float → Type 0
-Agrees size grid list = (i j : ℕ) → i < size → j < size + 1 → cells size list i j ≡ grid i j
-
-abbrev pub AgreesLine : ℕ → Line → List Float → Type 0
-AgreesLine size line list = (j : ℕ) → j < size + 1 → item list j ≡ line j
-
--- The square root of the penalty on the diagonal, but not for the intercept.
-abbrev pub start : Float → Grid
-start alpha i j = cond (ltb 0 i) (cond (eqb i j) (sqrt binary64 (number alpha)) nought) nought
-
 -- The weight, the weighted features and the response.
 abbrev pub entry : List Float → Float → Float → Line
 entry features weight response zero = weight
 entry features weight response (suc j) =
     cond (ltb j (length features)) (mul binary64 (number (item features j)) weight) response
 
-abbrev pub reach : Float → Float → Float
-reach a b = number (core.power_model.hypot a b)
-
--- One Givens rotation of row `i` and the line. It clears the line's cell `i`.
-abbrev pub mixed : Float → Float → Float → Float → Float
-mixed a b u v =
-    add binary64 (mul binary64 (div binary64 a (reach a b)) u) (mul binary64 (div binary64 b (reach a b)) v)
-
-abbrev pub cleared : Float → Float → Float → Float → Float
-cleared a b u v =
-    sub binary64 (mul binary64 (div binary64 a (reach a b)) v) (mul binary64 (div binary64 b (reach a b)) u)
-
-abbrev pub turned : ℕ → Grid → Line → Grid
-turned i grid line k j =
-    cond (eq (line i) nought) (grid k j)
-      (cond (eqb k i)
-        (cond (ltb i j) (mixed (grid i i) (line i) (grid i j) (line j))
-          (cond (eqb i j) (reach (grid i i) (line i)) (grid k j)))
-        (grid k j))
-
-abbrev pub carried : ℕ → Grid → Line → Line
-carried i grid line j =
-    cond (eq (line i) nought) (line j)
-      (cond (ltb i j) (cleared (grid i i) (line i) (grid i j) (line j)) (line j))
-
-abbrev pub rotations : ℕ → Grid → Line → Grid × Line
-rotations zero grid line = (grid, line)
-rotations (suc i) grid line =
-    ( turned i (rotations i grid line).0 (rotations i grid line).1
-    , carried i (rotations i grid line).0 (rotations i grid line).1 )
-
 -- One weighted row, rotated into the triangle.
 abbrev pub absorbed : Grid → List Float → Float → Float → Grid
 absorbed grid features weight response =
-    (rotations (length features + 1) grid (entry features weight response)).0
+    squares.absorbed (length features + 1) grid (entry features weight response)
 
 abbrev pub gathered : Float → (rows : ℕ → List Float) → (weights targets : ℕ → Float) → ℕ → Grid
-gathered alpha rows weights targets zero = start alpha
+gathered alpha rows weights targets zero = start 1 alpha
 gathered alpha rows weights targets (suc n) =
     absorbed (gathered alpha rows weights targets n) (rows n) (weights n) (targets n)
-
--- What is left of `total` after `count` terms of row `i`, from column `from`.
-abbrev pub remaining : Grid → List Float → (i from count : ℕ) → Float → Float
-remaining grid params i from zero total = total
-remaining grid params i from (suc count) total =
-    remaining grid params i (suc from) count
-      (sub binary64 total (mul binary64 (grid i from) (number (item params from))))
-
--- Back substitution: each parameter from those after it.
-abbrev pub Solves : ℕ → Grid → List Float → Type 0
-Solves size grid params =
-    (length params ≡ size)
-      × ((i : ℕ) → i < size
-          → number (item params i)
-            ≡ div binary64 (remaining grid params i (suc i) (size - suc i) (grid i size)) (grid i i))
 
 -- The penalized least-squares fit of each target on its row.
 abbrev pub LeastSquares : Float → ℕ → List Float → List Float → List Float → Type 0
@@ -208,40 +145,16 @@ triangle_fault size alpha =
 abbrev pub epsilon : Float
 epsilon = of_bits binary64 4372995238176751616
 
-abbrev pub tolerance : ℕ → ℕ → Float
-tolerance size rows = mul binary64 (number epsilon) (float (cond (ltb size rows) rows size))
+-- What the solver's reasons for stopping mean here.
+abbrev pub failed : Reason → Error
+failed Misfit = Shape
+failed InvalidPenalty = InvalidParameter
+failed Unsound = NonFinite
+failed NotPositive = Singular
+failed Dependent = Singular
 
--- The largest cell of a column in its first rows, without signs.
-abbrev pub largest : Grid → ℕ → ℕ → Float
-largest grid i zero = nought
-largest grid i (suc rows) = greatest (largest grid i rows) (abs (grid rows i))
-
-abbrev pub Sound : Grid → ℕ → ℕ → Type 0
-Sound grid i rows = (j : ℕ) → j < rows → is_finite (grid j i) ≡ true
-
--- A pivot this close to zero counts as zero.
-abbrev pub flat : ℕ → ℕ → Grid → ℕ → Bool
-flat size rows grid i = le (abs (grid i i)) (mul binary64 (tolerance size rows) (largest grid i (i + 1)))
-
-abbrev pub quotient : ℕ → Grid → List Float → ℕ → Float
-quotient size grid params i = div binary64 (remaining grid params i (suc i) (size - suc i) (grid i size)) (grid i i)
-
-abbrev pub StuckAt : ℕ → ℕ → Grid → List Float → ℕ → Error → Type 0
-StuckAt size rows grid params i error =
-    ((error ≡ NonFinite) × ((j : ℕ) × (j < i + 1) × (is_finite (grid j i) ≡ false)))
-      ⊎ (((error ≡ Singular) × Sound grid i (i + 1) × (flat size rows grid i ≡ true))
-      ⊎ ((error ≡ NonFinite) × Sound grid i (i + 1) × (flat size rows grid i ≡ false) × (is_finite (quotient size grid params i) ≡ false)))
-
--- Back substitution found every later parameter and stopped at row `i`.
 abbrev pub Stuck : ℕ → ℕ → Grid → Error → Type 0
-Stuck size rows grid error =
-    (i : ℕ) × (params : List Float) × (i < size)
-      × ((k : ℕ) → i < k → k < size → number (item params k) ≡ quotient size grid params k)
-      × StuckAt size rows grid params i error
-
--- No column stops it.
-abbrev pub Clear : ℕ → ℕ → Grid → Type 0
-Clear size rows grid = (i : ℕ) → i < size → Sound grid i (i + 1) × (flat size rows grid i ≡ false)
+Stuck size rows grid error = (reason : Reason) × squares.Stuck size rows grid reason × (error ≡ failed reason)
 
 abbrev pub Solving : ℕ → ℕ → Grid → Option Error → Type 0
 Solving size rows grid None = Clear size rows grid

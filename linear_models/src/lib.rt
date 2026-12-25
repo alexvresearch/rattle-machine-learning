@@ -6,6 +6,7 @@
 mod saved;
 
 use numeric::{linear, plain};
+use squares::Triangle;
 use std::num::MaybeNan;
 use std::num::casts::FloatCast;
 use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
@@ -31,12 +32,6 @@ fn count(value: usize) -> Float
     FloatCast::cast(value)
 }
 
-/// The length of the vector (a, b).
-#[inline(always)]
-fn reach(a: Float, b: Float) -> Float
-    ensures { result ≡ specs.reach a b }
-{ float(plain(a).hypot(plain(b))) }
-
 fn all_finite(values: &[f64]) -> bool
     ensures { faults.finite_fault values.now ≡ specs.finite_when result }
 {
@@ -50,120 +45,62 @@ fn all_finite(values: &[f64]) -> bool
     true
 }
 
-// Streaming QR. The upper triangle is stored in rows of `size + 1`, with the
-// rotated response in the last column. Givens rotations absorb one weighted
-// row at a time.
-
-/// Start with sqrt(alpha) times the identity, excluding the intercept.
-fn triangle(size: usize, alpha: f64) -> Result<Vec<Float>, Error>
-    ensures long { (it : _) → result ≡ Ok it → (length it ≡ size * (size + 1)) }
-    ensures start { (it : _) → result ≡ Ok it → specs.Agrees size (specs.start alpha) it }
-    ensures told { elim result [ Err error ↦ specs.triangle_fault size alpha ≡ Some error | Ok _ ↦ specs.triangle_fault size alpha ≡ None ] }
+fn failed(error: matrices::Error) -> Error
+    ensures { result ≡ specs.failed error }
 {
-    if !alpha.is_finite() || alpha < 0.0 {
-        return Err(Error::InvalidParameter);
+    match error {
+        matrices::Error::Shape => Error::Shape,
+        matrices::Error::InvalidPenalty => Error::InvalidParameter,
+        matrices::Error::NonFinite => Error::NonFinite,
+        matrices::Error::NotPositive | matrices::Error::Singular => Error::Singular,
     }
-    let Some(span) = size.checked_add(1) else {
-        return Err(Error::Shape);
-    };
-    let Some(cells) = size.checked_mul(span) else {
-        return Err(Error::Shape);
-    };
-    let ridge = float(alpha).sqrt();
-    let mut out = vec![float(0.0); cells];
-    let mut i = 1usize;
-    while i < size {
-        out[i * span + i] = ridge;
-        i += 1;
-    }
-    Ok(out)
 }
 
-fn absorb(triangle: &mut [Float], row: &mut [Float], features: &[f64], weight: Float, response: Float)
+/// Start with sqrt(alpha) times the identity, excluding the intercept.
+fn triangle(size: usize, alpha: f64) -> Result<Triangle, Error>
+    ensures sized { (it : _) → result ≡ Ok it → it.size ≡ size }
+    ensures start { (it : _) → result ≡ Ok it → specs.Agrees size (specs.start 1 alpha) it.cells }
+    ensures told { elim result [ Err error ↦ specs.triangle_fault size alpha ≡ Some error | Ok _ ↦ specs.triangle_fault size alpha ≡ None ] }
+{
+    match Triangle::new(size, 1, alpha) {
+        Ok(it) => Ok(it),
+        Err(error) => Err(failed(error)),
+    }
+}
+
+/// Take in one weighted row. `row` is room to work in.
+fn absorb(upper: &mut Triangle, row: &mut [Float], features: &[f64], weight: Float, response: Float)
     requires wide { length row.old ≡ length features.now + 2 }
-    requires tall { length triangle.old ≡ (length features.now + 1) * (length features.now + 2) }
+    requires tall { upper.old.size ≡ length features.now + 1 }
+    ensures kept { upper.new.size ≡ upper.old.size }
     ensures absorbed {
-        (grid : specs.Grid) → specs.Agrees (length features.now + 1) grid triangle.old
-        → specs.Agrees (length features.now + 1) (specs.absorbed grid features.now weight response) triangle.new
+        (grid : specs.Grid) → specs.Agrees (length features.now + 1) grid upper.old.cells
+        → specs.Agrees (length features.now + 1) (specs.absorbed grid features.now weight response) upper.new.cells
     }
 {
-    let size = features.len() + 1;
-    let span = size + 1;
     row[0] = weight;
     let mut j = 0usize;
     while j < features.len() {
         row[j + 1] = float(features[j]) * weight;
         j += 1;
     }
-    row[size] = response;
-    let mut i = 0usize;
-    while i < size {
-        let b = row[i];
-        if !(b == float(0.0)) {
-            let start = i * span;
-            let a = triangle[start + i];
-            let r = reach(a, b);
-            let c = a / r;
-            let s = b / r;
-            triangle[start + i] = r;
-            let mut j = i + 1;
-            while j < span {
-                let u = triangle[start + j];
-                let v = row[j];
-                triangle[start + j] = c * u + s * v;
-                row[j] = c * v - s * u;
-                j += 1;
-            }
-        }
-        i += 1;
-    }
+    row[features.len() + 1] = response;
+    upper.absorb(row);
 }
 
-fn solve(triangle: &[Float], size: usize, rows: usize) -> Result<Vec<f64>, Error>
-    requires square { length triangle.now ≡ size * (size + 1) }
-    ensures long { (it : _) → result ≡ Ok it → length it ≡ size }
-    ensures solved { (it : _) → result ≡ Ok it → specs.Solves size (specs.cells size triangle.now) it }
+fn solve(upper: &Triangle, rows: usize) -> Result<Vec<f64>, Error>
+    ensures solved { (it : _) → result ≡ Ok it → specs.Solves upper.now.size (specs.cells upper.now.size upper.now.cells) it }
     ensures told {
         elim result [
-          | Err error ↦ specs.Stuck size rows (specs.cells size triangle.now) error
-          | Ok it ↦ specs.Clear size rows (specs.cells size triangle.now) × (faults.finite_fault it ≡ None)
+          | Err error ↦ specs.Stuck upper.now.size rows (specs.cells upper.now.size upper.now.cells) error
+          | Ok it ↦ specs.Clear upper.now.size rows (specs.cells upper.now.size upper.now.cells) × (faults.finite_fault it ≡ None)
           ]
     }
 {
-    let mut params = vec![0.0; size];
-    let most = if rows > size { rows } else { size };
-    let tolerance = float(f64::EPSILON) * count(most);
-    let mut i = size;
-    while i > 0 {
-        i -= 1;
-        let mut scale = float(0.0);
-        let mut j = 0usize;
-        while j <= i {
-            let value = triangle[j * (size + 1) + i];
-            if !plain(value).is_finite() {
-                return Err(Error::NonFinite);
-            }
-            scale = scale.max(value.abs());
-            j += 1;
-        }
-        let start = i * (size + 1);
-        let pivot = triangle[start + i];
-        if pivot.abs() <= tolerance * scale {
-            return Err(Error::Singular);
-        }
-        let mut rest = triangle[start + size];
-        let mut j = i + 1;
-        while j < size {
-            rest = rest - triangle[start + j] * float(params[j]);
-            j += 1;
-        }
-        let value = plain(rest / pivot);
-        if !value.is_finite() {
-            return Err(Error::NonFinite);
-        }
-        params[i] = value;
+    match upper.solve(rows) {
+        Ok(it) => Ok(it),
+        Err(error) => Err(failed(error)),
     }
-    Ok(params)
 }
 
 /// Least squares with an optional penalty on the slopes.
@@ -283,7 +220,7 @@ impl Regressor for Ridge {
             absorb(&mut upper, &mut row, x.row(i), float(1.0), float(y[i]));
             i += 1;
         }
-        let params = solve(&upper, size, x.rows())?;
+        let params = solve(&upper, x.rows())?;
         Ok(RidgeModel::of(&params))
     }
 }
@@ -531,10 +468,10 @@ fn search(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64, 
 
 /// One Newton step is a penalized weighted least-squares fit. `None` means
 /// that every component of the gradient is already within tolerance.
-fn step(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64, tolerance: f64) -> Result<Option<Vec<Float>>, Error>
+fn step(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64, tolerance: f64) -> Result<Option<Triangle>, Error>
     requires rows { length y.now ≤ x.now.height }
     requires wide { length params.now ≡ x.now.width + 1 }
-    ensures long { (it : _) → result ≡ Ok (Some it) → length it ≡ length params.now * (length params.now + 1) }
+    ensures sized { (it : _) → result ≡ Ok (Some it) → it.size ≡ length params.now }
     ensures settled {
         result ≡ Ok None → length y.now ≡ x.now.height
         → specs.Settled alpha tolerance positive x.now.width x.now.values y.now params.now
@@ -548,7 +485,7 @@ fn step(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64, to
     ensures onward {
         (it : _) → result ≡ Ok (Some it)
         → specs.Unsettled alpha tolerance positive x.now.width x.now.values y.now params.now
-          × specs.Agrees (length params.now) (specs.newton_grid alpha positive x.now.width x.now.values y.now params.now (length y.now)) it
+          × specs.Agrees (length params.now) (specs.newton_grid alpha positive x.now.width x.now.values y.now params.now (length y.now)) it.cells
     }
 {
     let size = params.len();
@@ -630,7 +567,7 @@ impl Classifier for LogisticRegression {
             if rounds == self.max_iter {
                 break;
             }
-            let first = solve(&upper, size, x.rows())?;
+            let first = solve(&upper, x.rows())?;
             // Summing one term per row can hide a tiny improvement at the
             // optimum. Leave room for rounding, then check the gradient again.
             let terms = count(x.rows().saturating_add(size));

@@ -6,7 +6,7 @@ numeric
 tables counting
 wire tables
 scaling counting,numeric,tables
-linear_models numeric,tables,wire
+linear_models numeric,tables,wire,matrices,squares
 scores counting,numeric,tables
 neighbor_models counting,numeric,tables,wire
 cluster_models counting,draws,numeric,tables,wire
@@ -21,6 +21,8 @@ all=$(echo $names | tr ' ' ,)
 
 # Print the compiler's argument for each crate, and for the public one.
 links() {
+    echo "matrices=$PWD/linear-algebra/matrices/src/lib.rt,core,os,std"
+    echo "squares=$PWD/linear-algebra/squares/src/lib.rt,core,os,std,matrices"
     echo "$crates" | while read -r name uses; do
         echo "$name=$PWD/$name/src/lib.rt,core,os,std${uses:+,$uses}"
     done

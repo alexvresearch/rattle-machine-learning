@@ -5,6 +5,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 . ./crates.sh
 mkdir -p .work/links
+fetch_packages
 
 snapshot() {
     project=$1
@@ -24,12 +25,13 @@ snapshot() {
 snapshot rattle-dataframe a4267de554d44ce812761d25c24771edf348a535 src
 snapshot rattle-parallel df641e567d36dc03d550514b99d41d5150b1e4ce src layout/src gather/src mapping/src inplace/src owning/src searching/src sorting/src
 COPYFILE_DISABLE=1 tar -cf - crates.sh src $sources examples/integrations/train.rt examples/integrations/parts.csv \
-    .work/links/rattle-dataframe.tar .work/links/rattle-parallel.tar |
+    .work/links/rattle-dataframe.tar .work/links/rattle-parallel.tar "$package" |
     with_rattle sh -ec '
         tar --no-same-owner --warning=no-unknown-keyword -xf -
         . ./crates.sh
         tar -xf .work/links/rattle-dataframe.tar
         tar -xf .work/links/rattle-parallel.tar
+        tar -xf "$1"
         compiler=$RATTLE_HOME/rattle/compiler
         lib=$PWD/rattle-parallel
         set -- build --unproved --crate-name app --output "$PWD/app" \
@@ -52,4 +54,4 @@ COPYFILE_DISABLE=1 tar -cf - crates.sh src $sources examples/integrations/train.
             $(links) \
             "app=$PWD/examples/integrations/train.rt,core,os,std,learning,parallel,dataframe"
         exec timeout -k 3s 120s "$PWD/app"
-    '
+    ' sh "$package"

@@ -12,9 +12,11 @@ compile() {
     esac
     test -f "$1" || { echo "missing file $1" >&2; exit 2; }
     echo "Compiling $1" >&2
-    COPYFILE_DISABLE=1 tar -cf - crates.sh src $sources "$1" |
+    fetch_packages
+    COPYFILE_DISABLE=1 tar -cf - crates.sh src $sources "$1" "$package" |
         with_rattle sh -ec '
             tar --no-same-owner --warning=no-unknown-keyword -xf -
+            tar -xf "$3"
             . ./crates.sh
             main=$1
             mode=$2
@@ -27,7 +29,7 @@ compile() {
             rattle "$@" $(links) "app=$PWD/$main,core,os,std,learning,$all" >&2
             if test "$mode" = release; then exec cat "$PWD/app"; fi
             exec timeout -k 3s 120s "$PWD/app"
-        ' sh "$1" "$2"
+        ' sh "$1" "$2" "$package"
 }
 
 case "${1-example}" in
@@ -50,21 +52,28 @@ case "${1-example}" in
         mv "$binary" ".work/bench/$name"
         ;;
     prove)
+        fetch_packages
         if [ -n "${RATTLE_SOURCE-}" ]; then
-            prove_from_source \
+            unpacked=$(mktemp -d)
+            trap 'rm -rf "$unpacked"' EXIT
+            tar -xf "$package" -C "$unpacked"
+            prove_from_source --override_module=rattle_linear_algebra="$unpacked/linear-algebra" \
                     $(for name in $names; do echo "//$name:$name"; done) //:learning
             exit
         fi
-        COPYFILE_DISABLE=1 tar -cf - MODULE.bazel BUILD.bazel crates.sh src $names |
+        COPYFILE_DISABLE=1 tar -cf - MODULE.bazel BUILD.bazel crates.sh src $names "$package" |
             with_rattle sh -ec '
                 work=$(mktemp -d)
                 cd "$work"
                 tar --no-same-owner --warning=no-unknown-keyword -xf -
+                mkdir ../packages.$$
+                tar -xf "$1" -C ../packages.$$
                 . ./crates.sh
                 cp "$RATTLE_HOME/cache/MODULE.bazel.lock" .
                 exec bazel --batch build --override_module=rattle="$RATTLE_HOME/rattle" \
+                    --override_module=rattle_linear_algebra="$PWD/../packages.$$/linear-algebra" \
                     $(for name in $names; do echo "//$name:$name"; done) //:learning
-            '
+            ' sh "$package"
         ;;
     check) ./run test; for file in examples/*.rt; do compile "$file" debug; done; exec ./run prove ;;
     *.rt) compile "$1" debug ;;
