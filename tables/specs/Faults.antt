@@ -2,10 +2,10 @@
 mod Faults where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌
 from Rattle.core.specs.Numbers.F64.Plain use is_finite, is_infinite
-from Rattle.tables.specs use finite_fault, infinite_fault, mapped, new_fault, tabled
+from Rattle.tables.specs use finite_fault, first_fault, infinite_fault, mapped, new_fault, or_next, tabled
 from Rattle.tables.types use Error
 from Rattle.tables.types.Error use NonFinite
-from RattleGenerated.Prelude use None, Some
+from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Float use Float, canonicalize, fin, inf, nan
 from native.List use get_or, length
 from std.Bool use false, true
@@ -102,3 +102,26 @@ tabled-broken says from (suc count) (suc i) below bad =
     let up : suc from + i ≡ from + suc i = omega in
     let rest = tabled-broken says (suc from) count i (omega only below) (ap (λ it. is_finite (says it)) up ∙ bad) in
     grind only rest
+
+pub first-clean : (each : ℕ → Option Error) (from count : ℕ) → ((i : ℕ) → i < count → each (from + i) ≡ None) → first_fault each from count ≡ None
+first-clean each from zero all = refl
+first-clean each from (suc count) all =
+    let same : from + 0 ≡ from = omega in
+    let now = ap each (sym same) ∙ all 0 (omega) in
+    let rest = first-clean each (suc from) count
+      (λ i below. let up : suc from + i ≡ from + suc i = omega in ap each up ∙ all (suc i) (omega only below)) in
+    ap₂ or_next now rest
+
+pub first-broken : (each : ℕ → Option Error) (error : Error) (from count i : ℕ) → i < count
+    → ((j : ℕ) → j < i → each (from + j) ≡ None) → each (from + i) ≡ Some error → first_fault each from count ≡ Some error
+first-broken each error from zero i below all bad = absurd (omega only below)
+first-broken each error from (suc count) zero below all bad =
+    let same : from + 0 ≡ from = omega in
+    ap (λ it. or_next it (first_fault each (suc from) count)) (ap each (sym same) ∙ bad)
+first-broken each error from (suc count) (suc i) below all bad =
+    let same : from + 0 ≡ from = omega in
+    let now = ap each (sym same) ∙ all 0 (omega) in
+    let up : suc from + i ≡ from + suc i = omega in
+    let rest = first-broken each error (suc from) count i (omega only below)
+      (λ j less. let up : suc from + j ≡ from + suc j = omega in ap each up ∙ all (suc j) (omega only less)) (ap each up ∙ bad) in
+    ap₂ or_next now rest

@@ -1,21 +1,25 @@
-from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
 use Prim.Native.Nat as nat
 from Rattle.core.specs.Numbers.F64 use abs, from_bits, sqrt, to_bits
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
-from Rattle.neighbor_models.types use Distance, NearestNeighbors, Neighbor, Uniform, Weights
+pub from Rattle.tables.specs use After, needs
+from Rattle.tables.specs use finite_fault, first_fault, fit_fault, infinite_fault, new_fault, or_next, width_fault
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use InvalidModel, InvalidParameter, NonFinite, Shape
+from Rattle.neighbor_models.types use Distance, KNeighborsClassifierModel, KNeighborsRegressorModel, NearestNeighbors, Neighbor, Uniform, Weights
 use Rattle.counting.specs as counting
 use Rattle.wire.specs as wire
 pub from Rattle.numeric.specs use row_of
 from Rattle.numeric.specs use number, zero
 use Rattle.numeric.specs as numeric
-from RattleGenerated.Prelude use Some
+from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Arithmetic use add, div, mul, sub
 from RattleIeee.Compare use eq, le, lt
 from RattleIeee.Float use Float, binary64, fin
 from RattleIntegers.Integer use negsuc, pos
-from native.Bool use eqb
+from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, length
-from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use List, Mem, Nodup, [], ◌∷◌, ◌++◌
 from std.Logic use ◌↔◌, ◌⊎◌
 from std.Path use ◌≡◌
@@ -161,6 +165,51 @@ Coded classes codes labels =
 abbrev pub uniform : Weights
 uniform = Uniform
 
+-- ---- Why a search is refused. The first check that fails counts.
+
+abbrev pub search_fault : ℕ → Matrix → ℕ → Option Error
+search_fault targets x k = or_next (fit_fault targets x) (needs (not (eqb k 0) && not (ltb x.height k)) InvalidParameter)
+
+-- How many of the first rows are at a distance that fits in a float.
+abbrev pub near_count : (ℕ → Float) → ℕ → ℕ
+near_count far nat.zero = 0
+near_count far (suc n) = cond (is_finite (far n)) (suc (near_count far n)) (near_count far n)
+
+-- Fewer than k rows have such a distance.
+abbrev pub nearest_fault : NearestNeighbors → List Float → Option Error
+nearest_fault self row =
+    needs (not (ltb (near_count (away row self.train.width self.train.values) self.train.height) self.k)) NonFinite
+
+abbrev pub rows_fault : NearestNeighbors → Matrix → Option Error
+rows_fault self x = first_fault (λ i. nearest_fault self (row_of x.width x.values i)) 0 x.height
+
+abbrev pub query_fault : NearestNeighbors → Matrix → Option Error
+query_fault self x = or_next (width_fault self.train.width x) (rows_fault self x)
+
+-- One row of shares per row of the table: each class's votes divided by all votes.
+abbrev pub Shares : KNeighborsClassifierModel → Matrix → List Float → Type 0
+Shares self x cells =
+    (length cells ≡ x.height * length self.classes)
+      × ((i : ℕ) → i < x.height → (hits : List Neighbor)
+          × Nearest self.search.k self.search.train.height
+              (away (row_of x.width x.values i) self.search.train.width self.search.train.values) hits
+          × ((c : ℕ) → c < length self.classes
+              → number (numeric.item (row_of (length self.classes) cells i) c)
+                ≡ div binary64 (votes self.weights self.targets hits c)
+                    (summed (votes self.weights self.targets hits) (length self.classes))))
+
+abbrev pub proba_checks : KNeighborsClassifierModel → Matrix → Option Error
+proba_checks self x =
+    or_next (width_fault self.search.train.width x)
+      (or_next (needs (ltb (x.height * length self.classes) (2 ^ 64)) Shape) (rows_fault self.search x))
+
+abbrev pub proba_rest : KNeighborsClassifierModel → Matrix → Option Error → Type 0
+proba_rest self x fault =
+    (cells : List Float) × Shares self x cells × (new_fault x.height (length self.classes) cells ≡ fault)
+
+abbrev pub proba_refuses : KNeighborsClassifierModel → Matrix → Option Error → Type 0
+proba_refuses self x = After (proba_checks self x) (proba_rest self x)
+
 -- ---- Saved models
 
 abbrev pub flag : Weights → ℕ
@@ -177,3 +226,54 @@ saved kind it weights =
 abbrev pub named : List ℕ → List ℕ → List ℕ
 named _ [] = []
 named classes (id ∷ rest) = wire.word (get_or classes id 0) ++ named classes rest
+
+-- ---- Loading
+
+abbrev pub weighting : ℕ → ℕ → Option Weights
+weighting kind nat.zero = Some Uniform
+weighting kind (suc nat.zero) = cond (eqb kind 83) None (Some Distance)
+weighting kind (suc (suc _)) = None
+
+-- A supervised model keeps one target for each row, and a search has none.
+abbrev pub targets_of : ℕ → ℕ → ℕ
+targets_of kind rows = cond (eqb kind 83) 0 rows
+
+abbrev pub sizes_fit : ℕ → ℕ → ℕ → ℕ → ℕ → Bool
+sizes_fit kind rows cols k left =
+    not (eqb cols 0) && not (eqb k 0) && not (ltb rows k) && eqb ((rows * cols + targets_of kind rows) * 8) left
+
+abbrev pub weighed : {A : Type 0} → Option Error → Option A → Option A
+weighed None it = it
+weighed (Some _) it = None
+
+-- The table and the rest of the bytes, unless a cell is refused.
+abbrev pub trained : ℕ → ℕ → ℕ → Weights → List Float × List ℕ → wire.Parsed (NearestNeighbors × Weights)
+trained rows cols k weights (cells, left) =
+    weighed (new_fault rows cols cells) (Some ((record { train = record { height = rows; width = cols; values = cells }; k = k }, weights), left))
+
+abbrev pub read_search : ℕ → List ℕ → wire.Parsed (NearestNeighbors × Weights)
+read_search kind bytes =
+    wire.and_then (wire.next_exact (82 ∷ 78 ∷ kind ∷ 49 ∷ []) bytes) (λ start.
+      wire.and_then (wire.next_byte start) (λ first.
+        wire.and_then (weighting kind first.0) (λ weights.
+          wire.and_then (wire.next_size first.1) (λ rows.
+            wire.and_then (wire.next_size rows.1) (λ cols.
+              wire.and_then (wire.next_size cols.1) (λ k.
+                cond (sizes_fit kind rows.0 cols.0 k.0 (length k.1))
+                  (wire.and_then (wire.next_many wire.next_number (rows.0 * cols.0) k.1) (trained rows.0 cols.0 k.0 weights)) None))))))
+
+-- Whether the bytes hold what a reader wants, and nothing after it.
+abbrev pub whole : {A : Type 0} → wire.Parsed A → Option Error
+whole None = Some InvalidModel
+whole (Some it) = needs (eqb (length it.1) 0) InvalidModel
+
+abbrev pub search_bytes_fault : List ℕ → Option Error
+search_bytes_fault bytes = whole (read_search 83 bytes)
+
+abbrev pub classifier_bytes_fault : List ℕ → Option Error
+classifier_bytes_fault bytes =
+    whole (wire.and_then (read_search 67 bytes) (λ it. wire.next_many wire.next_size it.0.0.train.height it.1))
+
+abbrev pub regressor_bytes_fault : List ℕ → Option Error
+regressor_bytes_fault bytes =
+    whole (wire.and_then (read_search 82 bytes) (λ it. wire.next_many wire.next_number it.0.0.train.height it.1))

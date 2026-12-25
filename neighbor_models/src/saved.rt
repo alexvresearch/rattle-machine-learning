@@ -7,7 +7,7 @@ use wire::{floats, put_size, Reader, Snapshot};
 
 ghost { use Rattle.wire.specs as wire_specs };
 ghost { from Prim.Native.Nat use ℕ };
-ghost { from RattleGenerated.Prelude use Ok };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use length };
 ghost { from std.List use ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
@@ -31,6 +31,7 @@ fn encode(kind: u8, search: &NearestNeighbors, weights: Weights) -> Vec<u8>
 fn decode<'a>(kind: u8, bytes: &'a [u8]) -> Result<(NearestNeighbors, Weights, Reader<'a>), Error>
     ensures plain { (it : _) → result ≡ Ok it → kind ≡ 83 → it.1 ≡ specs.uniform }
     ensures held { (it : _) → result ≡ Ok it → bytes.now ≡ specs.saved kind it.0 it.1 ++ it.2.left.now }
+    ensures told { elim result [ Err error ↦ wire_specs.Broken error × (specs.read_search kind bytes.now ≡ None) | Ok it ↦ specs.read_search kind bytes.now ≡ Some ((it.0, it.1), it.2.left.now) ] }
 {
     let mut r = Reader::new(bytes);
     r.expect(&[b'R', b'N', kind, b'1'])?;
@@ -58,6 +59,7 @@ fn decode<'a>(kind: u8, bytes: &'a [u8]) -> Result<(NearestNeighbors, Weights, R
 
 impl Snapshot for NearestNeighbors {
     ghost saves = { λ self bytes. bytes ≡ specs.saved 83 self specs.uniform };
+    ghost refuses = { λ bytes fault. specs.search_bytes_fault bytes ≡ fault };
     ghost takes = { λ self width. width ≡ self.train.width };
 
     fn input_width(&self) -> usize { self.train.cols() }
@@ -75,6 +77,7 @@ impl Snapshot for KNeighborsClassifierModel {
     ghost saves = {
         λ self bytes. bytes ≡ specs.saved 67 self.search self.weights ++ specs.named self.classes self.targets
     };
+    ghost refuses = { λ bytes fault. specs.classifier_bytes_fault bytes ≡ fault };
     ghost takes = { λ self width. width ≡ self.search.train.width };
 
     fn input_width(&self) -> usize { self.search.train.cols() }
@@ -103,6 +106,7 @@ impl Snapshot for KNeighborsRegressorModel {
     ghost saves = {
         λ self bytes. bytes ≡ specs.saved 82 self.search self.weights ++ wire_specs.packed self.targets
     };
+    ghost refuses = { λ bytes fault. specs.regressor_bytes_fault bytes ≡ fault };
     ghost takes = { λ self width. width ≡ self.search.train.width };
 
     fn input_width(&self) -> usize { self.search.train.cols() }

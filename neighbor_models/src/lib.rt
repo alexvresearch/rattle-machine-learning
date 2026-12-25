@@ -11,12 +11,14 @@ use std::num::MaybeNan;
 use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
 
 ghost { use Rattle.tables.types as tables_types };
+ghost { use Rattle.tables.specs as faults };
+ghost { from std.Logic use ◌⊎◌, ◌≢◌ };
 ghost { use Rattle.numeric.specs as numeric_specs };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
 ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
 ghost { from RattleIeee.Arithmetic use div };
 ghost { from RattleIeee.Float use Float, binary64 };
-ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.Bool use true };
 ghost { from std.List use List };
@@ -47,7 +49,10 @@ pub struct NearestNeighbors {
 /// Keep the `k` smallest keys. The heap has the largest of them on top.
 #[inline]
 fn offer(heap: &mut BinaryHeap<(u64, usize)>, k: usize, key: (u64, usize))
-    ensures {
+    ensures long {
+        0 < k → ((length heap.old ≡ k) × (length heap.new ≡ k)) ⊎ ((length heap.old ≢ k) × (length heap.new ≡ length heap.old + 1))
+    }
+    ensures kept {
         (count : ℕ) (far : ℕ → Float) → 0 < k → is_finite (far count) ≡ true → key ≡ specs.key_of far count
           → specs.Kept k count far heap.old → specs.Kept k (count + 1) far heap.new
     }
@@ -64,6 +69,7 @@ fn offer(heap: &mut BinaryHeap<(u64, usize)>, k: usize, key: (u64, usize))
 impl NearestNeighbors {
     pub fn fit(x: &Matrix, k: usize) -> Result<Self, Error>
         ensures kept { (it : _) → result ≡ Ok it → (it.train ≡ x.now) × (it.k ≡ k) }
+        ensures told { elim result [ Err error ↦ specs.search_fault x.now.height x.now k ≡ Some error | Ok _ ↦ specs.search_fault x.now.height x.now k ≡ None ] }
     {
         Self::build(x, k, x.rows())
     }
@@ -71,6 +77,7 @@ impl NearestNeighbors {
     fn build(x: &Matrix, k: usize, targets: usize) -> Result<Self, Error>
         ensures same { (it : _) → result ≡ Ok it → it.train.height ≡ targets }
         ensures kept { (it : _) → result ≡ Ok it → (it.train ≡ x.now) × (it.k ≡ k) }
+        ensures told { elim result [ Err error ↦ specs.search_fault targets x.now k ≡ Some error | Ok _ ↦ specs.search_fault targets x.now k ≡ None ] }
     {
         x.check_fit(targets)?;
         if k == 0 || k > x.rows() {
@@ -88,6 +95,7 @@ impl NearestNeighbors {
               → specs.Nearest self.now.k self.now.train.height
                   (specs.away (specs.row_of x.now.width x.now.values i) self.now.train.width self.now.train.values) hits
         }
+        ensures told { elim result [ Err error ↦ specs.query_fault self.now x.now ≡ Some error | Ok _ ↦ specs.query_fault self.now x.now ≡ None ] }
     {
         x.check_width(self.train.cols())?;
         let mut out = Vec::with_capacity(x.rows());
@@ -107,6 +115,7 @@ impl NearestNeighbors {
         }
         ensures some { (it : _) → result ≡ Ok it → 0 < length it }
         ensures inside { (it : _) → result ≡ Ok it → specs.Rows self.now.train.height it }
+        ensures told { elim result [ Err error ↦ specs.nearest_fault self.now row.now ≡ Some error | Ok _ ↦ specs.nearest_fault self.now row.now ≡ None ] }
     {
         let mut heap = BinaryHeap::with_capacity(self.k);
         let mut index = 0usize;
@@ -223,6 +232,7 @@ impl Classifier for KNeighborsClassifier {
             (model.search.train ≡ x) × (model.search.k ≡ self.k) × (model.weights ≡ self.weights)
               × specs.Coded model.classes model.targets y
     };
+    ghost refuses = { λ self x y fault. specs.search_fault (length y) x self.k ≡ fault };
 
     fn fit(&self, x: &Matrix, y: &[usize]) -> Result<KNeighborsClassifierModel, Error> {
         let search = NearestNeighbors::build(x, self.k, y.len())?;
@@ -251,6 +261,7 @@ impl KNeighborsClassifierModel {
               → specs.Nearest self.now.search.k self.now.search.train.height
                   (specs.away (specs.row_of x.now.width x.now.values i) self.now.search.train.width self.now.search.train.values) hits
         }
+        ensures told { elim result [ Err error ↦ specs.query_fault self.now.search x.now ≡ Some error | Ok _ ↦ specs.query_fault self.now.search x.now ≡ None ] }
     { self.search.kneighbors(x) }
 
     fn votes(&self, hits: &[Neighbor]) -> Vec<f64>
@@ -285,6 +296,7 @@ impl KNeighborsClassifierModel {
                     ≡ div binary64 (specs.votes self.now.weights self.now.targets hits c)
                         (specs.summed (specs.votes self.now.weights self.now.targets hits) it.width))
         }
+        ensures told { elim result [ Err error ↦ specs.proba_refuses self.now x.now (Some error) | Ok _ ↦ specs.proba_refuses self.now x.now None ] }
     {
         x.check_width(self.search.train.cols())?;
         let width = self.classes.len();
@@ -323,6 +335,7 @@ impl ClassifierModel for KNeighborsClassifierModel {
               × numeric_specs.First numeric_specs.smaller (specs.votes self.weights self.targets hits) (length self.classes) best
               × (get_elem? self.classes best ≡ Some (get_or labels i 0))
     };
+    ghost refuses = { λ self x fault. specs.query_fault self.search x ≡ fault };
 
     /// Equal votes select the smallest class label.
     fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
@@ -374,6 +387,7 @@ impl Regressor for KNeighborsRegressor {
         λ self x y model.
             (model.search.train ≡ x) × (model.search.k ≡ self.k) × (model.weights ≡ self.weights) × (model.targets ≡ y)
     };
+    ghost refuses = { λ self x y fault. faults.or_next (specs.search_fault (length y) x self.k) (faults.finite_fault y) ≡ fault };
 
     fn fit(&self, x: &Matrix, y: &[f64]) -> Result<KNeighborsRegressorModel, Error> {
         let search = NearestNeighbors::build(x, self.k, y.len())?;
@@ -394,6 +408,7 @@ impl KNeighborsRegressorModel {
               → specs.Nearest self.now.search.k self.now.search.train.height
                   (specs.away (specs.row_of x.now.width x.now.values i) self.now.search.train.width self.now.search.train.values) hits
         }
+        ensures told { elim result [ Err error ↦ specs.query_fault self.now.search x.now ≡ Some error | Ok _ ↦ specs.query_fault self.now.search x.now ≡ None ] }
     { self.search.kneighbors(x) }
 
     /// The weighted mean of the targets of these rows.
@@ -440,6 +455,7 @@ impl RegressorModel for KNeighborsRegressorModel {
               × (numeric_specs.number (numeric_specs.item values i)
                   ≡ numeric_specs.number (specs.blended self.weights self.targets hits (length hits)).0)
     };
+    ghost refuses = { λ self x fault. specs.query_fault self.search x ≡ fault };
 
     fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
         x.check_width(self.search.train.cols())?;

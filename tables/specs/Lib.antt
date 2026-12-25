@@ -7,7 +7,8 @@ from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Float use Float
 from native.Bool use eqb, ltb
 from native.List use drop, length, take
-from std.Bool use cond, ◌&&◌
+from std.Bool use Bool, cond, ◌&&◌
+from std.Path use ◌≡◌
 from std.List use List, [], ◌∷◌, ◌++◌
 
 abbrev pub line : ℕ → List Float → ℕ → List Float
@@ -70,3 +71,16 @@ mapped gives from (cell ∷ rest) = gives from cell ∷ mapped gives (suc from) 
 abbrev pub tabled : (ℕ → Float) → ℕ → ℕ → List Float
 tabled gives from zero = []
 tabled gives from (suc more) = gives from ∷ tabled gives (suc from) more
+
+-- The first failure of these items, from item `from` on.
+abbrev pub first_fault : (ℕ → Option Error) → ℕ → ℕ → Option Error
+first_fault each from zero = None
+first_fault each from (suc more) = or_next (each from) (first_fault each (suc from) more)
+
+-- The checks come first. With none of them failing, the rest decides.
+abbrev pub After : Option Error → (Option Error → Type 0) → Option Error → Type 0
+After None rest fault = rest fault
+After (Some error) rest fault = fault ≡ Some error
+
+abbrev pub needs : Bool → Error → Option Error
+needs fine error = cond fine None (Some error)
