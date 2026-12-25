@@ -7,7 +7,7 @@ use wire::{floats, put_size, Reader, Snapshot};
 ghost { use Rattle.wire.specs as wire_specs };
 ghost { from Prim.Native.Nat use ℕ };
 ghost { from Rattle.core.specs.Numbers.F64 use to_bits };
-ghost { from RattleGenerated.Prelude use Ok };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use length };
 ghost { from std.List use [], ◌∷◌, ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
@@ -34,6 +34,7 @@ fn body(bytes: &mut Vec<u8>, intercept: f64, coefficients: &[f64])
 /// Read the heading, then return the number of coefficients.
 fn open(r: &mut Reader, kind: u8) -> Result<usize, Error>
     ensures { (it : _) → result ≡ Ok it → r.old.left.now ≡ specs.heading kind ++ wire_specs.word it ++ r.new.left.now }
+    ensures told { wire_specs.Reads result (specs.open_heading kind r.old.left.now) r.new.left.now }
 {
     r.expect(&[b'R', b'M', b'L', b'1', kind, 0, 0, 0])?;
     r.size()
@@ -43,6 +44,12 @@ fn open(r: &mut Reader, kind: u8) -> Result<usize, Error>
 fn finish(r: &mut Reader, width: usize) -> Result<(f64, Vec<f64>), Error>
     ensures long { (it : _) → result ≡ Ok it → length it.1 ≡ width }
     ensures held { (it : _) → result ≡ Ok it → r.old.left.now ≡ specs.weights it.0 it.1 }
+    ensures told {
+        elim result [
+          | Err error ↦ wire_specs.Broken error × (specs.all_weights width r.old.left.now ≡ None)
+          | Ok it ↦ specs.all_weights width r.old.left.now ≡ Some it
+          ]
+    }
 {
     let intercept = r.number()?;
     let coefficients = r.vector(width)?;
@@ -54,6 +61,7 @@ fn finish(r: &mut Reader, width: usize) -> Result<(f64, Vec<f64>), Error>
 
 impl Snapshot for RidgeModel {
     ghost saves = { λ self bytes. bytes ≡ specs.saved_ridge self.coefficients self.intercept };
+    ghost refuses = { λ bytes fault. specs.ridge_bytes_fault bytes ≡ fault };
     ghost takes = { λ self width. width ≡ length self.coefficients };
 
     fn input_width(&self) -> usize { self.coefficients.len() }
@@ -74,6 +82,7 @@ impl Snapshot for RidgeModel {
 
 impl Snapshot for LogisticModel {
     ghost saves = { λ self bytes. bytes ≡ specs.saved_logistic self.linear.coefficients self.linear.intercept self.classes };
+    ghost refuses = { λ bytes fault. specs.logistic_bytes_fault bytes ≡ fault };
     ghost takes = { λ self width. width ≡ length self.linear.coefficients };
 
     fn input_width(&self) -> usize { self.linear.coefficients.len() }

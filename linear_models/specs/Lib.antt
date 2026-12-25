@@ -1,18 +1,24 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
 use Rattle.core.specs as core
 use Rattle.wire.specs as wire
 from Rattle.core.specs.Numbers.F64 use abs, to_bits
+from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite
+from Rattle.tables.specs use finite_fault, fit_fault, or_next, tabled, width_fault
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use InvalidLabel, InvalidModel, InvalidParameter, NonFinite, Shape, Singular
+from Rattle.linear_models.types use LogisticModel, Ridge, RidgeModel
 from Rattle.numeric.specs use item, linear, number, row_of
 from Rattle.numeric.specs use zero as nought
 from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
 from RattleIeee.Compare use eq, le, lt
+from RattleIeee.Bits use of_bits
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64, neg
 from RattleIntegers.Integer use pos
 from native.Bool use eqb, ltb
-from RattleGenerated.Prelude use Some
+from RattleGenerated.Prelude use None, Option, Some
 from native.List use drop, get_elem?, get_or, length, take
-from std.Bool use cond, true
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -163,6 +169,99 @@ abbrev pub Settled : Float → Float → ℕ → ℕ → List Float → List ℕ
 Settled alpha tolerance high width table labels params =
     (j : ℕ) → j < width + 1 → le (abs (gradient alpha high width table labels params (length labels) j)) tolerance ≡ true
 
+-- ---- Why a step is refused. The first check that fails counts.
+
+abbrev pub needs : Bool → Error → Option Error
+needs fine error = cond fine None (Some error)
+
+abbrev pub finite_when : Bool → Option Error
+finite_when fine = needs fine NonFinite
+
+abbrev pub unsound : Option Error → Option Error
+unsound None = None
+unsound (Some _) = Some InvalidModel
+
+abbrev pub parts_fault : List Float → Float → Option Error
+parts_fault coefficients intercept =
+    or_next (needs (not (eqb (length coefficients) 0) && is_finite intercept) InvalidModel) (unsound (finite_fault coefficients))
+
+abbrev pub classes_fault : List Float → Float → List ℕ → Option Error
+classes_fault coefficients intercept classes =
+    or_next (needs (ltb (get_or classes 0 0) (get_or classes 1 0)) InvalidModel) (parts_fault coefficients intercept)
+
+abbrev pub scores_fault : RidgeModel → Matrix → Option Error
+scores_fault model x =
+    or_next (width_fault (length model.coefficients) x)
+      (finite_fault (tabled (score model.intercept model.coefficients x.values x.width) 0 x.height))
+
+abbrev pub penalty_fine : Float → Bool
+penalty_fine alpha = is_finite alpha && not (lt alpha nought)
+
+abbrev pub triangle_fault : ℕ → Float → Option Error
+triangle_fault size alpha =
+    or_next (needs (penalty_fine alpha) InvalidParameter) (needs (ltb (size + 1) (2 ^ 64) && ltb (size * (size + 1)) (2 ^ 64)) Shape)
+
+-- The gap between one and the next float, 2^-52.
+abbrev pub epsilon : Float
+epsilon = of_bits binary64 4372995238176751616
+
+abbrev pub tolerance : ℕ → ℕ → Float
+tolerance size rows = mul binary64 (number epsilon) (float (cond (ltb size rows) rows size))
+
+-- The largest cell of a column in its first rows, without signs.
+abbrev pub largest : Grid → ℕ → ℕ → Float
+largest grid i zero = nought
+largest grid i (suc rows) = greatest (largest grid i rows) (abs (grid rows i))
+
+abbrev pub Sound : Grid → ℕ → ℕ → Type 0
+Sound grid i rows = (j : ℕ) → j < rows → is_finite (grid j i) ≡ true
+
+-- A pivot this close to zero counts as zero.
+abbrev pub flat : ℕ → ℕ → Grid → ℕ → Bool
+flat size rows grid i = le (abs (grid i i)) (mul binary64 (tolerance size rows) (largest grid i (i + 1)))
+
+abbrev pub quotient : ℕ → Grid → List Float → ℕ → Float
+quotient size grid params i = div binary64 (remaining grid params i (suc i) (size - suc i) (grid i size)) (grid i i)
+
+abbrev pub StuckAt : ℕ → ℕ → Grid → List Float → ℕ → Error → Type 0
+StuckAt size rows grid params i error =
+    ((error ≡ NonFinite) × ((j : ℕ) × (j < i + 1) × (is_finite (grid j i) ≡ false)))
+      ⊎ (((error ≡ Singular) × Sound grid i (i + 1) × (flat size rows grid i ≡ true))
+      ⊎ ((error ≡ NonFinite) × Sound grid i (i + 1) × (flat size rows grid i ≡ false) × (is_finite (quotient size grid params i) ≡ false)))
+
+-- Back substitution found every later parameter and stopped at row `i`.
+abbrev pub Stuck : ℕ → ℕ → Grid → Error → Type 0
+Stuck size rows grid error =
+    (i : ℕ) × (params : List Float) × (i < size)
+      × ((k : ℕ) → i < k → k < size → number (item params k) ≡ quotient size grid params k)
+      × StuckAt size rows grid params i error
+
+-- No column stops it.
+abbrev pub Clear : ℕ → ℕ → Grid → Type 0
+Clear size rows grid = (i : ℕ) → i < size → Sound grid i (i + 1) × (flat size rows grid i ≡ false)
+
+abbrev pub Solving : ℕ → ℕ → Grid → Option Error → Type 0
+Solving size rows grid None = Clear size rows grid
+Solving size rows grid (Some error) = Stuck size rows grid error
+
+-- The checks come first. With none of them failing, the rest decides.
+abbrev pub After : Option Error → (Option Error → Type 0) → Option Error → Type 0
+After None rest fault = rest fault
+After (Some error) rest fault = fault ≡ Some error
+
+abbrev pub ridge_checks : Ridge → Matrix → List Float → Option Error
+ridge_checks self x y =
+    or_next (fit_fault (length y) x)
+      (or_next (finite_fault y)
+        (or_next (needs (not (eq self.alpha nought && not (ltb x.width x.height))) Singular)
+          (or_next (needs (ltb (x.width + 1) (2 ^ 64)) Shape) (triangle_fault (x.width + 1) self.alpha))))
+
+abbrev pub ridge_refuses : Ridge → Matrix → List Float → Option Error → Type 0
+ridge_refuses self x y =
+    After (ridge_checks self x y)
+      (Solving (x.width + 1) x.height
+        (gathered self.alpha (row_of x.width x.values) (λ _. float 1) (λ i. number (item y i)) (length y)))
+
 -- ---- Saved models
 
 -- The intercept, then the coefficients.
@@ -180,3 +279,38 @@ saved_ridge coefficients intercept = heading 1 ++ wire.word (length coefficients
 abbrev pub saved_logistic : List Float → Float → List ℕ → List ℕ
 saved_logistic coefficients intercept classes =
     heading 2 ++ wire.word (length coefficients) ++ wire.word (get_or classes 0 0) ++ wire.word (get_or classes 1 0) ++ weights intercept coefficients
+
+-- The number of coefficients, after the heading.
+abbrev pub open_heading : ℕ → List ℕ → wire.Parsed ℕ
+open_heading kind bytes = wire.and_then (wire.next_exact (heading kind) bytes) wire.next_size
+
+-- The weights, and nothing after them.
+abbrev pub all_weights : ℕ → List ℕ → Option (Float × List Float)
+all_weights width bytes =
+    wire.and_then (wire.next_number bytes) (λ first.
+      wire.and_then (wire.next_many wire.next_number width first.1) (λ rest.
+        cond (eqb (length rest.1) 0) (Some (first.0, rest.0)) None))
+
+abbrev pub read_ridge : List ℕ → Option (Float × List Float)
+read_ridge bytes = wire.and_then (open_heading 1 bytes) (λ start. all_weights start.0 start.1)
+
+abbrev pub weigh_ridge : Option (Float × List Float) → Option Error
+weigh_ridge None = Some InvalidModel
+weigh_ridge (Some it) = parts_fault it.1 it.0
+
+abbrev pub ridge_bytes_fault : List ℕ → Option Error
+ridge_bytes_fault bytes = weigh_ridge (read_ridge bytes)
+
+abbrev pub read_logistic : List ℕ → Option (List ℕ × (Float × List Float))
+read_logistic bytes =
+    wire.and_then (open_heading 2 bytes) (λ start.
+      wire.and_then (wire.next_size start.1) (λ first.
+        wire.and_then (wire.next_size first.1) (λ second.
+          wire.and_then (all_weights start.0 second.1) (λ rest. Some (first.0 ∷ second.0 ∷ [], rest)))))
+
+abbrev pub weigh_logistic : Option (List ℕ × (Float × List Float)) → Option Error
+weigh_logistic None = Some InvalidModel
+weigh_logistic (Some it) = classes_fault it.1.1 it.1.0 it.0
+
+abbrev pub logistic_bytes_fault : List ℕ → Option Error
+logistic_bytes_fault bytes = weigh_logistic (read_logistic bytes)

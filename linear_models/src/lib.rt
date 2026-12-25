@@ -11,8 +11,9 @@ use std::num::casts::FloatCast;
 use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
 
 ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.tables.specs as faults };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
-ghost { from RattleGenerated.Prelude use None, Ok, Some };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use get_or, length };
 ghost { from std.Bool use Bool, true };
 ghost { from std.List use [], ◌∷◌ };
@@ -36,7 +37,9 @@ fn reach(a: Float, b: Float) -> Float
     ensures { result ≡ specs.reach a b }
 { float(plain(a).hypot(plain(b))) }
 
-fn all_finite(values: &[f64]) -> bool {
+fn all_finite(values: &[f64]) -> bool
+    ensures { faults.finite_fault values.now ≡ specs.finite_when result }
+{
     let mut i = 0usize;
     while i < values.len() {
         if !values[i].is_finite() {
@@ -55,6 +58,7 @@ fn all_finite(values: &[f64]) -> bool {
 fn triangle(size: usize, alpha: f64) -> Result<Vec<Float>, Error>
     ensures long { (it : _) → result ≡ Ok it → (length it ≡ size * (size + 1)) }
     ensures start { (it : _) → result ≡ Ok it → specs.Agrees size (specs.start alpha) it }
+    ensures told { elim result [ Err error ↦ specs.triangle_fault size alpha ≡ Some error | Ok _ ↦ specs.triangle_fault size alpha ≡ None ] }
 {
     if !alpha.is_finite() || alpha < 0.0 {
         return Err(Error::InvalidParameter);
@@ -119,6 +123,12 @@ fn solve(triangle: &[Float], size: usize, rows: usize) -> Result<Vec<f64>, Error
     requires square { length triangle.now ≡ size * (size + 1) }
     ensures long { (it : _) → result ≡ Ok it → length it ≡ size }
     ensures solved { (it : _) → result ≡ Ok it → specs.Solves size (specs.cells size triangle.now) it }
+    ensures told {
+        elim result [
+          | Err error ↦ specs.Stuck size rows (specs.cells size triangle.now) error
+          | Ok it ↦ specs.Clear size rows (specs.cells size triangle.now) × (faults.finite_fault it ≡ None)
+          ]
+    }
 {
     let mut params = vec![0.0; size];
     let most = if rows > size { rows } else { size };
@@ -191,6 +201,7 @@ impl RidgeModel {
     /// Reconstruct a fitted predictor without running a solver.
     pub fn from_parts(coefficients: Vec<f64>, intercept: f64) -> Result<Self, Error>
         ensures kept { (it : _) → result ≡ Ok it → (it.coefficients ≡ coefficients) × (it.intercept ≡ intercept) }
+        ensures told { elim result [ Err error ↦ specs.parts_fault coefficients intercept ≡ Some error | Ok _ ↦ specs.parts_fault coefficients intercept ≡ None ] }
     {
         if coefficients.is_empty() || !intercept.is_finite() || !all_finite(&coefficients) {
             return Err(Error::InvalidModel);
@@ -217,6 +228,7 @@ impl RidgeModel {
             → get_or it i numbers.zero
               ≡ specs.score self.now.intercept self.now.coefficients x.now.values x.now.width i
         }
+        ensures told { elim result [ Err error ↦ specs.scores_fault self.now x.now ≡ Some error | Ok _ ↦ specs.scores_fault self.now x.now ≡ None ] }
     {
         x.check_width(self.coefficients.len())?;
         let mut out = Vec::with_capacity(x.rows());
@@ -238,6 +250,7 @@ impl RegressorModel for RidgeModel {
         λ self x scores.
             (i : ℕ) → i < x.height → get_or scores i numbers.zero ≡ specs.score self.intercept self.coefficients x.values x.width i
     };
+    ghost refuses = { λ self x fault. specs.scores_fault self x ≡ fault };
 
     fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
         self.scores(x)
@@ -250,6 +263,7 @@ impl Regressor for Ridge {
         λ self x y model.
             specs.LeastSquares self.alpha x.width x.values y (model.intercept ∷ model.coefficients)
     };
+    ghost refuses = { specs.ridge_refuses };
 
     fn fit(&self, x: &Matrix, y: &[f64]) -> Result<RidgeModel, Error> {
         x.check_fit(y.len())?;
@@ -346,6 +360,7 @@ impl LogisticModel {
             (it : _) → result ≡ Ok it
             → (it.linear.coefficients ≡ coefficients) × (it.linear.intercept ≡ intercept) × (it.classes ≡ classes) × (it.training ≡ None)
         }
+        ensures told { elim result [ Err error ↦ specs.classes_fault coefficients intercept classes ≡ Some error | Ok _ ↦ specs.classes_fault coefficients intercept classes ≡ None ] }
     {
         if classes[0] >= classes[1] {
             return Err(Error::InvalidModel);
@@ -362,6 +377,7 @@ impl LogisticModel {
             → numbers.number (get_or it i numbers.zero)
               ≡ specs.sigmoid (specs.score self.now.linear.intercept self.now.linear.coefficients x.now.values x.now.width i)
         }
+        ensures told { elim result [ Err error ↦ specs.scores_fault self.now.linear x.now ≡ Some error | Ok _ ↦ specs.scores_fault self.now.linear x.now ≡ None ] }
     {
         let mut scores = self.linear.scores(x)?;
         let mut i = 0usize;
@@ -380,6 +396,7 @@ impl LogisticModel {
             → get_or it i 0 ≡ specs.label self.now.classes
                 (specs.score self.now.linear.intercept self.now.linear.coefficients x.now.values x.now.width i)
         }
+        ensures told { elim result [ Err error ↦ specs.scores_fault self.now.linear x.now ≡ Some error | Ok _ ↦ specs.scores_fault self.now.linear x.now ≡ None ] }
     {
         let scores = self.linear.scores(x)?;
         let mut labels = Vec::with_capacity(scores.len());
@@ -398,6 +415,7 @@ impl ClassifierModel for LogisticModel {
             (i : ℕ) → i < x.height
             → get_or labels i 0 ≡ specs.label self.classes (specs.score self.linear.intercept self.linear.coefficients x.values x.width i)
     };
+    ghost refuses = { λ self x fault. specs.scores_fault self.linear x ≡ fault };
 
     fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
         self.labels(x)

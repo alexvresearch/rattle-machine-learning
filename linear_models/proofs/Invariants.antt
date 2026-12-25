@@ -3,16 +3,23 @@ mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.linear_models.crate.given {𝓁} as goal
 use Rattle.linear_models.specs as specs
 use Rattle.numeric.specs as numbers
+use Rattle.tables.specs as faults
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from RattleIeee.Arithmetic use add, div, mul, sub
 from RattleIeee.Compare use le
 from RattleIeee.Float use binary64
 from RattleGenerated.Prelude use Some
 from Rattle.core.specs.Numbers.F64 use abs
-from std.Bool use true
-from native.List use get_elem?, get_or, length
+from std.Bool use false, true
+from native.List use drop, get_elem?, get_or, length
 from std.Logic use ◌⊎◌, ◌≢◌
 from std.Path use ◌≡◌
+
+abbrev pub all_finite : goal.all_finite-given {0}
+all_finite = record {
+  loop-i = λ now. faults.finite_fault (drop now.i now.values.now) ≡ faults.finite_fault now.values.now;
+}
 
 abbrev pub triangle : goal.triangle-given {0}
 triangle = record {
@@ -64,8 +71,16 @@ solve = record {
         ≡ div binary64
             (specs.remaining (specs.cells now.size now.triangle.now) now.params k (suc k) (now.size - suc k) (specs.cells now.size now.triangle.now k now.size))
             (specs.cells now.size now.triangle.now k k);
+    clear : (k : ℕ) → now.i ≤ k → k < now.size
+      → specs.Sound (specs.cells now.size now.triangle.now) k (k + 1)
+        × (specs.flat now.size now.args.rows (specs.cells now.size now.triangle.now) k ≡ false);
+    fine : (k : ℕ) → now.i ≤ k → k < now.size → is_finite (numbers.item now.params k) ≡ true;
   };
-  loop-j = λ now. now.j ≤ now.i + 1;
+  loop-j = λ now. record {
+    inside : now.j ≤ now.i + 1;
+    sound : specs.Sound (specs.cells now.size now.triangle.now) now.i now.j;
+    scale : now.scale ≡ specs.largest (specs.cells now.size now.triangle.now) now.i now.j;
+  };
   loop-j-2 = λ now. record {
     past : now.i < now.j;
     inside : now.j ≤ now.size;
@@ -80,6 +95,7 @@ impl-RidgeModel-scores = record {
   loop-i = λ now. record {
     inside : now.i ≤ now.x.now.height;
     long : length now.out ≡ now.i;
+    clean : (k : ℕ) → k < now.i → is_finite (specs.score now.self.now.intercept now.self.now.coefficients now.x.now.values now.x.now.width k) ≡ true;
     done : (k : ℕ) → k < now.i → get_or now.out k numbers.zero
       ≡ specs.score now.self.now.intercept now.self.now.coefficients now.x.now.values now.x.now.width k;
   };
