@@ -5,7 +5,7 @@ use std::ops::Range;
 use tables::Error;
 
 ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌, ◌-◌ };
-ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use get_elem?, length };
 ghost { from std.Path use ◌≡◌ };
 
@@ -123,6 +123,7 @@ impl TimePlan {
         }
         ensures train { (it : _) → result ≡ Ok it → (0 < length it.train) × specs.Below self.now.rows it.train }
         ensures test { (it : _) → result ≡ Ok it → (0 < length it.test) × specs.Below self.now.rows it.test }
+        ensures told { elim result [ Err error ↦ specs.fold_fault (length self.now.windows) i ≡ Some error | Ok _ ↦ specs.fold_fault (length self.now.windows) i ≡ None ] }
     {
         if i >= self.windows.len() { return Err(Error::InvalidSplit); }
         let window = &self.windows[i];

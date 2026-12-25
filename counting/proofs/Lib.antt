@@ -320,6 +320,25 @@ holdout_rows-returns-clause-size known =
             (plan known.in_order-order.ensures.value known.deref_mut.ensures.before known.shuffle.ensures.permuted
               known.deref_mut.ensures.after known.deref.ensures.value))
 
+-- The shuffled rows, from what each step says.
+mixed-is : {rows seed : ℕ} {made old new kept shown : List ℕ} → made ≡ specs.counting 0 rows → old ≡ made
+    → new ≡ specs.shuffled (length old) seed old → new ≡ kept → shown ≡ kept → shown ≡ specs.shuffled rows seed (specs.counting 0 rows)
+mixed-is {rows} {seed} one two three four five =
+    five ∙ sym four ∙ three ∙ ap (λ it. specs.shuffled (length it) seed it) (two ∙ one)
+      ∙ ap (λ n. specs.shuffled n seed (specs.counting 0 rows)) (length-counting 0 rows)
+
+pub holdout_rows-returns-clause-test : goal.holdout_rows-returns-clause-test-goal
+holdout_rows-returns-clause-test known =
+    known.split_rows.ensures.test
+      ∙ ap (take known.args.test_rows) (mixed-is known.in_order-order.ensures.value known.deref_mut.ensures.before known.shuffle.ensures.exact
+          known.deref_mut.ensures.after known.deref.ensures.value)
+
+pub holdout_rows-returns-clause-train : goal.holdout_rows-returns-clause-train-goal
+holdout_rows-returns-clause-train known =
+    known.split_rows.ensures.train
+      ∙ ap (drop known.args.test_rows) (mixed-is known.in_order-order.ensures.value known.deref_mut.ensures.before known.shuffle.ensures.exact
+          known.deref_mut.ensures.after known.deref.ensures.value)
+
 row-fits : (known : goal.gather-at-overflow_mul-start)
     → (known.element-rows.value * known.args.width + known.args.width ≤ length known.args.table.now)
       × (length known.args.table.now < 2 ^ 64)

@@ -3,6 +3,8 @@ from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌
 from Rattle.core.specs.Traits.Cmp use Less, Ordering
 use Rattle.counting.specs as counts
 from Rattle.model_selection.types use folds-FoldRows, Grouped, Ordered, time-Window
+from Rattle.tables.specs use needs
+from Rattle.tables.types use Error, InvalidSplit
 from RattleGenerated.Prelude use None, Option, Some, ⊤
 from native.Bool use eqb, leb, ltb
 from native.List use drop, get_elem?, get_or, length, take
@@ -76,9 +78,44 @@ paired (key ∷ keys) (row ∷ rows) = (key, row) ∷ paired keys rows
 abbrev pub Rises : List (ℕ × ℕ) → Type 0
 Rises pairs = (i j : ℕ) (x y : ℕ × ℕ) → i < j → get_elem? pairs i ≡ Some x → get_elem? pairs j ≡ Some y → x.0 ≤ y.0
 
--- The rows of the same pairs, in the order of their keys.
+-- Each pair comes from some place, and pairs with one key keep their order.
+abbrev pub Steady : (old new : List (ℕ × ℕ)) → Type 0
+Steady old new =
+    (from : ℕ → ℕ)
+      × ((i : ℕ) (it : ℕ × ℕ) → get_elem? new i ≡ Some it → get_elem? old (from i) ≡ Some it)
+      × ((i j : ℕ) (a b : ℕ × ℕ) → i < j → get_elem? new i ≡ Some a → get_elem? new j ≡ Some b → a.0 ≡ b.0 → from i < from j)
+
+-- The rows of the same pairs, in the order of their keys. Rows with one key
+-- keep their order.
 abbrev pub Arranged : (keys rows out : List ℕ) → Type 0
-Arranged keys rows out = (pairs : List (ℕ × ℕ)) × Perm (paired keys rows) pairs × Rises pairs × (out ≡ seconds pairs)
+Arranged keys rows out =
+    (pairs : List (ℕ × ℕ)) × Perm (paired keys rows) pairs × Rises pairs × (out ≡ seconds pairs) × Steady (paired keys rows) pairs
+
+-- Turns of `count` folds, one per row, from the turn of `row`.
+abbrev pub turning : (count row rows : ℕ) → List ℕ
+turning count row zero = []
+turning count row (suc rows) = row % count ∷ turning count (row + 1) rows
+
+-- Shuffle the rows, bring them in the order of their classes, and deal them
+-- to the folds in turn. The rows of a fold keep that order.
+abbrev pub Stratified : (y : List ℕ) (count seed : ℕ) → folds-FoldRows → Type 0
+Stratified y count seed (Grouped _) = ⊥
+Stratified y count seed (Ordered out) =
+    (labels by_class : List ℕ) × (length labels ≡ length y)
+      × Taken (counts.shuffled (length y) seed (counts.counting 0 (length y))) y labels
+      × Arranged labels (counts.shuffled (length y) seed (counts.counting 0 (length y))) by_class
+      × Arranged (turning count 0 (length y)) by_class out
+
+-- Some rows are held out, and some are left.
+abbrev pub split_fault : (rows test : ℕ) → Option Error
+split_fault rows test = needs (ltb 0 test && ltb test rows) InvalidSplit
+
+-- There are at least two folds, and each can have a row.
+abbrev pub folds_fault : (rows count : ℕ) → Option Error
+folds_fault rows count = needs (leb 2 count && leb count rows) InvalidSplit
+
+abbrev pub fold_fault : (count fold : ℕ) → Option Error
+fold_fault count fold = needs (ltb fold count) InvalidSplit
 
 -- How many of these rows have the label.
 abbrev pub having : ℕ → List ℕ → List ℕ → ℕ

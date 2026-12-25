@@ -6,9 +6,9 @@ use tables::Error;
 
 ghost { use Rattle.counting.specs as counts };
 ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌ };
-ghost { from RattleGenerated.Prelude use None, Ok, Some };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from Rattle.model_selection.types use Ordered };
-ghost { from native.List use get_elem?, length };
+ghost { from native.List use drop, get_elem?, length, take };
 ghost { from std.Path use ◌≡◌ };
 ghost { from std.List use Perm, ◌++◌ };
 
@@ -32,6 +32,9 @@ impl Split {
 pub fn train_test_split(rows: usize, test_rows: usize, seed: u64) -> Result<Split, Error>
     ensures once { (it : _) → result ≡ Ok it → Perm (it.test ++ it.train) (counts.counting 0 rows) }
     ensures size { (it : _) → result ≡ Ok it → length it.test ≡ test_rows }
+    ensures test { (it : _) → result ≡ Ok it → it.test ≡ take test_rows (counts.shuffled rows seed (counts.counting 0 rows)) }
+    ensures train { (it : _) → result ≡ Ok it → it.train ≡ drop test_rows (counts.shuffled rows seed (counts.counting 0 rows)) }
+    ensures told { elim result [ Err error ↦ specs.split_fault rows test_rows ≡ Some error | Ok _ ↦ specs.split_fault rows test_rows ≡ None ] }
 {
     if test_rows == 0 || test_rows >= rows { return Err(Error::InvalidSplit); }
     let (train, test) = counting::holdout_rows(rows, test_rows, seed);
@@ -61,6 +64,7 @@ fn row_order(rows: usize, k: usize, seed: Option<u64>) -> Result<Vec<usize>, Err
     ensures some { (it : _) → result ≡ Ok it → (2 ≤ k) × (k ≤ rows) }
     ensures plain { seed ≡ None → (it : _) → result ≡ Ok it → it ≡ counts.counting 0 rows }
     ensures mixed { (key : _) → seed ≡ Some key → (it : _) → result ≡ Ok it → it ≡ counts.shuffled rows key (counts.counting 0 rows) }
+    ensures told { elim result [ Err error ↦ specs.folds_fault rows k ≡ Some error | Ok _ ↦ specs.folds_fault rows k ≡ None ] }
 {
     if k < 2 || k > rows { return Err(Error::InvalidSplit); }
     let mut order = counting::in_order(rows);
@@ -148,6 +152,7 @@ impl FoldPlan {
     pub fn k_fold(rows: usize, k: usize) -> Result<Self, Error>
         ensures rows { (it : _) → result ≡ Ok it → specs.size it.rows ≡ rows }
         ensures plan { (it : _) → result ≡ Ok it → (it.rows ≡ Ordered (counts.counting 0 rows)) × (it.count ≡ k) }
+        ensures told { elim result [ Err error ↦ specs.folds_fault rows k ≡ Some error | Ok _ ↦ specs.folds_fault rows k ≡ None ] }
     {
         let order = row_order(rows, k, None)?;
         Ok(FoldPlan { rows: FoldRows::Ordered(order), count: k })
@@ -159,6 +164,7 @@ impl FoldPlan {
             (it : _) → result ≡ Ok it
             → (it.rows ≡ Ordered (counts.shuffled rows seed (counts.counting 0 rows))) × (it.count ≡ k)
         }
+        ensures told { elim result [ Err error ↦ specs.folds_fault rows k ≡ Some error | Ok _ ↦ specs.folds_fault rows k ≡ None ] }
     {
         let order = row_order(rows, k, Some(seed))?;
         Ok(FoldPlan { rows: FoldRows::Ordered(order), count: k })
@@ -170,6 +176,8 @@ impl FoldPlan {
         ensures rows { (it : _) → result ≡ Ok it → specs.size it.rows ≡ length y.now }
         ensures count { (it : _) → result ≡ Ok it → it.count ≡ k }
         ensures balanced { (it : _) → result ≡ Ok it → specs.Balanced y.now it.rows it.count }
+        ensures dealt { (it : _) → result ≡ Ok it → specs.Stratified y.now k seed it.rows }
+        ensures told { elim result [ Err error ↦ specs.folds_fault (length y.now) k ≡ Some error | Ok _ ↦ specs.folds_fault (length y.now) k ≡ None ] }
     {
         let order = row_order(y.len(), k, Some(seed))?;
         let order = arranged(&order, &picked(y, &order));
@@ -257,6 +265,7 @@ impl FoldPlan {
         ensures train { (it : _) → result ≡ Ok it → it.train ≡ specs.trains self.now.rows self.now.count i }
         ensures there { (it : _) → result ≡ Ok it → i < self.now.count }
         ensures some { (it : _) → result ≡ Ok it → (0 < length it.test) × (0 < length it.train) }
+        ensures told { elim result [ Err error ↦ specs.fold_fault self.now.count i ≡ Some error | Ok _ ↦ specs.fold_fault self.now.count i ≡ None ] }
     {
         if i >= self.count { return Err(Error::InvalidSplit); }
         match &self.rows {

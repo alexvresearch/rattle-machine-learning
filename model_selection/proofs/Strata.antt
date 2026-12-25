@@ -3,7 +3,7 @@ mod Strata where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.model_selection.crate.proofs.Blocks use start-next, weighs, weighs-one, weighs-perm
-from Rattle.model_selection.specs use Arranged, Balanced, having, paired, Rises, seconds, start, tests
+from Rattle.model_selection.specs use Arranged, Balanced, having, paired, Rises, seconds, start, tests, turning
 from Rattle.model_selection.types use Ordered
 from RattleGenerated.Prelude use Some
 from native.Bool use eqb, ltb
@@ -62,10 +62,6 @@ start-width k n fold =
     let bump = by-below fold (n % k) in omega only (next, bump)
 
 -- ---- Folds in turn
-
-abbrev pub turning : (k base rows : ℕ) → List ℕ
-turning k base zero = []
-turning k base (suc rows) = base % k ∷ turning k (base + 1) rows
 
 pub turning-snoc : (k base rows : ℕ) → turning k base (rows + 1) ≡ turning k base rows ++ [ (base + rows) % k ]
 turning-snoc k base rows = ap (turning k base) (let up : rows + 1 ≡ suc rows = omega in up) ∙ grown base rows
@@ -348,7 +344,7 @@ second-at (pair ∷ rest) (suc i) row at = second-at rest i row at
 
 pub arranged-climbs : (y keys order out : List ℕ) → ((i row : ℕ) → get_elem? order i ≡ Some row → get_or keys i 0 ≡ get_or y row 0)
     → Arranged keys order out → Climbs y out
-arranged-climbs y keys order out keyed (pairs, same, rises, is) i j a b less at-a at-b =
+arranged-climbs y keys order out keyed (pairs, same, rises, is, _) i j a b less at-a at-b =
     let none : weighs (odd y) pairs ≡ 0 = sym (weighs-perm (odd y) same) ∙ even-pairs y keys order keyed in
     let label : (n row : ℕ) (pair : ℕ × ℕ) → get_elem? pairs n ≡ Some pair → pair.1 ≡ row → pair.0 ≡ get_or y row 0 =
       λ n row pair at is-row.
@@ -365,7 +361,7 @@ arranged-climbs y keys order out keyed (pairs, same, rises, is) i j a b less at-
 
 pub balanced : (y : List ℕ) (k : ℕ) (order out : List ℕ) → Climbs y order → length out ≡ length order
     → Arranged (turning k 0 (length order)) order out → Balanced y (Ordered out) k
-balanced y k order out climbs long (pairs, same, rises, is) label f g less-f less-g =
+balanced y k order out climbs long (pairs, same, rises, is, _) label f g less-f less-g =
     let of : (fold : ℕ) → fold < k → having label y (tests (Ordered out) k fold) ≡ weighs (mark label y fold) (dealt k 0 order) =
       λ fold less.
         ap (λ n. having label y (drop (start n k fold) (take (start n k (fold + 1)) out))) long

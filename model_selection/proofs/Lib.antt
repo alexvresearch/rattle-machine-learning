@@ -14,7 +14,7 @@ from RattleIeee.Float use binary64
 from Rattle.model_selection.crate.proofs.Scored use Done, done-next, Past, past-next
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total
-from Rattle.core.specs.Traits.Cmp use IsAtMost, IsTotalOrder, Less, nat_cmp
+from Rattle.core.specs.Traits.Cmp use Equal, IsAtMost, IsTotalOrder, Less, nat_cmp
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, same_or_not
 from Rattle.core.specs.Traits.Clone use all_equal, IsEquality, same as same-number
@@ -29,7 +29,10 @@ pub mod Scored
 from Rattle.model_selection.crate.proofs.Races use lead-keeps, lead-takes, ranked-next, real-of
 from RattleIeee.Compare use lt
 pub mod Strata
-from Rattle.model_selection.crate.proofs.Strata use arranged-climbs, balanced, below, turning, turning-long, turning-snoc
+from Rattle.model_selection.crate.proofs.Strata use arranged-climbs, balanced, below, turning-long, turning-snoc
+from Rattle.model_selection.specs use turning
+from Rattle.core.specs.Sequences.Sort use IsStable
+from Rattle.tables.specs.Faults use told-err, told-ok
 from Rattle.model_selection.crate.proofs.Blocks use block-at, is, one-fold, one-place, positions-at, put-other, put-same, weighs, weighs-perm
 from Rattle.model_selection.crate.proofs.Lists use
     back-below, counting-long, Each, each-snoc, front-below, once-below, once-long, read, rising-le, rising-one, rising-snoc,
@@ -99,6 +102,9 @@ by-key = record {
     congr = λ x y z. nat_total.congr x.0 y.0 z.0;
   }
 
+steady-of : {old new : List (ℕ × ℕ)} → IsStable (λ (x y : ℕ × ℕ). nat_cmp x.0 y.0) (record { old = old; new = new; }) → specs.Steady old new
+steady-of (from, there, up) = (from, there, λ i j a b less one two same. up i j a b less one two (let is : nat_cmp a.0 b.0 ≡ Equal = grind only same in is))
+
 at-most : (x y : ℕ) → IsAtMost nat_cmp x y → x ≤ y
 at-most x y most =
     let cases : (x ≤ y) ⊎ (y < x) = omega in
@@ -124,7 +130,8 @@ folds-arranged-returns-clause-by_key known =
     ( known.deref_mut.result.new
     , subst (λ it. Perm it known.deref_mut.result.new) old known.sort_by.ensures.permutes
     , (λ i j x y less at-x at-y. at-most x.0 y.0 (sorts.0 i j x y less at-x at-y))
-    , two.1 ∙ ap specs.seconds (take-all known.borrow-deref_mut.new known.loop-i-2.i (omega only (test, count)) ∙ sym known.deref_mut.ensures.after) )
+    , two.1 ∙ ap specs.seconds (take-all known.borrow-deref_mut.new known.loop-i-2.i (omega only (test, count)) ∙ sym known.deref_mut.ensures.after)
+    , subst (λ it. specs.Steady it known.deref_mut.result.new) old (steady-of sorts.1) )
 
 pub folds-impl-FoldPlan-stratified-loop-i-preserved : goal.folds-impl-FoldPlan-stratified-loop-i-preserved-goal
 folds-impl-FoldPlan-stratified-loop-i-preserved known =
@@ -177,6 +184,37 @@ folds-impl-FoldPlan-stratified-returns-clause-balanced known it is =
       (subst (λ it. specs.Arranged known.deref-5.result.now it known.arranged-order-2.result) known.deref-4.ensures.value known.arranged-order-2.ensures.by_key) in
     let long = Perm-length-eq known.arranged-order-2.ensures.same ∙ ap length known.deref-4.ensures.value in
     subst (λ plan. specs.Balanced y plan.rows plan.count) (ok-is is) (balanced y k order known.arranged-order-2.result climbs long dealt)
+
+pub folds-impl-FoldPlan-stratified-returns-clause-dealt : goal.folds-impl-FoldPlan-stratified-returns-clause-dealt-goal
+folds-impl-FoldPlan-stratified-returns-clause-dealt known it is =
+    let y = known.args.y.now in
+    let k = known.args.k in
+    let order = known.arranged-order.result in
+    let mixed = counts.shuffled (length y) known.args.seed (counts.counting 0 (length y)) in
+    let sized = known.len.ensures.value in
+    let drawn : known.in_ok-order.field-0 ≡ mixed =
+      known.row_order-order.ensures.mixed known.args.seed refl known.in_ok-order.field-0 known.in_ok-order.is
+        ∙ ap (λ n. counts.shuffled n known.args.seed (counts.counting 0 n)) sized in
+    let once-1 = known.row_order-order.ensures.once known.in_ok-order.field-0 known.in_ok-order.is in
+    let long-1 : length known.in_ok-order.field-0 ≡ length y = once-long known.len.result known.in_ok-order.field-0 once-1 ∙ sized in
+    let long-2 : length order ≡ length y =
+      Perm-length-eq known.arranged-order.ensures.same ∙ ap length known.deref.ensures.value ∙ long-1 in
+    let test = known.loop-i-test.is in
+    let count = known.len-3.ensures.value in
+    let inside = known.loop-i.invariant.0 in
+    let all : known.loop-i.i ≡ length y = omega only (test, count, inside, long-2) in
+    let turns : known.deref-5.result.now ≡ turning k 0 (length y) =
+      known.deref-5.ensures.value ∙ known.loop-i.invariant.1 ∙ ap (turning k 0) all in
+    let shown = known.deref-3.ensures.value in
+    let first = subst (λ it. specs.Arranged it mixed order) shown
+      (subst (λ it. specs.Arranged known.deref-3.result.now it order) (known.deref.ensures.value ∙ drawn) known.arranged-order.ensures.by_key) in
+    let second = subst (λ it. specs.Arranged it order known.arranged-order-2.result) turns
+      (subst (λ it. specs.Arranged known.deref-5.result.now it known.arranged-order-2.result) known.deref-4.ensures.value known.arranged-order-2.ensures.by_key) in
+    subst (λ plan. specs.Stratified y k known.args.seed plan.rows) (ok-is is)
+      ( known.picked.result, order
+      , known.picked.ensures.long ∙ ap length known.deref-2.ensures.value ∙ long-1
+      , subst (λ it. specs.Taken it y known.picked.result) (known.deref-2.ensures.value ∙ drawn) known.picked.ensures.taken
+      , first, second )
 
 pub folds-arranged-loop-i-2-preserved : goal.folds-arranged-loop-i-2-preserved-goal
 folds-arranged-loop-i-2-preserved known =
