@@ -2,7 +2,7 @@
 
 [Installation](docs/install.md) · [User guide](docs/README.md) · [Roadmap](ROADMAP.md) · [Project history](docs/history.md)
 
-## Unreleased
+## 0.4.0
 
 - Prove when each public function fails and which error it gives, from a
   matrix with the wrong shape to a damaged model file. Before, contracts only
@@ -13,6 +13,7 @@
   clauses for errors. Existing implementations don't have to change.
 - `./run` can use a [compiler that you built](docs/install.md#use-a-compiler-that-you-built)
   from Anthropic's source. Set `RATTLE_SOURCE` to the checkout.
+- Keep the public paths, results and saved model bytes of 0.3.0.
 
 ## 0.3.0
 

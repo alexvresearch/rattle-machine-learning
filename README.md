@@ -33,7 +33,7 @@ You can also [use a compiler that you built](docs/install.md#use-a-compiler-that
 from Anthropic's source, without Docker.
 
 ```sh
-git clone --branch v0.3.0 https://github.com/alexvresearch/rattle-machine-learning.git
+git clone --branch v0.4.0 https://github.com/alexvresearch/rattle-machine-learning.git
 cd rattle-machine-learning
 ./run
 ```

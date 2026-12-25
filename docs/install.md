@@ -6,7 +6,7 @@ Use Git, tar and Docker with Linux x86-64 and AVX2 support. On Apple silicon
 the Linux container runs under translation. The community macOS port is untested.
 
 ```sh
-git clone --branch v0.3.0 https://github.com/alexvresearch/rattle-machine-learning.git
+git clone --branch v0.4.0 https://github.com/alexvresearch/rattle-machine-learning.git
 cd rattle-machine-learning
 ./run
 ```
@@ -47,9 +47,9 @@ From this repository, run a program and check the proofs.
 ./run prove
 ```
 
-`RATTLE_SOURCE` is newer than v0.3.0. Use the `main` branch until the next
-release. The first run also compiles the standard library, and the
-first proof check covers the logic and the standard library too.
+`RATTLE_SOURCE` needs 0.4.0 or later. The first run also compiles the
+standard library, and the first proof check covers the logic and the
+standard library too.
 
 ## Add the library to a Rattle project
 
@@ -63,7 +63,7 @@ In your application's `MODULE.bazel`, declare the module.
 module(name = "sample")
 
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattle_machine_learning", version = "0.3.0")
+bazel_dep(name = "rattle_machine_learning", version = "0.4.0")
 local_path_override(
     module_name = "rattle_machine_learning",
     path = "../rattle-machine-learning",
