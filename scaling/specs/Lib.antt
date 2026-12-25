@@ -1,21 +1,26 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌^◌
 from Rattle.scaling.types use MeanImputer, StandardScaler
 from Rattle.tables.types use Matrix
 use Rattle.numeric.specs as numbers
 from Rattle.numeric.specs use number
 from Rattle.numeric.specs use zero as nought
 from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
-from RattleIeee.Compare use eq
+from RattleIeee.Compare use eq, le
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64, fin, is_nan
 from RattleIntegers.Integer use pos
 from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.counting.specs use Listed, Text
-from RattleGenerated.Prelude use Some
+from Rattle.tables.specs use finite_fault, fit_fault, infinite_fault, mapped, or_next, tabled, width_fault
+from Rattle.tables.types use Error
+from Rattle.tables.types.Error use Empty, FeatureMismatch, InvalidModel, MissingColumn, NonFinite, Shape, UnknownCategory
+from RattleGenerated.Prelude use None, Option, Some
 from RattleOwnership.References use RefValue
 from native.List use get_elem?, get_or, length
-from std.Bool use cond
-from std.List use List
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌||◌
+from std.Logic use ◌⊎◌
+from std.List use List, [], ◌∷◌
 from std.Path use ◌≡◌
 
 abbrev pub float : ℕ → Float
@@ -101,3 +106,66 @@ abbrev pub Filled : MeanImputer → Matrix → Matrix → Type 0
 Filled step x out =
     (out.height ≡ x.height) × (out.width ≡ x.width)
       × numbers.Cells (numbers.filled step.means) (λ out value. out ≡ value) x.values out.values
+
+-- ---- Why a step is refused. The first check that fails counts.
+
+abbrev pub unfinite : Option Error
+unfinite = Some NonFinite
+
+-- The scale of every column.
+abbrev pub scales_of : Matrix → List Float
+scales_of x = tabled (λ j. deviation x.height (running x.values x.width j x.height).1) 0 x.width
+
+abbrev pub scaler_fault : Matrix → Option Error
+scaler_fault x = or_next (fit_fault x.height x) (finite_fault (scales_of x))
+
+abbrev pub positive_fault : List Float → Option Error
+positive_fault [] = None
+positive_fault (scale ∷ rest) = cond (le scale nought) (Some InvalidModel) (positive_fault rest)
+
+abbrev pub scaler_parts_fault : List Float → List Float → Option Error
+scaler_parts_fault means scales =
+    cond (eqb (length means) 0 || not (eqb (length means) (length scales))) (Some InvalidModel) (positive_fault scales)
+
+abbrev pub scale_fault : StandardScaler → Matrix → Option Error
+scale_fault step x =
+    or_next (width_fault (length step.means) x) (finite_fault (mapped (numbers.standard step.means step.scales) 0 x.values))
+
+abbrev pub restore_fault : StandardScaler → Matrix → Option Error
+restore_fault step x =
+    or_next (width_fault (length step.means) x) (finite_fault (mapped (numbers.restored step.means step.scales) 0 x.values))
+
+-- A column mean that stops being finite within the first rows.
+abbrev pub means_fault : Matrix → ℕ → Option Error
+means_fault x zero = None
+means_fault x (suc rows) =
+    or_next (means_fault x rows) (finite_fault (tabled (λ j. (known x.values x.width j (suc rows)).1) 0 x.width))
+
+-- A column without a value.
+abbrev pub missing_fault : (ℕ → ℕ) → ℕ → ℕ → Option Error
+missing_fault count from zero = None
+missing_fault count from (suc more) = cond (eqb (count from) 0) (Some MissingColumn) (missing_fault count (suc from) more)
+
+abbrev pub imputer_fault : Matrix → Option Error
+imputer_fault x =
+    cond (eqb x.height 0) (Some Empty)
+      (or_next (means_fault x x.height) (missing_fault (λ j. (known x.values x.width j x.height).0) 0 x.width))
+
+abbrev pub imputer_parts_fault : List Float → Option Error
+imputer_parts_fault means = cond (eqb (length means) 0) (Some InvalidModel) None
+
+abbrev pub fill_fault : MeanImputer → Matrix → Option Error
+fill_fault step x =
+    cond (eqb x.width (length step.means)) (infinite_fault (mapped (numbers.filled step.means) 0 x.values)) (Some FeatureMismatch)
+
+abbrev pub encoder_fault : ℕ → Option Error
+encoder_fault labels = cond (eqb labels 0) (Some Empty) None
+
+abbrev pub table_fits : List Text → List (RefValue Text) → Bool
+table_fits names labels = ltb (length names * length labels) (2 ^ 64)
+
+abbrev pub EncodeRefused : Bool → List Text → List (RefValue Text) → Error → Type 0
+EncodeRefused ignore names labels error =
+    ((table_fits names labels ≡ false) × (error ≡ Shape))
+      ⊎ ((table_fits names labels ≡ true) × (ignore ≡ false) × (error ≡ UnknownCategory)
+          × (i : ℕ) × (label : Text) × (get_elem? labels i ≡ Some (record { now = label })) × (Listed label names → ⊥))

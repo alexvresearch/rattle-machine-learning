@@ -12,7 +12,9 @@ use tables::{Error, Matrix};
 ghost { use Rattle.counting.specs as texts };
 ghost { use Rattle.numeric.specs as numbers };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
-ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { use Rattle.tables.specs as faults };
+ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from std.Bool use false, true };
 ghost { from std.Logic use ◌↔◌ };
 ghost { from native.List use get_or, length };
@@ -65,19 +67,31 @@ fn spread(x: &Matrix) -> (Vec<f64>, Vec<f64>)
     (means, squares)
 }
 
+/// The scale for one sum of squared distances. A constant column gets one.
+#[inline(always)]
+fn deviation(square: f64, rows: MaybeNan<f64>) -> f64
+    ensures { (count : ℕ) → rows ≡ specs.float count → numbers.number result ≡ specs.deviation count square }
+{
+    let root = plain((MaybeNan::new(square) / rows).sqrt());
+    if root == 0.0 { 1.0 } else { root }
+}
+
 /// Turn sums of squared distances into scales. `None` if one is not finite.
 fn deviations(squares: &[f64], rows: usize) -> Option<Vec<f64>>
     ensures kept {
         (it : _) → result ≡ Some it
         → numbers.Cells (λ _ value. specs.deviation rows value) (λ out value. numbers.number out ≡ value) squares.now it
     }
+    ensures told {
+        faults.finite_fault (faults.mapped (λ _ value. specs.deviation rows value) 0 squares.now)
+          ≡ elim result [ None ↦ specs.unfinite | Some _ ↦ None ]
+    }
 {
     let rows: MaybeNan<f64> = FloatCast::cast(rows);
     let mut out = Vec::with_capacity(squares.len());
     let mut i = 0usize;
     while i < squares.len() {
-        let root = plain((MaybeNan::new(squares[i]) / rows).sqrt());
-        let scale = if root == 0.0 { 1.0 } else { root };
+        let scale = deviation(squares[i], rows);
         if !scale.is_finite() {
             return None;
         }
@@ -108,6 +122,7 @@ impl StandardScaler {
             → numbers.number (get_or it.scales j numbers.zero)
               ≡ specs.deviation x.now.height (specs.running x.now.values x.now.width j x.now.height).1
         }
+        ensures told { elim result [ Err error ↦ specs.scaler_fault x.now ≡ Some error | Ok _ ↦ specs.scaler_fault x.now ≡ None ] }
     {
         x.check_fit(x.rows())?;
         let (means, squares) = spread(x);
@@ -120,14 +135,17 @@ impl StandardScaler {
     /// Restore a scaler from saved values.
     pub fn from_parts(means: Vec<f64>, scales: Vec<f64>) -> Result<Self, Error>
         ensures kept { (it : _) → result ≡ Ok it → (it.means ≡ means) × (it.scales ≡ scales) }
+        ensures told { elim result [ Err error ↦ specs.scaler_parts_fault means scales ≡ Some error | Ok _ ↦ specs.scaler_parts_fault means scales ≡ None ] }
     {
         if means.is_empty() || means.len() != scales.len() {
             return Err(Error::InvalidModel);
         }
-        for scale in &scales {
-            if *scale <= 0.0 {
+        let mut i = 0usize;
+        while i < scales.len() {
+            if scales[i] <= 0.0 {
                 return Err(Error::InvalidModel);
             }
+            i += 1;
         }
         Ok(StandardScaler { means, scales })
     }
@@ -146,6 +164,7 @@ impl StandardScaler {
             (it : _) → result ≡ Ok it
             → numbers.Cells (numbers.standard self.now.means self.now.scales) (λ out value. numbers.number out ≡ value) x.now.values it.values
         }
+        ensures told { elim result [ Err error ↦ specs.scale_fault self.now x.now ≡ Some error | Ok _ ↦ specs.scale_fault self.now x.now ≡ None ] }
     {
         x.check_width(self.means.len())?;
         let output = Matrix::new(x.rows(), x.cols(), numeric::standardize(x.data(), &self.means, &self.scales))?;
@@ -159,6 +178,7 @@ impl StandardScaler {
             (it : _) → result ≡ Ok it
             → numbers.Cells (numbers.restored self.now.means self.now.scales) (λ out value. numbers.number out ≡ value) x.now.values it.values
         }
+        ensures told { elim result [ Err error ↦ specs.restore_fault self.now x.now ≡ Some error | Ok _ ↦ specs.restore_fault self.now x.now ≡ None ] }
     {
         x.check_width(self.means.len())?;
         let output = Matrix::new(x.rows(), x.cols(), numeric::restore(x.data(), &self.means, &self.scales))?;
@@ -179,6 +199,14 @@ fn learn(counts: &mut Vec<usize>, means: &mut Vec<f64>, row: &[f64], limit: usiz
     ensures steps {
         result ≡ true → (j : ℕ) → j < length row.now
         → specs.seen counts.new means.new j ≡ specs.learned (get_or row.now j numbers.zero) (specs.seen counts.old means.old j)
+    }
+    ensures steady {
+        result ≡ true → ((j : ℕ) → j < length row.now → is_finite (get_or means.old j numbers.zero) ≡ true)
+        → (j : ℕ) → j < length row.now → is_finite (get_or means.new j numbers.zero) ≡ true
+    }
+    ensures broken {
+        result ≡ false → (j : ℕ) × (j < length row.now)
+          × (is_finite (specs.learned (get_or row.now j numbers.zero) (specs.seen counts.old means.old j)).1 ≡ false)
     }
 {
     let mut j = 0usize;
@@ -215,6 +243,7 @@ impl MeanImputer {
             → (0 < (specs.known x.now.values x.now.width j x.now.height).0)
               × (numbers.number (get_or it.means j numbers.zero) ≡ (specs.known x.now.values x.now.width j x.now.height).1)
         }
+        ensures told { elim result [ Err error ↦ specs.imputer_fault x.now ≡ Some error | Ok _ ↦ specs.imputer_fault x.now ≡ None ] }
     {
         if x.rows() == 0 {
             return Err(Error::Empty);
@@ -241,6 +270,7 @@ impl MeanImputer {
     /// Restore an imputer from saved values.
     pub fn from_parts(means: Vec<f64>) -> Result<Self, Error>
         ensures kept { (it : _) → result ≡ Ok it → it.means ≡ means }
+        ensures told { elim result [ Err error ↦ specs.imputer_parts_fault means ≡ Some error | Ok _ ↦ specs.imputer_parts_fault means ≡ None ] }
     {
         if means.is_empty() {
             return Err(Error::InvalidModel);
@@ -258,6 +288,7 @@ impl MeanImputer {
             (it : _) → result ≡ Ok it
             → numbers.Cells (numbers.filled self.now.means) (λ out value. out ≡ value) x.now.values it.values
         }
+        ensures told { elim result [ Err error ↦ specs.fill_fault self.now x.now ≡ Some error | Ok _ ↦ specs.fill_fault self.now x.now ≡ None ] }
     {
         if x.cols() != self.means.len() {
             return Err(Error::FeatureMismatch);
@@ -271,6 +302,7 @@ impl MeanImputer {
 pub struct OneHotEncoder {
     categories: Vec<String>,
     ghost alphabetical: { texts.Alphabetical categories },
+    ghost some: { 0 < length categories },
 }
 
 impl OneHotEncoder {
@@ -279,6 +311,7 @@ impl OneHotEncoder {
             (it : _) → result ≡ Ok it
             → (text : texts.Text) → texts.Listed text it.categories ↔ texts.Listed (record { now = text }) labels.now
         }
+        ensures told { elim result [ Err error ↦ specs.encoder_fault (length labels.now) ≡ Some error | Ok _ ↦ specs.encoder_fault (length labels.now) ≡ None ] }
     {
         if labels.is_empty() {
             return Err(Error::Empty);
@@ -295,6 +328,7 @@ impl OneHotEncoder {
         ensures size { (it : _) → result ≡ Ok it → (it.height ≡ length labels.now) × (it.width ≡ length self.now.categories) }
         ensures cells { (it : _) → result ≡ Ok it → specs.Marked self.now.categories labels.now it.values }
         ensures known { (it : _) → result ≡ Ok it → specs.Known self.now.categories labels.now }
+        ensures told { elim result [ Err error ↦ specs.EncodeRefused false self.now.categories labels.now error | Ok _ ↦ specs.table_fits self.now.categories labels.now ≡ true ] }
     {
         self.encode(labels, false)
     }
@@ -303,6 +337,7 @@ impl OneHotEncoder {
     pub fn transform_or_zero(&self, labels: &[&str]) -> Result<Matrix, Error>
         ensures size { (it : _) → result ≡ Ok it → (it.height ≡ length labels.now) × (it.width ≡ length self.now.categories) }
         ensures cells { (it : _) → result ≡ Ok it → specs.Marked self.now.categories labels.now it.values }
+        ensures told { elim result [ Err error ↦ specs.EncodeRefused true self.now.categories labels.now error | Ok _ ↦ specs.table_fits self.now.categories labels.now ≡ true ] }
     {
         self.encode(labels, true)
     }
@@ -311,6 +346,7 @@ impl OneHotEncoder {
         ensures size { (it : _) → result ≡ Ok it → (it.height ≡ length labels.now) × (it.width ≡ length self.now.categories) }
         ensures cells { (it : _) → result ≡ Ok it → specs.Marked self.now.categories labels.now it.values }
         ensures known { ignore ≡ false → (it : _) → result ≡ Ok it → specs.Known self.now.categories labels.now }
+        ensures told { elim result [ Err error ↦ specs.EncodeRefused ignore self.now.categories labels.now error | Ok _ ↦ specs.table_fits self.now.categories labels.now ≡ true ] }
     {
         let width = self.categories.len();
         let Some(cells) = width.checked_mul(labels.len()) else {

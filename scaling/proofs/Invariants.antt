@@ -3,13 +3,15 @@ mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.scaling.crate.given {𝓁} as goal
 use Rattle.scaling.specs as specs
 use Rattle.numeric.specs as numbers
+use Rattle.tables.specs as faults
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from Rattle.scaling.crate.proofs.Cells use Partly
 from Rattle.scaling.crate.proofs.Marks use MarkedRows
 from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.counting.specs use Listed, Text
-from RattleGenerated.Prelude use Some
-from native.List use get_elem?, get_or, length
-from std.Bool use false
+from RattleGenerated.Prelude use None, Some
+from native.List use drop, get_elem?, get_or, length
+from std.Bool use false, true
 from std.Path use ◌≡◌
 
 abbrev pub absorb : goal.absorb-given {0}
@@ -37,7 +39,9 @@ spread = record {
 
 abbrev pub deviations : goal.deviations-given {0}
 deviations = record {
-  loop-i = λ now. Partly (λ _ value. specs.deviation now.args.rows value) (λ out value. numbers.number out ≡ value) now.squares.now now.out now.i;
+  loop-i = λ now. (faults.finite_fault (faults.mapped (λ _ value. specs.deviation now.args.rows value) now.i (drop now.i now.squares.now))
+      ≡ faults.finite_fault (faults.mapped (λ _ value. specs.deviation now.args.rows value) 0 now.squares.now))
+    × Partly (λ _ value. specs.deviation now.args.rows value) (λ out value. numbers.number out ≡ value) now.squares.now now.out now.i;
 }
 
 abbrev pub learn : goal.learn-given {0}
@@ -46,6 +50,8 @@ learn = record {
     inside : now.j ≤ length now.row.now;
     counts_long : length now.counts.old ≡ length now.row.now;
     means_long : length now.means.old ≡ length now.row.now;
+    steady : (k : ℕ) → k < now.j → ((k : ℕ) → k < length now.row.now → is_finite (get_or now.args.means.old k numbers.zero) ≡ true)
+      → is_finite (get_or now.means.old k numbers.zero) ≡ true;
     few : (k : ℕ) → k < now.j → get_or now.counts.old k 0 ≤ now.limit;
     room : (k : ℕ) → now.j ≤ k → k < length now.row.now → get_or now.counts.old k 0 < now.limit;
     done : (k : ℕ) → k < now.j → specs.seen now.counts.old now.means.old k
@@ -60,6 +66,8 @@ impl-MeanImputer-fit = record {
     inside : now.i ≤ now.x.now.height;
     counts_long : length now.counts ≡ now.x.now.width;
     means_long : length now.means ≡ now.x.now.width;
+    steady : (k : ℕ) → k < now.x.now.width → is_finite (get_or now.means k numbers.zero) ≡ true;
+    clean : specs.means_fault now.x.now now.i ≡ None;
     few : (k : ℕ) → k < now.x.now.width → get_or now.counts k 0 ≤ now.i;
     runs : (k : ℕ) → k < now.x.now.width
       → specs.seen now.counts now.means k ≡ specs.known now.x.now.values now.x.now.width k now.i;
@@ -75,8 +83,17 @@ impl-OneHotEncoder-encode = record {
   loop-i = λ now. record {
     inside : now.i ≤ length now.labels.now;
     long : length now.values ≡ length now.labels.now * now.width;
+    tame : faults.infinite_fault now.values ≡ None;
     rows : MarkedRows now.self.now.categories now.labels.now now.values now.width now.i;
     known : now.ignore ≡ false → (a : ℕ) (label : Text) → a < now.i
       → get_elem? now.labels.now a ≡ Some (record { now = label }) → Listed label now.self.now.categories;
+  };
+}
+
+abbrev pub impl-StandardScaler-from_parts : goal.impl-StandardScaler-from_parts-given {0}
+impl-StandardScaler-from_parts = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.scales;
+    clean : specs.positive_fault (drop now.i now.scales) ≡ specs.positive_fault now.scales;
   };
 }

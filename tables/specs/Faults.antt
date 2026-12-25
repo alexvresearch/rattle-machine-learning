@@ -2,12 +2,13 @@
 mod Faults where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌
 from Rattle.core.specs.Numbers.F64.Plain use is_finite, is_infinite
-from Rattle.tables.specs use finite_fault, infinite_fault, mapped, new_fault
+from Rattle.tables.specs use finite_fault, infinite_fault, mapped, new_fault, tabled
 from Rattle.tables.types use Error
 from Rattle.tables.types.Error use NonFinite
 from RattleGenerated.Prelude use None, Some
 from RattleIeee.Float use Float, canonicalize, fin, inf, nan
 from native.List use get_or, length
+from std.Bool use false, true
 from std.List use List, [], ◌∷◌
 from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, sym
 
@@ -65,3 +66,39 @@ cells-infinite gives z from (out ∷ outputs) (cell ∷ inputs) long each =
 -- A table of the right size is only refused for an infinite cell.
 pub new-sized : (rows cols : ℕ) (cells : List Float) → 0 < cols → rows * cols ≡ length cells → new_fault rows cols cells ≡ infinite_fault cells
 new-sized rows cols cells wide size = grind
+
+pub mapped-tabled : (gives : ℕ → Float → Float) (says : ℕ → Float) (z : Float) (from : ℕ) (inputs : List Float) (count : ℕ) → length inputs ≡ count
+    → ((i : ℕ) → i < count → gives (from + i) (get_or inputs i z) ≡ says (from + i))
+    → mapped gives from inputs ≡ tabled says from count
+mapped-tabled gives says z from [] zero long each = refl
+mapped-tabled gives says z from [] (suc count) long each = absurd (omega only long)
+mapped-tabled gives says z from (_ ∷ _) zero long each = absurd (omega only long)
+mapped-tabled gives says z from (cell ∷ inputs) (suc count) long each =
+    let same : from + 0 ≡ from = omega in
+    let first : gives from cell ≡ says from =
+      ap (λ it. gives it cell) (sym same) ∙ each 0 (omega) ∙ ap says same in
+    let rest = mapped-tabled gives says z (suc from) inputs count (omega only long)
+      (λ i below. let up : suc from + i ≡ from + suc i = omega in
+        ap (λ it. gives it (get_or inputs i z)) up ∙ each (suc i) (omega only below) ∙ ap says (sym up)) in
+    ap₂ (λ (a : Float) (b : List Float). a ∷ b) first rest
+
+pub tabled-clean : (says : ℕ → Float) (from count : ℕ) → ((i : ℕ) → i < count → is_finite (says (from + i)) ≡ true)
+    → finite_fault (tabled says from count) ≡ None
+tabled-clean says from zero each = refl
+tabled-clean says from (suc count) each =
+    let same : from + 0 ≡ from = omega in
+    let first = ap (λ it. is_finite (says it)) (sym same) ∙ each 0 (omega) in
+    let rest = tabled-clean says (suc from) count
+      (λ i below. let up : suc from + i ≡ from + suc i = omega in ap (λ it. is_finite (says it)) up ∙ each (suc i) (omega only below)) in
+    grind only (first, rest)
+
+pub tabled-broken : (says : ℕ → Float) (from count i : ℕ) → i < count → is_finite (says (from + i)) ≡ false
+    → finite_fault (tabled says from count) ≡ Some NonFinite
+tabled-broken says from zero i below bad = absurd (omega only below)
+tabled-broken says from (suc count) zero below bad =
+    let same : from + 0 ≡ from = omega in
+    let first = ap (λ it. is_finite (says it)) (sym same) ∙ bad in grind only first
+tabled-broken says from (suc count) (suc i) below bad =
+    let up : suc from + i ≡ from + suc i = omega in
+    let rest = tabled-broken says (suc from) count i (omega only below) (ap (λ it. is_finite (says it)) up ∙ bad) in
+    grind only rest

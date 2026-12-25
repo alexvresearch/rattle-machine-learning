@@ -10,22 +10,28 @@ from Rattle.scaling.crate.proofs.Cells use Partly, partly-next
 from Rattle.scaling.crate.proofs.Marks use all-zero, empty-row, marked-row, row-before
 from Rattle.scaling.crate.proofs.Rows use past, read, row-long, within
 from Rattle.scaling.specs use state
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, same_or_not
 from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
 from RattleIeee.Compare use eq
 from RattleIeee.Float use Float, binary64, fin, inf, is_nan, nan
-from native.List use drop, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-set, replicate, set, take
+from native.List use drop, drop_of_length-le, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-set, replicate, set, take
 from std.Bool use cond, false, true
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
-from Rattle.counting.specs use Alphabetical, Listed
+from Rattle.counting.specs use Alphabetical, Listed, Text
+from RattleOwnership.References use RefValue
 from Rattle.scaling.crate.proofs.Marks use MarkedRows
-from RattleGenerated.Prelude use Some
+from RattleGenerated.Prelude use Err, None, Ok, Option, Some
+use Rattle.tables.specs as faults
+from Rattle.tables.specs.Faults use cells-finite, cells-infinite, finite-kept, infinite-refused, mapped-tabled, new-sized, tabled-broken, tabled-clean
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use MissingColumn, NonFinite
+from Rattle.core.specs.Numbers.F64.Plain use is_finite, is_infinite
 from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
-pub ruleset default_tactic = (auto)
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le)
 
 pub absorb-loop-j-preserved : goal.absorb-loop-j-preserved-goal
 absorb-loop-j-preserved known =
@@ -139,31 +145,112 @@ eq-number (fin _ _ _) = refl
 eq-number (inf _) = refl
 eq-number (nan _ _ _) = refl
 
+pub deviation-returns : goal.deviation-returns-goal
+deviation-returns known count many =
+    let square = known.args.square in
+    let root = sqrt binary64 (div binary64 (numbers.number square) (specs.float count)) in
+    let is : numbers.number known.plain-root.result ≡ root =
+      known.plain-root.ensures.value ∙ known.sqrt.ensures.value
+        ∙ ap (sqrt binary64) (ap₂ (div binary64) known.new.ensures.value many) in
+    let test : eq root numbers.zero ≡ eq known.plain-root.result numbers.zero =
+      ap (λ it. eq it numbers.zero) (sym is) ∙ eq-number known.plain-root.result in
+    elim known.if-root-eq0.branch [
+      | inl way ↦ ap numbers.number way.value-is
+          ∙ ap (λ it. cond it (specs.float 1) root) (sym (test ∙ way.if-root-eq0.is))
+      | inr way ↦ ap numbers.number way.value-is ∙ is
+          ∙ ap (λ it. cond it (specs.float 1) root) (sym (test ∙ way.if-root-eq0.is))
+      ]
+
+finite-number : (x : Float) → is_finite (numbers.number x) ≡ is_finite x
+finite-number (fin _ _ _) = refl
+finite-number (inf _) = refl
+finite-number (nan _ _ _) = refl
+
+same-finite : (a b : Float) → numbers.number a ≡ numbers.number b → is_finite a ≡ is_finite b
+same-finite a b same = sym (finite-number a) ∙ ap is_finite same ∙ finite-number b
+
+number-twice : (x : Float) → numbers.number (numbers.number x) ≡ numbers.number x
+number-twice (fin _ _ _) = refl
+number-twice (inf _) = refl
+number-twice (nan _ _ _) = refl
+
+-- The first of the cells that are left decides whether all of them are finite.
+abbrev pub rest_of : ℕ → List Float → ℕ → Option Error
+rest_of rows squares i = faults.finite_fault (faults.mapped (λ _ value. specs.deviation rows value) i (drop i squares))
+
+rest-next : (rows : ℕ) (squares : List Float) (i : ℕ) (square : Float) → get_elem? squares i ≡ Some square
+    → rest_of rows squares i ≡ cond (is_finite (specs.deviation rows square)) (rest_of rows squares (i + 1)) (Some NonFinite)
+rest-next rows squares i square at =
+    ap (λ it. faults.finite_fault (faults.mapped (λ _ value. specs.deviation rows value) i it)) (drop_next squares i at)
+      ∙ ap (λ it. cond (is_finite (specs.deviation rows square))
+          (faults.finite_fault (faults.mapped (λ _ value. specs.deviation rows value) it (drop (i + 1) squares))) (Some NonFinite))
+        (let up : suc i ≡ i + 1 = omega in up)
+
 pub deviations-loop-i-preserved : goal.deviations-loop-i-preserved-goal
 deviations-loop-i-preserved known =
     let i = known.loop-i.i in
     let squares = known.args.squares.now in
     let rows = known.args.rows in
-    let square = get_or squares i numbers.zero in
-    let root = sqrt binary64 (div binary64 (numbers.number square) (specs.float rows)) in
-    let is : numbers.number known.plain-root.result ≡ root =
-      known.plain-root.ensures.value ∙ known.sqrt.ensures.value
-        ∙ ap (sqrt binary64) (ap₂ (div binary64)
-            (known.new.ensures.value ∙ ap numbers.number (sym (read squares i known.element-squares.value numbers.zero known.element-squares.is)))
-            known.cast-rows.ensures.value) in
-    let test : eq root numbers.zero ≡ eq known.plain-root.result numbers.zero =
-      ap (λ it. eq it numbers.zero) (sym is) ∙ eq-number known.plain-root.result in
-    let gives : numbers.number known.if-root-eq0.scale ≡ specs.deviation rows square =
-      elim known.if-root-eq0.branch [
-        | inl way ↦ ap numbers.number way.scale-is
-            ∙ ap (λ it. cond it (specs.float 1) root) (sym (test ∙ way.if-root-eq0.is))
-        | inr way ↦ ap numbers.number way.scale-is ∙ is
-            ∙ ap (λ it. cond it (specs.float 1) root) (sym (test ∙ way.if-root-eq0.is))
-        ] in
-    subst (λ it. Partly (λ _ value. specs.deviation rows value) (λ out value. numbers.number out ≡ value) squares it known.i.result) (sym known.push.ensures.value)
-      (subst (λ it. Partly (λ _ value. specs.deviation rows value) (λ out value. numbers.number out ≡ value) squares (known.loop-i.out ++ [ known.if-root-eq0.scale ]) it) (sym known.i.is)
-        (partly-next (λ _ value. specs.deviation rows value) (λ out value. numbers.number out ≡ value) squares known.loop-i.out i known.if-root-eq0.scale
-          known.loop-i.invariant (at_bound squares i known.element-squares.is) gives))
+    let old = known.loop-i.invariant in
+    let gives : numbers.number known.deviation-scale.result ≡ specs.deviation rows (get_or squares i numbers.zero) =
+      known.deviation-scale.ensures.value rows known.cast-rows.ensures.value
+        ∙ ap (specs.deviation rows) (sym (read squares i known.element-squares.value numbers.zero known.element-squares.is)) in
+    let fine : is_finite (specs.deviation rows known.element-squares.value) ≡ true =
+      ap is_finite (sym (known.deviation-scale.ensures.value rows known.cast-rows.ensures.value)) ∙ finite-number known.deviation-scale.result
+        ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is in
+    ( ap (rest_of rows squares) known.i.is
+        ∙ ap (λ it. cond it (rest_of rows squares (i + 1)) (Some NonFinite)) (sym fine)
+        ∙ sym (rest-next rows squares i known.element-squares.value known.element-squares.is) ∙ old.0
+    , subst (λ it. Partly (λ _ value. specs.deviation rows value) (λ out value. numbers.number out ≡ value) squares it known.i.result) (sym known.push.ensures.value)
+        (subst (λ it. Partly (λ _ value. specs.deviation rows value) (λ out value. numbers.number out ≡ value) squares (known.loop-i.out ++ [ known.deviation-scale.result ]) it) (sym known.i.is)
+          (partly-next (λ _ value. specs.deviation rows value) (λ out value. numbers.number out ≡ value) squares known.loop-i.out i known.deviation-scale.result
+            old.1 (at_bound squares i known.element-squares.is) gives)) )
+
+pub deviations-returns-then-not-is_finite-clause-told : goal.deviations-returns-then-not-is_finite-clause-told-goal
+deviations-returns-then-not-is_finite-clause-told known =
+    let i = known.loop-i.i in
+    let squares = known.args.squares.now in
+    let rows = known.args.rows in
+    let bad : is_finite (specs.deviation rows known.element-squares.value) ≡ false =
+      ap is_finite (sym (known.deviation-scale.ensures.value rows known.cast-rows.ensures.value)) ∙ finite-number known.deviation-scale.result
+        ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is in
+    sym known.loop-i.invariant.0 ∙ rest-next rows squares i known.element-squares.value known.element-squares.is
+      ∙ ap (λ it. cond it (rest_of rows squares (i + 1)) (Some NonFinite)) bad
+
+pub deviations-returns-clause-told : goal.deviations-returns-clause-told-goal
+deviations-returns-clause-told known =
+    let i = known.loop-i.i in
+    let squares = known.args.squares.now in
+    let over : drop i squares ≡ [] = drop_of_length-le squares (omega only (known.loop-i-test.is, known.len-2.ensures.value)) in
+    sym known.loop-i.invariant.0
+      ∙ ap (λ it. faults.finite_fault (faults.mapped (λ _ value. specs.deviation known.args.rows value) i it)) over
+
+-- The scales of a table's sums are the scales of its columns.
+scales-same : (x : Matrix) (means squares : List Float) (rows : ℕ) → rows ≡ x.height → length squares ≡ x.width
+    → ((j : ℕ) → j < x.width → state means squares j ≡ specs.running x.values x.width j x.height)
+    → faults.finite_fault (faults.mapped (λ _ value. specs.deviation rows value) 0 squares) ≡ faults.finite_fault (specs.scales_of x)
+scales-same x means squares rows tall long runs =
+    ap faults.finite_fault (mapped-tabled (λ _ value. specs.deviation rows value)
+      (λ j. specs.deviation x.height (specs.running x.values x.width j x.height).1) numbers.zero 0 squares x.width long
+      (λ i below.
+        let sum = ap (λ it. it.1) (runs i below) in
+        ap (λ it. specs.deviation it (get_or squares i numbers.zero)) tall
+          ∙ ap (λ it. cond (eq (sqrt binary64 (div binary64 it (specs.float x.height))) numbers.zero) (specs.float 1)
+              (sqrt binary64 (div binary64 it (specs.float x.height))))
+            (sym (number-twice (get_or squares i numbers.zero)) ∙ ap numbers.number sum)
+          ∙ ap (λ it. specs.deviation x.height (specs.running x.values x.width it x.height).1) (let same : i ≡ 0 + i = omega in same)))
+
+pub impl-StandardScaler-fit-returns-else-deviations-clause-told : goal.impl-StandardScaler-fit-returns-else-deviations-clause-told-goal
+impl-StandardScaler-fit-returns-else-deviations-clause-told known =
+    let same = scales-same known.args.x.now known.spread-means.result.0 known.spread-means.result.1 known.rows-2.result known.rows-2.ensures.value
+      known.spread-means.ensures.squares_long known.spread-means.ensures.runs in
+    grind (same, known.check_fit.ensures.told, known.deviations-scales.ensures.told, known.deref.ensures.value, known.rows.ensures.value)
+
+pub impl-StandardScaler-fit-returns-clause-told : goal.impl-StandardScaler-fit-returns-clause-told-goal
+impl-StandardScaler-fit-returns-clause-told known =
+    let same = scales-same known.args.x.now known.spread-means.result.0 known.spread-means.result.1 known.rows-2.result known.rows-2.ensures.value
+      known.spread-means.ensures.squares_long known.spread-means.ensures.runs in
+    grind (same, known.check_fit.ensures.told, known.deviations-scales.ensures.told, known.deref.ensures.value, known.rows.ensures.value)
 
 pub learn-overflow_add-count : goal.learn-overflow_add-count-goal
 learn-overflow_add-count known =
@@ -192,7 +279,9 @@ learn-loop-j-preserved known =
         × ((k : ℕ) → (k ≡ j → ⊥) → specs.seen known.if-not-is_nan.counts known.if-not-is_nan.means k ≡ specs.seen counts means k)
         × (length known.if-not-is_nan.counts ≡ length counts)
         × (length known.if-not-is_nan.means ≡ length means)
-        × (get_or known.if-not-is_nan.counts j 0 ≤ limit) =
+        × (get_or known.if-not-is_nan.counts j 0 ≤ limit)
+        × (((k : ℕ) → k < length row → is_finite (get_or known.args.means.old k numbers.zero) ≡ true)
+            → is_finite (get_or known.if-not-is_nan.means j numbers.zero) ≡ true) =
       elim known.if-not-is_nan.branch [
         | inl way ↦
             let counts-in : j < length counts = omega only (row-in, before.counts_long) in
@@ -232,7 +321,10 @@ learn-loop-j-preserved known =
                   ∙ get_or-set-ne means j k way.plain-moved.result numbers.zero (λ same. apart (sym same))))
             , ap length counts-now ∙ length-set counts j way.count.result
             , ap length means-now ∙ length-set means j way.plain-moved.result
-            , omega only (now-count, room) )
+            , omega only (now-count, room)
+            , λ _. ap (λ it. is_finite (get_or it j numbers.zero)) means-now
+                ∙ ap is_finite (get_or-set_same means j way.plain-moved.result numbers.zero means-in)
+                ∙ sym way.is_finite.ensures.value ∙ way.if-not-is_finite.is )
         | inr way ↦
             let gone : is_nan value ≡ true =
               ap is_nan cell ∙ sym known.is_nan.ensures.value ∙ way.if-not-is_nan.is in
@@ -245,7 +337,10 @@ learn-loop-j-preserved known =
             , (λ k apart. ap (λ it. it k) same)
             , ap length way.counts-is
             , ap length way.means-is
-            , (let kept = ap (λ it. get_or it j 0) way.counts-is in omega only (kept, room)) )
+            , (let kept = ap (λ it. get_or it j 0) way.counts-is in omega only (kept, room))
+            , λ all. ap (λ it. is_finite (get_or it j numbers.zero)) way.means-is
+                ∙ same-finite (get_or means j numbers.zero) (get_or known.args.means.old j numbers.zero) (ap (λ it. it.1) (before.rest j omega))
+                ∙ all j row-in )
         ] in
     let first = moved.0 in
     let others = moved.1 in
@@ -253,6 +348,11 @@ learn-loop-j-preserved known =
       inside = omega only (row-in, next);
       counts_long = moved.2 ∙ before.counts_long;
       means_long = moved.3 ∙ before.means_long;
+      steady = λ k below all. elim (same_or_not k j) [
+        | inl same ↦ subst (λ it. is_finite (get_or known.if-not-is_nan.means it numbers.zero) ≡ true) (sym same) (moved.5 all)
+        | inr apart ↦ same-finite (get_or known.if-not-is_nan.means k numbers.zero) (get_or means k numbers.zero) (ap (λ it. it.1) (others k apart))
+            ∙ before.steady k (omega only (below, next, apart)) all
+        ];
       few = λ k below. elim (same_or_not k j) [
         | inl same ↦ subst (λ it. get_or known.if-not-is_nan.counts it 0 ≤ limit) (sym same) moved.4
         | inr apart ↦
@@ -296,10 +396,22 @@ impl-MeanImputer-fit-loop-i-init known =
       inside = omega;
       counts_long = counts.len ∙ wide;
       means_long = means.len ∙ wide-2;
+      steady = λ k below. ap is_finite (ap (λ it. get_or it k numbers.zero) means.elements ∙ zeros known.vec!cols-2.result k (omega only (below, wide-2)));
+      clean = refl;
       few = λ k below. let none = count k below in omega only none;
       runs = λ k below. ap₂ (λ a b. (a, numbers.number b)) (count k below)
         (ap (λ it. get_or it k numbers.zero) means.elements ∙ zeros known.vec!cols-2.result k (omega only (below, wide-2)));
     }
+
+-- What a row did to one column of the running counts and means.
+row-learned : (x : Matrix) (counts : List ℕ) (means : List Float) (i k : ℕ) (row : List Float) → i < x.height → k < x.width
+    → row ≡ take x.width (drop (i * x.width) x.values)
+    → specs.seen counts means k ≡ specs.known x.values x.width k i
+    → specs.learned (get_or row k numbers.zero) (specs.seen counts means k) ≡ specs.known x.values x.width k (suc i)
+row-learned x counts means i k row tall below same runs =
+    ap₂ specs.learned
+      (ap (λ it. get_or it k numbers.zero) same ∙ within x.width k (drop (i * x.width) x.values) numbers.zero below ∙ past (i * x.width) k x.values numbers.zero)
+      runs
 
 pub impl-MeanImputer-fit-loop-i-preserved : goal.impl-MeanImputer-fit-loop-i-preserved-goal
 impl-MeanImputer-fit-loop-i-preserved known =
@@ -309,22 +421,116 @@ impl-MeanImputer-fit-loop-i-preserved known =
     let tall : i < x.height = omega only (known.loop-i-test.is, known.rows-2.ensures.value) in
     let long = ap length known.row.ensures.value ∙ row-long x.values x.height x.width i known.ranges.x-invariant.shape tall in
     let went = known.if-not-learn.is in
+    let next : suc i ≡ known.i.result = omega only known.i.is in
+    let ran : (k : ℕ) → k < x.width → specs.seen known.borrow-learn.new known.borrow-learn-2.new k ≡ specs.known x.values x.width k (suc i) =
+      λ k below. known.learn.ensures.steps went k (omega only (below, long))
+        ∙ row-learned x known.loop-i.counts known.loop-i.means i k known.row.result.now tall below known.row.ensures.value (before.runs k below) in
+    let steady : (k : ℕ) → k < x.width → is_finite (get_or known.borrow-learn-2.new k numbers.zero) ≡ true =
+      λ k below. known.learn.ensures.steady went (λ j inside. before.steady j (omega only (inside, long))) k (omega only (below, long)) in
+    let clean : specs.means_fault x (suc i) ≡ None =
+      ap₂ faults.or_next before.clean (tabled-clean (λ j. (specs.known x.values x.width j (suc i)).1) 0 x.width
+        (λ k below. let same : 0 + k ≡ k = omega in
+          ap (λ it. is_finite (specs.known x.values x.width it (suc i)).1) same
+            ∙ ap (λ it. is_finite it.1) (sym (ran k below)) ∙ finite-number (get_or known.borrow-learn-2.new k numbers.zero) ∙ steady k below)) in
     record {
       inside = omega only (tall, known.i.is);
       counts_long = known.learn.ensures.counts_long ∙ long;
       means_long = known.learn.ensures.means_long ∙ long;
+      steady = steady;
+      clean = subst (λ it. specs.means_fault x it ≡ None) next clean;
       few = λ k below.
         let small = known.learn.ensures.few went k (omega only (below, long)) in omega only (small, known.i.is);
-      runs = λ k below.
-        let cell : get_or known.row.result.now k numbers.zero ≡ specs.cell x.values x.width i k =
-          ap (λ it. get_or it k numbers.zero) known.row.ensures.value
-            ∙ within x.width k (drop (i * x.width) x.values) numbers.zero below
-            ∙ past (i * x.width) k x.values numbers.zero in
-        let next : i + 1 ≡ suc i = omega in
-        known.learn.ensures.steps went k (omega only (below, long))
-          ∙ ap₂ specs.learned cell (before.runs k below)
-          ∙ ap (specs.known x.values x.width k) (sym (known.i.is ∙ next));
+      runs = λ k below. ran k below ∙ ap (specs.known x.values x.width k) next;
     }
+
+-- A mean that stopped being finite stays the reason.
+means-last : (x : Matrix) (error : Error) (rows more : ℕ) → specs.means_fault x rows ≡ Some error → specs.means_fault x (more + rows) ≡ Some error
+means-last x error rows zero is = ap (specs.means_fault x) (let same : 0 + rows ≡ rows = omega in same) ∙ is
+means-last x error rows (suc more) is =
+    ap (specs.means_fault x) (let same : suc more + rows ≡ suc (more + rows) = omega in same)
+      ∙ ap (λ it. faults.or_next it (faults.finite_fault (faults.tabled (λ j. (specs.known x.values x.width j (suc (more + rows))).1) 0 x.width)))
+          (means-last x error rows more is)
+
+pub impl-MeanImputer-fit-returns-then-not-learn-clause-told : goal.impl-MeanImputer-fit-returns-then-not-learn-clause-told-goal
+impl-MeanImputer-fit-returns-then-not-learn-clause-told known =
+    let i = known.loop-i.i in
+    let x = known.args.x.now in
+    let before = known.loop-i.invariant in
+    let tall : i < x.height = omega only (known.loop-i-test.is, known.rows-2.ensures.value) in
+    let long = ap length known.row.ensures.value ∙ row-long x.values x.height x.width i known.ranges.x-invariant.shape tall in
+    let (k, inside, bad) = known.learn.ensures.broken known.if-not-learn.is in
+    let below : k < x.width = omega only (inside, long) in
+    let ran = row-learned x known.loop-i.counts known.loop-i.means i k known.row.result.now tall below known.row.ensures.value (before.runs k below) in
+    let broken : specs.means_fault x (suc i) ≡ Some NonFinite =
+      ap₂ faults.or_next before.clean (tabled-broken (λ j. (specs.known x.values x.width j (suc i)).1) 0 x.width k below
+        (let same : 0 + k ≡ k = omega in
+          ap (λ it. is_finite (specs.known x.values x.width it (suc i)).1) same ∙ ap (λ it. is_finite it.1) (sym ran) ∙ bad)) in
+    let last = means-last x NonFinite (suc i) (x.height - suc i) broken in
+    let same : (x.height - suc i) + suc i ≡ x.height = omega only tall in
+    let whole : specs.means_fault x x.height ≡ Some NonFinite = sym (ap (specs.means_fault x) same) ∙ last in
+    grind only (whole, known.if-rows-eq0.is, known.rows.ensures.value)
+
+missing-none : (count : ℕ → ℕ) (from more : ℕ) → ((k : ℕ) → k < more → 0 < count (from + k)) → specs.missing_fault count from more ≡ None
+missing-none count from zero each = refl
+missing-none count from (suc more) each =
+    let same : from + 0 ≡ from = omega in
+    let first : 0 < count from = subst (λ it. 0 < count it) same (each 0 (omega)) in
+    let rest = missing-none count (suc from) more
+      (λ k below. let up : from + suc k ≡ suc from + k = omega in subst (λ it. 0 < count it) up (each (suc k) (omega only below))) in
+    grind only (first, rest)
+
+missing-some : (count : ℕ → ℕ) (from more k : ℕ) → k < more → count (from + k) ≡ 0 → specs.missing_fault count from more ≡ Some MissingColumn
+missing-some count from zero k below none = absurd (omega only below)
+missing-some count from (suc more) zero below none =
+    let same : from + 0 ≡ from = omega in
+    let first = ap count (sym same) ∙ none in grind only first
+missing-some count from (suc more) (suc k) below none =
+    let up : suc from + k ≡ from + suc k = omega in
+    let rest = missing-some count (suc from) more k (omega only below) (ap count up ∙ none) in grind only rest
+
+pub impl-MeanImputer-fit-returns-then-deref-eq0-clause-told : goal.impl-MeanImputer-fit-returns-then-deref-eq0-clause-told-goal
+impl-MeanImputer-fit-returns-then-deref-eq0-clause-told known =
+    let x = known.args.x.now in
+    let j = known.loop-j.j in
+    let before = known.loop-i.invariant in
+    let done : known.loop-i.i ≡ x.height = omega only (known.loop-i-test.is, known.rows-2.ensures.value, before.inside) in
+    let below : j < x.width = omega only (known.loop-j-test.is, known.len.ensures.value, before.counts_long) in
+    let held : get_or known.loop-i.counts j 0 ≡ 0 =
+      ap (λ it. get_or it j 0) (sym known.deref.ensures.value)
+        ∙ read known.deref.result.now j known.element-value.value 0 known.element-value.is ∙ known.if-deref-eq0.is in
+    let none = missing-some (λ j. (specs.known x.values x.width j x.height).0) 0 x.width j below
+      (let same : 0 + j ≡ j = omega in
+        ap (λ it. (specs.known x.values x.width it x.height).0) same
+          ∙ ap (λ it. (specs.known x.values x.width j it).0) (sym done) ∙ ap (λ it. it.0) (sym (before.runs j below)) ∙ held) in
+    let clean = ap (specs.means_fault x) (sym done) ∙ before.clean in
+    grind only (none, clean, known.if-rows-eq0.is, known.rows.ensures.value)
+
+pub impl-MeanImputer-fit-returns-clause-told : goal.impl-MeanImputer-fit-returns-clause-told-goal
+impl-MeanImputer-fit-returns-clause-told known =
+    let x = known.args.x.now in
+    let before = known.loop-i.invariant in
+    let done : known.loop-i.i ≡ x.height = omega only (known.loop-i-test.is, known.rows-2.ensures.value, before.inside) in
+    let none = missing-none (λ j. (specs.known x.values x.width j x.height).0) 0 x.width
+      (λ k below. let same : k ≡ 0 + k = omega in
+        subst (λ it. 0 < (specs.known x.values x.width it x.height).0) same
+          (subst (λ it. 0 < (specs.known x.values x.width k it).0) done
+            (subst (λ it. 0 < it.0) (before.runs k below)
+              (known.loop-j.invariant.some k (omega only (below, known.loop-j-test.is, known.len.ensures.value, before.counts_long)))))) in
+    let clean = ap (specs.means_fault x) (sym done) ∙ before.clean in
+    grind only (none, clean, known.if-rows-eq0.is, known.rows.ensures.value)
+
+-- How a new table made from another one can be refused.
+made-fault : (x : Matrix) (gives : ℕ → Float → Float) (rows cols : ℕ) (table out : List Float)
+    → table ≡ x.values → rows ≡ x.height → cols ≡ x.width → 0 < x.width → x.height * x.width ≡ length x.values
+    → numbers.Cells gives (λ out value. numbers.number out ≡ value) table out
+    → (faults.new_fault rows cols out ≡ faults.infinite_fault out)
+        × (faults.finite_fault out ≡ faults.finite_fault (faults.mapped gives 0 x.values))
+made-fault x gives rows cols table out same tall wide some shape cells =
+    ( new-sized rows cols out (omega only (wide, some))
+        (ap₂ (λ (a b : ℕ). a * b) tall wide ∙ shape ∙ sym (ap length same) ∙ sym cells.0)
+    , cells-finite gives numbers.zero 0 out table cells.0
+        (λ i below. cells.1 i below ∙ ap (λ it. gives it (get_or table i numbers.zero)) (let zeroth : i ≡ 0 + i = omega in zeroth))
+        ∙ ap (λ it. faults.finite_fault (faults.mapped gives 0 it)) same )
 
 pub impl-MeanImputer-fit-loop-j-preserved : goal.impl-MeanImputer-fit-loop-j-preserved-goal
 impl-MeanImputer-fit-loop-j-preserved known =
@@ -345,12 +551,26 @@ impl-MeanImputer-fit-loop-j-preserved known =
         ];
     }
 
+zeros-tame : (n : ℕ) → faults.infinite_fault (replicate n numbers.zero) ≡ None
+unfolding replicate
+zeros-tame zero = refl
+zeros-tame (suc n) = zeros-tame n
+
+set-tame : (cells : List Float) (i : ℕ) (value : Float) → is_infinite value ≡ false → faults.infinite_fault cells ≡ None
+    → faults.infinite_fault (set cells i value) ≡ None
+set-tame [] i value small tame = refl
+set-tame (cell ∷ rest) zero value small tame = grind (small, tame)
+set-tame (fin a b c ∷ rest) (suc i) value small tame = set-tame rest i value small tame
+set-tame (nan a b c ∷ rest) (suc i) value small tame = set-tame rest i value small tame
+set-tame (inf a ∷ rest) (suc i) value small tame = absurd (grind only tame)
+
 pub impl-OneHotEncoder-encode-loop-i-init : goal.impl-OneHotEncoder-encode-loop-i-init-goal
 impl-OneHotEncoder-encode-loop-i-init known =
     let zeroed = known.vec!from_zero-values.ensures in
     record {
       inside = omega;
       long = grind;
+      tame = ap faults.infinite_fault zeroed.elements ∙ zeros-tame known.in-Some.field-0;
       rows = ( λ a j label name less _ _. absurd (omega only less)
              , λ k _. ap (λ it. get_or it k numbers.zero) zeroed.elements ∙ all-zero known.in-Some.field-0 k );
       known = λ _ a label less _. absurd (omega only less);
@@ -391,7 +611,8 @@ impl-OneHotEncoder-encode-loop-i-preserved known =
     let list : known.deref.result.now ≡ names = known.deref.ensures.value in
     let order : Alphabetical names = known.ranges.self-invariant.alphabetical in
     let parts : (length known.match-find_text.values ≡ length labels * w)
-        × MarkedRows names labels known.match-find_text.values w (i + 1) × (known.args.ignore ≡ false → Listed label names) =
+        × MarkedRows names labels known.match-find_text.values w (i + 1) × (known.args.ignore ≡ false → Listed label names)
+        × (faults.infinite_fault known.match-find_text.values ≡ None) =
       elim known.match-find_text.branch [
         | inl way ↦
             let p = way.in-Some-find_text.field-0 in
@@ -405,18 +626,21 @@ impl-OneHotEncoder-encode-loop-i-preserved known =
             ( ap length made ∙ length-set known.loop-i.values (i * w + p) (specs.float 1) ∙ before.long
             , subst (λ it. MarkedRows names labels it w (i + 1)) (sym made)
                 (marked-row names labels known.loop-i.values w i p label order wide known.element-labels.is at room before.rows)
-            , λ _. (p, at) )
+            , (λ _. (p, at))
+            , ap faults.infinite_fault made ∙ set-tame known.loop-i.values (i * w + p) (specs.float 1) refl before.tame )
         | inr way ↦
             let missing : Listed label names → ⊥ = λ listed.
               known.find_text.ensures.missing way.in-None-find_text.is (subst (λ it. Listed label it) (sym list) listed) in
             ( ap length way.values-is ∙ before.long
             , subst (λ it. MarkedRows names labels it w (i + 1)) (sym way.values-is)
                 (empty-row names labels known.loop-i.values w i label wide known.element-labels.is missing before.rows)
-            , λ strict. absurd (grind only (strict, way.if-not-ignore.is)) )
+            , (λ strict. absurd (grind only (strict, way.if-not-ignore.is)))
+            , ap faults.infinite_fault way.values-is ∙ before.tame )
         ] in
     record {
       inside = omega only (below, next);
       long = parts.0;
+      tame = parts.3;
       rows = subst (λ it. MarkedRows names labels known.match-find_text.values w it) (sym next) parts.1;
       known = λ strict a text early at.
         let cases : (a < i) ⊎ (a ≡ i) = omega only (early, next) in
@@ -441,3 +665,152 @@ pub impl-OneHotEncoder-encode-returns-clause-known : goal.impl-OneHotEncoder-enc
 impl-OneHotEncoder-encode-returns-clause-known known strict it is i label at =
     let below = at_bound known.args.labels.now i at in
     known.loop-i.invariant.known strict i label (omega only (below, known.loop-i-test.is, known.len-2.ensures.value)) at
+
+pub impl-StandardScaler-transform-returns-in_err-output-clause-told : goal.impl-StandardScaler-transform-returns-in_err-output-clause-told-goal
+impl-StandardScaler-transform-returns-in_err-output-clause-told known =
+    let x = known.args.x.now in
+    let step = known.args.self.now in
+    let out = known.standardize.result in
+    let parts = made-fault x (numbers.standard known.deref.result.now known.deref-2.result.now) known.rows.result known.cols.result known.data.result.now out
+      known.data.ensures.value known.rows.ensures.value known.cols.ensures.value known.ranges.x-invariant.wide known.ranges.x-invariant.shape known.standardize.ensures.value in
+    let form = parts.1 ∙ ap₂ (λ a b. faults.finite_fault (faults.mapped (numbers.standard a b) 0 x.values)) known.deref.ensures.value known.deref-2.ensures.value in
+    let error = known.in_err-output.field-0 in
+    let bad : faults.new_fault known.rows.result known.cols.result out ≡ Some error = grind only (known.new-output.ensures.told, known.in_err-output.is) in
+    let refused = infinite-refused out error (sym parts.0 ∙ bad) in
+    grind (refused, form, known.check_width.ensures.told, known.in_ok-check_width.is, known.len.ensures.value)
+
+pub impl-StandardScaler-transform-returns-in_err-validate-clause-told : goal.impl-StandardScaler-transform-returns-in_err-validate-clause-told-goal
+impl-StandardScaler-transform-returns-in_err-validate-clause-told known =
+    let x = known.args.x.now in
+    let step = known.args.self.now in
+    let out = known.standardize.result in
+    let parts = made-fault x (numbers.standard known.deref.result.now known.deref-2.result.now) known.rows.result known.cols.result known.data.result.now out
+      known.data.ensures.value known.rows.ensures.value known.cols.ensures.value known.ranges.x-invariant.wide known.ranges.x-invariant.shape known.standardize.ensures.value in
+    let form = parts.1 ∙ ap₂ (λ a b. faults.finite_fault (faults.mapped (numbers.standard a b) 0 x.values)) known.deref.ensures.value known.deref-2.ensures.value in
+    let error = known.in_err-validate.field-0 in
+    let made = (known.new-output.ensures.kept known.in_ok-output.field-0 known.in_ok-output.is).2 in
+    let bad : faults.finite_fault known.in_ok-output.field-0.values ≡ Some error = grind only (known.validate.ensures.told, known.in_err-validate.is) in
+    let refused = ap faults.finite_fault (sym made) ∙ bad in
+    grind (refused, form, known.check_width.ensures.told, known.in_ok-check_width.is, known.len.ensures.value)
+
+pub impl-StandardScaler-transform-returns-clause-told : goal.impl-StandardScaler-transform-returns-clause-told-goal
+impl-StandardScaler-transform-returns-clause-told known =
+    let x = known.args.x.now in
+    let step = known.args.self.now in
+    let out = known.standardize.result in
+    let parts = made-fault x (numbers.standard known.deref.result.now known.deref-2.result.now) known.rows.result known.cols.result known.data.result.now out
+      known.data.ensures.value known.rows.ensures.value known.cols.ensures.value known.ranges.x-invariant.wide known.ranges.x-invariant.shape known.standardize.ensures.value in
+    let form = parts.1 ∙ ap₂ (λ a b. faults.finite_fault (faults.mapped (numbers.standard a b) 0 x.values)) known.deref.ensures.value known.deref-2.ensures.value in
+    let made = (known.new-output.ensures.kept known.in_ok-output.field-0 known.in_ok-output.is).2 in
+    let fine : faults.finite_fault known.in_ok-output.field-0.values ≡ None = grind only (known.validate.ensures.told, known.in_ok-validate.is) in
+    let clean = ap faults.finite_fault (sym made) ∙ fine in
+    grind (clean, form, known.check_width.ensures.told, known.in_ok-check_width.is, known.len.ensures.value)
+
+pub impl-StandardScaler-inverse_transform-returns-in_err-output-clause-told : goal.impl-StandardScaler-inverse_transform-returns-in_err-output-clause-told-goal
+impl-StandardScaler-inverse_transform-returns-in_err-output-clause-told known =
+    let x = known.args.x.now in
+    let step = known.args.self.now in
+    let out = known.restore.result in
+    let parts = made-fault x (numbers.restored known.deref.result.now known.deref-2.result.now) known.rows.result known.cols.result known.data.result.now out
+      known.data.ensures.value known.rows.ensures.value known.cols.ensures.value known.ranges.x-invariant.wide known.ranges.x-invariant.shape known.restore.ensures.value in
+    let form = parts.1 ∙ ap₂ (λ a b. faults.finite_fault (faults.mapped (numbers.restored a b) 0 x.values)) known.deref.ensures.value known.deref-2.ensures.value in
+    let error = known.in_err-output.field-0 in
+    let bad : faults.new_fault known.rows.result known.cols.result out ≡ Some error = grind only (known.new-output.ensures.told, known.in_err-output.is) in
+    let refused = infinite-refused out error (sym parts.0 ∙ bad) in
+    grind (refused, form, known.check_width.ensures.told, known.in_ok-check_width.is, known.len.ensures.value)
+
+pub impl-StandardScaler-inverse_transform-returns-in_err-validate-clause-told : goal.impl-StandardScaler-inverse_transform-returns-in_err-validate-clause-told-goal
+impl-StandardScaler-inverse_transform-returns-in_err-validate-clause-told known =
+    let x = known.args.x.now in
+    let step = known.args.self.now in
+    let out = known.restore.result in
+    let parts = made-fault x (numbers.restored known.deref.result.now known.deref-2.result.now) known.rows.result known.cols.result known.data.result.now out
+      known.data.ensures.value known.rows.ensures.value known.cols.ensures.value known.ranges.x-invariant.wide known.ranges.x-invariant.shape known.restore.ensures.value in
+    let form = parts.1 ∙ ap₂ (λ a b. faults.finite_fault (faults.mapped (numbers.restored a b) 0 x.values)) known.deref.ensures.value known.deref-2.ensures.value in
+    let error = known.in_err-validate.field-0 in
+    let made = (known.new-output.ensures.kept known.in_ok-output.field-0 known.in_ok-output.is).2 in
+    let bad : faults.finite_fault known.in_ok-output.field-0.values ≡ Some error = grind only (known.validate.ensures.told, known.in_err-validate.is) in
+    let refused = ap faults.finite_fault (sym made) ∙ bad in
+    grind (refused, form, known.check_width.ensures.told, known.in_ok-check_width.is, known.len.ensures.value)
+
+pub impl-StandardScaler-inverse_transform-returns-clause-told : goal.impl-StandardScaler-inverse_transform-returns-clause-told-goal
+impl-StandardScaler-inverse_transform-returns-clause-told known =
+    let x = known.args.x.now in
+    let step = known.args.self.now in
+    let out = known.restore.result in
+    let parts = made-fault x (numbers.restored known.deref.result.now known.deref-2.result.now) known.rows.result known.cols.result known.data.result.now out
+      known.data.ensures.value known.rows.ensures.value known.cols.ensures.value known.ranges.x-invariant.wide known.ranges.x-invariant.shape known.restore.ensures.value in
+    let form = parts.1 ∙ ap₂ (λ a b. faults.finite_fault (faults.mapped (numbers.restored a b) 0 x.values)) known.deref.ensures.value known.deref-2.ensures.value in
+    let made = (known.new-output.ensures.kept known.in_ok-output.field-0 known.in_ok-output.is).2 in
+    let fine : faults.finite_fault known.in_ok-output.field-0.values ≡ None = grind only (known.validate.ensures.told, known.in_ok-validate.is) in
+    let clean = ap faults.finite_fault (sym made) ∙ fine in
+    grind (clean, form, known.check_width.ensures.told, known.in_ok-check_width.is, known.len.ensures.value)
+
+pub impl-MeanImputer-transform-returns-clause-told : goal.impl-MeanImputer-transform-returns-clause-told-goal
+impl-MeanImputer-transform-returns-clause-told known =
+    let x = known.args.x.now in
+    let out = known.fill.result in
+    let table = known.data.result.now in
+    let gives = numbers.filled known.deref.result.now in
+    let cells = known.fill.ensures.value in
+    let sized = new-sized known.rows.result known.cols-2.result out (omega only (known.cols-2.ensures.value, known.ranges.x-invariant.wide))
+      (ap₂ (λ (a b : ℕ). a * b) known.rows.ensures.value known.cols-2.ensures.value ∙ known.ranges.x-invariant.shape
+        ∙ sym (ap length known.data.ensures.value) ∙ sym cells.0) in
+    let form = cells-infinite gives numbers.zero 0 out table cells.0
+        (λ i below. cells.1 i below ∙ ap (λ it. gives it (get_or table i numbers.zero)) (let zeroth : i ≡ 0 + i = omega in zeroth))
+        ∙ ap₂ (λ a b. faults.infinite_fault (faults.mapped (numbers.filled a) 0 b)) known.deref.ensures.value known.data.ensures.value in
+    grind (known.new.ensures.told, sized, form, known.if-cols-len.is, known.cols.ensures.value, known.len.ensures.value)
+
+pub learn-returns-then-not-is_finite-clause-broken : goal.learn-returns-then-not-is_finite-clause-broken-goal
+learn-returns-then-not-is_finite-clause-broken known _ =
+    let j = known.loop-j.j in
+    let counts = known.loop-j.counts in
+    let means = known.loop-j.means in
+    let row = known.args.row.now in
+    let value = get_or row j numbers.zero in
+    let before = known.loop-j.invariant in
+    let cell : value ≡ known.element-row.value = read row j known.element-row.value numbers.zero known.element-row.is in
+    let held : get_or counts j 0 ≡ known.element-value.value =
+      ap (λ it. get_or it j 0) (sym known.deref.ensures.value)
+        ∙ read known.deref.result.now j known.element-value.value 0 known.element-value.is in
+    let count : known.count.result ≡ get_or counts j 0 + 1 = known.count.is ∙ ap (◌+ 1) (sym held) in
+    let old : known.new-mean.result ≡ numbers.number (get_or means j numbers.zero) =
+      known.new-mean.ensures.value
+        ∙ ap numbers.number (sym (read known.deref-then-not-is_nan.result.now j known.element-value-2.value numbers.zero known.element-value-2.is)
+          ∙ ap (λ it. get_or it j numbers.zero) known.deref-then-not-is_nan.ensures.value) in
+    let fresh : known.new.result ≡ numbers.number value = known.new.ensures.value ∙ ap numbers.number (sym cell) in
+    let total : known.cast-total.result ≡ specs.float (get_or counts j 0 + 1) = known.cast-total.ensures.value ∙ ap specs.float count in
+    let there : is_nan value ≡ false = ap is_nan cell ∙ sym known.is_nan.ensures.value ∙ known.if-not-is_nan.is in
+    let mean = known.plain-moved.ensures.value
+      ∙ ap₂ (add binary64) old (ap₂ (div binary64) (ap₂ (sub binary64) fresh old) total) in
+    let learned = ap (λ it. (cond it (specs.seen counts means j)
+        (get_or counts j 0 + 1, add binary64 (numbers.number (get_or means j numbers.zero))
+          (div binary64 (sub binary64 (numbers.number value) (numbers.number (get_or means j numbers.zero)))
+            (specs.float (get_or counts j 0 + 1))))).1) there in
+    ( j
+    , at_bound row j known.element-row.is
+    , ap (λ it. is_finite (specs.learned value it).1) (sym (before.rest j omega))
+        ∙ ap is_finite (learned ∙ sym mean) ∙ finite-number known.plain-moved.result
+        ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is )
+
+pub impl-OneHotEncoder-fit-invariant_of-result : goal.impl-OneHotEncoder-fit-invariant_of-result-goal
+impl-OneHotEncoder-fit-invariant_of-result known = record {
+    alphabetical = known.distinct_texts.ensures.alphabetical;
+    some = first known.args.labels.now (λ text. (known.distinct_texts.ensures.same text).1) known.distinct_texts.result
+      (grind only (known.is_empty.ensures.value, known.if-is_empty.is));
+  }
+  where
+    first : (labels : List (RefValue Text)) {names : List Text} → ((text : Text) → Listed (record { now = text }) labels → Listed text names)
+        → (all : List Text) → 0 < length labels → 0 < length names
+    first [] each all some = absurd (omega only some)
+    first (label ∷ rest) {names} each all some = let (i, at) = each label.now (0, refl) in let below = at_bound names i at in omega only below
+
+pub impl-OneHotEncoder-encode-returns-clause-told : goal.impl-OneHotEncoder-encode-returns-clause-told-goal
+impl-OneHotEncoder-encode-returns-clause-told known =
+    let before = known.loop-i.invariant in
+    let names = known.args.self.now.categories in
+    let labels = known.args.labels.now in
+    let wide = known.len-width.ensures.value in
+    let sized = new-sized known.len-3.result known.len-width.result known.loop-i.values (omega only (wide, known.ranges.self-invariant.some))
+      (ap (λ it. it * known.len-width.result) known.len-3.ensures.value ∙ sym before.long) in
+    grind (known.new.ensures.told, sized, before.tame, known.checked_mul-cells.ensures.value, known.in-Some.is, wide, known.len.ensures.value)
