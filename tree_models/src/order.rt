@@ -28,6 +28,7 @@ impl Ranks {
         requires few { x.now.height ≤ 16777216 }
         ensures long { length result.by_row ≡ x.now.height }
         ensures ranked { specs.Ranked x.now.width x.now.values x.now.height feature result.by_row }
+        ensures shared { specs.RanksShared x.now.width x.now.values x.now.height feature result.by_row }
     {
         let mut pairs = Vec::with_capacity(x.rows());
         let mut i = 0usize;
@@ -159,6 +160,7 @@ fn arrange(out: &mut Vec<(f64, usize)>)
     ensures long { length out.new ≡ length out.old }
     ensures permutes { Perm out.old out.new }
     ensures sorted { IsSorted (λ x y. numbers.rising x.0 y.0) out.new }
+    ensures steady { specs.Steady out.old out.new }
 {
     // Training values are never NaN, and without them the test is quicker.
     if real(out) {
@@ -218,6 +220,7 @@ impl Orders {
         ensures kept { specs.Kept x.now.width x.now.values x.now.height self.new }
         ensures permutes { Perm out.new (specs.valued x.now.width x.now.values feature rows.now) }
         ensures ascending { specs.Ascending out.new }
+        ensures steady { specs.Steady (specs.valued x.now.width x.now.values feature rows.now) out.new }
     {
         if rows.len() >= 128 && feature < self.columns.len() {
             if self.columns[feature].is_none() && x.rows() <= self.remaining && rows.len() >= x.rows() / 4 {

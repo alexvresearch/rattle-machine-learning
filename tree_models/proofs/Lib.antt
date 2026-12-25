@@ -44,7 +44,7 @@ from Rattle.tree_models.crate.proofs.Votes use
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from Rattle.tree_models.crate.proofs.Buckets use
-    back-at, front-at, ordered-none, gathered-found, gathered-long, gathered-perm, joined-at, kept-put, level-step, lists-equal, next-step, numbered-apart, one-pass, ordered-moved, picked-tally, placed-step, put-other, rows-ascend, two-passes, valued-moved, valued-perm, valued-snoc
+    Keeps, equal-values, one-pass-keeps, shared-step, two-passes-keep, valued-steady, back-at, front-at, ordered-none, gathered-found, gathered-long, gathered-perm, joined-at, kept-put, level-step, lists-equal, next-step, numbered-apart, one-pass, ordered-moved, picked-tally, placed-step, put-other, rows-ascend, two-passes, valued-moved, valued-perm, valued-snoc
 use Rattle.numeric.specs as numbers
 use Rattle.numeric.types as numbers-types
 from Rattle.tree_models.types use Set, Visit
@@ -53,6 +53,7 @@ from Rattle.tree_models.crate.proofs.Trees use
     Apart, apart-more, deepest-more, earned-more, positive-is, range-kept, ruled-more, two-more
 from Rattle.numeric.specs.Order use rising-total
 from Rattle.core.specs.Traits.Cmp use IsAtMost, IsTotalOrder, nat_cmp
+from Rattle.core.specs.Sequences.Sort use IsStable
 from Rattle.core.specs.Traits.Cmp use IsSorted
 from Rattle.core.specs.Lemmas.Lists use moves_to
 from RattleIeee.Arithmetic use add, div, mul, sub
@@ -604,6 +605,8 @@ order-impl-Ranks-build-loop-i-2-init known = record {
     under-level = λ j a less _. absurd (omega only less);
     top = λ j k a b less _ _ _ _. absurd (omega only less);
     ranked = λ j k a b less _ _ _ _. absurd (omega only less);
+    shared = λ j k a b less _ _ _ _. absurd (omega only less);
+    last = λ k b is _. absurd (omega only is);
   }
 
 pub order-impl-Ranks-build-in_bounds-value-5 : goal.order-impl-Ranks-build-in_bounds-value-5-goal
@@ -616,6 +619,9 @@ order-impl-Ranks-build-in_bounds-value-5 known =
     let long = known.loop-i-2.invariant.long in
     let same = ap length known.deref_mut-2.ensures.before in
     omega only (small, long, same)
+
+opposite : {b : Bool} → b ≡ true → b ≡ false → ⊥
+opposite one two = grind only (one, two)
 
 pub order-impl-Ranks-build-loop-i-2-preserved : goal.order-impl-Ranks-build-loop-i-2-preserved-goal
 order-impl-Ranks-build-loop-i-2-preserved known =
@@ -668,7 +674,23 @@ order-impl-Ranks-build-loop-i-2-preserved known =
             ])
         ]) in
     let up = next ∙ suc-next known.loop-i-2.i in
+    let shares = shared-step pairs known.loop-i-2.by_row old level known.loop-i-2.i item rises apart at there before.shared before.last
+      (λ k b is found same. elim known.after-if-i-gt0.branch [
+        | inl way ↦
+            let whole : b ≡ way.element-value-2.value = same-some b way.element-value-2.value
+              (sym found ∙ ap (get_elem? pairs) (omega only is)
+                ∙ ap (λ it. get_elem? it (known.loop-i-2.i - 1)) (sym way.deref-then-i-gt0.ensures.value) ∙ way.element-value-2.is) in
+            let mine : item ≡ way.element-value.value = same-some item way.element-value.value
+              (sym at ∙ ap (λ it. get_elem? it known.loop-i-2.i) (sym way.deref.ensures.value) ∙ way.element-value.is) in
+            absurd (opposite (sym (ap₂ (λ (a b : Float × ℕ). eq a.0 b.0) mine whole) ∙ same) way.if-deref-deref.is)
+        | inr way ↦ way.level-is
+        ]) in
     record {
+      shared = λ j k a b left right one two same.
+        ap (λ it. get_or it a.1 0) moved
+          ∙ shares.0 j k a b (subst (λ it. j < it) up left) (subst (λ it. k < it) up right) one two same
+          ∙ ap (λ it. get_or it b.1 0) (sym moved);
+      last = λ k b is found. ap (λ it. get_or it b.1 0) moved ∙ shares.1 k b (is ∙ up) found;
       inside = omega only (next, test, long);
       long = ap length moved ∙ length-set known.loop-i-2.by_row place level ∙ before.long;
       few = omega only (bounds, next);
@@ -720,6 +742,38 @@ order-impl-Ranks-build-returns-clause-ranked known a b a-in b-in most =
           (subst (λ it. get_or known.loop-i-2.by_row it 0 ≤ get_or known.loop-i-2.by_row two.1.1 0) (sym one.4)
             (subst (λ it. get_or known.loop-i-2.by_row a 0 ≤ get_or known.loop-i-2.by_row it 0) (sym two.4) most))))
 
+pub order-impl-Ranks-build-returns-clause-shared : goal.order-impl-Ranks-build-returns-clause-shared-goal
+order-impl-Ranks-build-returns-clause-shared known a b a-in b-in most =
+    let moves : Permᴰ known.loop-i.pairs known.borrow-deref_mut.new =
+      subst (λ it. Permᴰ it known.borrow-deref_mut.new) known.deref_mut.ensures.before
+        (subst (Permᴰ known.deref_mut.result.old) known.deref_mut.ensures.after known.sort_unstable_by.ensures.moves) in
+    let rises : specs.Ascending known.borrow-deref_mut.new =
+      subst specs.Ascending known.deref_mut.ensures.after
+        (known.sort_unstable_by.ensures.sorts (λ x y. numbers.rising x.0 y.0) (by-value, λ before two result after reached made. (λ less. sym made.lower ∙ less, λ less. made.lower ∙ less))) in
+    let before = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let height = known.rows-2.ensures.value in
+    let long = before.1 in
+    let width = known.args.x.now.width in
+    let values = known.args.x.now.values in
+    let feature = known.args.feature in
+    let find : (row : ℕ) → row < known.args.x.now.height
+        → (j : ℕ) × (x : Float × ℕ) × (j < known.loop-i-2.i) × (get_elem? known.borrow-deref_mut.new j ≡ Some x)
+          × (x.1 ≡ row) × (x.0 ≡ specs.cell width values feature row) = λ row inside.
+      let at = get_elem?-eq-get_or known.loop-i.pairs (numbers.zero, 0) (omega only (inside, test, height, long)) in
+      let x = get_or known.loop-i.pairs row (numbers.zero, 0) in
+      let there = moves_to moves row x at in
+      let bound = at_bound known.borrow-deref_mut.new there.0 there.1 in
+      let done = known.loop-i-2-test.is in
+      let size = known.len.ensures.value in
+      let is = before.3 row x at in
+      (there.0, x, omega only (bound, done, size), there.1, is.0, is.1) in
+    let one = find a a-in in
+    let two = find b b-in in
+    ap (λ it. get_or known.loop-i-2.by_row it 0) (sym one.4)
+      ∙ known.loop-i-2.invariant.shared one.0 two.0 one.1 two.1 one.2 two.2 one.3 two.3 (ap₂ eq one.5 two.5 ∙ most)
+      ∙ ap (λ it. get_or known.loop-i-2.by_row it 0) two.4
+
 pub order-impl-Ranks-build-invariant_of-result : goal.order-impl-Ranks-build-invariant_of-result-goal
 order-impl-Ranks-build-invariant_of-result known =
     let before = known.loop-i-2.invariant in
@@ -764,11 +818,13 @@ pub order-impl-Orders-sort-returns-then-levels-le65536-clause-kept : goal.order-
 order-impl-Orders-sort-returns-then-levels-le65536-clause-kept known =
     let columns : (feature : ℕ) (ranks : _) → get_elem? known.after-if-is_none.self-columns feature ≡ Some (Some ranks)
         → (length ranks.by_row ≡ known.args.x.now.height)
-          × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row = elim known.after-if-is_none.branch [
+          × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row
+            × specs.RanksShared known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row = elim known.after-if-is_none.branch [
         | inl way ↦ λ feature ranks at.
             kept-put {P = λ feature ranks. (length ranks.by_row ≡ known.args.x.now.height)
-                × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row}
-              known.args.self.old.columns known.args.feature way.build.result (way.build.ensures.long, way.build.ensures.ranked)
+                × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row
+            × specs.RanksShared known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row}
+              known.args.self.old.columns known.args.feature way.build.result (way.build.ensures.long, way.build.ensures.ranked, way.build.ensures.shared)
               known.requires.kept feature ranks
               (ap (λ it. get_elem? it feature)
                 (sym (way.self-columns-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
@@ -781,11 +837,13 @@ pub order-impl-Orders-sort-returns-then-len-buckets-clause-kept : goal.order-imp
 order-impl-Orders-sort-returns-then-len-buckets-clause-kept known =
     let columns : (feature : ℕ) (ranks : _) → get_elem? known.after-if-is_none.self-columns feature ≡ Some (Some ranks)
         → (length ranks.by_row ≡ known.args.x.now.height)
-          × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row = elim known.after-if-is_none.branch [
+          × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row
+            × specs.RanksShared known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row = elim known.after-if-is_none.branch [
         | inl way ↦ λ feature ranks at.
             kept-put {P = λ feature ranks. (length ranks.by_row ≡ known.args.x.now.height)
-                × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row}
-              known.args.self.old.columns known.args.feature way.build.result (way.build.ensures.long, way.build.ensures.ranked)
+                × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row
+            × specs.RanksShared known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row}
+              known.args.self.old.columns known.args.feature way.build.result (way.build.ensures.long, way.build.ensures.ranked, way.build.ensures.shared)
               known.requires.kept feature ranks
               (ap (λ it. get_elem? it feature)
                 (sym (way.self-columns-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
@@ -801,11 +859,13 @@ order-impl-Orders-sort-returns-clause-kept known feature ranks at =
       | inl outer ↦
           let columns : (feature : ℕ) (ranks : _) → get_elem? outer.after-if-is_none.self-columns feature ≡ Some (Some ranks)
               → (length ranks.by_row ≡ known.args.x.now.height)
-                × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row = elim outer.after-if-is_none.branch [
+                × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row
+            × specs.RanksShared known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row = elim outer.after-if-is_none.branch [
               | inl way ↦ λ feature ranks at.
                   kept-put {P = λ feature ranks. (length ranks.by_row ≡ known.args.x.now.height)
-                      × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row}
-                    known.args.self.old.columns known.args.feature way.build.result (way.build.ensures.long, way.build.ensures.ranked)
+                      × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row
+            × specs.RanksShared known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row}
+                    known.args.self.old.columns known.args.feature way.build.result (way.build.ensures.long, way.build.ensures.ranked, way.build.ensures.shared)
                     known.requires.kept feature ranks
                     (ap (λ it. get_elem? it feature)
                       (sym (way.self-columns-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
@@ -844,11 +904,13 @@ pub order-impl-Orders-sort-returns-then-levels-le65536-clause-ascending : goal.o
 order-impl-Orders-sort-returns-then-levels-le65536-clause-ascending known =
     let columns : (feature : ℕ) (ranks : _) → get_elem? known.after-if-is_none.self-columns feature ≡ Some (Some ranks)
         → (length ranks.by_row ≡ known.args.x.now.height)
-          × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row = elim known.after-if-is_none.branch [
+          × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row
+            × specs.RanksShared known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row = elim known.after-if-is_none.branch [
         | inl way ↦ λ feature ranks at.
             kept-put {P = λ feature ranks. (length ranks.by_row ≡ known.args.x.now.height)
-                × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row}
-              known.args.self.old.columns known.args.feature way.build.result (way.build.ensures.long, way.build.ensures.ranked)
+                × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row
+            × specs.RanksShared known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row}
+              known.args.self.old.columns known.args.feature way.build.result (way.build.ensures.long, way.build.ensures.ranked, way.build.ensures.shared)
               known.requires.kept feature ranks
               (ap (λ it. get_elem? it feature)
                 (sym (way.self-columns-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
@@ -867,15 +929,47 @@ order-impl-Orders-sort-returns-then-levels-le65536-clause-ascending known =
         (below-moved (Perm.symm (subst (λ it. Perm it rows) (sym known.deref-then-levels-le65536-2.ensures.value) known.pass.ensures.permutes)) known.requires.named)
         (subst (specs.Ordered (λ a b. get_or ranks.by_row a 0 ≤ get_or ranks.by_row b 0)) (sym order) (one-pass ranks.by_row ranks.levels rows)))
 
+pub order-impl-Orders-sort-returns-then-levels-le65536-clause-steady : goal.order-impl-Orders-sort-returns-then-levels-le65536-clause-steady-goal
+order-impl-Orders-sort-returns-then-levels-le65536-clause-steady known =
+    let columns : (feature : ℕ) (ranks : _) → get_elem? known.after-if-is_none.self-columns feature ≡ Some (Some ranks)
+        → (length ranks.by_row ≡ known.args.x.now.height)
+          × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row
+            × specs.RanksShared known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row = elim known.after-if-is_none.branch [
+        | inl way ↦ λ feature ranks at.
+            kept-put {P = λ feature ranks. (length ranks.by_row ≡ known.args.x.now.height)
+                × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row
+            × specs.RanksShared known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row}
+              known.args.self.old.columns known.args.feature way.build.result (way.build.ensures.long, way.build.ensures.ranked, way.build.ensures.shared)
+              known.requires.kept feature ranks
+              (ap (λ it. get_elem? it feature)
+                (sym (way.self-columns-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+                  ∙ ap (λ it. set it known.args.feature (Some way.build.result)) way.deref_mut.ensures.before)) ∙ at)
+        | inr way ↦ λ feature ranks at. known.requires.kept feature ranks (ap (λ it. get_elem? it feature) (sym way.self-columns-is) ∙ at)
+        ] in
+    let ranks = known.in-Some.field-0 in
+    let mine = columns known.args.feature ranks
+      (ap (λ it. get_elem? it known.args.feature) (sym known.deref-then-feature-len.ensures.value) ∙ known.element-value-2.is ∙ ap Some known.in-Some.is) in
+    let rows = known.args.rows.now in
+    let order = known.deref-then-levels-le65536-2.ensures.value ∙ known.pass.ensures.gathered
+      ∙ ap (λ it. specs.gathered (specs.key it 0 true) ranks.levels rows) known.deref-then-levels-le65536.ensures.value in
+    let new = known.deref-then-levels-le65536-2.result.now in
+    subst (specs.Steady (specs.valued known.args.x.now.width known.args.x.now.values known.args.feature rows)) (sym known.pairs.ensures.valued)
+      (valued-steady known.args.x.now.width known.args.x.now.values known.args.x.now.height known.args.feature ranks.by_row rows new mine.2
+        (below-moved (Perm.symm (subst (λ it. Perm it rows) (sym known.deref-then-levels-le65536-2.ensures.value) known.pass.ensures.permutes)) known.requires.named)
+        (subst (Keeps (λ a b. get_or ranks.by_row a 0 ≡ get_or ranks.by_row b 0) rows) (sym order)
+          (one-pass-keeps ranks.by_row ranks.levels rows)))
+
 pub order-impl-Orders-sort-returns-then-len-buckets-clause-ascending : goal.order-impl-Orders-sort-returns-then-len-buckets-clause-ascending-goal
 order-impl-Orders-sort-returns-then-len-buckets-clause-ascending known =
     let columns : (feature : ℕ) (ranks : _) → get_elem? known.after-if-is_none.self-columns feature ≡ Some (Some ranks)
         → (length ranks.by_row ≡ known.args.x.now.height)
-          × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row = elim known.after-if-is_none.branch [
+          × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row
+            × specs.RanksShared known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row = elim known.after-if-is_none.branch [
         | inl way ↦ λ feature ranks at.
             kept-put {P = λ feature ranks. (length ranks.by_row ≡ known.args.x.now.height)
-                × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row}
-              known.args.self.old.columns known.args.feature way.build.result (way.build.ensures.long, way.build.ensures.ranked)
+                × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row
+            × specs.RanksShared known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row}
+              known.args.self.old.columns known.args.feature way.build.result (way.build.ensures.long, way.build.ensures.ranked, way.build.ensures.shared)
               known.requires.kept feature ranks
               (ap (λ it. get_elem? it feature)
                 (sym (way.self-columns-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
@@ -901,6 +995,44 @@ order-impl-Orders-sort-returns-then-len-buckets-clause-ascending known =
         known.deref-then-len-buckets-4.result.now mine.1 (below-moved (Perm.symm same) known.requires.named)
         (subst (specs.Ordered (λ a b. get_or ranks.by_row a 0 ≤ get_or ranks.by_row b 0)) (sym order) (two-passes ranks.by_row bits size rows)))
 
+pub order-impl-Orders-sort-returns-then-len-buckets-clause-steady : goal.order-impl-Orders-sort-returns-then-len-buckets-clause-steady-goal
+order-impl-Orders-sort-returns-then-len-buckets-clause-steady known =
+    let columns : (feature : ℕ) (ranks : _) → get_elem? known.after-if-is_none.self-columns feature ≡ Some (Some ranks)
+        → (length ranks.by_row ≡ known.args.x.now.height)
+          × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row
+            × specs.RanksShared known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row = elim known.after-if-is_none.branch [
+        | inl way ↦ λ feature ranks at.
+            kept-put {P = λ feature ranks. (length ranks.by_row ≡ known.args.x.now.height)
+                × specs.Ranked known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row
+            × specs.RanksShared known.args.x.now.width known.args.x.now.values known.args.x.now.height feature ranks.by_row}
+              known.args.self.old.columns known.args.feature way.build.result (way.build.ensures.long, way.build.ensures.ranked, way.build.ensures.shared)
+              known.requires.kept feature ranks
+              (ap (λ it. get_elem? it feature)
+                (sym (way.self-columns-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+                  ∙ ap (λ it. set it known.args.feature (Some way.build.result)) way.deref_mut.ensures.before)) ∙ at)
+        | inr way ↦ λ feature ranks at. known.requires.kept feature ranks (ap (λ it. get_elem? it feature) (sym way.self-columns-is) ∙ at)
+        ] in
+    let ranks = known.in-Some.field-0 in
+    let mine = columns known.args.feature ranks
+      (ap (λ it. get_elem? it known.args.feature) (sym known.deref-then-feature-len.ensures.value) ∙ known.element-value-2.is ∙ ap Some known.in-Some.is) in
+    let rows = known.args.rows.now in
+    let bits = known.if-levels-le65536-then-len-rows.bits in
+    let size = known.buckets.result in
+    let first = known.deref-then-len-buckets-3.ensures.value ∙ known.pass-then-len-buckets.ensures.gathered
+      ∙ ap (λ it. specs.gathered (specs.key it bits false) size rows) known.deref-then-len-buckets.ensures.value in
+    let order = known.deref-then-len-buckets-4.ensures.value ∙ known.pass-then-len-buckets-2.ensures.gathered
+      ∙ ap₂ (λ it all. specs.gathered (specs.key it bits true) size all) known.deref-then-len-buckets-2.ensures.value first in
+    let same : Perm known.deref-then-len-buckets-4.result.now rows =
+      subst (λ it. Perm it rows) (sym known.deref-then-len-buckets-4.ensures.value)
+        (Perm.trans known.pass-then-len-buckets-2.ensures.permutes
+          (subst (λ it. Perm it rows) (sym known.deref-then-len-buckets-3.ensures.value) known.pass-then-len-buckets.ensures.permutes)) in
+    let new = known.deref-then-len-buckets-4.result.now in
+    subst (specs.Steady (specs.valued known.args.x.now.width known.args.x.now.values known.args.feature rows)) (sym known.pairs-then-len-buckets.ensures.valued)
+      (valued-steady known.args.x.now.width known.args.x.now.values known.args.x.now.height known.args.feature ranks.by_row rows new mine.2
+        (below-moved (Perm.symm same) known.requires.named)
+        (subst (Keeps (λ a b. get_or ranks.by_row a 0 ≡ get_or ranks.by_row b 0) rows) (sym order)
+          (two-passes-keep ranks.by_row bits size rows)))
+
 pub order-real-returns : goal.order-real-returns-goal
 order-real-returns known _ i pair at =
     let test = known.loop-i-test.is in
@@ -916,6 +1048,25 @@ order-arrange-returns-clause-sorted known =
       | inr way ↦ subst (IsSorted (λ x y. numbers.rising x.0 y.0)) way.deref_mut-else-real.ensures.after
           (way.sort_by-else-real.ensures.sorts (λ x y. numbers.rising x.0 y.0) (by-value, λ before two result after reached made. (λ less. sym made.lower ∙ less, λ less. made.lower ∙ less))).0
       ]
+
+-- What the library's sort says of ties, for equal values.
+steady-of : {old new : List (Float × ℕ)} → IsStable (λ (x y : Float × ℕ). numbers.rising x.0 y.0) (record { old = old; new = new; }) → specs.Steady old new
+steady-of (from, there, up) = (from, there, λ i j a b less one two same. up i j a b less one two (equal-values a.0 b.0 same))
+
+pub order-arrange-returns-clause-steady : goal.order-arrange-returns-clause-steady-goal
+order-arrange-returns-clause-steady known =
+    elim known.if-real.branch [
+      | inl way ↦ subst (specs.Steady known.args.out.old) way.deref_mut.ensures.after
+          (subst (λ it. specs.Steady it way.deref_mut.result.new) way.deref_mut.ensures.before
+            (steady-of (way.sort_by.ensures.sorts (λ x y. numbers.rising x.0 y.0) (by-value, λ before two result after reached made. (λ less. sym made.lower ∙ less, λ less. made.lower ∙ less))).1))
+      | inr way ↦ subst (specs.Steady known.args.out.old) way.deref_mut-else-real.ensures.after
+          (subst (λ it. specs.Steady it way.deref_mut-else-real.result.new) way.deref_mut-else-real.ensures.before
+            (steady-of (way.sort_by-else-real.ensures.sorts (λ x y. numbers.rising x.0 y.0) (by-value, λ before two result after reached made. (λ less. sym made.lower ∙ less, λ less. made.lower ∙ less))).1))
+      ]
+
+pub order-impl-Orders-sort-returns-clause-steady : goal.order-impl-Orders-sort-returns-clause-steady-goal
+order-impl-Orders-sort-returns-clause-steady known =
+    subst (λ it. specs.Steady it known.args.out.new) known.pairs-2.ensures.valued known.arrange.ensures.steady
 
 pub order-impl-Orders-sort-returns-clause-ascending : goal.order-impl-Orders-sort-returns-clause-ascending-goal
 order-impl-Orders-sort-returns-clause-ascending known = known.arrange.ensures.sorted

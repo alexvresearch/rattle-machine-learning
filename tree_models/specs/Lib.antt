@@ -107,11 +107,26 @@ Ranked width values height feature ranks =
     (a b : ℕ) → a < height → b < height → get_or ranks a 0 ≤ get_or ranks b 0
       → IsAtMost numbers.rising (cell width values feature a) (cell width values feature b)
 
+-- Rows with equal values share a rank.
+abbrev pub RanksShared : ℕ → List Float → ℕ → ℕ → List ℕ → Type 0
+RanksShared width values height feature ranks =
+    (a b : ℕ) → a < height → b < height → eq (cell width values feature a) (cell width values feature b) ≡ true
+      → get_or ranks a 0 ≡ get_or ranks b 0
+
+-- Each item comes from some place, and items with equal values keep their order.
+abbrev pub Steady : List (Float × ℕ) → List (Float × ℕ) → Type 0
+Steady old new =
+    (from : ℕ → ℕ)
+      × ((i : ℕ) (it : Float × ℕ) → get_elem? new i ≡ Some it → get_elem? old (from i) ≡ Some it)
+      × ((i j : ℕ) (a b : Float × ℕ) → i < j → get_elem? new i ≡ Some a → get_elem? new j ≡ Some b
+          → eq a.0 b.0 ≡ true → from i < from j)
+
 -- Each column's ranks that are kept are those of this table.
 abbrev pub Kept : ℕ → List Float → ℕ → order-Orders → Type 0
 Kept width values height orders =
     (feature : ℕ) (ranks : order-Ranks) → get_elem? orders.columns feature ≡ Some (Some ranks)
       → (length ranks.by_row ≡ height) × Ranked width values height feature ranks.by_row
+        × RanksShared width values height feature ranks.by_row
 
 -- ---- Cuts
 

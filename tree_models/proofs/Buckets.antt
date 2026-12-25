@@ -4,19 +4,19 @@
 mod Buckets where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.tree_models.crate.proofs.Lists use drop-next, snoc-long
-from Rattle.tree_models.specs use Ascending, Below, cell, digit, gathered, key, Ordered, picked, Ranked, tally, valued
+from Rattle.tree_models.specs use Ascending, Below, cell, digit, gathered, key, Ordered, picked, Ranked, RanksShared, Steady, tally, valued
 use Rattle.numeric.specs as numbers
-from Rattle.numeric.specs.Order use eq-not-below, eq-real, eq-swap, rising-total
-from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsAtMost, IsTotalOrder, Less, reversed
+from Rattle.numeric.specs.Order use eq-not-below, eq-real, eq-swap, not-apart, rising-total
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsAtMost, IsTotalOrder, Less, Ordering, reversed
 from Rattle.tree_models.types use order-Ranks
 from RattleIeee.Compare use eq, lt
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not, take_at
 from Rattle.core.specs.Lemmas.Lists use moves_to
 from RattleGenerated.Prelude use Option, Some
 from RattleIeee.Float use Float, is_nan
-from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb
 from native.Bits use two-pow-pos
-from native.List use drop, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, set, take
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, set, take
 from std.Bool use Bool, cond, false, true
 from std.List use append-nil, append_assoc, List, [], ◌∷◌, ◌++◌, Perm, Permᴰ, perm_middle
 use std.List.Perm
@@ -563,3 +563,217 @@ kept-put {P} columns place ranks good before i it at = elim (same_or_not place i
 pub valued-perm : (width : ℕ) (values : List Float) (feature : ℕ) {one two : List ℕ} → Perm one two
     → Perm (valued width values feature one) (valued width values feature two)
 valued-perm width values feature same = ∥∥₁_map same (valued-moved width values feature)
+
+-- ---- Equal values share a rank
+
+equal-order : (x y : Float) → eq x y ≡ true → numbers.rising x y ≡ Equal
+equal-order x y same =
+    ap (λ it. cond it Less (cond (lt y x) Greater (cond (is_nan x) (cond (is_nan y) Equal Greater) (cond (is_nan y) Less Equal))))
+        (eq-not-below x y same)
+      ∙ ap (λ it. cond it Greater (cond (is_nan x) (cond (is_nan y) Equal Greater) (cond (is_nan y) Less Equal)))
+        (eq-not-below y x (eq-swap y x ∙ same))
+      ∙ ap (λ it. cond it (cond (is_nan y) Equal Greater) (cond (is_nan y) Less Equal)) (eq-real x y same)
+      ∙ ap (λ it. cond it Less Equal) (eq-real y x (eq-swap y x ∙ same))
+
+pub equal-values : (x y : Float) → eq x y ≡ true → numbers.rising x y ≡ Equal
+equal-values = equal-order
+
+two-ways : (it : Ordering) → (it ≡ Greater → ⊥) → (reversed it ≡ Greater → ⊥) → it ≡ Equal
+two-ways Less a b = absurd (b refl)
+two-ways Equal a b = refl
+two-ways Greater a b = absurd (a refl)
+
+order-equal : (x y : Float) → is_nan x ≡ false → numbers.rising x y ≡ Equal → eq x y ≡ true
+order-equal x y real is = both-ways x y real is (lt x y) (lt y x) (is_nan y) refl refl refl
+  where
+    both-ways : (x y : Float) → is_nan x ≡ false → numbers.rising x y ≡ Equal → (p q r : Bool) → lt x y ≡ p → lt y x ≡ q → is_nan y ≡ r → eq x y ≡ true
+    both-ways x y real is p q r one two three = grind (not-apart)
+
+-- With `a` equal to `z`, whatever sits between them in rising order is equal to `z` too.
+pub between-equal : (a m z : Float) → eq a z ≡ true → IsAtMost numbers.rising a m → IsAtMost numbers.rising m z → eq z m ≡ true
+between-equal a m z same low high =
+    order-equal z m (eq-real z a (eq-swap z a ∙ same))
+      (two-ways (numbers.rising z m) (λ over. low (rising-total.congr a z m (equal-order a z same) ∙ over))
+        (λ over. high (rising-total.antisymm m z ∙ over)))
+
+pub shared-step : (pairs : List (Float × ℕ)) (by_row : List ℕ) (level next i : ℕ) (item : Float × ℕ)
+    → Ascending pairs → Ordered (λ a b. a.1 ≢ b.1) pairs → get_elem? pairs i ≡ Some item → item.1 < length by_row
+    → ((j k : ℕ) (a b : Float × ℕ) → j < i → k < i → get_elem? pairs j ≡ Some a → get_elem? pairs k ≡ Some b
+        → eq a.0 b.0 ≡ true → get_or by_row a.1 0 ≡ get_or by_row b.1 0)
+    → ((k : ℕ) (b : Float × ℕ) → suc k ≡ i → get_elem? pairs k ≡ Some b → get_or by_row b.1 0 ≡ level)
+    → ((k : ℕ) (b : Float × ℕ) → suc k ≡ i → get_elem? pairs k ≡ Some b → eq item.0 b.0 ≡ true → next ≡ level)
+    → ((j k : ℕ) (a b : Float × ℕ) → j < suc i → k < suc i → get_elem? pairs j ≡ Some a → get_elem? pairs k ≡ Some b
+        → eq a.0 b.0 ≡ true → get_or (set by_row item.1 next) a.1 0 ≡ get_or (set by_row item.1 next) b.1 0)
+      × ((k : ℕ) (b : Float × ℕ) → suc k ≡ suc i → get_elem? pairs k ≡ Some b → get_or (set by_row item.1 next) b.1 0 ≡ next)
+shared-step pairs by_row level next i item rises apart at inside before last stays =
+    ( λ j k a b left right one two same. elim (last-or j i left) [
+        | inl old ↦ elim (last-or k i right) [
+            | inl both ↦ old-rank j a old one ∙ before j k a b old both one two same ∙ sym (old-rank k b both two)
+            | inr new ↦ old-rank j a old one ∙ mixed j a old one (ap (λ (it : Float × ℕ). eq a.0 it.0) (here k b new two) ∙ same) ∙ sym (new-rank k b new two)
+            ]
+        | inr new ↦ elim (last-or k i right) [
+            | inl old ↦ new-rank j a new one
+                ∙ sym (mixed k b old two (eq-swap b.0 item.0 ∙ ap (λ (it : Float × ℕ). eq it.0 b.0) (here j a new one) ∙ same)) ∙ sym (old-rank k b old two)
+            | inr both ↦ new-rank j a new one ∙ sym (new-rank k b both two)
+            ]
+        ]
+    , λ k b is found. new-rank k b (omega only is) found )
+  where
+    last-or : (k i : ℕ) → k < suc i → (k < i) ⊎ (k ≡ i)
+    last-or k i less = omega only less
+    here : (j : ℕ) (a : Float × ℕ) → j ≡ i → get_elem? pairs j ≡ Some a → item ≡ a
+    here j a same found = same-pair item a (sym at ∙ ap (get_elem? pairs) (sym same) ∙ found)
+      where
+        same-pair : (x y : Float × ℕ) → Some x ≡ Some y → x ≡ y
+        same-pair x y same = grind only same
+    old-rank : (j : ℕ) (a : Float × ℕ) → j < i → get_elem? pairs j ≡ Some a → get_or (set by_row item.1 next) a.1 0 ≡ get_or by_row a.1 0
+    old-rank j a less found = get_or-set-ne by_row item.1 a.1 next 0 (λ same. apart j i a item less found at (sym same))
+    new-rank : (j : ℕ) (a : Float × ℕ) → j ≡ i → get_elem? pairs j ≡ Some a → get_or (set by_row item.1 next) a.1 0 ≡ next
+    new-rank j a same found = ap (λ (it : Float × ℕ). get_or (set by_row item.1 next) it.1 0) (sym (here j a same found))
+      ∙ get_or-set_same by_row item.1 next 0 inside
+    mixed : (j : ℕ) (a : Float × ℕ) → j < i → get_elem? pairs j ≡ Some a → eq a.0 item.0 ≡ true → get_or by_row a.1 0 ≡ next
+    mixed j a less found same = near (i - 1) (omega only less) (get_or pairs (i - 1) (numbers.zero, 0))
+        (get_elem?-eq-get_or pairs (numbers.zero, 0) (let bound = at_bound pairs i at in omega only (bound, less)))
+      where
+        near : (k : ℕ) → suc k ≡ i → (b : Float × ℕ) → get_elem? pairs k ≡ Some b → get_or by_row a.1 0 ≡ next
+        near k is b there =
+          let up : IsAtMost numbers.rising b.0 item.0 = rises k i b item (omega only is) there at in
+          elim (same_or_not j k) [
+            | inl one ↦
+                let whole : a ≡ b = (let both = sym found ∙ ap (get_elem? pairs) one ∙ there in pair-is a b both) in
+                ap (λ (it : Float × ℕ). get_or by_row it.1 0) whole ∙ last k b is there
+                  ∙ sym (stays k b is there (eq-swap item.0 b.0 ∙ ap (λ (it : Float × ℕ). eq it.0 item.0) (sym whole) ∙ same))
+            | inr other ↦
+                let tied = between-equal a.0 b.0 item.0 same (rises j k a b (omega only (less, is, other)) found there) up in
+                let close : eq a.0 b.0 ≡ true = between-first a.0 b.0 item.0 same (rises j k a b (omega only (less, is, other)) found there) up in
+                before j k a b less (omega only is) found there close ∙ last k b is there ∙ sym (stays k b is there tied)
+            ]
+          where
+            pair-is : (x y : Float × ℕ) → Some x ≡ Some y → x ≡ y
+            pair-is x y same = grind only same
+            between-first : (a m z : Float) → eq a z ≡ true → IsAtMost numbers.rising a m → IsAtMost numbers.rising m z → eq a m ≡ true
+            between-first a m z same low high =
+              order-equal a m (eq-real a z same)
+                (rising-total.congr a z m (equal-order a z same) ∙ equal-order z m (between-equal a m z same low high))
+
+-- ---- Rows keep their order within a key
+
+-- Where the rows with one key come from.
+pub picked-steady : (k : ℕ → ℕ) (d : ℕ) (rows : List ℕ)
+    → (from : ℕ → ℕ) × ((i row : ℕ) → get_elem? (picked k d rows) i ≡ Some row → get_elem? rows (from i) ≡ Some row)
+      × ((i j : ℕ) → i < j → from i < from j)
+picked-steady k d [] = (λ i. i, λ i row at. at, λ i j less. less)
+picked-steady k d (first ∷ rest) =
+    let (from, there, rising-from) = picked-steady k d rest in
+    elim (same_or_not (k first) d) [
+      | inl same ↦
+          ( after from
+          , λ i row at. hit from there i row (ap (λ it. get_elem? it i) (sym (picked-hit k d first rest same)) ∙ at)
+          , after-rises from rising-from )
+      | inr apart ↦
+          ( λ i. suc (from i)
+          , λ i row at. there i row (ap (λ it. get_elem? it i) (sym (picked-miss k d first rest apart)) ∙ at)
+          , λ i j less. let up = rising-from i j less in omega only up )
+      ]
+  where
+    after : (ℕ → ℕ) → ℕ → ℕ
+    after from zero = zero
+    after from (suc i) = suc (from i)
+    after-rises : (from : ℕ → ℕ) → ((i j : ℕ) → i < j → from i < from j) → (i j : ℕ) → i < j → after from i < after from j
+    after-rises from up i zero less = absurd (omega only less)
+    after-rises from up zero (suc j) less = omega
+    after-rises from up (suc i) (suc j) less = let more = up i j (omega only less) in omega only more
+    hit : (from : ℕ → ℕ) → ((i row : ℕ) → get_elem? (picked k d rest) i ≡ Some row → get_elem? rest (from i) ≡ Some row)
+        → (i row : ℕ) → get_elem? (first ∷ picked k d rest) i ≡ Some row → get_elem? (first ∷ rest) (after from i) ≡ Some row
+    hit from there zero row at = at
+    hit from there (suc i) row at = there i row at
+
+abbrev pub Keeps : (ℕ → ℕ → Type 0) → List ℕ → List ℕ → Type 0
+Keeps Same old new =
+    (from : ℕ → ℕ) × ((i row : ℕ) → get_elem? new i ≡ Some row → get_elem? old (from i) ≡ Some row)
+      × ((i j a b : ℕ) → i < j → get_elem? new i ≡ Some a → get_elem? new j ≡ Some b → Same a b → from i < from j)
+
+pub gathered-steady : (k : ℕ → ℕ) (n : ℕ) (rows : List ℕ) → Keeps (λ a b. k a ≡ k b) rows (gathered k n rows)
+gathered-steady k zero rows = (λ i. i, λ i row at. absurd (grind only at), λ i j a b less at. absurd (grind only at))
+gathered-steady k (suc n) rows =
+    let (from, there, up) = gathered-steady k n rows in
+    let (late, late-there, late-up) = picked-steady k n rows in
+    let size = length (gathered k n rows) in
+    let place : ℕ → ℕ = λ i. cond (ltb i size) (from i) (late (i - size)) in
+    let early : (i : ℕ) → i < size → place i ≡ from i = λ i less. ap (λ it. cond it (from i) (late (i - size))) (small i size less) in
+    let later : (i j : ℕ) → i ≡ size + j → place i ≡ late j = λ i j is.
+      ap (λ it. cond it (from i) (late (i - size))) (large i size (omega only is)) ∙ ap late (omega only is) in
+    ( place
+    , λ i row at. elim (joined-at (gathered k n rows) (picked k n rows) i row at) [
+        | inl near ↦ ap (get_elem? rows) (early i (at_bound (gathered k n rows) i near)) ∙ there i row near
+        | inr far ↦ ap (get_elem? rows) (later i far.0 far.1) ∙ late-there far.0 row far.2
+        ]
+    , λ i j a b less one two same. elim (joined-at (gathered k n rows) (picked k n rows) i a one) [
+        | inl near ↦ elim (joined-at (gathered k n rows) (picked k n rows) j b two) [
+            | inl near-2 ↦
+                let lift = up i j a b less near near-2 same in
+                let one = early i (at_bound (gathered k n rows) i near) in
+                let two = early j (at_bound (gathered k n rows) j near-2) in omega only (lift, one, two)
+            | inr far ↦
+                let low = (gathered-from k n rows i a near).0 in
+                let is = (picked-from k n rows far.0 b far.2).0 in absurd (omega only (low, is, same))
+            ]
+        | inr far ↦ elim (joined-at (gathered k n rows) (picked k n rows) j b two) [
+            | inl near ↦ let bound = at_bound (gathered k n rows) j near in let is = far.1 in absurd (omega only (less, bound, is))
+            | inr far-2 ↦
+                let a-is = far.1 in let b-is = far-2.1 in
+                let lift = late-up far.0 far-2.0 (omega only (less, a-is, b-is)) in
+                let one = later i far.0 far.1 in
+                let two = later j far-2.0 far-2.1 in omega only (lift, one, two)
+            ]
+        ] )
+  where
+    small : (i size : ℕ) → i < size → ltb i size ≡ true
+    small i size less = grind only less
+    large : (i size : ℕ) → size ≤ i → ltb i size ≡ false
+    large i size most = grind only most
+
+pub keeps-both : {One Two Same : ℕ → ℕ → Type 0} (a b c : List ℕ) → ((x y : ℕ) → Same x y → One x y) → ((x y : ℕ) → Same x y → Two x y)
+    → Keeps One a b → Keeps Two b c → Keeps Same a c
+keeps-both a b c first second (from, there, up) (from-2, there-2, up-2) =
+    ( λ i. from (from-2 i)
+    , λ i row at. there (from-2 i) row (there-2 i row at)
+    , λ i j x y less one two same.
+        up (from-2 i) (from-2 j) x y (up-2 i j x y less one two (second x y same)) (there-2 i x one) (there-2 j y two) (first x y same) )
+
+-- Rows that keep their order within each rank do so within each value.
+pub valued-steady : (width : ℕ) (values : List Float) (height feature : ℕ) (ranks rows new : List ℕ)
+    → RanksShared width values height feature ranks → Below height new
+    → Keeps (λ a b. get_or ranks a 0 ≡ get_or ranks b 0) rows new
+    → Steady (valued width values feature rows) (valued width values feature new)
+valued-steady width values height feature ranks rows new shared below (from, there, up) =
+    ( from
+    , λ i it at.
+        let found = valued-at width values feature new i it at in
+        value-at rows (from i) found.0 (there i found.0 found.1) ∙ ap Some (sym found.2)
+    , λ i j a b less one two same.
+        let x = valued-at width values feature new i a one in
+        let y = valued-at width values feature new j b two in
+        up i j x.0 y.0 less x.1 y.1
+          (shared x.0 y.0 (below i x.0 x.1) (below j y.0 y.1)
+            (ap₂ (λ (a b : Float × ℕ). eq a.0 b.0) (sym x.2) (sym y.2) ∙ same)) )
+  where
+    value-at : (rows : List ℕ) (i row : ℕ) → get_elem? rows i ≡ Some row
+        → get_elem? (valued width values feature rows) i ≡ Some (cell width values feature row, row)
+    value-at [] i row at = absurd (grind only at)
+    value-at (first ∷ rest) zero row at = let is : first ≡ row = grind only at in ap (λ it. Some (cell width values feature it, it)) is
+    value-at (first ∷ rest) (suc i) row at = value-at rest i row at
+
+pub one-pass-keeps : (ranks : List ℕ) (n : ℕ) (rows : List ℕ)
+    → Keeps (λ a b. get_or ranks a 0 ≡ get_or ranks b 0) rows (gathered (key ranks 0 true) n rows)
+one-pass-keeps ranks n rows =
+    let (from, there, up) = gathered-steady (key ranks 0 true) n rows in
+    (from, there, λ i j a b less one two same. up i j a b less one two (rank-first ranks a ∙ same ∙ sym (rank-first ranks b)))
+
+pub two-passes-keep : (ranks : List ℕ) (bits n : ℕ) (rows : List ℕ)
+    → Keeps (λ a b. get_or ranks a 0 ≡ get_or ranks b 0) rows (gathered (key ranks bits true) n (gathered (key ranks bits false) n rows))
+two-passes-keep ranks bits n rows =
+    keeps-both {One = λ a b. key ranks bits false a ≡ key ranks bits false b} {Two = λ a b. key ranks bits true a ≡ key ranks bits true b}
+      rows (gathered (key ranks bits false) n rows) (gathered (key ranks bits true) n (gathered (key ranks bits false) n rows))
+      (λ x y same. ap (digit bits false) same) (λ x y same. ap (digit bits true) same)
+      (gathered-steady (key ranks bits false) n rows) (gathered-steady (key ranks bits true) n (gathered (key ranks bits false) n rows))
