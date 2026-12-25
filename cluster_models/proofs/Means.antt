@@ -1,7 +1,7 @@
 -- Counting the rows of each cluster, and taking their means one row at a time.
 mod Means where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
-from Rattle.cluster_models.specs use Filled, Means, mean, size, toward
+from Rattle.cluster_models.specs use Means, mean, size, toward
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
 from Rattle.numeric.specs use number, row_of
 use Rattle.numeric.specs as numbers
@@ -151,23 +151,3 @@ means-next width values labels k n id old new part inside cells long is before b
                 (toward (mean width values labels c j n) (get_or values (n * width + j) numbers.zero) (size labels c (suc n)))
                 (mean width values labels c j n)) (other-eqb (get_or labels n 0) c (λ same. other (sym same ∙ is))))
       ]
-
--- Moving one row to a cluster that never had one.
-pub filled-next : (first old : List ℕ) (row empty : ℕ) → row < length old
-    → ((j : ℕ) → get_elem? first j ≡ Some empty → ⊥)
-    → Filled first old → Filled first (set old row empty)
-filled-next first old row empty inside none before i a b at new = elim (same_or_not i row) [
-    | inl same ↦
-        let is : b ≡ empty =
-          let value = get_elem?-eq-get_or (set old row empty) 0 (at_bound (set old row empty) i new) in
-          let here = ap (λ it. get_or (set old row empty) it 0) same ∙ get_or-set_same old row empty 0 inside in
-          grind only (value, here, new) in
-        inr (λ j found. none j (found ∙ ap (λ it. Some it) is))
-    | inr apart ↦
-        let within : i < length old =
-          let there = at_bound (set old row empty) i new in let long = length-set old row empty in omega only (there, long) in
-        let value = get_elem?-eq-get_or (set old row empty) 0 (at_bound (set old row empty) i new) in
-        let still = get_or-set-ne old row i empty 0 (λ same. apart (sym same)) in
-        let was = get_elem?-eq-get_or old 0 within in
-        before i a b at (grind only (value, still, was, new))
-    ]

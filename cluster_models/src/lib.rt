@@ -17,12 +17,14 @@ use tables::{Error, Matrix};
 
 ghost { use Rattle.numeric.specs as numbers };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
-ghost { from RattleGenerated.Prelude use None, Ok, Some };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { use Rattle.tables.specs as faults };
+ghost { use Rattle.tables.types as tables_types };
 ghost { from native.List use get_elem?, get_or, length };
 ghost { from Rattle.core.specs.Numbers.F64 use rounded };
 ghost { from RattleIntegers.Integer use pos };
 ghost { from std.Bool use false, true };
-ghost { from std.List use List };
+ghost { from native.Bool use eqb };
 ghost { from RattleIeee.Float use Float };
 ghost { from std.Path use ◌≡◌ };
 
@@ -102,6 +104,7 @@ impl KMeans {
 
     fn check(&self, x: &Matrix) -> Result<(), Error>
         ensures fits { (it : _) → result ≡ Ok it → (0 < self.now.k) × (self.now.k ≤ x.now.height) × (0 < self.now.max_iter) }
+        ensures told { elim result [ Err error ↦ specs.check_fault self.now x.now ≡ Some error | Ok _ ↦ specs.check_fault self.now x.now ≡ None ] }
     {
         if x.rows() == 0 { return Err(Error::Empty); }
         if self.k == 0 || self.k > x.rows() || self.max_iter == 0 || !self.tol.is_finite() || self.tol < 0.0 {
@@ -116,11 +119,6 @@ impl KMeans {
     pub fn fit(&self, x: &Matrix) -> Result<KMeansModel, Error>
         ensures rows { (it : _) → result ≡ Ok it → length it.labels ≡ x.now.height }
         ensures centers { (it : _) → result ≡ Ok it → (it.centers.height ≡ self.now.k) × (it.centers.width ≡ x.now.width) }
-        ensures trained {
-            (it : _) → result ≡ Ok it
-              → specs.Trained x.now.width x.now.values self.now.k x.now.height it.centers.values it.labels it.inertia
-        }
-        ensures stopped { (it : _) → result ≡ Ok it → (start : List Float) × specs.Stopped self.now x.now.width x.now.values x.now.height start it }
     {
         self.check(x)?;
         let Some((seed, starts)) = self.plus_plus else {
@@ -148,11 +146,11 @@ impl KMeans {
     pub fn fit_from(&self, x: &Matrix, initial: &Matrix) -> Result<KMeansModel, Error>
         ensures rows { (it : _) → result ≡ Ok it → length it.labels ≡ x.now.height }
         ensures centers { (it : _) → result ≡ Ok it → (it.centers.height ≡ self.now.k) × (it.centers.width ≡ x.now.width) }
-        ensures trained {
-            (it : _) → result ≡ Ok it
-              → specs.Trained x.now.width x.now.values self.now.k x.now.height it.centers.values it.labels it.inertia
+        ensures runs {
+            specs.Checked (faults.or_next (specs.check_fault self.now x.now)
+              (faults.or_next (faults.needs (eqb initial.now.height self.now.k) tables_types.Error.Shape) (faults.width_fault x.now.width initial.now)))
+              (specs.Runs self.now x.now initial.now.values) result
         }
-        ensures stopped { (it : _) → result ≡ Ok it → specs.Stopped self.now x.now.width x.now.values x.now.height initial.now.values it }
     {
         self.check(x)?;
         if initial.rows() != self.k { return Err(Error::Shape); }
@@ -167,11 +165,7 @@ impl KMeans {
         requires each { length seeds.now ≡ self.now.k }
         ensures rows { (it : _) → result ≡ Ok it → length it.labels ≡ x.now.height }
         ensures centers { (it : _) → result ≡ Ok it → (it.centers.height ≡ self.now.k) × (it.centers.width ≡ x.now.width) }
-        ensures trained {
-            (it : _) → result ≡ Ok it
-              → specs.Trained x.now.width x.now.values self.now.k x.now.height it.centers.values it.labels it.inertia
-        }
-        ensures stopped { (it : _) → result ≡ Ok it → (start : List Float) × specs.Stopped self.now x.now.width x.now.values x.now.height start it }
+        ensures runs { specs.Starts self.now x.now seeds.now result }
     {
         self.run(x, x.select(seeds)?)
     }
@@ -184,15 +178,9 @@ impl KMeans {
         requires wide { initial.width ≡ x.now.width }
         ensures rows { (it : _) → result ≡ Ok it → length it.labels ≡ x.now.height }
         ensures centers { (it : _) → result ≡ Ok it → (it.centers.height ≡ self.now.k) × (it.centers.width ≡ x.now.width) }
-        ensures trained {
-            (it : _) → result ≡ Ok it
-              → specs.Trained x.now.width x.now.values self.now.k x.now.height it.centers.values it.labels it.inertia
-        }
-        ensures stopped { (it : _) → result ≡ Ok it → specs.Stopped self.now x.now.width x.now.values x.now.height initial.values it }
+        ensures runs { specs.Runs self.now x.now initial.values result }
     {
-        let Some(cells) = self.k.checked_mul(x.cols()) else {
-            return Err(Error::Shape);
-        };
+        let cells = initial.data().len();
         let mut centers = initial;
         let mut iterations = 0usize;
         let mut converged = false;
@@ -233,6 +221,8 @@ fn assign(x: &Matrix, centers: &Matrix) -> Result<(Vec<usize>, Vec<f64>), Error>
           → numbers.number (get_or it.1 i numbers.zero)
               ≡ numbers.distance (numbers.row_of x.now.width x.now.values i) centers.now.values (get_or it.0 i 0)
     }
+    ensures exact { (it : _) → result ≡ Ok it → it.0 ≡ specs.homes x.now.width x.now.values x.now.height centers.now.height centers.now.values }
+    ensures told { elim result [ Err error ↦ specs.assign_fault x.now.width x.now.values x.now.height centers.now.height centers.now.values ≡ Some error | Ok _ ↦ specs.assign_fault x.now.width x.now.values x.now.height centers.now.height centers.now.values ≡ None ] }
 {
     let mut labels = Vec::with_capacity(x.rows());
     let mut errors = Vec::with_capacity(x.rows());
@@ -256,6 +246,8 @@ fn nearest(row: &[f64], centers: &Matrix) -> Result<(usize, f64), Error>
         → numbers.First numbers.farther (numbers.distance row.now centers.now.values) centers.now.height it.0
     }
     ensures distance { (it : _) → result ≡ Ok it → numbers.number it.1 ≡ numbers.distance row.now centers.now.values it.0 }
+    ensures exact { (it : _) → result ≡ Ok it → it.0 ≡ numbers.pick numbers.farther (numbers.distance row.now centers.now.values) centers.now.height }
+    ensures told { elim result [ Err error ↦ specs.near_fault (numbers.distance row.now centers.now.values (numbers.pick numbers.farther (numbers.distance row.now centers.now.values) centers.now.height)) ≡ Some error | Ok _ ↦ specs.near_fault (numbers.distance row.now centers.now.values (numbers.pick numbers.farther (numbers.distance row.now centers.now.values) centers.now.height)) ≡ None ] }
 {
     let (best, distance) = numeric::nearest(row, centers.data());
     if !distance.is_finite() { return Err(Error::NonFinite); }
@@ -284,7 +276,7 @@ fn fill_empty(labels: &mut Vec<usize>, errors: &[f64], k: usize)
     requires named { specs.Below k labels.old }
     ensures long { length labels.new ≡ length labels.old }
     ensures named { specs.Below k labels.new }
-    ensures filled { specs.Filled labels.old labels.new }
+    ensures filled { labels.new ≡ specs.refill labels.old (λ i. numbers.number (numbers.item errors.now i)) k }
 {
     let mut counts = sizes(labels, k);
     let mut empty = 0usize;
@@ -304,9 +296,12 @@ fn fill_empty(labels: &mut Vec<usize>, errors: &[f64], k: usize)
 fn worst(labels: &[usize], errors: &[f64], counts: &[usize]) -> Option<usize>
     requires paired { length labels.now ≡ length errors.now }
     requires named { specs.Below (length counts.now) labels.now }
-    ensures {
+    ensures inside {
         (it : _) → result ≡ Some it
         → (it < length labels.now) × (1 < get_or counts.now (get_or labels.now it 0) 0)
+    }
+    ensures exact {
+        result ≡ specs.worst_of (λ c. get_or counts.now c 0) labels.now (λ i. numbers.number (numbers.item errors.now i)) (length labels.now)
     }
 {
     let mut found = None;
@@ -367,9 +362,10 @@ fn blend(mean: &mut [f64], row: &[f64], size: Float)
 fn settled(old: &Matrix, new: &Matrix, tol: f64) -> Result<bool, Error>
     requires tall { old.now.height ≡ new.now.height }
     requires wide { old.now.width ≡ new.now.width }
-    ensures {
+    ensures still {
         (it : _) → result ≡ Ok it → it ≡ specs.still tol old.now.width old.now.values new.now.values old.now.height
     }
+    ensures told { elim result [ Err error ↦ specs.shift_fault old.now.width old.now.height old.now.values new.now.values ≡ Some error | Ok _ ↦ specs.shift_fault old.now.width old.now.height old.now.values new.now.values ≡ None ] }
 {
     let limit = float(tol) * float(tol);
     let mut still = true;
@@ -412,6 +408,10 @@ impl KMeansModel {
             (it : _) → result ≡ Ok it
               → specs.Assigned x.now.width x.now.values self.now.centers.values self.now.centers.height it
         }
+        ensures exact {
+            (it : _) → result ≡ Ok it → it ≡ specs.homes x.now.width x.now.values x.now.height self.now.centers.height self.now.centers.values
+        }
+        ensures told { elim result [ Err error ↦ specs.predict_fault self.now x.now ≡ Some error | Ok _ ↦ specs.predict_fault self.now x.now ≡ None ] }
     {
         x.check_width(self.centers.cols())?;
         let (labels, _) = assign(x, &self.centers)?;

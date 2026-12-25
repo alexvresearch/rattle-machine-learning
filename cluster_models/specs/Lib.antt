@@ -1,18 +1,23 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.F64 use rounded, to_bits
 from Rattle.core.specs.Numbers.F64.Plain use greatest, least
-from Rattle.numeric.specs use First, distance, farther, number, row_of
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.counting.specs use gathered
+from Rattle.tables.specs use finite_fault, first_fault, needs, new_fault, or_next, select_fault, width_fault
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use Empty, InvalidModel, InvalidParameter, NonFinite
+from Rattle.numeric.specs use First, distance, farther, number, pick, row_of
 use Rattle.numeric.specs as numbers
 use Rattle.wire.specs as wire
 from Rattle.cluster_models.types use KMeans, KMeansModel
-from RattleGenerated.Prelude use Some
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
 from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
 from RattleIeee.Compare use lt
-from RattleIeee.Float use Float, binary64, inf
+from RattleIeee.Float use Float, binary64, fin, inf
 from RattleIntegers.Integer use pos
 from native.Bool use eqb, ltb
-from native.List use get_elem?, get_or, length
-from std.Bool use Bool, cond, false, true
+from native.List use get_elem?, get_or, length, set
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -58,31 +63,40 @@ Means width table labels count rows centers =
     (c j : ℕ) → c < count → j < width
       → number (get_or centers (c * width + j) numbers.zero) ≡ mean width table labels c j rows
 
--- A row only changes its cluster to one that had no rows.
-abbrev pub Filled : (old new : List ℕ) → Type 0
-Filled old new =
-    (i a b : ℕ) → get_elem? old i ≡ Some a → get_elem? new i ≡ Some b
-      → (b ≡ a) ⊎ ((j : ℕ) → get_elem? old j ≡ Some b → ⊥)
+-- The items at 0..count.
+abbrev pub listed : {A : Type 0} → (ℕ → A) → ℕ → List A
+listed gives zero = []
+listed gives (suc n) = listed gives n ++ [ gives n ]
 
--- One step of Lloyd's algorithm: assign the rows to the centers before, give
--- the empty clusters a row, and take the means.
-abbrev pub Step : (width : ℕ) (table : List Float) (count rows : ℕ) (before after : List Float) → Type 0
-Step width table count rows before after =
-    (first : List ℕ) × (second : List ℕ)
-      × (length first ≡ rows) × (length second ≡ rows)
-      × Assigned width table before count first
-      × Filled first second
-      × Means width table second count rows after
+-- ---- Giving a row to each empty cluster
 
--- What a fit returns: the centers come from a last step, every row has the
--- first of its nearest centers, and the inertia is the sum of the squared
--- distances between them.
-pub record Trained (width : ℕ) (table : List Float) (count rows : ℕ) (centers : List Float) (labels : List ℕ) (inertia : Float) : Type 0 where
-  pub step : (before : List Float) × Step width table count rows before centers
-  pub assigned : Assigned width table centers count labels
-  pub total : number inertia ≡ cost width table centers labels rows
+-- The largest error found so far. Any error is above -1.
+abbrev pub level : (ℕ → Float) → Option ℕ → Float
+level error None = fin true 1 (pos 0)
+level error (Some row) = error row
 
--- ---- When a fit stops
+-- The first row with the largest error, among clusters with several rows.
+abbrev pub worst_of : (sizes : ℕ → ℕ) (labels : List ℕ) (error : ℕ → Float) → ℕ → Option ℕ
+worst_of sizes labels error zero = None
+worst_of sizes labels error (suc i) =
+    cond (ltb 1 (sizes (get_or labels i 0)) && lt (level error (worst_of sizes labels error i)) (error i))
+      (Some i) (worst_of sizes labels error i)
+
+abbrev pub given_to : List ℕ → Option ℕ → ℕ → List ℕ
+given_to labels None c = labels
+given_to labels (Some row) c = set labels row c
+
+-- Look at the first clusters in order. Each one that is empty by then gets
+-- the worst row, if there is one.
+abbrev pub refill : (labels : List ℕ) (error : ℕ → Float) → ℕ → List ℕ
+refill labels error zero = labels
+refill labels error (suc c) =
+    let now = refill labels error c in
+    cond (eqb (size now c (length now)) 0)
+      (given_to now (worst_of (λ c. size now c (length now)) now error (length now)) c)
+      now
+
+-- ---- One round of Lloyd's algorithm
 
 -- Whether none of the first centers moved farther than the tolerance.
 abbrev pub still : (tolerance : Float) (width : ℕ) (old new : List Float) → ℕ → Bool
@@ -91,21 +105,100 @@ still tolerance width old new (suc c) =
     cond (lt (mul binary64 tolerance tolerance) (numbers.squared (row_of width old c) (row_of width new c))) false
       (still tolerance width old new c)
 
--- The centers after so many steps from the start.
-abbrev pub Walked : (width : ℕ) (table : List Float) (count rows : ℕ) (start : List Float) → ℕ → List Float → Type 0
-Walked width table count rows start zero centers = centers ≡ start
-Walked width table count rows start (suc n) centers =
-    (before : List Float) × Walked width table count rows start n before × Step width table count rows before centers
+abbrev pub near_fault : Float → Option Error
+near_fault away = needs (is_finite away) NonFinite
 
--- A fit takes the steps that it reports, up to its limit. It has converged
--- when the last one moved no center too far, and only then stops early.
-abbrev pub Stopped : KMeans → (width : ℕ) (table : List Float) (rows : ℕ) (start : List Float) → KMeansModel → Type 0
-Stopped settings width table rows start it =
-    (n : ℕ) × (before : List Float) × (it.iterations ≡ suc n) × (it.iterations ≤ settings.max_iter)
-      × Walked width table settings.k rows start n before
-      × Step width table settings.k rows before it.centers.values
-      × (it.converged ≡ still settings.tol width before it.centers.values settings.k)
-      × (it.converged ≡ false → it.iterations ≡ settings.max_iter)
+-- A move that is too large for a float.
+abbrev pub shift_fault : (width k : ℕ) (old new : List Float) → Option Error
+shift_fault width k old new =
+    first_fault (λ c. near_fault (numbers.squared (row_of width old c) (row_of width new c))) 0 k
+
+-- The tables are row-major. There are `rows` rows and `k` centers.
+mod _ (width : ℕ) (table : List Float) (rows k : ℕ) where
+  -- The first of the nearest centers of a row, and its squared distance.
+  abbrev pub home : List Float → ℕ → ℕ
+  home centers i = pick farther (distance (row_of width table i) centers) k
+
+  abbrev pub gap : List Float → ℕ → Float
+  gap centers i = distance (row_of width table i) centers (home centers i)
+
+  abbrev pub homes : List Float → List ℕ
+  homes centers = listed (home centers) rows
+
+  -- A row that is too far from every center.
+  abbrev pub assign_fault : List Float → Option Error
+  assign_fault centers = first_fault (λ i. near_fault (gap centers i)) 0 rows
+
+  -- Assign the rows, give each empty cluster a row, and take the means.
+  abbrev pub Moved : (before after : List Float) → Type 0
+  Moved before after =
+      (length after ≡ k * width) × Means width table (refill (homes before) (gap before) k) k rows after
+
+  abbrev pub Round : (before after : List Float) → Type 0
+  Round before after =
+      (assign_fault before ≡ None) × Moved before after
+        × (new_fault k width after ≡ None) × (shift_fault width k before after ≡ None)
+
+  abbrev pub BrokenRound : List Float → Error → Type 0
+  BrokenRound before error =
+      (assign_fault before ≡ Some error)
+        ⊎ ((assign_fault before ≡ None) × (after : List Float) × Moved before after
+            × (or_next (new_fault k width after) (shift_fault width k before after) ≡ Some error))
+
+  -- The centers after so many rounds, and whether the last one moved them by
+  -- no more than the tolerance. Another round only follows if not.
+  abbrev pub Walked : (tolerance : Float) (start : List Float) → ℕ → List Float → Bool → Type 0
+  Walked tolerance start zero centers settled = (centers ≡ start) × (settled ≡ false)
+  Walked tolerance start (suc n) centers settled =
+      (before : List Float) × Walked tolerance start n before false × Round before centers
+        × (settled ≡ still tolerance width before centers k)
+
+  -- The last assignment, and the sum of its squared distances.
+  abbrev pub finish_fault : List Float → Option Error
+  finish_fault centers =
+      or_next (assign_fault centers) (near_fault (cost width table centers (homes centers) rows))
+
+abbrev pub Ended : (limit n : ℕ) → Bool → Type 0
+Ended limit n settled = (n ≤ limit) × ((settled ≡ true) ⊎ (n ≡ limit))
+
+-- What a fit from these centers returns, whether it works or fails.
+abbrev pub Runs : KMeans → Matrix → (start : List Float) → Result KMeansModel Error → Type 0
+Runs self x start (Ok it) =
+    Walked x.width x.values x.height self.k self.tol start it.iterations it.centers.values it.converged
+      × Ended self.max_iter it.iterations it.converged
+      × (finish_fault x.width x.values x.height self.k it.centers.values ≡ None)
+      × (it.labels ≡ homes x.width x.values x.height self.k it.centers.values)
+      × (number it.inertia ≡ cost x.width x.values it.centers.values it.labels x.height)
+Runs self x start (Err error) =
+    ((n : ℕ) × (before : List Float) × (n < self.max_iter)
+        × Walked x.width x.values x.height self.k self.tol start n before false
+        × BrokenRound x.width x.values x.height self.k before error)
+      ⊎ ((n : ℕ) × (centers : List Float) × (settled : Bool)
+          × Walked x.width x.values x.height self.k self.tol start n centers settled
+          × Ended self.max_iter n settled
+          × (finish_fault x.width x.values x.height self.k centers ≡ Some error))
+
+-- The checks come first. With none of them failing, the rest decides.
+abbrev pub Checked : {A : Type 0} → Option Error → (Result A Error → Type 0) → Result A Error → Type 0
+Checked None rest result = rest result
+Checked (Some error) rest result = result ≡ Err error
+
+abbrev pub check_fault : KMeans → Matrix → Option Error
+check_fault self x =
+    or_next (needs (not (eqb x.height 0)) Empty)
+      (or_next
+        (needs (not (eqb self.k 0) && not (ltb x.height self.k) && not (eqb self.max_iter 0)
+            && is_finite self.tol && not (lt self.tol numbers.zero)) InvalidParameter)
+        (finite_fault x.values))
+
+-- A fit from the rows at these places.
+abbrev pub Starts : KMeans → Matrix → List ℕ → Result KMeansModel Error → Type 0
+Starts self x seeds =
+    Checked (select_fault x.height x.width seeds) (Runs self x (gathered x.values x.width seeds))
+
+abbrev pub predict_fault : KMeansModel → Matrix → Option Error
+predict_fault self x =
+    or_next (width_fault self.centers.width x) (assign_fault x.width x.values x.height self.centers.height self.centers.values)
 
 -- ---- How well separated the clusters are
 
@@ -167,3 +260,49 @@ saved it =
     82 ∷ 75 ∷ 77 ∷ 49 ∷ wire.word it.centers.height ++ wire.word it.centers.width ++ wire.word (length it.labels)
       ++ wire.word it.iterations ++ wire.word (to_bits it.inertia) ++ (flag it.converged ∷ [])
       ++ wire.packed it.centers.values ++ wire.words it.labels
+
+-- ---- Loading
+
+abbrev pub next_below : ℕ → List ℕ → wire.Parsed ℕ
+next_below k left = wire.and_then (wire.next_size left) (λ it. cond (ltb it.0 k) (Some it) None)
+
+abbrev pub next_flag : List ℕ → wire.Parsed Bool
+next_flag left = wire.and_then (wire.next_byte left) (λ it.
+    cond (eqb it.0 0) (Some (false, it.1)) (cond (eqb it.0 1) (Some (true, it.1)) None))
+
+-- What the sizes, the inertia and the number of bytes that follow must meet.
+abbrev pub sizes_fit : (k width rows iterations : ℕ) (inertia : Float) (left : ℕ) → Bool
+sizes_fit k width rows iterations inertia left =
+    not (eqb k 0) && not (eqb width 0) && not (ltb rows k) && not (eqb iterations 0) && not (lt inertia numbers.zero)
+      && eqb ((k * width + rows) * 8) left
+
+abbrev pub left_if : Option Error → List ℕ → Option (List ℕ)
+left_if None left = Some left
+left_if (Some _) left = None
+
+-- The bytes that are left after the centers, unless a center is refused.
+abbrev pub after_centers : (k width : ℕ) → List Float × List ℕ → Option (List ℕ)
+after_centers k width (cells, left) = left_if (new_fault k width cells) left
+
+-- The bytes that are left after a model, if there is one.
+abbrev pub read_model : List ℕ → Option (List ℕ)
+read_model bytes =
+    wire.and_then (wire.next_exact (82 ∷ 75 ∷ 77 ∷ 49 ∷ []) bytes) (λ start.
+      wire.and_then (wire.next_size start) (λ k.
+        wire.and_then (wire.next_size k.1) (λ width.
+          wire.and_then (wire.next_size width.1) (λ rows.
+            wire.and_then (wire.next_size rows.1) (λ iterations.
+              wire.and_then (wire.next_number iterations.1) (λ inertia.
+                wire.and_then (next_flag inertia.1) (λ settled.
+                  cond (sizes_fit k.0 width.0 rows.0 iterations.0 inertia.0 (length settled.1))
+                    (wire.and_then (wire.next_many wire.next_number (k.0 * width.0) settled.1) (λ centers.
+                      wire.and_then (after_centers k.0 width.0 centers) (λ left.
+                        wire.and_then (wire.next_many (next_below k.0) rows.0 left) (λ labels. Some labels.1))))
+                    None)))))))
+
+abbrev pub whole : Option (List ℕ) → Option Error
+whole None = Some InvalidModel
+whole (Some left) = needs (eqb (length left) 0) InvalidModel
+
+abbrev pub bytes_fault : List ℕ → Option Error
+bytes_fault bytes = whole (read_model bytes)

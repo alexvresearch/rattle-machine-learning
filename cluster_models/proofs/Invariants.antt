@@ -4,10 +4,11 @@ use Rattle.cluster_models.crate.given {𝓁} as goal
 use Rattle.cluster_models.specs as specs
 use Rattle.numeric.specs as numbers
 use Rattle.wire.specs as wire
+from Rattle.wire.specs.Saved use joined
 from Rattle.core.specs.Numbers.F64 use rounded
 from RattleIntegers.Integer use pos
-from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
-from RattleGenerated.Prelude use Ok, Some, ⊤
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use None, Ok, Some, ⊤
 from native.List use get_elem?, get_or, length
 from RattleIeee.Float use Float, binary64
 from RattleIeee.Arithmetic use div
@@ -21,10 +22,6 @@ impl-KMeans-fit = record {
   loop-done = λ now. record {
     rows : (it : _) → now.best ≡ Ok it → length it.labels ≡ now.x.now.height;
     centers : (it : _) → now.best ≡ Ok it → (it.centers.height ≡ now.self.now.k) × (it.centers.width ≡ now.x.now.width);
-    trained : (it : _) → now.best ≡ Ok it
-      → specs.Trained now.x.now.width now.x.now.values now.self.now.k now.x.now.height it.centers.values it.labels it.inertia;
-    stopped : (it : _) → now.best ≡ Ok it
-      → (start : List Float) × specs.Stopped now.self.now now.x.now.width now.x.now.values now.x.now.height start it;
   };
 }
 
@@ -33,15 +30,9 @@ impl-KMeans-run = record {
   loop-iterations = λ now. record {
     tall : now.centers.height ≡ now.self.now.k;
     wide : now.centers.width ≡ now.x.now.width;
-    ran : now.converged ≡ true → 0 < now.iterations;
-    step : 0 < now.iterations
-      → (before : List Float) × specs.Step now.x.now.width now.x.now.values now.self.now.k now.x.now.height before now.centers.values;
     few : now.iterations ≤ now.self.now.max_iter;
-    walked : (now.iterations ≡ 0) × (now.converged ≡ false) × (now.centers.values ≡ now.args.initial.values)
-      ⊎ ((n : ℕ) × (before : List Float) × (now.iterations ≡ suc n)
-        × specs.Walked now.x.now.width now.x.now.values now.self.now.k now.x.now.height now.args.initial.values n before
-        × specs.Step now.x.now.width now.x.now.values now.self.now.k now.x.now.height before now.centers.values
-        × (now.converged ≡ specs.still now.self.now.tol now.x.now.width before now.centers.values now.self.now.k));
+    walked : specs.Walked now.x.now.width now.x.now.values now.x.now.height now.self.now.k now.self.now.tol
+      now.args.initial.values now.iterations now.centers.values now.converged;
   };
   loop-i = λ now. record {
     inside : now.i ≤ now.x.now.height;
@@ -57,6 +48,9 @@ assign = record {
     errors : length now.errors ≡ now.i;
     named : specs.Below now.centers.now.height now.labels;
     nearest : specs.Assigned now.x.now.width now.x.now.values now.centers.now.values now.centers.now.height now.labels;
+    exact : now.labels ≡ specs.listed (specs.home now.x.now.width now.x.now.values now.x.now.height now.centers.now.height now.centers.now.values) now.i;
+    clean : (i : ℕ) → i < now.i
+      → specs.near_fault (specs.gap now.x.now.width now.x.now.values now.x.now.height now.centers.now.height now.centers.now.values i) ≡ None;
     costs : (i : ℕ) → i < now.i → numbers.number (get_or now.errors i numbers.zero)
       ≡ numbers.distance (numbers.row_of now.x.now.width now.x.now.values i) now.centers.now.values (get_or now.labels i 0);
   };
@@ -79,15 +73,21 @@ fill_empty = record {
     long : length now.labels.old ≡ length now.args.labels.old;
     counts : length now.counts ≡ now.k;
     named : specs.Below now.k now.labels.old;
-    counted : (c : ℕ) → c < now.k → get_or now.counts c 0 ≡ 0 → (j : ℕ) → get_elem? now.args.labels.old j ≡ Some c → ⊥;
-    filled : specs.Filled now.args.labels.old now.labels.old;
+    counted : (c : ℕ) → c < now.k → get_or now.counts c 0 ≡ specs.size now.labels.old c (length now.labels.old);
+    filled : now.labels.old ≡ specs.refill now.args.labels.old (λ i. numbers.number (numbers.item now.errors.now i)) now.empty;
   };
 }
 
 abbrev pub worst : goal.worst-given {0}
 worst = record {
-  loop-i = λ now. (it : ℕ) → now.found ≡ Some it
-    → (it < length now.labels.now) × (1 < get_or now.counts.now (get_or now.labels.now it 0) 0);
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.labels.now;
+    found : (it : ℕ) → now.found ≡ Some it
+      → (it < length now.labels.now) × (1 < get_or now.counts.now (get_or now.labels.now it 0) 0);
+    exact : now.found ≡ specs.worst_of (λ c. get_or now.counts.now c 0) now.labels.now
+      (λ i. numbers.number (numbers.item now.errors.now i)) now.i;
+    level : numbers.number now.worst ≡ specs.level (λ i. numbers.number (numbers.item now.errors.now i)) now.found;
+  };
 }
 
 abbrev pub means : goal.means-given {0}
@@ -190,13 +190,17 @@ silhouette-silhouette_score = record {
 abbrev pub saved-impl-Snapshot-for-KMeansModel-from_bytes : goal.saved-impl-Snapshot-for-KMeansModel-from_bytes-given {0}
 saved-impl-Snapshot-for-KMeansModel-from_bytes = record {
   loop-labels = λ now. (length now.labels ≤ now.n) × specs.Below now.k now.labels
-    × (now.r-initial.left.now ≡ wire.words now.labels ++ now.r.left.now);
+    × (now.r-initial.left.now ≡ wire.words now.labels ++ now.r.left.now)
+    × (joined now.labels (wire.next_many (specs.next_below now.k) (now.n - length now.labels) now.r.left.now)
+      ≡ wire.next_many (specs.next_below now.k) now.n now.r-initial.left.now);
 }
 
 abbrev pub settled : goal.settled-given {0}
 settled = record {
   loop-c = λ now. record {
     inside : now.c ≤ now.old.now.height;
+    clean : (c : ℕ) → c < now.c → specs.near_fault (numbers.squared (numbers.row_of now.old.now.width now.old.now.values c)
+      (numbers.row_of now.old.now.width now.new.now.values c)) ≡ None;
     so_far : now.still ≡ specs.still now.tol now.old.now.width now.old.now.values now.new.now.values now.c;
   };
 }

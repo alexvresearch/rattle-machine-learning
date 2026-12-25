@@ -1,0 +1,208 @@
+-- One round: which row an empty cluster gets, and what that does to the sizes.
+mod Rounds where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.cluster_models.specs use Below, Means, Moved, gap, given_to, homes, home, level, listed, refill, size, worst_of
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+use Rattle.numeric.specs as numbers
+from Rattle.numeric.specs use distance, item, number, row_of
+from Rattle.numeric.specs.Rows use get-early, get-last
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float
+from native.Bool use eqb, ltb
+from native.List use get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, set
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+-- ---- Lists made from a rule
+
+pub listed-long : {A : Type 0} (gives : ℕ → A) (n : ℕ) → length (listed gives n) ≡ n
+listed-long gives zero = refl
+listed-long gives (suc n) =
+    let one = length-append (listed gives n) [ gives n ] in let old = listed-long gives n in omega only (one, old)
+
+pub listed-at : {A : Type 0} (gives : ℕ → A) (default : A) (n i : ℕ) → i < n → get_or (listed gives n) i default ≡ gives i
+listed-at gives default zero i less = absurd (omega only less)
+listed-at gives default (suc n) i less =
+    let cases : (i < n) ⊎ (i ≡ n) = omega only less in
+    let long = listed-long gives n in
+    elim cases [
+      | inl old ↦ get-early (listed gives n) [ gives n ] i default (omega only (old, long)) ∙ listed-at gives default n i old
+      | inr here ↦ get-last (listed gives n) (gives n) i default (here ∙ sym long) ∙ ap gives (sym here)
+      ]
+
+pub listed-next : {A : Type 0} (gives : ℕ → A) (n next : ℕ) (list new : List A) (last : A) → next ≡ n + 1
+    → list ≡ listed gives n → last ≡ gives n → new ≡ list ++ [ last ] → new ≡ listed gives next
+listed-next gives n next list new last step before here is =
+    let up : suc n ≡ next = omega only step in
+    is ∙ ap₂ (λ list last. list ++ [ last ]) before here ∙ ap (listed gives) up
+
+-- ---- The size of each cluster after one row moves
+
+abbrev pub bit : ℕ → ℕ → ℕ
+bit a c = cond (eqb a c) 1 0
+
+pub bit-same : (a c : ℕ) → a ≡ c → bit a c ≡ 1
+bit-same a c same = grind only same
+
+pub bit-other : (a c : ℕ) → a ≢ c → bit a c ≡ 0
+bit-other a c other = grind only other
+
+size-bit : (labels : List ℕ) (c n : ℕ) → size labels c (suc n) ≡ size labels c n + bit (get_or labels n 0) c
+size-bit labels c n = cases (eqb (get_or labels n 0) c)
+  where
+    cases : (b : Bool) → cond b (size labels c n + 1) (size labels c n) ≡ size labels c n + cond b 1 0
+    cases true = refl
+    cases false = omega
+
+size-early : (labels : List ℕ) (row to c n : ℕ) → n ≤ row → size (set labels row to) c n ≡ size labels c n
+size-early labels row to c zero most = refl
+size-early labels row to c (suc n) most =
+    let old = size-early labels row to c n (omega only most) in
+    let same : get_or (set labels row to) n 0 ≡ get_or labels n 0 =
+      get_or-set-ne labels row n to 0 (λ is. absurd (omega only (is, most))) in
+    let one = size-bit (set labels row to) c n in
+    let two = size-bit labels c n in
+    let bits = ap (λ it. bit it c) same in
+    omega only (old, one, two, bits)
+
+pub size-moved : (labels : List ℕ) (row to c n : ℕ) → row < length labels → row < n
+    → size (set labels row to) c n + bit (get_or labels row 0) c ≡ size labels c n + bit to c
+size-moved labels row to c zero inside less = absurd (omega only less)
+size-moved labels row to c (suc n) inside less =
+    let one = size-bit (set labels row to) c n in
+    let two = size-bit labels c n in
+    let cases : (row < n) ⊎ (row ≡ n) = omega only less in
+    elim cases [
+      | inl later ↦
+          let old = size-moved labels row to c n inside later in
+          let bits = ap (λ it. bit it c) (get_or-set-ne labels row n to 0 (λ is. absurd (omega only (is, later)))) in
+          omega only (old, one, two, bits)
+      | inr here ↦
+          let old = size-early labels row to c n (omega only here) in
+          let new : bit (get_or (set labels row to) n 0) c ≡ bit to c =
+            ap (λ it. bit (get_or (set labels row to) it 0) c) (sym here)
+              ∙ ap (λ it. bit it c) (get_or-set_same labels row to 0 inside) in
+          let was = ap (λ it. bit (get_or labels it 0) c) here in
+          omega only (old, one, two, new, was)
+      ]
+
+-- The counts after one row moves from a cluster with several to an empty one.
+pub counted-moved : (labels counts : List ℕ) (k row empty from count : ℕ) (middle new : List ℕ)
+    → row < length labels → get_or labels row 0 ≡ from → from < length counts → empty < length counts
+    → get_or counts from 0 ≡ count → 1 < count → size labels empty (length labels) ≡ 0
+    → ((c : ℕ) → c < k → get_or counts c 0 ≡ size labels c (length labels))
+    → middle ≡ set counts from (count - 1) → new ≡ set middle empty 1
+    → (c : ℕ) → c < k → get_or new c 0 ≡ size (set labels row empty) c (length labels)
+counted-moved labels counts k row empty from count middle new inside label one two size_ many none before first second c small =
+    let moved_ = size-moved labels row empty c (length labels) inside inside in
+    let left : bit (get_or labels row 0) c ≡ bit from c = ap (λ it. bit it c) label in
+    let was = before c small in
+    let wide : length middle ≡ length counts = ap length first ∙ length-set counts from (count - 1) in
+    let shown = ap (λ it. get_or it c 0) second in
+    let shown' = ap (λ it. get_or it c 0) first in
+    elim (same_or_not empty c) [
+      | inl same ↦
+          let here : get_or (set middle empty 1) c 0 ≡ 1 =
+            ap (λ it. get_or (set middle empty 1) it 0) (sym same) ∙ get_or-set_same middle empty 1 0 (omega only (two, wide)) in
+          let bare : size labels c (length labels) ≡ 0 = ap (λ it. size labels it (length labels)) (sym same) ∙ none in
+          let apart : from ≢ c = λ is. let held = ap (λ it. get_or counts it 0) is in absurd (omega only (held, size_, many, was, bare)) in
+          let gone = bit-other from c apart in
+          let come = bit-same empty c same in
+          omega only (shown, here, moved_, left, bare, gone, come)
+      | inr other ↦
+          let still = get_or-set-ne middle empty c 1 0 other in
+          let come = bit-other empty c other in
+          elim (same_or_not from c) [
+            | inl same ↦
+                let here : get_or (set counts from (count - 1)) c 0 ≡ count - 1 =
+                  ap (λ it. get_or (set counts from (count - 1)) it 0) (sym same) ∙ get_or-set_same counts from (count - 1) 0 one in
+                let held = ap (λ it. get_or counts it 0) same in
+                let gone = bit-same from c same in
+                omega only (shown, still, shown', here, held, size_, was, moved_, left, gone, come, many)
+            | inr apart ↦
+                let kept = get_or-set-ne counts from c (count - 1) 0 apart in
+                let gone = bit-other from c apart in
+                omega only (shown, still, shown', kept, was, moved_, left, gone, come)
+            ]
+      ]
+
+-- ---- The worst row
+
+-- Only the sizes of the clusters in the list and the errors of its rows matter.
+pub worst-same : (s s' : ℕ → ℕ) (labels : List ℕ) (e e' : ℕ → Float) (n : ℕ)
+    → ((i : ℕ) → i < n → s (get_or labels i 0) ≡ s' (get_or labels i 0)) → ((i : ℕ) → i < n → e i ≡ e' i)
+    → (worst_of s labels e n ≡ worst_of s' labels e' n) × (level e (worst_of s labels e n) ≡ level e' (worst_of s' labels e' n))
+worst-same s s' labels e e' zero sizes errors = (refl, refl)
+worst-same s s' labels e e' (suc n) sizes errors =
+    let (place, high) = worst-same s s' labels e e' n (λ i less. sizes i (omega only less)) (λ i less. errors i (omega only less)) in
+    let test : (ltb 1 (s (get_or labels n 0)) && lt (level e (worst_of s labels e n)) (e n))
+        ≡ (ltb 1 (s' (get_or labels n 0)) && lt (level e' (worst_of s' labels e' n)) (e' n)) =
+      ap₂ (λ a b. ltb 1 a && b) (sizes n omega) (ap₂ lt high (errors n omega)) in
+    ( ap₂ (λ b it. cond b (Some n) it) test place
+    , ap (λ b. level e (cond b (Some n) (worst_of s labels e n))) test
+        ∙ both (ltb 1 (s' (get_or labels n 0)) && lt (level e' (worst_of s' labels e' n)) (e' n)) high )
+  where
+    both : (b : Bool) → level e (worst_of s labels e n) ≡ level e' (worst_of s' labels e' n)
+        → level e (cond b (Some n) (worst_of s labels e n)) ≡ level e' (cond b (Some n) (worst_of s' labels e' n))
+    both true high = errors n omega
+    both false high = high
+
+-- ---- Filling the empty clusters
+
+pub refill-next : (start labels new : List ℕ) (error : ℕ → Float) (c next : ℕ) (b : Bool) (found : Option ℕ) → next ≡ c + 1
+    → labels ≡ refill start error c
+    → eqb (size labels c (length labels)) 0 ≡ b
+    → worst_of (λ c. size labels c (length labels)) labels error (length labels) ≡ found
+    → new ≡ cond b (given_to labels found c) labels
+    → new ≡ refill start error next
+refill-next start labels new error c next b found step before test worst is =
+    let up : suc c ≡ next = omega only step in
+    let round : List ℕ → List ℕ = λ now. cond (eqb (size now c (length now)) 0)
+      (given_to now (worst_of (λ c. size now c (length now)) now error (length now)) c) now in
+    is ∙ ap₂ (λ b found. cond b (given_to labels found c) labels) (sym test) (sym worst) ∙ ap round before ∙ ap (refill start error) up
+
+pub refill-long : (labels : List ℕ) (error : ℕ → Float) (c : ℕ) → length (refill labels error c) ≡ length labels
+refill-long labels error zero = refl
+refill-long labels error (suc c) =
+    step (eqb (size (refill labels error c) c (length (refill labels error c))) 0) _ ∙ refill-long labels error c
+  where
+    step : (b : Bool) (found : Option ℕ)
+        → length (cond b (given_to (refill labels error c) found c) (refill labels error c)) ≡ length (refill labels error c)
+    step true None = refl
+    step true (Some row) = length-set (refill labels error c) row c
+    step false found = refl
+
+pub refill-same : (labels : List ℕ) (e e' : ℕ → Float) (c : ℕ) → ((i : ℕ) → i < length labels → e i ≡ e' i)
+    → refill labels e c ≡ refill labels e' c
+refill-same labels e e' zero same = refl
+refill-same labels e e' (suc c) same =
+    let now = refill labels e c in
+    let old = refill-same labels e e' c same in
+    let long = refill-long labels e c in
+    let worst = (worst-same (λ c. size now c (length now)) (λ c. size now c (length now)) now e e' (length now)
+      (λ i _. refl) (λ i less. same i (omega only (less, long)))).0 in
+    ap (λ found. cond (eqb (size now c (length now)) 0) (given_to now found c) now) worst
+      ∙ ap (λ now. cond (eqb (size now c (length now)) 0)
+          (given_to now (worst_of (λ c. size now c (length now)) now e' (length now)) c) now) old
+
+-- ---- A whole round
+
+pub moved : (width : ℕ) (table : List Float) (rows k : ℕ) (before errors after : List Float) (first second : List ℕ)
+    → first ≡ homes width table rows k before
+    → ((i : ℕ) → i < rows → number (get_or errors i numbers.zero) ≡ distance (row_of width table i) before (get_or first i 0))
+    → second ≡ refill first (λ i. number (item errors i)) k
+    → length after ≡ k * width → Means width table second k rows after
+    → Moved width table rows k before after
+moved width table rows k before errors after first second homes_ far filled long means =
+    ( long
+    , subst (λ it. Means width table it k rows after)
+        (filled ∙ refill-same first (λ i. number (item errors i)) (gap width table rows k before) k
+            (λ i less.
+              let inside : i < rows = let all = ap length homes_ ∙ listed-long (home width table rows k before) rows in omega only (less, all) in
+              far i inside ∙ ap (distance (row_of width table i) before)
+                (ap (λ it. get_or it i 0) homes_ ∙ listed-at (home width table rows k before) 0 rows i inside))
+          ∙ ap (λ it. refill it (gap width table rows k before) k) homes_)
+        means )

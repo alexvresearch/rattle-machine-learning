@@ -1,18 +1,19 @@
 -- Facts about refused tables for the crates that make new ones.
 mod Faults where
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.F64.Plain use is_finite, is_infinite
 from Rattle.tables.specs use finite_fault, first_fault, infinite_fault, mapped, new_fault, or_next, tabled
 from Rattle.tables.types use Error
 from Rattle.tables.types.Error use NonFinite
-from RattleGenerated.Prelude use None, Option, Some
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
 from RattleIeee.Float use Float, canonicalize, fin, inf, nan
 from native.List use get_or, length
 from std.Bool use false, true
 from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, sym
 
-number-finite : (x : Float) → is_finite (canonicalize x) ≡ is_finite x
+pub number-finite : (x : Float) → is_finite (canonicalize x) ≡ is_finite x
 number-finite (fin _ _ _) = refl
 number-finite (inf _) = refl
 number-finite (nan _ _ _) = refl
@@ -125,3 +126,31 @@ first-broken each error from (suc count) (suc i) below all bad =
     let rest = first-broken each error (suc from) count i (omega only below)
       (λ j less. let up : suc from + j ≡ from + suc j = omega in ap each up ∙ all (suc j) (omega only less)) (ap each up ∙ bad) in
     ap₂ or_next now rest
+
+-- ---- Loops that stop at the first failure
+
+pub clean-next : (each : ℕ → Option Error) (i next : ℕ) → next ≡ i + 1 → ((j : ℕ) → j < i → each j ≡ None) → each i ≡ None
+    → (j : ℕ) → j < next → each j ≡ None
+clean-next each i next step before now j less =
+    let cases : (j < i) ⊎ (j ≡ i) = omega only (step, less) in
+    elim cases [ | inl old ↦ before j old | inr here ↦ ap each here ∙ now ]
+
+pub all-clean : (each : ℕ → Option Error) (count i : ℕ) → count ≤ i → ((j : ℕ) → j < i → each j ≡ None)
+    → first_fault each 0 count ≡ None
+all-clean each count i all clean =
+    first-clean each 0 count (λ j less. let same : 0 + j ≡ j = omega in clean (0 + j) (omega only (less, all, same)))
+
+pub one-broken : (each : ℕ → Option Error) (error : Error) (count i : ℕ) → i < count → ((j : ℕ) → j < i → each j ≡ None)
+    → each i ≡ Some error → first_fault each 0 count ≡ Some error
+one-broken each error count i inside clean bad =
+    let same : 0 + i ≡ i = omega in
+    first-broken each error 0 count i inside
+      (λ j less. let same : 0 + j ≡ j = omega in clean (0 + j) (omega only (less, same))) (ap each same ∙ bad)
+
+pub told-ok : {A : Type 0} (fault : Option Error) (result : Result A Error) (it : A) → result ≡ Ok it
+    → elim result [ Err error ↦ fault ≡ Some error | Ok _ ↦ fault ≡ None ] → fault ≡ None
+told-ok {A = A} fault result it is told = grind only (is, told)
+
+pub told-err : {A : Type 0} (fault : Option Error) (result : Result A Error) (error : Error) → result ≡ Err error
+    → elim result [ Err error ↦ fault ≡ Some error | Ok _ ↦ fault ≡ None ] → fault ≡ Some error
+told-err {A = A} fault result error is told = grind only (is, told)

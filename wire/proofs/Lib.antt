@@ -9,10 +9,9 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
 from Rattle.core.specs.Numbers.F64 use to_bits
 from Rattle.wire.crate.proofs.Bytes use again, all-small, cut, packed-snoc, small-value, taken-all, taken-next
-from Rattle.wire.specs.Saved use words-snoc
+from Rattle.wire.specs.Saved use joined, joined-step, words-snoc
 from RattleGenerated.Prelude use None, Ok, Result, Some
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
-from Rattle.wire.crate.invariants {𝓁} use joined
 from native.Bool use ltb
 from std.Bool use Bool, cond, false, true
 from std.Logic use inl, inr, ◌⊎◌
@@ -52,20 +51,6 @@ impl-Reader-a-number-returns-clause-held known it is =
     let word-is : specs.word (to_bits it) ≡ bytes =
       ap (little_endian 8) value ∙ ap (λ n. little_endian n (of_little_endian bytes)) (sym long) ∙ again bytes small in
     sym (ap₂ (λ a b. a ++ b) (word-is ∙ front) rest ∙ cut 8 left)
-
--- One more item read moves from the rest to what was read before.
-joined-step : {A : Type 0} (next : List ℕ → specs.Parsed A) (before : List A) (more : ℕ) (left rest : List ℕ) (value : A)
-    → next left ≡ Some (value, rest)
-    → joined (before ++ [ value ]) (specs.next_many next more rest) ≡ joined before (specs.next_many next (suc more) left)
-joined-step {A = A} next before more left rest value is =
-    glue (specs.next_many next more rest)
-      ∙ ap (λ it. joined before (specs.and_then it (λ first. specs.and_then (specs.next_many next more first.1)
-          (λ rest. Some (first.0 ∷ rest.0, rest.1))))) (sym is)
-  where
-    glue : (parsed : specs.Parsed (List A)) → joined (before ++ [ value ]) parsed
-        ≡ joined before (specs.and_then parsed (λ rest. Some (value ∷ rest.0, rest.1)))
-    glue None = refl
-    glue (Some (list, bytes)) = ap (λ it. Some (it, bytes)) (append_assoc before [ value ] list)
 
 -- A reader that takes eight bytes or fails.
 abbrev pub Eight : {A : Type 0} → (List ℕ → specs.Parsed A) → Type 0
