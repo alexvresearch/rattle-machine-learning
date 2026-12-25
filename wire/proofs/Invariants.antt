@@ -2,10 +2,15 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.wire.crate.given {𝓁} as goal
 use Rattle.wire.specs as specs
-from Prim.Native.Nat use ℕ, ◌*◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌-◌, ◌*◌, ◌≤◌
 from native.List use drop, length, take
-from std.List use ◌++◌
+from std.List use List, ◌++◌
+from RattleGenerated.Prelude use Some
 from std.Path use ◌≡◌
+
+-- What was read before, then the rest.
+abbrev pub joined : {A : Type 0} → List A → specs.Parsed (List A) → specs.Parsed (List A)
+joined before rest = specs.and_then rest (λ more. Some (before ++ more.0, more.1))
 
 abbrev pub floats : goal.floats-given {0}
 floats = record {
@@ -20,6 +25,8 @@ abbrev pub impl-Reader-a-vector : goal.impl-Reader-a-vector-given {0}
 impl-Reader-a-vector = record {
   loop-values = λ now. record {
     few : length now.values ≤ now.width;
+    told : joined now.values (specs.next_many specs.next_number (now.width - length now.values) now.self.old.left.now)
+      ≡ specs.next_many specs.next_number now.width now.args.self.old.left.now;
     held : now.args.self.old.left.now ≡ specs.packed now.values ++ now.self.old.left.now;
     rest : now.self.old.left.now ≡ drop (8 * length now.values) now.args.self.old.left.now;
   };
@@ -38,6 +45,7 @@ impl-Reader-a-expect = record {
   loop-i = λ now. record {
     inside : now.i ≤ length now.name.now;
     held : now.args.self.old.left.now ≡ take now.i now.name.now ++ now.self.old.left.now;
+    told : specs.next_exact (drop now.i now.name.now) now.self.old.left.now ≡ specs.next_exact now.name.now now.args.self.old.left.now;
   };
 }
 
@@ -45,6 +53,8 @@ abbrev pub impl-Reader-a-sizes : goal.impl-Reader-a-sizes-given {0}
 impl-Reader-a-sizes = record {
   loop-values = λ now. record {
     few : length now.values ≤ now.count;
+    told : joined now.values (specs.next_many specs.next_size (now.count - length now.values) now.self.old.left.now)
+      ≡ specs.next_many specs.next_size now.count now.args.self.old.left.now;
     held : now.args.self.old.left.now ≡ specs.words now.values ++ now.self.old.left.now;
   };
 }

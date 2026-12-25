@@ -1,9 +1,18 @@
 pub mod Saved
-from Prim.Native.Nat use ℕ
-from Rattle.core.specs.Numbers.Bits use little_endian
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
 from Rattle.core.specs.Numbers.F64 use to_bits
-from RattleIeee.Float use Float
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.tables.types use Error
+from Rattle.tables.types.Error use InvalidModel
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from RattleIeee.Bits use of_bits
+from RattleIeee.Float use Float, binary64
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use cond
 from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ◌≡◌
 
 -- One number as eight bytes, lowest first.
 abbrev pub word : ℕ → List ℕ
@@ -17,3 +26,48 @@ packed (value ∷ rest) = word (to_bits value) ++ packed rest
 abbrev pub words : List ℕ → List ℕ
 words [] = []
 words (value ∷ rest) = word value ++ words rest
+
+-- ---- Reading. Each reader gives what it read and the bytes that are left, or
+-- nothing when these bytes cannot be read.
+
+abbrev pub Parsed : Type 0 → Type 0
+Parsed A = Option (A × List ℕ)
+
+abbrev pub and_then : {A B : Type 0} → Option A → (A → Option B) → Option B
+and_then None next = None
+and_then (Some it) next = next it
+
+abbrev pub next_byte : List ℕ → Parsed ℕ
+next_byte [] = None
+next_byte (first ∷ rest) = Some (first, rest)
+
+-- These very bytes come first.
+abbrev pub next_exact : List ℕ → List ℕ → Option (List ℕ)
+next_exact [] left = Some left
+next_exact (byte ∷ name) [] = None
+next_exact (byte ∷ name) (first ∷ rest) = cond (eqb first byte) (next_exact name rest) None
+
+abbrev pub next_size : List ℕ → Parsed ℕ
+next_size left = cond (ltb (length left) 8) None (Some (of_little_endian (take 8 left), drop 8 left))
+
+-- The float that eight bytes stand for.
+abbrev pub real : List ℕ → Float
+real bytes = of_bits binary64 (of_little_endian bytes)
+
+abbrev pub next_number : List ℕ → Parsed Float
+next_number left =
+    cond (ltb (length left) 8) None (cond (is_finite (real (take 8 left))) (Some (real (take 8 left), drop 8 left)) None)
+
+abbrev pub next_many : {A : Type 0} → (List ℕ → Parsed A) → ℕ → List ℕ → Parsed (List A)
+next_many next zero left = Some ([], left)
+next_many next (suc more) left =
+    and_then (next left) (λ first. and_then (next_many next more first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1)))
+
+-- The one error of every reader.
+abbrev pub Broken : Error → Type 0
+Broken error = error ≡ InvalidModel
+
+-- What a reader returned is what its parser gives. It fails with `InvalidModel` only.
+abbrev pub Reads : {A : Type 0} → Result A Error → Parsed A → List ℕ → Type 0
+Reads (Ok it) parsed left = parsed ≡ Some (it, left)
+Reads (Err error) parsed left = Broken error × (parsed ≡ None)

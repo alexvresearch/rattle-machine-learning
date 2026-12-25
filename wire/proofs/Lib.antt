@@ -5,18 +5,23 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
 use Rattle.wire.crate.needs {𝓁} as goal
 use Rattle.wire.specs as specs
-from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
 from Rattle.core.specs.Numbers.F64 use to_bits
 from Rattle.wire.crate.proofs.Bytes use again, all-small, cut, packed-snoc, small-value, taken-all, taken-next
 from Rattle.wire.specs.Saved use words-snoc
-from RattleGenerated.Prelude use Ok, Result
+from RattleGenerated.Prelude use None, Ok, Result, Some
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.wire.crate.invariants {𝓁} use joined
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr, ◌⊎◌
 from RattleIeee.Bits use top
-from RattleIeee.Float use binary64
+from RattleIeee.Float use Float, binary64
 from RattleSep.Proofs.Ieee.Bits use to_bits-of_bits
-from std.List use [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
 from std.Path use Path, ◌≡◌, ◌∙◌, ap, ap₂, refl, sym
-from native.List use drop, drop-drop, drop_of_length-le, length, length-append, take
+from native.List use drop, drop-drop, drop_of_length-le, length, length-append, length-drop, take
 
 pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, drop-drop, append-nil, append_assoc, length-append)
 
@@ -48,6 +53,66 @@ impl-Reader-a-number-returns-clause-held known it is =
       ap (little_endian 8) value ∙ ap (λ n. little_endian n (of_little_endian bytes)) (sym long) ∙ again bytes small in
     sym (ap₂ (λ a b. a ++ b) (word-is ∙ front) rest ∙ cut 8 left)
 
+-- One more item read moves from the rest to what was read before.
+joined-step : {A : Type 0} (next : List ℕ → specs.Parsed A) (before : List A) (more : ℕ) (left rest : List ℕ) (value : A)
+    → next left ≡ Some (value, rest)
+    → joined (before ++ [ value ]) (specs.next_many next more rest) ≡ joined before (specs.next_many next (suc more) left)
+joined-step {A = A} next before more left rest value is =
+    glue (specs.next_many next more rest)
+      ∙ ap (λ it. joined before (specs.and_then it (λ first. specs.and_then (specs.next_many next more first.1)
+          (λ rest. Some (first.0 ∷ rest.0, rest.1))))) (sym is)
+  where
+    glue : (parsed : specs.Parsed (List A)) → joined (before ++ [ value ]) parsed
+        ≡ joined before (specs.and_then parsed (λ rest. Some (value ∷ rest.0, rest.1)))
+    glue None = refl
+    glue (Some (list, bytes)) = ap (λ it. Some (it, bytes)) (append_assoc before [ value ] list)
+
+-- A reader that takes eight bytes or fails.
+abbrev pub Eight : {A : Type 0} → (List ℕ → specs.Parsed A) → Type 0
+Eight {A} next = (left : List ℕ) → (next left ≡ None) ⊎ ((it : A × List ℕ) × (next left ≡ Some it) × (length it.1 + 8 ≡ length left))
+
+too-long : {A : Type 0} (next : List ℕ → specs.Parsed A) → Eight next → (count : ℕ) (left : List ℕ) → length left < 8 * count
+    → specs.next_many next count left ≡ None
+too-long next eight zero left short = absurd (omega only short)
+too-long next eight (suc count) left short = elim (eight left) [
+    | inl none ↦ ap (λ it. specs.and_then it (λ first. specs.and_then (specs.next_many next count first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1)))) none
+    | inr (it, is, less) ↦
+        let rest = too-long next eight count it.1 (omega only (short, less)) in
+        ap (λ it. specs.and_then it (λ first. specs.and_then (specs.next_many next count first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1)))) is
+          ∙ ap (λ more. specs.and_then more (λ rest. Some (it.0 ∷ rest.0, rest.1))) rest
+    ]
+
+size-eight : Eight specs.next_size
+size-eight left = cases (ltb (length left) 8) refl
+  where
+    cases : (short : Bool) → ltb (length left) 8 ≡ short
+      → (specs.next_size left ≡ None) ⊎ ((it : ℕ × List ℕ) × (specs.next_size left ≡ Some it) × (length it.1 + 8 ≡ length left))
+    cases true is = inl (ap (λ it. cond it None (Some (of_little_endian (take 8 left), drop 8 left))) is)
+    cases false is = inr ((of_little_endian (take 8 left), drop 8 left),
+      ap (λ it. cond it None (Some (of_little_endian (take 8 left), drop 8 left))) is, let long = length-drop 8 left in grind (is, long))
+
+number-eight : Eight specs.next_number
+number-eight left = cases (ltb (length left) 8) (is_finite value) refl refl
+  where
+    value : Float
+    value = specs.real (take 8 left)
+    cases : (short fine : Bool) → ltb (length left) 8 ≡ short → is_finite value ≡ fine
+      → (specs.next_number left ≡ None) ⊎ ((it : Float × List ℕ) × (specs.next_number left ≡ Some it) × (length it.1 + 8 ≡ length left))
+    cases true fine is _ = inl (ap (λ it. cond it None (cond (is_finite value) (Some (value, drop 8 left)) None)) is)
+    cases false false is bad = inl (ap₂ (λ a b. cond a None (cond b (Some (value, drop 8 left)) None)) is bad)
+    cases false true is good = inr ((value, drop 8 left),
+      ap₂ (λ a b. cond a None (cond b (Some (value, drop 8 left)) None)) is good, let long = length-drop 8 left in grind (is, long))
+
+pub impl-Reader-a-vector-returns-then-width-len-clause-told : goal.impl-Reader-a-vector-returns-then-width-len-clause-told-goal
+impl-Reader-a-vector-returns-then-width-len-clause-told known =
+    (refl, too-long specs.next_number number-eight known.args.width known.args.self.old.left.now
+      (let long = known.len.ensures.value in let test = known.if-width-len.is in omega only (long, test)))
+
+pub impl-Reader-a-sizes-returns-then-count-len-clause-told : goal.impl-Reader-a-sizes-returns-then-count-len-clause-told-goal
+impl-Reader-a-sizes-returns-then-count-len-clause-told known =
+    (refl, too-long specs.next_size size-eight known.args.count known.args.self.old.left.now
+      (let long = known.len.ensures.value in let test = known.if-count-len.is in omega only (long, test)))
+
 pub impl-Reader-a-vector-loop-values-preserved : goal.impl-Reader-a-vector-loop-values-preserved-goal
 impl-Reader-a-vector-loop-values-preserved known =
     let before = known.loop-values.invariant in
@@ -59,12 +124,24 @@ impl-Reader-a-vector-loop-values-preserved known =
     let long = known.len-2.ensures.value in
     record {
       few = omega only (longer, test, long);
+      told =
+        let less : known.args.width - length known.loop-values.values ≡ suc (known.args.width - length known.borrow-push.new) = omega only (longer, test, long) in
+        ap (λ it. joined it (specs.next_many specs.next_number (known.args.width - length known.borrow-push.new) known.borrow-number.new.left.now)) pushed
+          ∙ joined-step specs.next_number known.loop-values.values (known.args.width - length known.borrow-push.new) known.loop-values.self.left.now
+              known.borrow-number.new.left.now value (grind only (known.number-value.ensures.told, known.in_ok-value.is))
+          ∙ ap (λ n. joined known.loop-values.values (specs.next_many specs.next_number n known.loop-values.self.left.now)) (sym less)
+          ∙ before.told;
       held = before.held ∙ ap (λ it. specs.packed known.loop-values.values ++ it) held
         ∙ sym (append_assoc (specs.packed known.loop-values.values) (specs.word (to_bits value)) known.borrow-number.new.left.now)
         ∙ ap (λ it. it ++ known.borrow-number.new.left.now) (sym (packed-snoc known.loop-values.values value) ∙ ap specs.packed (sym pushed));
       rest = known.number-value.ensures.rest value known.in_ok-value.is ∙ ap (drop 8) before.rest
         ∙ drop-drop 8 (8 * length known.loop-values.values) known.args.self.old.left.now ∙ ap (λ n. drop n known.args.self.old.left.now) (let same : 8 * length known.loop-values.values + 8 ≡ 8 * length known.borrow-push.new = omega only longer in same);
     }
+
+exact-step : (byte : ℕ) (left name old : List ℕ) → specs.next_byte old ≡ Some (byte, left)
+    → specs.next_exact name left ≡ specs.next_exact (byte ∷ name) old
+exact-step byte left name [] is = absurd (grind only is)
+exact-step byte left name (first ∷ rest) is = grind only is
 
 pub impl-Reader-a-expect-loop-i-preserved : goal.impl-Reader-a-expect-loop-i-preserved-goal
 impl-Reader-a-expect-loop-i-preserved known =
@@ -77,6 +154,15 @@ impl-Reader-a-expect-loop-i-preserved known =
     let first = known.in_ok-byte.field-0 in
     record {
       inside = omega only (at_bound name i at, next);
+      told =
+        let old = known.loop-i.self.left.now in
+        let more : drop i name ≡ known.element-name.value ∷ drop (i + 1) name = drop_next name i at in
+        let read : specs.next_byte old ≡ Some (first, left) = grind only (known.byte.ensures.told, known.in_ok-byte.is) in
+        let same : first ≡ known.element-name.value = known.if-byte-name.is in
+        ap (λ n. specs.next_exact (drop n name) left) next
+          ∙ exact-step first left (drop (i + 1) name) old read
+          ∙ ap (λ it. specs.next_exact (it ∷ drop (i + 1) name) old) same
+          ∙ ap (λ it. specs.next_exact it old) (sym more) ∙ before.told;
       held = before.held ∙ ap (λ it. take i name ++ it) (known.byte.ensures.held first known.in_ok-byte.is)
         ∙ ap (λ (it : ℕ). take i name ++ it ∷ left) known.if-byte-name.is
         ∙ sym (append_assoc (take i name) [ known.element-name.value ] left)
@@ -101,6 +187,13 @@ impl-Reader-a-sizes-loop-values-preserved known =
     let long = known.len-2.ensures.value in
     record {
       few = omega only (longer, test, long);
+      told =
+        let less : known.args.count - length known.loop-values.values ≡ suc (known.args.count - length known.borrow-push.new) = omega only (longer, test, long) in
+        ap (λ it. joined it (specs.next_many specs.next_size (known.args.count - length known.borrow-push.new) known.borrow-size.new.left.now)) pushed
+          ∙ joined-step specs.next_size known.loop-values.values (known.args.count - length known.borrow-push.new) known.loop-values.self.left.now
+              known.borrow-size.new.left.now value (grind only (known.size-value.ensures.told, known.in_ok-value.is))
+          ∙ ap (λ n. joined known.loop-values.values (specs.next_many specs.next_size n known.loop-values.self.left.now)) (sym less)
+          ∙ before.told;
       held = before.held ∙ ap (λ it. specs.words known.loop-values.values ++ it) held
         ∙ sym (append_assoc (specs.words known.loop-values.values) (specs.word value) known.borrow-size.new.left.now)
         ∙ ap (λ it. it ++ known.borrow-size.new.left.now) (sym (words-snoc known.loop-values.values value) ∙ ap specs.words (sym pushed));
