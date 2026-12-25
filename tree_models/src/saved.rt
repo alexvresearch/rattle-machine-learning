@@ -19,9 +19,9 @@ ghost { use Rattle.tables.types as tables_types };
 ghost { from std.Bool use false, true };
 ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
 ghost { from Rattle.numeric.types use Leaf };
-ghost { from RattleGenerated.Prelude use Err, Ok, Some };
+ghost { from RattleGenerated.Prelude use Err, Ok, Option, Some };
 ghost { from native.List use get_elem?, length };
-ghost { from std.List use [], ◌++◌ };
+ghost { from std.List use List, [], ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
 fn encode<L: Answer>(tree: &Tree<L>, classes: &[usize]) -> Vec<u8>
@@ -194,29 +194,64 @@ fn decode<L: Answer + Drop>(bytes: &[u8], classifier: bool) -> Result<(Tree<L>, 
     Ok((Tree { nodes, depth, importances }, classes))
 }
 
+/// A tree that forests can load.
+trait Member {
+    // The bytes that it saves as.
+    ghost keeps: { Self → List ℕ → Type 0 };
+
+    // The tree that bytes give, if they give one.
+    ghost reads: { List ℕ → Option Self };
+
+    fn load(bytes: &[u8]) -> Result<Self, Error>
+        ensures loaded { (it : _) → result ≡ Ok it → keeps it bytes.now }
+        ensures told { specs.Gives result (reads bytes.now) };
+}
+
+impl Member for ClassificationTree {
+    ghost keeps = { λ self bytes. specs.TreeSaved specs.VoteSaved self.classes self.tree bytes };
+    ghost reads = { specs.voting_tree };
+
+    fn load(bytes: &[u8]) -> Result<Self, Error> {
+        let (tree, classes) = decode::<Vote>(bytes, true)?;
+        Ok(ClassificationTree { tree, classes })
+    }
+}
+
+impl Member for RegressionTree {
+    ghost keeps = { λ self bytes. specs.TreeSaved specs.ValueSaved [] self.tree bytes };
+    ghost reads = { specs.mean_tree };
+
+    fn load(bytes: &[u8]) -> Result<Self, Error> {
+        let (tree, _) = decode::<f64>(bytes, false)?;
+        Ok(RegressionTree { tree })
+    }
+}
+
 impl Snapshot for ClassificationTree {
     ghost saves = { λ self bytes. specs.TreeSaved specs.VoteSaved self.classes self.tree bytes };
     ghost takes = { λ self width. width ≡ length self.tree.importances };
+    ghost refuses = { λ bytes fault. specs.unread (specs.voting_tree bytes) ≡ fault };
+    ghost loads = { λ bytes self. specs.voting_tree bytes ≡ Some self };
 
     fn input_width(&self) -> usize { self.tree.importances.len() }
     fn to_bytes(&self) -> Vec<u8> { encode(&self.tree, &self.classes) }
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        let (tree, classes) = decode::<Vote>(bytes, true)?;
-        Ok(ClassificationTree { tree, classes })
+        Self::load(bytes)
     }
 }
 
 impl Snapshot for RegressionTree {
     ghost saves = { λ self bytes. specs.TreeSaved specs.ValueSaved [] self.tree bytes };
     ghost takes = { λ self width. width ≡ length self.tree.importances };
+    ghost refuses = { λ bytes fault. specs.unread (specs.mean_tree bytes) ≡ fault };
+    ghost loads = { λ bytes self. specs.mean_tree bytes ≡ Some self };
 
     fn input_width(&self) -> usize { self.tree.importances.len() }
     fn to_bytes(&self) -> Vec<u8> { encode(&self.tree, &[]) }
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        let (tree, _) = decode::<f64>(bytes, false)?;
-        Ok(RegressionTree { tree })
+        Self::load(bytes)
     }
 }
 
@@ -237,8 +272,9 @@ fn encode_all<M: Snapshot>(name: u8, trees: &[M]) -> Vec<u8>
     out
 }
 
-fn decode_all<M: Snapshot + Drop>(kind: u8, bytes: &[u8]) -> Result<Vec<M>, Error>
-    ensures loaded { (it : _) → result ≡ Ok it → specs.ForestSaved M-Snapshot.saves kind it bytes.now }
+fn decode_all<M: Member + Drop>(kind: u8, bytes: &[u8]) -> Result<Vec<M>, Error>
+    ensures loaded { (it : _) → result ≡ Ok it → specs.ForestSaved M-Member.keeps kind it bytes.now }
+    ensures told { specs.Gives result (specs.read_forest M-Member.reads kind bytes.now) }
 {
     let mut r = Reader::new(bytes);
     r.expect(&[b'R', b'F', kind, b'1'])?;
@@ -247,7 +283,7 @@ fn decode_all<M: Snapshot + Drop>(kind: u8, bytes: &[u8]) -> Result<Vec<M>, Erro
     let mut trees = Vec::new();
     while trees.len() < count {
         let len = r.size()?;
-        trees.push(M::from_bytes(r.take(len)?)?);
+        trees.push(M::load(r.take(len)?)?);
     }
     if r.left.len() != 0 { return Err(Error::InvalidModel); }
     Ok(trees)
@@ -256,6 +292,12 @@ fn decode_all<M: Snapshot + Drop>(kind: u8, bytes: &[u8]) -> Result<Vec<M>, Erro
 impl Snapshot for ClassificationForest {
     ghost saves = { λ self bytes. specs.ForestSaved (λ tree it. specs.TreeSaved specs.VoteSaved tree.classes tree.tree it) 67 self.trees bytes };
     ghost takes = { λ self width. width ≡ length self.importances };
+    ghost refuses = { λ bytes. specs.forest_refuses specs.VotingPools (specs.read_forest specs.voting_tree 67 bytes) };
+    ghost loads = {
+        λ bytes self.
+            (specs.read_forest specs.voting_tree 67 bytes ≡ Some self.trees) × (self.classes ≡ specs.look (λ tree. tree.classes) [] self.trees 0)
+              × specs.Pooled (λ tree. tree.tree.importances) self.trees self.importances
+    };
 
     fn input_width(&self) -> usize { self.feature_importances().len() }
     fn to_bytes(&self) -> Vec<u8> { encode_all(b'C', self.trees()) }
@@ -268,6 +310,12 @@ impl Snapshot for ClassificationForest {
 impl Snapshot for RegressionForest {
     ghost saves = { λ self bytes. specs.ForestSaved (λ tree it. specs.TreeSaved specs.ValueSaved [] tree.tree it) 82 self.trees bytes };
     ghost takes = { λ self width. width ≡ length self.importances };
+    ghost refuses = { λ bytes. specs.forest_refuses specs.MeanPools (specs.read_forest specs.mean_tree 82 bytes) };
+    ghost loads = {
+        λ bytes self.
+            (specs.read_forest specs.mean_tree 82 bytes ≡ Some self.trees)
+              × specs.Pooled (λ tree. tree.tree.importances) self.trees self.importances
+    };
 
     fn input_width(&self) -> usize { self.feature_importances().len() }
     fn to_bytes(&self) -> Vec<u8> { encode_all(b'R', self.trees()) }

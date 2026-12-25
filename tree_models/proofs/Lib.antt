@@ -24,8 +24,8 @@ pub mod Models
 pub mod Forests
 pub mod Refusals
 pub mod Loading
-from Rattle.tree_models.crate.proofs.Loading use all-of, file-opened, head-read, kind-is, level-one, nodes-end, nodes-go, nodes-stop, one-off, tree-loaded, tree-refused, bad_entry, entries-bad, entries-cut, entries-ended, entries-step, joined-none, equal-number, gave, join-more, idle-broken, leaf-walked, marked, node-ended, node-leaf, node-no-leaf, node-no-split, node-other, node-split, nodes-broken, nodes-ended, nodes-step, none-stacked, popped, read-there, split-cut, split-ended, split-off, split-walked, split-wide, splits-leaf, splits-split, children, stacked, walked, all_enough, labels-ended, labels-low, labels-step, refused
-from Rattle.wire.specs.Saved use joined
+from Rattle.tree_models.crate.proofs.Loading use forest-opened, gives, one-tree, all-of, file-opened, head-read, kind-is, level-one, nodes-end, nodes-go, nodes-stop, one-off, tree-loaded, tree-refused, bad_entry, entries-bad, entries-cut, entries-ended, entries-step, joined-none, equal-number, gave, join-more, idle-broken, leaf-walked, marked, node-ended, node-leaf, node-no-leaf, node-no-split, node-other, node-split, nodes-broken, nodes-ended, nodes-step, none-stacked, popped, read-there, split-cut, split-ended, split-off, split-walked, split-wide, splits-leaf, splits-split, children, stacked, walked, all_enough, labels-ended, labels-low, labels-step, refused
+from Rattle.wire.specs.Saved use joined, joined-step
 from Rattle.tree_models.crate.proofs.Refusals use after-broken, after-clean, carried, member-first, some-trees, list-same, made, matched, ok-fault, ok-step, shares-told, total-pools, when-err, when-ok
 from Rattle.tables.specs.Faults use told-err, told-ok
 use Rattle.tables.specs as faults
@@ -4781,7 +4781,11 @@ saved-encode_all-returns-clause-saved generics known =
 pub saved-decode_all-loop-trees-init : goal.saved-decode_all-loop-trees-init-goal
 saved-decode_all-loop-trees-init generics known =
     let empty = known.new-trees.ensures.value in
-    record { few = omega only (ap length empty); held = ([], subst (λ it. specs.TreesSaved generics.M-Snapshot.saves it []) (sym empty) refl, refl); }
+    record { few = omega only (ap length empty); held = ([], subst (λ it. specs.TreesSaved generics.M-Member.keeps it []) (sym empty) refl, refl);
+      read =
+        let parsed = wire.next_many (specs.next_tree generics.M-Member.reads) known.in_ok-count.field-0 known.borrow-size.new.left.now in
+        ( known.in_ok-count.field-0, omega only (ap length empty)
+        , sym (joined-none parsed) ∙ ap (λ it. joined it parsed) (sym empty) ); }
 
 pub saved-decode_all-loop-trees-preserved : goal.saved-decode_all-loop-trees-preserved-goal
 saved-decode_all-loop-trees-preserved generics known =
@@ -4792,8 +4796,8 @@ saved-decode_all-loop-trees-preserved generics known =
     let size = known.size-len.ensures.held len known.in_ok-len.is in
     let front = known.take.ensures.front part known.in_ok-take.is in
     let rest = known.take.ensures.held part known.in_ok-take.is in
-    let tree = known.in_ok-from_bytes.field-0 in
-    let loaded = known.from_bytes.ensures.loaded tree known.in_ok-from_bytes.is in
+    let tree = known.in_ok-load.field-0 in
+    let loaded = known.load.ensures.loaded tree known.in_ok-load.is in
     let pushed = known.push.ensures.value in
     let longer = ap length pushed ∙ snoc-long trees tree in
     let test = known.loop-trees-test.is in
@@ -4804,10 +4808,42 @@ saved-decode_all-loop-trees-preserved generics known =
       few = omega only (longer, test, long);
       held =
         ( own ++ more
-        , subst (λ it. specs.TreesSaved generics.M-Snapshot.saves it (own ++ more)) (sym pushed)
-            (trees-snoc generics.M-Snapshot.saves trees tree own part.now saves loaded)
+        , subst (λ it. specs.TreesSaved generics.M-Member.keeps it (own ++ more)) (sym pushed)
+            (trees-snoc generics.M-Member.keeps trees tree own part.now saves loaded)
         , (grind only (is, size, rest, wide, append_assoc)) );
+      read =
+        let next = specs.next_tree generics.M-Member.reads in
+        let (some-more, whole, before) = known.loop-trees.invariant.read in
+        let (more, step) = one-less some-more (length trees) known.in_ok-count.field-0 whole (omega only (test, long)) in
+        ( more, omega only (longer, whole, step)
+        , before ∙ ap (λ it. joined trees (wire.next_many next it known.loop-trees.r.left.now)) step
+            ∙ sym (joined-step next trees more known.loop-trees.r.left.now known.borrow-take.new.left.now tree
+                (one-tree generics.M-Member.reads len tree known.loop-trees.r.left.now known.borrow-size-2.new.left.now known.borrow-take.new.left.now part.now
+                  (gave known.size-len.result len _ _ known.in_ok-len.is known.size-len.ensures.told) front.0 front.1
+                  (known.take.ensures.rest part known.in_ok-take.is) (gives known.load.result tree _ known.in_ok-load.is known.load.ensures.told)))
+            ∙ ap (λ it. joined it (wire.next_many next more known.borrow-take.new.left.now)) (sym pushed) );
     }
+
+pub saved-decode_all-returns-clause-told : goal.saved-decode_all-returns-clause-told-goal
+saved-decode_all-returns-clause-told generics known =
+    let next = specs.next_tree generics.M-Member.reads in
+    let trees = known.loop-trees.trees in
+    let count = known.in_ok-count.field-0 in
+    let any = known.if-count-eq0.is in
+    let few = known.if-count-len.is in
+    let size = known.len.ensures.value in
+    let test = known.loop-trees-test.is in
+    let long = known.len-2.ensures.value in
+    let fits : (eqb count 0 || ltb (length known.borrow-size.new.left.now / 8) count) ≡ false = grind only (any, few, size) in
+    let (some-more, whole, is) = known.loop-trees.invariant.read in
+    let all = is ∙ ap (λ it. joined trees (wire.next_many next it known.loop-trees.r.left.now)) (none-left some-more (length trees) count whole (omega only (test, long)))
+      ∙ ap (λ it. Some (it, known.loop-trees.r.left.now)) (append-nil trees) in
+    forest-opened generics.M-Member.reads known.args.kind count known.args.bytes.now known.borrow-expect.new.left.now known.borrow-size.new.left.now
+      known.loop-trees.r.left.now trees
+      (ap (λ (it : _). wire.next_exact (82 ∷ 70 ∷ known.args.kind ∷ 49 ∷ []) it.now) (sym known.new-r.ensures.value)
+        ∙ when-ok known.expect.result known.in_ok-expect.field-0 known.in_ok-expect.is known.expect.ensures.told)
+      (gave known.size-count.result count _ _ known.in_ok-count.is known.size-count.ensures.told) fits all
+      ((eqb-eq-true_iff (length known.loop-trees.r.left.now) 0).1 (sym known.len-3.ensures.value ∙ known.if-len-ne0.is))
 
 pub saved-decode_all-returns-clause-loaded : goal.saved-decode_all-returns-clause-loaded-goal
 saved-decode_all-returns-clause-loaded generics known it is =
@@ -4822,7 +4858,7 @@ saved-decode_all-returns-clause-loaded generics known it is =
     let long : length known.loop-trees.trees ≡ known.in_ok-count.field-0 = omega only (few, test, size) in
     let end = known.if-len-ne0.is in
     let left = known.len-3.ensures.value in
-    subst (λ it. specs.ForestSaved generics.M-Snapshot.saves known.args.kind it known.args.bytes.now) trees
+    subst (λ it. specs.ForestSaved generics.M-Member.keeps known.args.kind it known.args.bytes.now) trees
       (own, saves, (grind only (begin, name, count, whole, long, end, left, append-nil, append_assoc)))
 
 pub saved-decode-returns-clause-loaded : goal.saved-decode-returns-clause-loaded-goal

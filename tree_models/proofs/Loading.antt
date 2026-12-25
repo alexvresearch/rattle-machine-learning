@@ -422,3 +422,33 @@ one-off true false c is = refl
 one-off true true c (inl is) = absurd (grind only is)
 one-off true true c (inr (inl is)) = absurd (grind only is)
 one-off true true c (inr (inr is)) = is
+
+-- ---- Forests
+
+pub gives : {A : Type 0} (result : Result A Error) (it : A) (read : Option A) → result ≡ Ok it → specs.Gives result read → read ≡ Some it
+gives {A = A} result it read is told = subst (λ (it : Result A Error). specs.Gives it read) is told
+
+pub one-tree : {M : Type 0} (read : List ℕ → Option M) (len : ℕ) (tree : M) (left after rest part : List ℕ)
+    → wire.next_size left ≡ Some (len, after) → len ≤ length after → part ≡ take len after → rest ≡ drop len after → read part ≡ Some tree
+    → specs.next_tree read left ≡ Some (tree, rest)
+one-tree read len tree left after rest part one room front back two =
+    let fits : ltb (length after) len ≡ false = grind only room in
+    let whole = ap read (sym front) ∙ two in
+    ap (λ it. wire.and_then it (λ len. cond (ltb (length len.1) len.0) None (wire.and_then (read (take len.0 len.1)) (λ tree. Some (tree, drop len.0 len.1))))) one
+      ∙ ap (λ it. cond it None (wire.and_then (read (take len after)) (λ tree. Some (tree, drop len after)))) fits
+      ∙ ap (λ it. wire.and_then it (λ tree. Some (tree, drop len after))) whole
+      ∙ ap (λ it. Some (tree, it)) (sym back)
+
+pub forest-opened : {M : Type 0} (read : List ℕ → Option M) (kind count : ℕ) (bytes a b end : List ℕ) (trees : List M)
+    → wire.next_exact (82 ∷ 70 ∷ kind ∷ 49 ∷ []) bytes ≡ Some a → wire.next_size a ≡ Some (count, b)
+    → (eqb count 0 || ltb (length b / 8) count) ≡ false → wire.next_many (specs.next_tree read) count b ≡ Some (trees, end) → eqb (length end) 0 ≡ true
+    → specs.read_forest read kind bytes ≡ Some trees
+forest-opened {M = M} read kind count bytes a b end trees one two fits three whole =
+    let last = λ (trees : List M × List ℕ). cond (eqb (length trees.1) 0) (Some trees.0) None in
+    let body = λ (count : ℕ × List ℕ). cond (eqb count.0 0 || ltb (length count.1 / 8) count.0) None
+      (wire.and_then (wire.next_many (specs.next_tree read) count.0 count.1) last) in
+    ap (λ it. wire.and_then it (λ start. wire.and_then (wire.next_size start) body)) one
+      ∙ ap (λ it. wire.and_then it body) two
+      ∙ ap (λ it. cond it None (wire.and_then (wire.next_many (specs.next_tree read) count b) last)) fits
+      ∙ ap (λ it. wire.and_then it last) three
+      ∙ ap (λ it. cond it (Some trees) None) whole

@@ -185,6 +185,9 @@ pub trait Snapshot {
     /// The error that these bytes give, or none when they load.
     ghost refuses: { List ℕ → Option Error → Type 0 } = { λ _ _. ⊤ };
 
+    /// Which model these bytes load as, where the saved form leaves that open.
+    ghost loads: { List ℕ → Self → Type 0 } = { λ _ _. ⊤ };
+
     fn input_width(&self) -> usize
         ensures width { takes self.now result };
     fn to_bytes(&self) -> Vec<u8>
@@ -192,5 +195,6 @@ pub trait Snapshot {
     /// Whatever loads is a model that saves as these same bytes.
     fn from_bytes(bytes: &[u8]) -> Result<Self, Error>
         ensures loaded { (it : _) → result ≡ Ok it → saves it bytes.now }
+        ensures given { (it : _) → result ≡ Ok it → loads bytes.now it }
         ensures told { elim result [ Err error ↦ refuses bytes.now (Some error) | Ok _ ↦ refuses bytes.now None ] };
 }

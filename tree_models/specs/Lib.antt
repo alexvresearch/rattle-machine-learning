@@ -887,3 +887,33 @@ read_tree read classifier bytes =
       wire.and_then (wire.next_size start) (λ width.
         wire.and_then (wire.next_size width.1) (λ count.
           cond (head_fits classifier width.0 count.0 (length count.1 / 8)) (read_body (read count.0) width.0 count.0 count.1) None)))
+
+abbrev pub voting_tree : List ℕ → Option classifier-ClassificationTree
+voting_tree bytes = wire.and_then (read_tree read_vote true bytes) (λ it. Some (record { tree = it.0; classes = it.1; }))
+
+abbrev pub mean_tree : List ℕ → Option regressor-RegressionTree
+mean_tree bytes = wire.and_then (read_tree (λ _. wire.next_number) false bytes) (λ it. Some (record { tree = it.0; }))
+
+abbrev pub unread : {A : Type 0} → Option A → Option Error
+unread None = Some InvalidModel
+unread (Some it) = None
+
+-- One tree of a forest: how many bytes, and those bytes.
+abbrev pub next_tree : {M : Type 0} → (List ℕ → Option M) → List ℕ → wire.Parsed M
+next_tree read left =
+    wire.and_then (wire.next_size left) (λ len.
+      cond (ltb (length len.1) len.0) None
+        (wire.and_then (read (take len.0 len.1)) (λ tree. Some (tree, drop len.0 len.1))))
+
+abbrev pub read_forest : {M : Type 0} → (List ℕ → Option M) → ℕ → List ℕ → Option (List M)
+read_forest read kind bytes =
+    wire.and_then (wire.next_exact (82 ∷ 70 ∷ kind ∷ 49 ∷ []) bytes) (λ start.
+      wire.and_then (wire.next_size start) (λ count.
+        cond (eqb count.0 0 || ltb (length count.1 / 8) count.0) None
+          (wire.and_then (wire.next_many (next_tree read) count.0 count.1) (λ trees.
+            cond (eqb (length trees.1) 0) (Some trees.0) None))))
+
+-- A forest loads if its bytes give trees that belong together.
+abbrev pub forest_refuses : {M : Type 0} → (List M → Type 0) → Option (List M) → Option Error → Type 0
+forest_refuses Good None fault = fault ≡ Some InvalidModel
+forest_refuses Good (Some trees) fault = Unless (Good trees) InvalidModel fault
