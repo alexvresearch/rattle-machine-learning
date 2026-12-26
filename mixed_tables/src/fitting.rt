@@ -1,9 +1,10 @@
 //! Fit numeric transforms and categorical dictionaries together with an estimator.
 
 use crate::{Column, MixedSchema, Table};
-use model_selection::{backtest, evaluate, Accuracy, FoldPlan, Judge, SquaredError, TimePlan, TimeValidation, Validation};
+use model_selection::{backtest, evaluate, Accuracy, FoldPlan, Judge, RegressorLoss, SquaredError, TimePlan, TimeValidation, Validation};
 use pipelines::Steps;
 use scaling::OneHotEncoder;
+use std::marker::PhantomData;
 use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
 
 ghost { use Rattle.model_selection.specs.Scoring as meaning };
@@ -169,7 +170,27 @@ impl<E: Regressor> Judge<MixedPipeline<E>, Table, f64> for SquaredError {
     }
 
     fn score(actual: &[f64], predicted: &[f64]) -> Result<f64, Error> {
-        scores::mean_squared_error(actual, predicted)
+        SquaredError::measure(actual, predicted)
+    }
+}
+
+// Use the same training-only preprocessing and prediction for every loss.
+pub(crate) struct TableLoss<L>(PhantomData<L>);
+
+impl<L: RegressorLoss, E: Regressor> Judge<MixedPipeline<E>, Table, f64> for TableLoss<L> {
+    ghost judged = { specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts };
+    ghost scored = { L-RegressorLoss.scored };
+    ghost fails = { specs.Barred E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses };
+    ghost unscored = { L-RegressorLoss.unscored };
+
+    fn outputs(estimator: &MixedPipeline<E>, train: &Table, labels: &[f64], test: &Table) -> Result<Vec<f64>, Error>
+        panics_only_if { ⊤ }
+    {
+        <SquaredError as Judge<MixedPipeline<E>, Table, f64>>::outputs(estimator, train, labels, test)
+    }
+
+    fn score(actual: &[f64], predicted: &[f64]) -> Result<f64, Error> {
+        L::measure(actual, predicted)
     }
 }
 
@@ -270,15 +291,31 @@ impl<E: Regressor> MixedPipeline<E> {
                   self.now x.now y.now plan.now it
         }
         ensures told {
-            elim result [
-              | Err error ↦ (meaning.Unevaluated specs.Rows specs.Picked specs.Unpicked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts)
-                  (specs.Barred E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError self.now x.now y.now plan.now) (Some error)
-              | Ok _ ↦ (meaning.Unevaluated specs.Rows specs.Picked specs.Unpicked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts)
-                  (specs.Barred E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError self.now x.now y.now plan.now) None
-              ]
+            meaning.Told (meaning.Unevaluated specs.Rows specs.Picked specs.Unpicked
+              (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts)
+              (specs.Barred E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError self.now x.now y.now plan.now) result
         }
     {
-        evaluate::<SquaredError, _, _, _>(self, x, y, plan)
+        self.cross_validate_regressor_with::<SquaredError>(x, y, plan)
+    }
+
+    /// Learn the schema on each training fold and measure L on the held-out rows.
+    pub fn cross_validate_regressor_with<L: RegressorLoss>(&self, x: &Table, y: &[f64], plan: &FoldPlan)
+        -> Result<Validation<f64>, Error>
+        panics_only_if { ⊤ }
+        ensures long { (it : _) → result ≡ Ok it → length it.predictions ≡ length y.now }
+        ensures evaluated {
+            (it : _) → result ≡ Ok it
+              → meaning.Evaluated specs.Picked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts) L-RegressorLoss.scored
+                  self.now x.now y.now plan.now it
+        }
+        ensures told {
+            meaning.Told (meaning.Unevaluated specs.Rows specs.Picked specs.Unpicked
+              (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts)
+              (specs.Barred E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) L-RegressorLoss.unscored self.now x.now y.now plan.now) result
+        }
+    {
+        evaluate::<TableLoss<L>, _, _, _>(self, x, y, plan)
     }
 
     /// Fit each window using only past rows, including the preprocessing steps.
@@ -291,15 +328,30 @@ impl<E: Regressor> MixedPipeline<E> {
                   self.now x.now y.now plan.now it
         }
         ensures told {
-            elim result [
-              | Err error ↦ (meaning.Untested specs.Rows specs.Picked specs.Unpicked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts)
-                  (specs.Barred E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError self.now x.now y.now plan.now) (Some error)
-              | Ok _ ↦ (meaning.Untested specs.Rows specs.Picked specs.Unpicked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts)
-                  (specs.Barred E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError self.now x.now y.now plan.now) None
-              ]
+            meaning.Told (meaning.Untested specs.Rows specs.Picked specs.Unpicked
+              (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts)
+              (specs.Barred E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError self.now x.now y.now plan.now) result
         }
     {
-        backtest::<SquaredError, _, _, _>(self, x, y, plan)
+        self.backtest_regressor_with::<SquaredError>(x, y, plan)
+    }
+
+    /// Learn the schema from past rows and measure L on each test window.
+    pub fn backtest_regressor_with<L: RegressorLoss>(&self, x: &Table, y: &[f64], plan: &TimePlan)
+        -> Result<TimeValidation<f64>, Error>
+        panics_only_if { ⊤ }
+        ensures tested {
+            (it : _) → result ≡ Ok it
+              → meaning.Backtested specs.Picked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts) L-RegressorLoss.scored
+                  self.now x.now y.now plan.now it
+        }
+        ensures told {
+            meaning.Told (meaning.Untested specs.Rows specs.Picked specs.Unpicked
+              (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts)
+              (specs.Barred E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) L-RegressorLoss.unscored self.now x.now y.now plan.now) result
+        }
+    {
+        backtest::<TableLoss<L>, _, _, _>(self, x, y, plan)
     }
 }
 

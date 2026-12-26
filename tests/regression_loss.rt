@@ -1,0 +1,161 @@
+use learning::{Error, Matrix, RegressorModel};
+use learning::mixed::{Column, MixedPipeline, Table};
+use learning::neighbors::KNeighborsRegressor;
+use learning::persistence::Snapshot;
+use learning::selection::{
+    AbsoluteError, FoldPlan, RegressorLoss, SquaredError, TimePlan,
+    backtest_regressor_with, cross_validate_regressor, cross_validate_regressor_with,
+    search_regressor, search_regressor_with, search_time_regressor, search_time_regressor_with,
+};
+
+ghost { use Rattle.model_selection.specs.Scoring as meaning };
+ghost { use Rattle.scores.specs as measures };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
+ghost { from std.Bool use false };
+
+// A caller can rank the same candidates by the mean of the fold RMSEs.
+struct RootError;
+
+impl RegressorLoss for RootError {
+    ghost scored = { λ actual predicted value. numbers.number value ≡ measures.root (measures.gaps actual predicted) };
+    ghost unscored = { meaning.NoGaps };
+
+    fn measure(actual: &[f64], predicted: &[f64]) -> Result<f64, Error> {
+        learning::metrics::root_mean_squared_error(actual, predicted)
+    }
+}
+
+struct Overflow;
+
+impl RegressorLoss for Overflow {
+    ghost scored = { λ actual predicted value. is_finite value ≡ false };
+    ghost unscored = { meaning.NoGaps };
+
+    fn measure(actual: &[f64], predicted: &[f64]) -> Result<f64, Error> {
+        AbsoluteError::measure(actual, predicted)?;
+        Ok(f64::INFINITY)
+    }
+}
+
+fn folds() {
+    let x = Matrix::new(4, 1, vec![0., 10., 1., 11.]).unwrap();
+    let y = [0., 2., 0., 8.];
+    let plan = FoldPlan::k_fold(4, 2).unwrap();
+    let choices = [KNeighborsRegressor::new(2), KNeighborsRegressor::new(1), KNeighborsRegressor::new(1)];
+    let check = cross_validate_regressor_with::<AbsoluteError, _>(&choices[0], &x, &y, &plan).unwrap();
+    let ordinary = cross_validate_regressor(&choices[0], &x, &y, &plan).unwrap();
+    assert_eq!(check.predictions, vec![4., 4., 1., 1.]);
+    assert_eq!(check.predictions, ordinary.predictions);
+    assert_eq!(check.scores, vec![3., 4.]);
+    let squared = search_regressor(&choices, &x, &y, &plan).unwrap();
+    let absolute = search_regressor_with::<AbsoluteError, _>(&choices, &x, &y, &plan).unwrap();
+    let explicit = search_regressor_with::<SquaredError, _>(&choices, &x, &y, &plan).unwrap();
+    assert_eq!(squared.mean_scores, explicit.mean_scores);
+    assert_eq!(squared.best_index, 0);
+    assert!((squared.mean_scores[0] - 17.5).abs() < 1e-12);
+    assert_eq!(squared.mean_scores[1], 18.);
+    assert_eq!(absolute.best_index, 1);
+    assert_eq!(absolute.mean_scores, vec![3.5, 3., 3.]);
+    assert_eq!(absolute.model.predict(&x).unwrap(), y.to_vec());
+}
+
+fn windows() {
+    let x = Matrix::new(5, 1, vec![0., 10., 1., 11., 12.]).unwrap();
+    let y = [0., 8., 0., 2., 3.];
+    let plan = TimePlan::new(&[1, 1, 2, 2, 3], 2, 1, 0, Some(1)).unwrap();
+    let choices = [KNeighborsRegressor::new(2), KNeighborsRegressor::new(1)];
+    let check = backtest_regressor_with::<AbsoluteError, _>(&choices[1], &x, &y, &plan).unwrap();
+    assert_eq!(check.indices, vec![2, 3, 4]);
+    assert_eq!(check.predictions, vec![0., 8., 2.]);
+    assert_eq!(check.scores, vec![3., 1.]);
+    let root = search_time_regressor_with::<RootError, _>(&choices, &x, &y, &plan).unwrap();
+    assert!((root.mean_scores[0] - (10.0f64.sqrt() + 2.) / 2.).abs() < 1e-12);
+    assert!((root.mean_scores[1] - (18.0f64.sqrt() + 1.) / 2.).abs() < 1e-12);
+    assert_eq!(root.best_index, 0);
+
+    // Give each day one vote. Pooling the three errors would give 7/3.
+    let squared = search_time_regressor(&choices, &x, &y, &plan).unwrap();
+    let absolute = search_time_regressor_with::<AbsoluteError, _>(&choices, &x, &y, &plan).unwrap();
+    assert_eq!(squared.best_index, 0);
+    assert_eq!(absolute.best_index, 1);
+    assert_eq!(absolute.mean_scores, vec![2.5, 2.]);
+    assert_eq!(absolute.model.predict(&x).unwrap(), y.to_vec());
+}
+
+fn named_folds() {
+    let x = Table::new(vec![
+        ("route", Column::categorical(&["north", "north", "south", "south"])),
+        ("distance", Column::Numeric(vec![0., 10., 1., 11.])),
+    ]).unwrap();
+    let y = [0., 2., 0., 8.];
+    let plan = FoldPlan::k_fold(4, 2).unwrap();
+    let make = |k| MixedPipeline::new(KNeighborsRegressor::new(k)).ignore_unknown();
+    let choices = [make(2), make(1)];
+    let check = choices[1].cross_validate_regressor_with::<AbsoluteError>(&x, &y, &plan).unwrap();
+    assert_eq!(check.predictions, vec![0., 8., 0., 2.]);
+    let found = learning::mixed::search_regressor_with::<AbsoluteError, _>(&choices, &x, &y, &plan).unwrap();
+    assert_eq!(found.mean_scores, vec![3.5, 3.]);
+    assert_eq!(found.best_index, 1);
+    assert_eq!(found.model.schema().width(), 3);
+    assert_eq!(found.model.predict_regressor(&x).unwrap(), y.to_vec());
+}
+
+fn named_windows(future: f64, refit_mean: f64) {
+    let x = Table::new(vec![
+        ("route", Column::categorical(&["A", "A", "A", "B", "B", "C"])),
+        ("distance", Column::Numeric(vec![0., 2., 10., f64::NAN, future, f64::NAN])),
+    ]).unwrap();
+    let y = [0., 0., 8., 0., 8., 0.];
+    let plan = TimePlan::new(&[1, 1, 1, 2, 2, 3], 2, 1, 0, Some(1)).unwrap();
+    let make = |k| MixedPipeline::new(KNeighborsRegressor::new(k)).impute();
+    let strict = [make(1).ignore_unknown(), make(1)];
+    assert_eq!(learning::mixed::search_time_regressor_with::<AbsoluteError, _>(
+        &strict, &x, &y, &plan,
+    ).unwrap_err(), Error::UnknownCategory);
+
+    // The first training mean is 4. Using the whole table would put the
+    // missing distance closest to 10 and give an incorrect forecast of 8.
+    let choices = [make(2).ignore_unknown(), make(1).ignore_unknown(), make(1).ignore_unknown().standardize()];
+    let check = choices[1].backtest_regressor_with::<AbsoluteError>(&x, &y, &plan).unwrap();
+    assert_eq!(check.indices, vec![3, 4, 5]);
+    assert_eq!(check.predictions, vec![0., 8., 0.]);
+    let found = learning::mixed::search_time_regressor_with::<AbsoluteError, _>(&choices, &x, &y, &plan).unwrap();
+    assert_eq!(found.mean_scores, vec![3., 0., 0.]);
+    assert_eq!(found.best_index, 1);
+    assert!(found.model.schema().scaler().is_none());
+    assert_eq!(found.model.schema().imputer().unwrap().means(), &[refit_mean]);
+    assert_eq!(found.model.to_bytes(), choices[1].fit_regressor(&x, &y).unwrap().to_bytes());
+    assert_eq!(learning::mixed::search_time_regressor_with::<Overflow, _>(&choices, &x, &y, &plan).unwrap_err(),
+               Error::NonFinite);
+}
+
+fn failures() {
+    let x = Matrix::new(4, 1, vec![0., 10., 1., 11.]).unwrap();
+    let y = [0., 2., 0., 8.];
+    let plan = FoldPlan::k_fold(4, 2).unwrap();
+    let choices = [KNeighborsRegressor::new(1), KNeighborsRegressor::new(3)];
+    assert_eq!(AbsoluteError::measure(&[], &[]), Err(Error::Empty));
+    assert_eq!(AbsoluteError::measure(&y, &[]), Err(Error::LengthMismatch));
+    assert_eq!(AbsoluteError::measure(&[f64::MAX], &[-f64::MAX]), Err(Error::NonFinite));
+    // A finite residual can overflow its square. MAE never needs that square.
+    let large = [f64::MAX, f64::MAX, 0., 0.];
+    assert_eq!(search_regressor_with::<SquaredError, _>(&choices, &x, &large, &plan).unwrap_err(),
+               Error::NonFinite);
+    let finite = search_regressor_with::<AbsoluteError, _>(&choices[..1], &x, &large, &plan).unwrap();
+    assert_eq!(finite.mean_scores, vec![f64::MAX]);
+    assert_eq!(search_regressor_with::<AbsoluteError, _>(&choices[..0], &x, &y, &plan).unwrap_err(), Error::Empty);
+    assert_eq!(search_regressor_with::<AbsoluteError, _>(&choices, &x, &y[..3], &plan).unwrap_err(), Error::LengthMismatch);
+    assert_eq!(search_regressor_with::<AbsoluteError, _>(&choices, &x, &y, &plan).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(search_regressor_with::<Overflow, _>(&choices, &x, &y, &plan).unwrap_err(), Error::NonFinite);
+}
+
+fn main() {
+    folds();
+    windows();
+    named_folds();
+    named_windows(100., 28.);
+    named_windows(200., 53.);
+    failures();
+    println!("regression losses ok");
+}

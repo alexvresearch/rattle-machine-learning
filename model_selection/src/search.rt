@@ -1,7 +1,7 @@
 //! The best of several candidates, fitted on all rows.
 
 use crate::{backtest, evaluate};
-use crate::{Accuracy, ClassifierScore, FoldPlan, Judge, Samples, SquaredError, TimePlan};
+use crate::{Accuracy, ClassifierScore, FoldPlan, Judge, RegressorLoss, Samples, SquaredError, TimePlan};
 use tables::{Classifier, Error, Matrix, Regressor};
 
 ghost { from Prim.Native.Nat use ◌<◌ };
@@ -257,27 +257,51 @@ pub fn search_regressor<E: Regressor>(candidates: &[E], x: &Matrix, y: &[f64], p
           → E-Regressor.fits candidate x.now y.now it.model
     }
     ensures told {
-        elim result [
-          | Err error ↦ (meaning.Unsearched false
-              (λ candidate.
-                meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
-                  (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
-                  (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError candidate x.now y.now plan.now)
-              (λ candidate found.
-                meaning.Evaluated meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off candidate x.now y.now plan.now found)
-              (λ found. found.scores) (λ candidate. E-Regressor.refuses candidate x.now y.now) candidates.now) (Some error)
-          | Ok _ ↦ (meaning.Unsearched false
-              (λ candidate.
-                meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
-                  (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
-                  (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError candidate x.now y.now plan.now)
-              (λ candidate found.
-                meaning.Evaluated meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off candidate x.now y.now plan.now found)
-              (λ found. found.scores) (λ candidate. E-Regressor.refuses candidate x.now y.now) candidates.now) None
-          ]
+        meaning.Told (meaning.Unsearched false
+          (λ candidate.
+            meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
+              (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
+              (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError candidate x.now y.now plan.now)
+          (λ candidate found.
+            meaning.Evaluated meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off candidate x.now y.now plan.now found)
+          (λ found. found.scores) (λ candidate. E-Regressor.refuses candidate x.now y.now) candidates.now) result
     }
 {
-    search_folds::<SquaredError, _, _, _>(candidates, x, y, plan, false)
+    search_regressor_with::<SquaredError, _>(candidates, x, y, plan)
+}
+
+/// Minimize the mean loss over test folds. Refit the first winner on all rows.
+pub fn search_regressor_with<L: RegressorLoss, E: Regressor>(candidates: &[E], x: &Matrix, y: &[f64], plan: &FoldPlan)
+    -> Result<SearchResult<E::Model>, Error>
+    panics_only_if { ⊤ }
+    ensures best { (it : _) → result ≡ Ok it → it.best_index < length candidates.now }
+    ensures winner {
+        (it : _) → result ≡ Ok it
+          → (length it.mean_scores ≡ length candidates.now) × meaning.Winner false it.mean_scores it.best_index
+    }
+    ensures ranked {
+        (it : _) → result ≡ Ok it
+          → meaning.Ranked
+              (λ candidate found.
+                meaning.Evaluated meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) L-RegressorLoss.scored candidate x.now y.now plan.now found)
+              (λ found. found.scores) candidates.now it.mean_scores
+    }
+    ensures fitted {
+        (it : _) (candidate : _) → result ≡ Ok it → get_elem? candidates.now it.best_index ≡ Some candidate
+          → E-Regressor.fits candidate x.now y.now it.model
+    }
+    ensures told {
+        meaning.Told (meaning.Unsearched false
+          (λ candidate.
+            meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
+              (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
+              (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) L-RegressorLoss.unscored candidate x.now y.now plan.now)
+          (λ candidate found.
+            meaning.Evaluated meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) L-RegressorLoss.scored candidate x.now y.now plan.now found)
+          (λ found. found.scores) (λ candidate. E-Regressor.refuses candidate x.now y.now) candidates.now) result
+    }
+{
+    search_folds::<L, _, _, _>(candidates, x, y, plan, false)
 }
 
 /// Maximize mean forward accuracy. Refit the first winner on all supplied rows.
@@ -369,25 +393,49 @@ pub fn search_time_regressor<E: Regressor>(candidates: &[E], x: &Matrix, y: &[f6
           → E-Regressor.fits candidate x.now y.now it.model
     }
     ensures told {
-        elim result [
-          | Err error ↦ (meaning.Unsearched false
-              (λ candidate.
-                meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
-                  (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
-                  (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError candidate x.now y.now plan.now)
-              (λ candidate found.
-                meaning.Backtested meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off candidate x.now y.now plan.now found)
-              (λ found. found.scores) (λ candidate. E-Regressor.refuses candidate x.now y.now) candidates.now) (Some error)
-          | Ok _ ↦ (meaning.Unsearched false
-              (λ candidate.
-                meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
-                  (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
-                  (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError candidate x.now y.now plan.now)
-              (λ candidate found.
-                meaning.Backtested meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off candidate x.now y.now plan.now found)
-              (λ found. found.scores) (λ candidate. E-Regressor.refuses candidate x.now y.now) candidates.now) None
-          ]
+        meaning.Told (meaning.Unsearched false
+          (λ candidate.
+            meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
+              (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
+              (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError candidate x.now y.now plan.now)
+          (λ candidate found.
+            meaning.Backtested meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off candidate x.now y.now plan.now found)
+          (λ found. found.scores) (λ candidate. E-Regressor.refuses candidate x.now y.now) candidates.now) result
     }
 {
-    search_windows::<SquaredError, _, _, _>(candidates, x, y, plan, false)
+    search_time_regressor_with::<SquaredError, _>(candidates, x, y, plan)
+}
+
+/// Minimize the mean loss over test windows. Refit the first winner on all rows.
+pub fn search_time_regressor_with<L: RegressorLoss, E: Regressor>(candidates: &[E], x: &Matrix, y: &[f64], plan: &TimePlan)
+    -> Result<SearchResult<E::Model>, Error>
+    panics_only_if { ⊤ }
+    ensures best { (it : _) → result ≡ Ok it → it.best_index < length candidates.now }
+    ensures winner {
+        (it : _) → result ≡ Ok it
+          → (length it.mean_scores ≡ length candidates.now) × meaning.Winner false it.mean_scores it.best_index
+    }
+    ensures ranked {
+        (it : _) → result ≡ Ok it
+          → meaning.Ranked
+              (λ candidate found.
+                meaning.Backtested meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) L-RegressorLoss.scored candidate x.now y.now plan.now found)
+              (λ found. found.scores) candidates.now it.mean_scores
+    }
+    ensures fitted {
+        (it : _) (candidate : _) → result ≡ Ok it → get_elem? candidates.now it.best_index ≡ Some candidate
+          → E-Regressor.fits candidate x.now y.now it.model
+    }
+    ensures told {
+        meaning.Told (meaning.Unsearched false
+          (λ candidate.
+            meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
+              (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
+              (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) L-RegressorLoss.unscored candidate x.now y.now plan.now)
+          (λ candidate found.
+            meaning.Backtested meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) L-RegressorLoss.scored candidate x.now y.now plan.now found)
+          (λ found. found.scores) (λ candidate. E-Regressor.refuses candidate x.now y.now) candidates.now) result
+    }
+{
+    search_windows::<L, _, _, _>(candidates, x, y, plan, false)
 }

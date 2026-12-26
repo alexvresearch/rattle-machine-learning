@@ -1,8 +1,9 @@
 //! Model selection on named columns with a fresh schema for each split.
 
+use crate::fitting::TableLoss;
 use crate::{FittedMixed, MixedPipeline, Table};
 use model_selection::{search_folds, search_windows, Accuracy, ClassifierScore, FoldPlan, Judge};
-use model_selection::{Refit, SearchResult, SquaredError, TimePlan};
+use model_selection::{Refit, RegressorLoss, SearchResult, SquaredError, TimePlan};
 use std::marker::PhantomData;
 use tables::{Classifier, Error, Regressor};
 
@@ -107,7 +108,43 @@ pub fn search_regressor<E: Regressor>(
           (λ found. found.scores) (λ candidate. specs.Unfitted E-Regressor.refuses candidate x.now y.now) candidates.now) result
     }
 {
-    search_folds::<SquaredError, _, _, _>(candidates, x, y, plan, false)
+    search_regressor_with::<SquaredError, _>(candidates, x, y, plan)
+}
+
+/// Minimize the mean loss over test folds. Refit the first winning pipeline on all rows.
+pub fn search_regressor_with<L: RegressorLoss, E: Regressor>(
+    candidates: &[MixedPipeline<E>], x: &Table, y: &[f64], plan: &FoldPlan,
+)
+    -> Result<SearchResult<FittedMixed<E::Model>>, Error>
+    panics_only_if { ⊤ }
+    ensures best { (it : _) → result ≡ Ok it → it.best_index < length candidates.now }
+    ensures winner {
+        (it : _) → result ≡ Ok it
+          → (length it.mean_scores ≡ length candidates.now) × meaning.Winner false it.mean_scores it.best_index
+    }
+    ensures ranked {
+        (it : _) → result ≡ Ok it
+          → meaning.Ranked
+              (λ candidate found.
+                meaning.Evaluated specs.Picked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts) L-RegressorLoss.scored candidate x.now y.now plan.now found)
+              (λ found. found.scores) candidates.now it.mean_scores
+    }
+    ensures fitted {
+        (it : _) (candidate : _) → result ≡ Ok it → get_elem? candidates.now it.best_index ≡ Some candidate
+          → specs.Trained E-Regressor.fits candidate x.now y.now it.model
+    }
+    ensures told {
+        meaning.Told (meaning.Unsearched false
+          (λ candidate.
+            meaning.Unevaluated specs.Rows specs.Picked specs.Unpicked
+              (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts)
+              (specs.Barred E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) L-RegressorLoss.unscored candidate x.now y.now plan.now)
+          (λ candidate found.
+            meaning.Evaluated specs.Picked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts) L-RegressorLoss.scored candidate x.now y.now plan.now found)
+          (λ found. found.scores) (λ candidate. specs.Unfitted E-Regressor.refuses candidate x.now y.now) candidates.now) result
+    }
+{
+    search_folds::<TableLoss<L>, _, _, _>(candidates, x, y, plan, false)
 }
 
 // Keep the mixed classifier's fit and predictions. Only the score changes.
@@ -238,5 +275,41 @@ pub fn search_time_regressor<E: Regressor>(
           (λ found. found.scores) (λ candidate. specs.Unfitted E-Regressor.refuses candidate x.now y.now) candidates.now) result
     }
 {
-    search_windows::<SquaredError, _, _, _>(candidates, x, y, plan, false)
+    search_time_regressor_with::<SquaredError, _>(candidates, x, y, plan)
+}
+
+/// Minimize the mean loss over test windows. Refit the first winning pipeline on all rows.
+pub fn search_time_regressor_with<L: RegressorLoss, E: Regressor>(
+    candidates: &[MixedPipeline<E>], x: &Table, y: &[f64], plan: &TimePlan,
+)
+    -> Result<SearchResult<FittedMixed<E::Model>>, Error>
+    panics_only_if { ⊤ }
+    ensures best { (it : _) → result ≡ Ok it → it.best_index < length candidates.now }
+    ensures winner {
+        (it : _) → result ≡ Ok it
+          → (length it.mean_scores ≡ length candidates.now) × meaning.Winner false it.mean_scores it.best_index
+    }
+    ensures ranked {
+        (it : _) → result ≡ Ok it
+          → meaning.Ranked
+              (λ candidate found.
+                meaning.Backtested specs.Picked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts) L-RegressorLoss.scored candidate x.now y.now plan.now found)
+              (λ found. found.scores) candidates.now it.mean_scores
+    }
+    ensures fitted {
+        (it : _) (candidate : _) → result ≡ Ok it → get_elem? candidates.now it.best_index ≡ Some candidate
+          → specs.Trained E-Regressor.fits candidate x.now y.now it.model
+    }
+    ensures told {
+        meaning.Told (meaning.Unsearched false
+          (λ candidate.
+            meaning.Untested specs.Rows specs.Picked specs.Unpicked
+              (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts)
+              (specs.Barred E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) L-RegressorLoss.unscored candidate x.now y.now plan.now)
+          (λ candidate found.
+            meaning.Backtested specs.Picked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts) L-RegressorLoss.scored candidate x.now y.now plan.now found)
+          (λ found. found.scores) (λ candidate. specs.Unfitted E-Regressor.refuses candidate x.now y.now) candidates.now) result
+    }
+{
+    search_windows::<TableLoss<L>, _, _, _>(candidates, x, y, plan, false)
 }

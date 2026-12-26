@@ -162,8 +162,42 @@ impl ClassifierScore for BalancedAccuracy {
     }
 }
 
-/// The mean squared error.
+/// A loss to minimize. Each call sees just one held-out fold or window.
+pub trait RegressorLoss {
+    /// Which loss a successful measurement returns.
+    ghost scored: { List Float → List Float → Float → Type 0 };
+    /// Which error a measurement returns, or None on success.
+    ghost unscored: { List Float → List Float → Option tables_types.Error → Type 0 };
+
+    fn measure(actual: &[f64], predicted: &[f64]) -> Result<f64, Error>
+        ensures paired { (it : _) → result ≡ Ok it → length actual.now ≡ length predicted.now }
+        ensures scored { (it : _) → result ≡ Ok it → scored actual.now predicted.now it }
+        ensures told { meaning.Told (unscored actual.now predicted.now) result };
+}
+
+/// The mean squared error, the default regression loss.
 pub struct SquaredError;
+
+impl RegressorLoss for SquaredError {
+    ghost scored = { meaning.Off };
+    ghost unscored = { meaning.NoError };
+
+    fn measure(actual: &[f64], predicted: &[f64]) -> Result<f64, Error> {
+        scores::mean_squared_error(actual, predicted)
+    }
+}
+
+/// The mean absolute error, in the same units as the targets.
+pub struct AbsoluteError;
+
+impl RegressorLoss for AbsoluteError {
+    ghost scored = { meaning.Absolute };
+    ghost unscored = { meaning.NoGaps };
+
+    fn measure(actual: &[f64], predicted: &[f64]) -> Result<f64, Error> {
+        scores::mean_absolute_error(actual, predicted)
+    }
+}
 
 impl<S: ClassifierScore, E: Classifier> Judge<E, Matrix, usize> for S {
     ghost judged = { meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts };
@@ -180,18 +214,18 @@ impl<S: ClassifierScore, E: Classifier> Judge<E, Matrix, usize> for S {
     }
 }
 
-impl<E: Regressor> Judge<E, Matrix, f64> for SquaredError {
+impl<L: RegressorLoss, E: Regressor> Judge<E, Matrix, f64> for L {
     ghost judged = { meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts };
-    ghost scored = { meaning.Off };
+    ghost scored = { L-RegressorLoss.scored };
     ghost fails = { meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses };
-    ghost unscored = { meaning.NoError };
+    ghost unscored = { L-RegressorLoss.unscored };
 
     fn outputs(estimator: &E, train: &Matrix, labels: &[f64], test: &Matrix) -> Result<Vec<f64>, Error> {
         estimator.fit(train, labels)?.predict(test)
     }
 
     fn score(actual: &[f64], predicted: &[f64]) -> Result<f64, Error> {
-        scores::mean_squared_error(actual, predicted)
+        L::measure(actual, predicted)
     }
 }
 
@@ -354,17 +388,30 @@ pub fn cross_validate_regressor<E: Regressor>(estimator: &E, x: &Matrix, y: &[f6
           → meaning.Evaluated meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off estimator.now x.now y.now plan.now it
     }
     ensures told {
-        elim result [
-          | Err error ↦ (meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
-              (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
-              (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError estimator.now x.now y.now plan.now) (Some error)
-          | Ok _ ↦ (meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
-              (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
-              (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError estimator.now x.now y.now plan.now) None
-          ]
+        meaning.Told (meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
+          (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
+          (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError estimator.now x.now y.now plan.now) result
     }
 {
-    evaluate::<SquaredError, _, _, _>(estimator, x, y, plan)
+    cross_validate_regressor_with::<SquaredError, _>(estimator, x, y, plan)
+}
+
+/// Fit each fold independently and measure L on its held-out targets.
+pub fn cross_validate_regressor_with<L: RegressorLoss, E: Regressor>(estimator: &E, x: &Matrix, y: &[f64], plan: &FoldPlan)
+    -> Result<Validation<f64>, Error>
+    panics_only_if { ⊤ }
+    ensures long { (it : _) → result ≡ Ok it → length it.predictions ≡ length y.now }
+    ensures evaluated {
+        (it : _) → result ≡ Ok it
+          → meaning.Evaluated meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) L-RegressorLoss.scored estimator.now x.now y.now plan.now it
+    }
+    ensures told {
+        meaning.Told (meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
+          (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
+          (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) L-RegressorLoss.unscored estimator.now x.now y.now plan.now) result
+    }
+{
+    evaluate::<L, _, _, _>(estimator, x, y, plan)
 }
 
 /// Train using past rows and score classification accuracy on each test window.
@@ -410,15 +457,27 @@ pub fn backtest_regressor<E: Regressor>(estimator: &E, x: &Matrix, y: &[f64], pl
           → meaning.Backtested meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off estimator.now x.now y.now plan.now it
     }
     ensures told {
-        elim result [
-          | Err error ↦ (meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
-              (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
-              (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError estimator.now x.now y.now plan.now) (Some error)
-          | Ok _ ↦ (meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
-              (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
-              (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError estimator.now x.now y.now plan.now) None
-          ]
+        meaning.Told (meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
+          (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
+          (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError estimator.now x.now y.now plan.now) result
     }
 {
-    backtest::<SquaredError, _, _, _>(estimator, x, y, plan)
+    backtest_regressor_with::<SquaredError, _>(estimator, x, y, plan)
+}
+
+/// Fit on past rows and measure L on the held-out targets of each window.
+pub fn backtest_regressor_with<L: RegressorLoss, E: Regressor>(estimator: &E, x: &Matrix, y: &[f64], plan: &TimePlan)
+    -> Result<TimeValidation<f64>, Error>
+    panics_only_if { ⊤ }
+    ensures tested {
+        (it : _) → result ≡ Ok it
+          → meaning.Backtested meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) L-RegressorLoss.scored estimator.now x.now y.now plan.now it
+    }
+    ensures told {
+        meaning.Told (meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
+          (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
+          (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) L-RegressorLoss.unscored estimator.now x.now y.now plan.now) result
+    }
+{
+    backtest::<L, _, _, _>(estimator, x, y, plan)
 }
