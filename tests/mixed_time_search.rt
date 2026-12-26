@@ -1,0 +1,95 @@
+use learning::Error;
+use learning::linear::LogisticRegression;
+use learning::mixed::{search_time_classifier, search_time_regressor, Column, MixedPipeline, Table};
+use learning::neighbors::{KNeighborsClassifier, KNeighborsRegressor};
+use learning::persistence::Snapshot;
+use learning::selection::TimePlan;
+
+fn classifier(future_price: f64, refit_mean: f64) {
+    let days = [1, 2, 3, 4, 5, 5, 6];
+    let plan = TimePlan::new(&days, 2, 1, 1, Some(3)).unwrap();
+    let x = Table::new(vec![
+        ("site", Column::categorical(&["port", "port", "port", "port", "hill", "hill", "hill"])),
+        ("price", Column::Numeric(vec![0., 2., 8., 10., f64::NAN, future_price, f64::NAN])),
+    ]).unwrap();
+    let labels = [7usize, 7, 9, 9, 7, 9, 9];
+    let make = |k| MixedPipeline::new(KNeighborsClassifier::new(k)).impute().ignore_unknown();
+    let candidates = [make(3), make(1), make(1).standardize()];
+    let found = search_time_classifier(&candidates, &x, &labels, &plan).unwrap();
+    // The training means 10/3 and 20/3 put the missing prices closest to 2
+    // and 8. A global mean of 24 or 44 would make the first prediction wrong.
+    assert_eq!(found.mean_scores, vec![0.75, 1., 1.]);
+    assert_eq!(found.best_index, 1);
+    assert!(found.model.schema().scaler().is_none());
+    assert_eq!(found.model.schema().imputer().unwrap().means(), &[refit_mean]);
+    assert_eq!(found.model.schema().width(), 3);
+    assert_eq!(found.model.to_bytes(), candidates[1].fit_classifier(&x, &labels).unwrap().to_bytes());
+}
+
+fn regressor() {
+    let days = [1, 2, 3, 3, 4, 4, 5, 5, 6];
+    let plan = TimePlan::new(&days, 2, 1, 1, Some(2)).unwrap();
+    let x = Table::new(vec![
+        ("site", Column::categorical(&[
+            "hill", "port", "port", "market", "hill", "hill", "hill", "market", "hill",
+        ])),
+        ("rain", Column::Numeric(vec![9., 0., 0., 0., 0., 0., 0., 0., 0.])),
+    ]).unwrap();
+    let y = [100., 0., 2., 4., 10., 12., 10., 4., 10.];
+    let make = |k| MixedPipeline::new(KNeighborsRegressor::new(k)).standardize();
+    // Day 1 has rolled out and day 4 is the gap. Only the second window
+    // can learn "hill", even though it appears before both test windows.
+    let strict = [make(1).ignore_unknown(), make(1)];
+    assert_eq!(search_time_regressor(&strict, &x, &y, &plan).unwrap_err(), Error::UnknownCategory);
+    let unscaled = MixedPipeline::new(KNeighborsRegressor::new(3)).ignore_unknown();
+    let candidates = [make(1).ignore_unknown(), make(3).ignore_unknown(), make(2).ignore_unknown(), unscaled];
+    let found = search_time_regressor(&candidates, &x, &y, &plan).unwrap();
+    // The three-neighbor forecasts are [2, 2] on day 5 and [8] on day 6.
+    // Each day counts once. Their squared errors average to (34 + 4) / 2.
+    assert_eq!(found.mean_scores, vec![25., 19., 21.75, 19.]);
+    assert_eq!(found.best_index, 1);
+    assert_eq!(found.model.schema().scaler().unwrap().means(), &[1.]);
+    assert_eq!(found.model.to_bytes(), candidates[1].fit_regressor(&x, &y).unwrap().to_bytes());
+}
+
+fn errors() {
+    let x = Table::new(vec![
+        ("site", Column::categorical(&["port", "park", "port", "hill"])),
+    ]).unwrap();
+    let labels = [7usize, 9, 7, 12];
+    let plan = TimePlan::new(&[1, 2, 3, 4], 2, 1, 0, None).unwrap();
+    let short = TimePlan::new(&[1, 2, 3], 2, 1, 0, None).unwrap();
+    let make = |k| MixedPipeline::new(KNeighborsClassifier::new(k));
+    let choices = [make(1).ignore_unknown(), make(1), make(3)];
+    assert_eq!(search_time_classifier(&choices[..0], &x, &labels, &plan).unwrap_err(), Error::Empty);
+    assert_eq!(search_time_classifier(&choices, &x, &labels[..3], &plan).unwrap_err(), Error::LengthMismatch);
+    assert_eq!(search_time_classifier(&choices, &x, &labels, &short).unwrap_err(), Error::InvalidSplit);
+    // The first candidate succeeds. The second fails in the last window,
+    // before the third can fail for asking for too many neighbors.
+    assert_eq!(search_time_classifier(&choices, &x, &labels, &plan).unwrap_err(), Error::UnknownCategory);
+    assert_eq!(search_time_classifier(&choices[2..], &x, &labels, &plan).unwrap_err(), Error::InvalidParameter);
+
+    // Both training windows have two classes. Only the refit sees three.
+    let binary = MixedPipeline::new(LogisticRegression::new(1.)).ignore_unknown();
+    assert!(binary.backtest_classifier(&x, &labels, &plan).is_ok());
+    assert_eq!(search_time_classifier(&[binary], &x, &labels, &plan).unwrap_err(), Error::InvalidLabel);
+
+    // Later measurements cannot supply the first window's imputation mean.
+    let missing = Table::new(vec![
+        ("price", Column::Numeric(vec![f64::NAN, f64::NAN, 2., 3.])),
+    ]).unwrap();
+    assert_eq!(search_time_classifier(&[make(1).impute()], &missing, &labels, &plan).unwrap_err(),
+               Error::MissingColumn);
+
+    let reg = MixedPipeline::new(KNeighborsRegressor::new(1)).ignore_unknown();
+    let y = [1., 2., 1., f64::INFINITY];
+    assert_eq!(search_time_regressor(&[reg], &x, &y, &plan).unwrap_err(), Error::NonFinite);
+}
+
+fn main() {
+    classifier(100., 24.);
+    classifier(200., 44.);
+    regressor();
+    errors();
+    println!("named table time search ok");
+}

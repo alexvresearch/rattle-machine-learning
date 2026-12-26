@@ -1,6 +1,6 @@
 //! The best of several candidates, fitted on all rows.
 
-use crate::{backtest_classifier_with, backtest_regressor, evaluate};
+use crate::{backtest, evaluate};
 use crate::{Accuracy, ClassifierScore, FoldPlan, Judge, Samples, SquaredError, TimePlan};
 use tables::{Classifier, Error, Matrix, Regressor};
 
@@ -122,6 +122,47 @@ pub fn search_folds<J: Judge<E, X, T>, E: Refit<X, T>, X: Samples + Drop, T: Cop
     let mut race = Race::new(maximize);
     while race.scores.len() < candidates.len() {
         race.enter(evaluate::<J, _, _, _>(&candidates[race.scores.len()], x, y, plan)?.mean_score())?;
+    }
+    let model = candidates[race.best].refit(x, y)?;
+    Ok(SearchResult { best_index: race.best, mean_scores: race.scores, model })
+}
+
+/// Rank candidates by mean window score and refit the first winner on all rows.
+pub fn search_windows<J: Judge<E, X, T>, E: Refit<X, T>, X: Samples + Drop, T: Copy>(
+    candidates: &[E], x: &X, y: &[T], plan: &TimePlan, maximize: bool,
+)
+    -> Result<SearchResult<E::Fitted>, Error>
+    panics_only_if { ⊤ }
+    ensures best { (it : _) → result ≡ Ok it → it.best_index < length candidates.now }
+    ensures winner {
+        (it : _) → result ≡ Ok it
+          → (length it.mean_scores ≡ length candidates.now) × meaning.Winner maximize it.mean_scores it.best_index
+    }
+    ensures ranked {
+        (it : _) → result ≡ Ok it
+          → meaning.Ranked
+              (λ candidate found.
+                meaning.Backtested X-Samples.picks J-Judge.judged J-Judge.scored candidate x.now y.now plan.now found)
+              (λ found. found.scores) candidates.now it.mean_scores
+    }
+    ensures fitted {
+        (it : _) (candidate : _) → result ≡ Ok it → get_elem? candidates.now it.best_index ≡ Some candidate
+          → E-Refit.fits candidate x.now y.now it.model
+    }
+    ensures told {
+        meaning.Told (meaning.Unsearched maximize
+          (λ candidate.
+            meaning.Untested X-Samples.counted X-Samples.picks X-Samples.misses
+              J-Judge.judged J-Judge.fails J-Judge.unscored candidate x.now y.now plan.now)
+          (λ candidate found.
+            meaning.Backtested X-Samples.picks J-Judge.judged J-Judge.scored candidate x.now y.now plan.now found)
+          (λ found. found.scores) (λ candidate. E-Refit.refuses candidate x.now y.now) candidates.now) result
+    }
+{
+    if candidates.len() == 0 { return Err(Error::Empty); }
+    let mut race = Race::new(maximize);
+    while race.scores.len() < candidates.len() {
+        race.enter(backtest::<J, _, _, _>(&candidates[race.scores.len()], x, y, plan)?.mean_score())?;
     }
     let model = candidates[race.best].refit(x, y)?;
     Ok(SearchResult { best_index: race.best, mean_scores: race.scores, model })
@@ -304,13 +345,7 @@ pub fn search_time_classifier_with<S: ClassifierScore, E: Classifier>(candidates
           (λ found. found.scores) (λ candidate. E-Classifier.refuses candidate x.now y.now) candidates.now) result
     }
 {
-    if candidates.len() == 0 { return Err(Error::Empty); }
-    let mut race = Race::new(true);
-    while race.scores.len() < candidates.len() {
-        race.enter(backtest_classifier_with::<S, _>(&candidates[race.scores.len()], x, y, plan)?.mean_score())?;
-    }
-    let model = candidates[race.best].fit(x, y)?;
-    Ok(SearchResult { best_index: race.best, mean_scores: race.scores, model })
+    search_windows::<S, _, _, _>(candidates, x, y, plan, true)
 }
 
 /// Minimize mean forward MSE. Refit the first winner on all supplied rows.
@@ -354,11 +389,5 @@ pub fn search_time_regressor<E: Regressor>(candidates: &[E], x: &Matrix, y: &[f6
           ]
     }
 {
-    if candidates.len() == 0 { return Err(Error::Empty); }
-    let mut race = Race::new(false);
-    while race.scores.len() < candidates.len() {
-        race.enter(backtest_regressor(&candidates[race.scores.len()], x, y, plan)?.mean_score())?;
-    }
-    let model = candidates[race.best].fit(x, y)?;
-    Ok(SearchResult { best_index: race.best, mean_scores: race.scores, model })
+    search_windows::<SquaredError, _, _, _>(candidates, x, y, plan, false)
 }

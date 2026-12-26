@@ -1,8 +1,9 @@
 use learning::{Classifier, ClassifierModel, RegressorModel, Matrix, Pipeline, Error};
 use learning::selection::{
-    Accuracy, BalancedAccuracy, ClassifierScore, FoldPlan, cross_validate_classifier, cross_validate_classifier_with,
+    Accuracy, BalancedAccuracy, ClassifierScore, FoldPlan, TimePlan, cross_validate_classifier, cross_validate_classifier_with,
     cross_validate_regressor, search_classifier, search_classifier_with, search_regressor,
 };
+use learning::mixed::{search_time_classifier, search_time_classifier_with, Column, MixedPipeline, Table};
 use learning::neighbors::KNeighborsClassifier;
 use learning::linear::Ridge;
 use learning::metrics::accuracy;
@@ -87,7 +88,36 @@ fn missing_labels_and_errors() {
                Error::InvalidParameter);
 }
 
+fn imbalanced_days() {
+    let days = [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3];
+    let plan = TimePlan::new(&days, 2, 1, 0, Some(1)).unwrap();
+    let x = Table::new(vec![
+        ("site", Column::categorical(&[
+            "A", "A", "A", "A", "B", "B", "B", "B", "C", "C", "C", "C",
+        ])),
+        ("reading", Column::Numeric(vec![0., 1., 2., 5., 0., 6., 7., 8., 0., 8., 9., 10.])),
+    ]).unwrap();
+    let y = [0usize, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
+    let make = |k| MixedPipeline::new(KNeighborsClassifier::new(k)).ignore_unknown();
+    let choices = [make(3), make(1)];
+    // Three neighbors always miss the one fault per day. One neighbor
+    // catches it and flags two good parts too.
+    let hits = search_time_classifier(&choices, &x, &y, &plan).unwrap();
+    assert_eq!(hits.mean_scores, vec![0.75, 0.5]);
+    assert_eq!(hits.best_index, 0);
+    let recall = search_time_classifier_with::<BalancedAccuracy, _>(&choices, &x, &y, &plan).unwrap();
+    assert_eq!(recall.mean_scores, vec![0.5, 2.0 / 3.0]);
+    assert_eq!(recall.best_index, 1);
+    assert_eq!(recall.model.predict_classifier(&x).unwrap(), y.to_vec());
+    let custom = search_time_classifier_with::<MacroRecall, _>(&choices, &x, &y, &plan).unwrap();
+    assert_eq!(custom.mean_scores, recall.mean_scores);
+    assert_eq!(custom.best_index, recall.best_index);
+    assert_eq!(search_time_classifier_with::<Overflow, _>(&choices, &x, &y, &plan).unwrap_err(),
+               Error::NonFinite);
+}
+
 fn main() {
+    imbalanced_days();
     imbalanced_folds();
     missing_labels_and_errors();
     let x = Matrix::new(12, 1, (0..12).map(|i| i as f64).collect()).unwrap();
