@@ -6,7 +6,7 @@ or go directly to [features](#features), [estimators](#estimators),
 
 ## Features
 
-[Matrix](src/lib.rt) stores double-precision values in row-major order.
+[Matrix](tables/src/lib.rt) stores double-precision values in row-major order.
 
 | Call | Result |
 | --- | --- |
@@ -17,7 +17,7 @@ or go directly to [features](#features), [estimators](#estimators),
 | `hstack(other)` | Append columns. Both matrices must have the same row count. |
 | `validate()`, `check_width(cols)`, `check_fit(len)` | Require finite values. The last two also check prediction width or nonempty training data and target length. |
 
-[Preprocessing](src/preprocessing.rt) functions return fitted objects.
+[Preprocessing](scaling/src/lib.rt) functions return fitted objects.
 
 | Fit | Apply |
 | --- | --- |
@@ -45,7 +45,7 @@ units differ. A table whose values are too large to square returns
 
 ### Mixed columns
 
-Import [learning::mixed](src/mixed.rt). `Table::new(fields)` takes a
+Import [learning::mixed](mixed_tables/src/lib.rt). `Table::new(fields)` takes a
 `Vec<(&str, Column)>` with unique, nonempty names and equal column lengths.
 Use `Column::Numeric(Vec<f64>)`, `Column::Categorical(Vec<String>)` or the
 shortcut `Column::categorical(&[&str])`. Tables support `rows()`, `cols()`,
@@ -78,7 +78,7 @@ vector in input order. Empty prediction batches retain the training width.
 
 ### Linear models
 
-Import from [learning::linear](src/linear.rt). Both estimators include
+Import from [learning::linear](linear_models/src/lib.rt). Both estimators include
 an unpenalized intercept. Each fitted model has `coefficients()` and
 `intercept()`. Use a finite, nonnegative penalty.
 
@@ -99,7 +99,7 @@ an unpenalized intercept. Each fitted model has `coefficients()` and
 
 ### Decision trees
 
-[learning::tree](src/tree.rt) exports `DecisionTreeClassifier::new(max_depth)`
+[learning::tree](tree_models/src/lib.rt) exports `DecisionTreeClassifier::new(max_depth)`
 and `DecisionTreeRegressor::new(max_depth)`. Both accept
 `with_min_samples_leaf(n)` with a default of one. Depth zero produces a
 single leaf. Classification uses Gini impurity. Regression uses squared error.
@@ -111,7 +111,7 @@ or all zeros for a constant tree. Classifier probabilities from
 
 ### Random forests
 
-[learning::forest](src/forest.rt) exports `RandomForestClassifier::new(n)`
+[learning::forest](tree_models/src/forest.rt) exports `RandomForestClassifier::new(n)`
 and `RandomForestRegressor::new(n)`. Use a positive tree count. Each tree
 uses a separate stream of random draws derived from its index and the seed.
 
@@ -149,7 +149,7 @@ Individual `fit_tree` calls do not share the batch rank cache.
 
 ### Nearest neighbors
 
-[learning::neighbors](src/neighbors.rt) uses exact Euclidean search.
+[learning::neighbors](neighbor_models/src/lib.rt) uses exact Euclidean search.
 `NearestNeighbors::fit(x, k)` stores the training rows.
 `kneighbors(x)` returns one list of `Neighbor { index, distance }` per
 query. Distance ties favor earlier training rows. Choose `1 <= k <= rows`.
@@ -162,7 +162,7 @@ inverse distance. Both models expose `kneighbors(x)`. The classifier exposes
 
 ### Clustering
 
-[learning::cluster](src/cluster.rt) exports `KMeans::new(k)`.
+[learning::cluster](cluster_models/src/lib.rt) exports `KMeans::new(k)`.
 `fit(x)` uses one greedy k-means++ start with seed 0. This is equivalent to
 `with_kmeans_plus_plus(0, 1)`. Identical inputs and settings reproduce the
 same fitted model.
@@ -197,13 +197,13 @@ the number of rows.
 
 ## Selection
 
-Wrap an estimator with [`Pipeline::new(estimator)`](src/pipeline.rt).
+Wrap an estimator with [`Pipeline::new(estimator)`](pipelines/src/lib.rt).
 `impute()` and `standardize()` are opt-in. Imputation runs first regardless
 of call order. A `FittedPipeline` provides `predict(x)`, `transform(x)`,
 `estimator()`, `imputer()` and `scaler()`. To inspect probabilities, pass
 the transformed matrix to the underlying estimator's `predict_proba`.
 
-The [learning::selection](src/selection.rt) functions operate on the original
+The [learning::selection](model_selection/src/lib.rt) functions operate on the original
 row order. A seed determines the permutation for reproducible comparisons.
 
 | Call | Behavior |
@@ -251,7 +251,7 @@ return `SearchResult`. See the [forecast example](examples/forecast.rt).
 
 ## Metrics
 
-[learning::metrics](src/metrics.rt) takes observed values first, then
+[learning::metrics](scores/src/lib.rt) takes observed values first, then
 predictions or scores. Both inputs must have the same nonzero length.
 
 - `accuracy`, `confusion_matrix` and `classification_report` accept class IDs.
@@ -268,7 +268,7 @@ predictions or scores. Both inputs must have the same nonzero length.
 
 ## Persistence
 
-Import [learning::persistence::Snapshot](src/persistence.rt). Use
+Import [learning::persistence::Snapshot](wire/src/lib.rt). Use
 `model.to_bytes()` for a `Vec<u8>` and `ModelType::from_bytes(&bytes)`
 to restore the same fitted type. `input_width()` counts original input
 columns. For a mixed pipeline, use `schema().width()` for the number of
@@ -278,11 +278,11 @@ features after encoding.
 | --- | --- | --- |
 | `RidgeModel`, `LogisticModel` | `RML1` | Coefficients, intercept and logistic class IDs. Solver history is omitted. |
 | `FittedPipeline<M>` | `RMP1` | Numeric transforms and a nested snapshot of `M`. |
-| [`FittedMixed<M>`](src/persistence/mixed.rt) | `RMC1` | Names, column order, string vocabularies, unknown handling, numeric transforms and estimator. |
-| [`ClassificationTree`, `RegressionTree`](src/tree/snapshot.rt) | `RMT1` | Breadth-first nodes, feature importances, split thresholds and leaf values or class probabilities. |
-| [`ClassificationForest`, `RegressionForest`](src/persistence/forest.rt) | `RFC1`, `RFR1` | Trees in prediction order. Importances are recomputed on load. |
-| [`KMeansModel`](src/cluster/snapshot.rt) | `RKM1` | Centers, training assignments, inertia, iteration count and convergence. |
-| [`NearestNeighbors`, `KNeighborsClassifierModel`, `KNeighborsRegressorModel`](src/neighbors/snapshot.rt) | `RNS1`, `RNC1`, `RNR1` | **Training rows in order**, neighbor count, weights and any supervised targets. |
+| [`FittedMixed<M>`](mixed_tables/src/saved.rt) | `RMC1` | Names, column order, string vocabularies, unknown handling, numeric transforms and estimator. |
+| [`ClassificationTree`, `RegressionTree`](tree_models/src/saved.rt) | `RMT1` | Breadth-first nodes, feature importances, split thresholds and leaf values or class probabilities. |
+| [`ClassificationForest`, `RegressionForest`](tree_models/src/saved.rt) | `RFC1`, `RFR1` | Trees in prediction order. Importances are recomputed on load. |
+| [`KMeansModel`](cluster_models/src/saved.rt) | `RKM1` | Centers, training assignments, inertia, iteration count and convergence. |
+| [`NearestNeighbors`, `KNeighborsClassifierModel`, `KNeighborsRegressorModel`](neighbor_models/src/saved.rt) | `RNS1`, `RNC1`, `RNR1` | **Training rows in order**, neighbor count, weights and any supervised targets. |
 
 The original `save_ridge`, `load_ridge`, `save_logistic` and `load_logistic`
 functions still write and read `RML1` linear pipelines including fitted
@@ -297,4 +297,5 @@ Fallible operations return `Result<_, learning::Error>`. Matrix and data
 errors include `Shape`, `Empty`, `NonFinite`, `LengthMismatch`,
 `FeatureMismatch`, `MissingColumn` and `UnknownCategory`. Training and
 evaluation can return `InvalidParameter`, `InvalidLabel`, `Singular` or
-`InvalidSplit`. Invalid model snapshots return `InvalidModel`.
+`InvalidSplit`. If the eigensolver reaches its iteration limit, PCA returns
+`NoConvergence`. Invalid model snapshots return `InvalidModel`.

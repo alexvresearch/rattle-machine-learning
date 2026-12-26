@@ -69,8 +69,8 @@ use one forest seed and one test split per input.
 
 In a separate instrumented run of the earlier library, sorting feature
 values took 56–61% of fit time on the standard and skewed inputs.
-The new [batch fit](../src/forest.rt) validates inputs once and shares
-encoded class labels across trees. It [ranks feature values](../src/tree/order.rt)
+The new [batch fit](../tree_models/src/forest.rt) validates inputs once and shares
+encoded class labels across trees. It [ranks feature values](../tree_models/src/order.rt)
 on demand, then uses stable counting or radix passes to order the rows
 at each split. Repeated values retain their order within the node. This
 preserves bootstrap duplicates and the order of floating-point additions
@@ -78,7 +78,7 @@ for regression. Small nodes can still use a comparison sort.
 
 Rank arrays use at most 64 MiB per fit. Sorting buffers, feature metadata
 and trees use additional memory. The cache is temporary and individual
-`fit_tree` calls bypass it. [Binary splits](../src/tree.rt) can also
+`fit_tree` calls bypass it. [Binary splits](../tree_models/src/classifier.rt) can also
 compute Gini scores from two integer counts. The timing tables measure
 all of these changes together, with instrumentation removed.
 

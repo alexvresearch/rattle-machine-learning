@@ -116,8 +116,8 @@ between the engines on held-out outputs.
 - The comparison includes the costs of each library's public API. On
   small problems, array validation and model setup can be a substantial
   part of elapsed time. The implementations also use different solvers.
-  The [ridge estimator](../src/linear.rt) applies Givens rotations,
-  and [nearest neighbors](../src/neighbors.rt) scans the training set
+  The [ridge estimator](../linear_models/src/lib.rt) applies Givens rotations,
+  and [nearest neighbors](../neighbor_models/src/lib.rt) scans the training set
   with a bounded heap per query.
 
 ## Distance calculation
