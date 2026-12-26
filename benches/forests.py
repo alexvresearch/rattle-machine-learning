@@ -84,7 +84,8 @@ def main():
     args = parser.parse_args()
     report = environment(WORKER)
     rounds = 1 if args.smoke else 9
-    report.update(baseline=os.environ["BASELINE"], baseline_sha256=hashlib.sha256(BASE.read_bytes()).hexdigest(),
+    report.update(baseline=os.environ["BASELINE"], baseline_rattle_image=os.environ["BASELINE_RATTLE_IMAGE"],
+                  baseline_sha256=hashlib.sha256(BASE.read_bytes()).hexdigest(),
                   rounds=rounds, held_out=HELD_OUT, results=[])
     for profile, size in PROFILES:
         n = 512 if args.smoke else size

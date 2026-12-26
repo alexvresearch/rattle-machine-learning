@@ -43,6 +43,8 @@ CPU. It requests one thread from the BLAS and OpenMP runtimes before
 importing NumPy, then checks the reported native thread counts. The
 report records the CPU mask, CPU quota when available, host and guest,
 package versions, image identifiers, source revision and Rattle binary hash.
+With [`RATTLE_SOURCE`](../docs/install.md#use-a-compiler-that-you-built), `rattle_image`
+is `null` and `rattle_compiler_sha256` has the digest of your compiler.
 
 Each round runs the two engines in sequence, reversing the order every
 round. Python stays loaded. Each Rattle invocation starts a new process.
