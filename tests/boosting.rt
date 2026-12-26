@@ -1,0 +1,104 @@
+use learning::{Error, Matrix, Regressor, RegressorModel};
+use learning::boosting::GradientBoostingRegressor;
+
+fn first_stage() {
+    let x = Matrix::new(4, 1, vec![0., 1., 2., 3.]).unwrap();
+    let y = [0., 2., 6., 8.];
+    let model = GradientBoostingRegressor::new(1, 1, 0.25).fit(&x, &y).unwrap();
+    // The mean is four. The best stump adds a quarter of -3 or +3.
+    assert_eq!(model.initial_prediction(), 4.);
+    assert_eq!(model.trees().len(), 1);
+    assert_eq!(model.trees()[0].predict(&x).unwrap(), vec![-3., -3., 3., 3.]);
+    assert_eq!(model.predict(&x).unwrap(), vec![3.25, 3.25, 4.75, 4.75]);
+
+    // Depth two can learn all four values. Rates above one are valid.
+    let deep = GradientBoostingRegressor::new(1, 2, 1.5).fit(&x, &[0., 2., 4., 6.]).unwrap();
+    assert_eq!(deep.trees()[0].depth(), 2);
+    assert_eq!(deep.predict(&x).unwrap(), vec![-1.5, 1.5, 4.5, 7.5]);
+}
+
+// scikit-learn 1.8.0 GradientBoostingRegressor(loss="squared_error",
+// n_estimators=5, max_depth=1, learning_rate=0.5, random_state=0).
+// Each round has a unique best split at 2.5, 4.5, 5.5, 2.5, 5.5 respectively.
+fn reference() {
+    let x = Matrix::new(8, 1, vec![0., 1., 2., 3., 4., 5., 6., 7.]).unwrap();
+    let y = [3., 4., 0., 8., 9., 11., 16., 13.];
+    let cfg = GradientBoostingRegressor::new(5, 1, 0.5);
+    let model = cfg.fit(&x, &y).unwrap();
+    assert_eq!(model.trees().len(), 5);
+    assert_eq!(model.learning_rate(), 0.5);
+    let q = Matrix::new(7, 1, vec![-2., 2.5, 3.25, 4.5, 5.5, 6.25, 10.]).unwrap();
+    let predicted = model.predict(&q).unwrap();
+    assert_eq!(predicted, cfg.fit(&x, &y).unwrap().predict(&q).unwrap());
+    let expected = [2.7700833333333335, 2.7700833333333335, 8.300305555555555, 8.300305555555555,
+        11.206972222222221, 13.941083333333333, 13.941083333333333];
+    assert_eq!(predicted.len(), expected.len());
+    for i in 0..expected.len() {
+        assert!((predicted[i] - expected[i]).abs() < 1e-12);
+    }
+}
+
+fn limits() {
+    let x = Matrix::new(3, 1, vec![0., 1., 2.]).unwrap();
+    let cfg = GradientBoostingRegressor::new(3, 2, 0.1);
+    let same = cfg.fit(&x, &[f64::MAX; 3]).unwrap();
+    assert_eq!(same.predict(&x).unwrap(), vec![f64::MAX; 3]);
+    assert_eq!(same.trees().len(), 3);
+    let root = GradientBoostingRegressor::new(2, 0, 1.).fit(&x, &[0., 2., 4.]).unwrap();
+    assert_eq!(root.predict(&x).unwrap(), vec![2.; 3]);
+    // Finite targets whose residuals cannot be represented.
+    assert_eq!(cfg.fit(&x, &[f64::MAX, f64::MAX, -f64::MAX]).unwrap_err(), Error::NonFinite);
+    // The first correction is finite. The second overflows during training.
+    let y = [-2., 0., 2.];
+    let one = GradientBoostingRegressor::new(1, 2, 1e200).fit(&x, &y).unwrap();
+    assert_eq!(one.predict(&x).unwrap(), vec![-2e200, 0., 2e200]);
+    let two = GradientBoostingRegressor::new(2, 2, 1e200);
+    assert_eq!(two.fit(&x, &y).unwrap_err(), Error::NonFinite);
+
+    // Separate stumps select the two features. Only the unseen combination
+    // (1, 1) adds both negative corrections and overflows.
+    let train = Matrix::new(3, 2, vec![0., 1., 0., 0., 1., 0.]).unwrap();
+    let model = GradientBoostingRegressor::new(2, 1, 1.)
+        .fit(&train, &[-1.53e308, -1.7e307, -8.5e307]).unwrap();
+    let fitted = model.predict(&train).unwrap();
+    let expected = [-1.36, -0.34, -0.85];
+    assert_eq!(fitted.len(), expected.len());
+    for i in 0..expected.len() {
+        assert!((fitted[i] / 1e308 - expected[i]).abs() < 1e-12);
+    }
+    let unseen = Matrix::new(1, 2, vec![1., 1.]).unwrap();
+    assert_eq!(model.predict(&unseen).unwrap_err(), Error::NonFinite);
+}
+
+fn invalid_inputs() {
+    let x = Matrix::new(1, 1, vec![7.]).unwrap();
+    let empty = Matrix::new(0, 1, vec![]).unwrap();
+    let missing = Matrix::new(1, 1, vec![f64::NAN]).unwrap();
+    let wrong = Matrix::new(1, 2, vec![0., f64::NAN]).unwrap();
+    let cfg = GradientBoostingRegressor::new(2, 1, 0.5);
+    assert_eq!(cfg.fit(&empty, &[]).unwrap_err(), Error::Empty);
+    assert_eq!(cfg.fit(&x, &[]).unwrap_err(), Error::LengthMismatch);
+    assert_eq!(cfg.fit(&missing, &[1.]).unwrap_err(), Error::NonFinite);
+    assert_eq!(cfg.fit(&x, &[f64::NAN]).unwrap_err(), Error::NonFinite);
+    let none = GradientBoostingRegressor::new(0, 1, 1.);
+    assert_eq!(none.fit(&x, &[1.]).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(none.fit(&x, &[]).unwrap_err(), Error::LengthMismatch);
+    assert_eq!(none.fit(&missing, &[]).unwrap_err(), Error::LengthMismatch);
+    assert_eq!(none.fit(&missing, &[f64::NAN]).unwrap_err(), Error::NonFinite);
+    for rate in [0., -1., f64::NAN, f64::INFINITY] {
+        let invalid = GradientBoostingRegressor::new(2, 1, rate);
+        assert_eq!(invalid.fit(&x, &[f64::NAN]).unwrap_err(), Error::InvalidParameter);
+    }
+    let model = cfg.fit(&x, &[1.]).unwrap();
+    assert!(model.predict(&empty).unwrap().is_empty());
+    assert_eq!(model.predict(&wrong).unwrap_err(), Error::FeatureMismatch);
+    assert_eq!(model.predict(&missing).unwrap_err(), Error::NonFinite);
+}
+
+fn main() {
+    first_stage();
+    reference();
+    limits();
+    invalid_inputs();
+    println!("gradient boosting ok");
+}

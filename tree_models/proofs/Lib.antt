@@ -5382,3 +5382,197 @@ classifier-impl-Answer-for-Vote-write-returns known =
       saved = ( wire.word (length entries) ++ specs.shares entries, (entries, moves, rising, refl)
               , (grind only (done, none, long, put, end, append-nil, append_assoc)) );
     }
+
+-- ---- Squared-error boosting
+
+pub boosting-GradientBoostingModel-impl-Clone-clone-invariant_of-result :
+    goal.boosting-GradientBoostingModel-impl-Clone-clone-invariant_of-result-goal
+boosting-GradientBoostingModel-impl-Clone-clone-invariant_of-result known =
+    let trees : known.clone-4.result ≡ known.args.self.now.trees =
+      all_equal (law contracts.regressor-RegressionTree-impl-Clone-members.exact refl) _ _ known.clone-4.ensures.value in
+    let before = known.ranges.self-invariant in
+    record {
+      some = rw trees before.some;
+      valid = rw known.clone-2.ensures.value before.valid;
+      start = rw known.clone.ensures.value before.start;
+      same = rw (trees, known.clone-3.ensures.value) before.same;
+    }
+
+pub boosting-mean-loop-i-preserved : goal.boosting-mean-loop-i-preserved-goal
+boosting-mean-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let y = known.args.y.now in
+    let next = known.i.is in
+    let long = known.len.ensures.value in
+    let test = known.loop-i-test.is in
+    let prev : known.i.result - 1 ≡ i = omega only next in
+    ( omega only next
+    , omega only (next, long, test)
+    , mean-step (numbers.item y) i known.loop-i.value known.element-y-2.value known.toward-value.result
+        known.loop-i.invariant.0 known.loop-i.invariant.2 (sym (read y i _ numbers.zero known.element-y-2.is))
+        known.toward-value.ensures.value ∙ ap (specs.mean_of (numbers.item y)) (sym prev) )
+
+pub boosting-residuals-loop-i-preserved : goal.boosting-residuals-loop-i-preserved-goal
+boosting-residuals-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let out = known.loop-i.out in
+    let before = known.loop-i.invariant in
+    let pushed = known.push.ensures.value in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let long = known.len-2.ensures.value in
+    let diff = specs.difference known.args.y.now known.args.values.now in
+    ( omega only (next, test, long)
+    , ap length pushed ∙ snoc-long out _ ∙ ap (λ it. it + 1) before.1 ∙ sym next
+    , λ k less. elim (last-or k i (subst (λ it. k < it) next less)) [
+        | inl old ↦
+            let size = before.1 in
+            ap numbers.number (ap (λ it. numbers.item it k) pushed ∙ get-early out _ k numbers.zero (omega only (old, size)))
+              ∙ before.2 k old
+        | inr here ↦
+            ap numbers.number (ap (λ it. numbers.item it k) pushed ∙ get-last out _ k numbers.zero (here ∙ sym before.1))
+              ∙ known.plain.ensures.value
+              ∙ ap₂ (sub binary64)
+                  (known.float.ensures.value ∙ ap numbers.number (sym (read known.args.y.now i _ numbers.zero known.element-y.is)))
+                  (known.float-2.ensures.value ∙ ap numbers.number (sym (read known.args.values.now i _ numbers.zero known.element-values.is)))
+              ∙ ap diff (sym here)
+        ] )
+
+pub boosting-update-loop-i-preserved : goal.boosting-update-loop-i-preserved-goal
+boosting-update-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let old = known.loop-i.values in
+    let val = known.plain-values.result in
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let x = known.args.x.now in
+    let tree = known.args.tree.now in
+    let corrected = specs.Corrected x known.args.rate known.args.values.old tree in
+    let current : corrected i val =
+      ( known.value-correction.result
+      , subst (λ row. specs.Reached tree.tree.nodes row known.value-correction.result)
+          known.row.ensures.value known.value-correction.ensures.value
+      , known.plain-values.ensures.value ∙ ap₂ (add binary64)
+          (known.float.ensures.value ∙ ap numbers.number (sym (read old i _ numbers.zero known.element-values.is) ∙ before.2 i omega))
+          (ap₂ (mul binary64) known.float-2.ensures.value known.float-3.ensures.value) ) in
+    ( length-set old i val ∙ before.0
+    , λ k less. elim (last-or k i (subst (λ it. k < it) next less)) [
+        | inl earlier ↦ subst (corrected k) (sym (get_or-set-ne old i k val numbers.zero
+            (λ same. absurd (omega only (same, earlier))))) (before.1 k earlier)
+        | inr here ↦ subst (λ it. corrected it (numbers.item (set old i val) it)) (sym here)
+            (subst (corrected i) (sym (get_or-set_same old i val numbers.zero (at_bound old i known.element-values.is))) current)
+        ]
+    , λ k from. get_or-set-ne old i k val numbers.zero (λ same. absurd (omega only (same, from, next)))
+        ∙ before.2 k (omega only (from, next)) )
+
+pub boosting-impl-Regressor-for-GradientBoostingRegressor-fit-loop-trees-preserved :
+    goal.boosting-impl-Regressor-for-GradientBoostingRegressor-fit-loop-trees-preserved-goal
+boosting-impl-Regressor-for-GradientBoostingRegressor-fit-loop-trees-preserved known =
+    let cfg = known.args.self.now in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let before = known.loop-trees.invariant in
+    let trees = known.loop-trees.trees in
+    let tree = known.fit_sample-tree.result in
+    let values = known.loop-trees.values in
+    let delta = known.residuals-delta.result in
+    let after = known.borrow-deref_mut.new in
+    let pushed = known.push.ensures.value in
+    let size = ap length pushed ∙ snoc-long trees _ in
+    let up : length known.borrow-push.new ≡ suc (length trees) = omega only size in
+    let learned : specs.Learns cfg x y values tree =
+      ( delta
+      , rw known.deref.ensures.value at known.residuals-delta.ensures.differences
+      , ap faults.finite_fault (sym known.deref-2.ensures.value)
+          ∙ sym known.finite.ensures.value ∙ ap (λ it. cond it None (Some NonFinite)) known.if-not-finite.is
+      , known.fit_sample-tree.ensures.wide
+      , rw (known.new.ensures.value.0, known.new.ensures.value.1, known.all.ensures.wanted, known.deref-3.ensures.value,
+            known.all.ensures.all, known.all.ensures.fresh) at known.fit_sample-tree.ensures.grown ) in
+    let test = known.loop-trees-test.is in
+    let count = known.len.ensures.value in
+    record {
+      kept = known.fit_sample-tree.ensures.kept;
+      bound = omega only (size, test, count);
+      same = λ i it at. elim (snoc-place trees tree i it (ap (λ all. get_elem? all i) (sym pushed) ∙ at)) [
+        | inl old ↦ before.same i it old
+        | inr last ↦ rw last.1 known.fit_sample-tree.ensures.wide
+        ];
+      rows = ap length (sym known.deref_mut.ensures.after) ∙ known.update.ensures.long;
+      done = subst (λ n. specs.Training cfg x y known.in_ok-initial.field-0 n known.borrow-push.new after) (sym up)
+        ( trees, values, tree, before.done, pushed, learned
+        , rw (known.deref_mut.ensures.before, known.deref_mut.ensures.after) at known.update.ensures.added
+        , ap faults.finite_fault (sym known.deref-4.ensures.value)
+            ∙ sym known.finite-2.ensures.value ∙ ap (λ it. cond it None (Some NonFinite)) known.if-not-finite-2.is );
+    }
+
+pub boosting-impl-Regressor-for-GradientBoostingRegressor-fit-returns :
+    goal.boosting-impl-Regressor-for-GradientBoostingRegressor-fit-returns-goal
+boosting-impl-Regressor-for-GradientBoostingRegressor-fit-returns known =
+    let cfg = known.args.self.now in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let start = known.in_ok-initial.field-0 in
+    let end = known.loop-trees.invariant in
+    let most = end.bound in
+    let test = known.loop-trees-test.is in
+    let count = known.len.ensures.value in
+    let all : length known.loop-trees.trees ≡ cfg.n = omega only (most, test, count) in
+    let clean = told-ok (specs.initial_fault cfg x y) known.initial-initial.result start
+        known.in_ok-initial.is known.initial-initial.ensures.told in
+    let ready = known.initial-initial.ensures.ready start known.in_ok-initial.is in
+    let fitted : types.boosting-GradientBoostingModel =
+      record { initial = start; rate = cfg.rate; width = known.cols.result; trees = known.loop-trees.trees; } in
+    let trained : specs.boost_fits cfg x y fitted =
+      ( clean, ready.5, refl, known.cols.ensures.value, all
+      , ( known.loop-trees.values
+        , subst (λ n. specs.Training cfg x y start n known.loop-trees.trees known.loop-trees.values) all end.done ) ) in
+    record {
+      fitted = λ it is. subst (specs.boost_fits cfg x y) (let same : fitted ≡ it = grind only is in same) trained;
+      told = after-clean {rest = specs.training_status cfg x y} _ None clean (fitted, trained);
+    }
+
+pub boosting-impl-RegressorModel-for-GradientBoostingModel-predict-loop-i-preserved :
+    goal.boosting-impl-RegressorModel-for-GradientBoostingModel-predict-loop-i-preserved-goal
+boosting-impl-RegressorModel-for-GradientBoostingModel-predict-loop-i-preserved known =
+    let model = known.args.self.now in
+    let x = known.args.x.now in
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    let up : known.i.result ≡ suc i = omega only next in
+    let test = known.loop-i-test.is in
+    let count = known.len.ensures.value in
+    let tree = known.element-value.value in
+    let after = known.borrow-deref_mut.new in
+    let at = ap (λ it. get_elem? it i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    record {
+      bound = omega only (test, count, next);
+      rows = ap length (sym known.deref_mut.ensures.after) ∙ known.update.ensures.long;
+      done = subst (λ n. specs.Applying model x n (take known.i.result model.trees) after) (sym up)
+        ( take i model.trees, known.loop-i.values, tree, known.loop-i.invariant.done
+        , take-next model.trees i known.i.result tree at next, tt
+        , rw (known.deref_mut.ensures.before, known.deref_mut.ensures.after) at known.update.ensures.added
+        , ap faults.finite_fault (sym known.deref-2.ensures.value)
+            ∙ sym known.finite.ensures.value ∙ ap (λ it. cond it None (Some NonFinite)) known.if-not-finite.is );
+    }
+
+pub boosting-impl-RegressorModel-for-GradientBoostingModel-predict-returns :
+    goal.boosting-impl-RegressorModel-for-GradientBoostingModel-predict-returns-goal
+boosting-impl-RegressorModel-for-GradientBoostingModel-predict-returns known =
+    let model = known.args.self.now in
+    let x = known.args.x.now in
+    let i = known.loop-i.i in
+    let values = known.loop-i.values in
+    let end = known.loop-i.invariant in
+    let most = end.bound in
+    let test = known.loop-i-test.is in
+    let count = known.len.ensures.value in
+    let all : i ≡ length model.trees = omega only (most, test, count) in
+    let complete = take-all i model.trees (omega only (test, count)) in
+    let predicted : specs.boost_predicts model x values = rw (complete, all) at end.done in
+    let clean = told-ok (faults.width_fault model.width x) known.check_width.result known.in_ok-check_width.field-0
+        known.in_ok-check_width.is known.check_width.ensures.told in
+    record {
+      rows = λ it is. let same : values ≡ it = grind only is in ap length (sym same) ∙ end.rows;
+      predicted = λ it is. subst (specs.boost_predicts model x) (let same : values ≡ it = grind only is in same) predicted;
+      told = after-clean {rest = specs.prediction_status model x} _ None clean (values, predicted);
+    }

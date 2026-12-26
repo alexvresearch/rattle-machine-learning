@@ -648,3 +648,47 @@ order-real = record {
     numbers : (i : ℕ) (pair : _) → i < now.i → get_elem? now.pairs.now i ≡ Some pair → is_nan pair.0 ≡ false;
   };
 }
+
+-- ---- Squared-error boosting
+
+abbrev pub boosting-mean : goal.boosting-mean-given {0}
+boosting-mean = record {
+  loop-i = λ now. (1 ≤ now.i) × (now.i ≤ length now.y.now)
+    × (numbers.number now.value ≡ specs.mean_of (numbers.item now.y.now) (now.i - 1));
+}
+
+abbrev pub boosting-residuals : goal.boosting-residuals-given {0}
+boosting-residuals = record {
+  loop-i = λ now. (now.i ≤ length now.y.now) × (length now.out ≡ now.i)
+    × ((i : ℕ) → i < now.i → numbers.number (numbers.item now.out i) ≡ specs.difference now.y.now now.values.now i);
+}
+
+abbrev pub boosting-update : goal.boosting-update-given {0}
+boosting-update = record {
+  loop-i = λ now. (length now.values.old ≡ now.x.now.height)
+    × ((i : ℕ) → i < now.i → specs.Corrected now.x.now now.rate now.args.values.old now.tree.now i (numbers.item now.values.old i))
+    × ((i : ℕ) → now.i ≤ i → numbers.item now.values.old i ≡ numbers.item now.args.values.old i);
+}
+
+abbrev pub boosting-impl-Regressor-for-GradientBoostingRegressor-fit :
+    goal.boosting-impl-Regressor-for-GradientBoostingRegressor-fit-given {0}
+boosting-impl-Regressor-for-GradientBoostingRegressor-fit = record {
+  loop-trees = λ now. record {
+    kept : specs.Kept now.x.now.width now.x.now.values now.x.now.height now.orders;
+    bound : length now.trees ≤ now.self.now.n;
+    same : (i : ℕ) (tree : types.regressor-RegressionTree) → get_elem? now.trees i ≡ Some tree
+      → length tree.tree.importances ≡ now.x.now.width;
+    rows : length now.values ≡ now.x.now.height;
+    done : specs.Training now.self.now now.x.now now.y.now now.initial (length now.trees) now.trees now.values;
+  };
+}
+
+abbrev pub boosting-impl-RegressorModel-for-GradientBoostingModel-predict :
+    goal.boosting-impl-RegressorModel-for-GradientBoostingModel-predict-given {0}
+boosting-impl-RegressorModel-for-GradientBoostingModel-predict = record {
+  loop-i = λ now. record {
+    bound : now.i ≤ length now.self.now.trees;
+    rows : length now.values ≡ now.x.now.height;
+    done : specs.Applying now.self.now now.x.now now.i (take now.i now.self.now.trees) now.values;
+  };
+}

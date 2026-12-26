@@ -1,0 +1,166 @@
+//! Squared-error gradient boosting with full-sample regression trees.
+
+use crate::float;
+use crate::grow::Sample;
+use crate::order::Orders;
+use crate::regressor::{finite, toward, DecisionTreeRegressor, RegressionTree};
+use numeric::plain;
+use tables::{Error, Matrix, Regressor, RegressorModel};
+
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌ };
+ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use get_elem?, length };
+ghost { from std.Bool use true };
+ghost { from std.Path use ◌≡◌ };
+
+/// Start at the target mean and fit one tree per round to the current residuals.
+#[derive(Clone, Copy, Debug, Drop)]
+pub struct GradientBoostingRegressor {
+    n: usize,
+    depth: usize,
+    rate: f64,
+}
+
+/// The baseline and the ordered tree corrections, before scaling by the learning rate.
+#[derive(Clone, Debug, Drop)]
+pub struct GradientBoostingModel {
+    initial: f64,
+    rate: f64,
+    width: usize,
+    trees: Vec<RegressionTree>,
+    ghost some: { 0 < length trees },
+    ghost valid: { specs.rate_ok rate ≡ true },
+    ghost start: { is_finite initial ≡ true },
+    ghost same: {
+        (i : ℕ) (tree : _) → get_elem? trees i ≡ Some tree → length tree.tree.importances ≡ width
+    },
+}
+
+fn mean(y: &[f64]) -> f64
+    requires { 0 < length y.now }
+    ensures { numbers.number result ≡ specs.mean_of (numbers.item y.now) (length y.now - 1) }
+{
+    let mut value = y[0];
+    let mut i = 1usize;
+    while i < y.len() {
+        value = toward(value, y[i], i + 1);
+        i += 1;
+    }
+    value
+}
+
+fn residuals(y: &[f64], values: &[f64]) -> Vec<f64>
+    requires { length y.now ≡ length values.now }
+    ensures long { length result ≡ length y.now }
+    ensures differences { specs.Residuals y.now values.now result }
+{
+    let mut out = Vec::with_capacity(y.len());
+    let mut i = 0usize;
+    while i < y.len() {
+        out.push(plain(float(y[i]) - float(values[i])));
+        i += 1;
+    }
+    out
+}
+
+// Training and prediction must round every correction in the same order.
+fn update(x: &Matrix, tree: &RegressionTree, rate: f64, values: &mut [f64])
+    requires wide { x.now.width ≡ length tree.now.tree.importances }
+    requires rows { length values.old ≡ x.now.height }
+    ensures long { length values.new ≡ x.now.height }
+    ensures added { specs.Updated x.now rate values.old tree.now values.new }
+{
+    let mut i = 0usize;
+    while i < x.rows() {
+        let correction = tree.value(x.row(i));
+        values[i] = plain(float(values[i]) + float(rate) * float(correction));
+        i += 1;
+    }
+}
+
+impl GradientBoostingRegressor {
+    /// A positive number of trees and a finite positive rate are required at fit time.
+    /// Depth zero uses a single leaf for every tree.
+    pub fn new(n_estimators: usize, max_depth: usize, learning_rate: f64) -> Self
+        ensures { (result.n ≡ n_estimators) × (result.depth ≡ max_depth) × (result.rate ≡ learning_rate) }
+    { GradientBoostingRegressor { n: n_estimators, depth: max_depth, rate: learning_rate } }
+
+    fn initial(&self, x: &Matrix, y: &[f64]) -> Result<f64, Error>
+        ensures ready {
+            (it : _) → result ≡ Ok it → (0 < x.now.height) × (length y.now ≡ x.now.height)
+              × (0 < self.now.n) × (specs.rate_ok self.now.rate ≡ true) × (is_finite it ≡ true)
+              × (numbers.number it ≡ specs.mean_of (numbers.item y.now) (length y.now - 1))
+        }
+        ensures told {
+            elim result [
+              | Err error ↦ specs.initial_fault self.now x.now y.now ≡ Some error
+              | Ok _ ↦ specs.initial_fault self.now x.now y.now ≡ None
+              ]
+        }
+    {
+        x.check_fit(y.len())?;
+        if self.n == 0 || !self.rate.is_finite() || self.rate <= 0.0 {
+            return Err(Error::InvalidParameter);
+        }
+        if !finite(y) { return Err(Error::NonFinite); }
+        let start = mean(y);
+        if !start.is_finite() { return Err(Error::NonFinite); }
+        Ok(start)
+    }
+}
+
+impl Regressor for GradientBoostingRegressor {
+    type Model = GradientBoostingModel;
+    ghost fits = { specs.boost_fits };
+    ghost refuses = { specs.boost_refuses };
+
+    fn fit(&self, x: &Matrix, y: &[f64]) -> Result<GradientBoostingModel, Error> {
+        let initial = self.initial(x, y)?;
+        let mut values = vec![initial; x.rows()];
+        let mut orders = Orders::forest(x, self.n);
+        let mut trees = Vec::new();
+        while trees.len() < self.n {
+            let delta = residuals(y, &values);
+            if !finite(&delta) { return Err(Error::NonFinite); }
+            let tree = DecisionTreeRegressor::new(self.depth)
+                .fit_sample(x, &delta, Sample::all(x), &mut orders);
+            update(x, &tree, self.rate, &mut values);
+            if !finite(&values) { return Err(Error::NonFinite); }
+            trees.push(tree);
+        }
+        Ok(GradientBoostingModel { initial, rate: self.rate, width: x.cols(), trees })
+    }
+}
+
+impl GradientBoostingModel {
+    pub fn initial_prediction(&self) -> f64
+        ensures { result ≡ self.now.initial }
+    { self.initial }
+
+    pub fn learning_rate(&self) -> f64
+        ensures { result ≡ self.now.rate }
+    { self.rate }
+
+    pub fn trees(&self) -> &[RegressionTree]
+        ensures { result.now ≡ self.now.trees }
+    { &self.trees }
+}
+
+impl RegressorModel for GradientBoostingModel {
+    ghost predicts = { specs.boost_predicts };
+    ghost refuses = { specs.boost_prediction_refuses };
+
+    fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
+        x.check_width(self.width)?;
+        let mut values = vec![self.initial; x.rows()];
+        let mut i = 0usize;
+        while i < self.trees.len() {
+            update(x, &self.trees[i], self.rate, &mut values);
+            if !finite(&values) { return Err(Error::NonFinite); }
+            i += 1;
+        }
+        Ok(values)
+    }
+}

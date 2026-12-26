@@ -2,7 +2,8 @@ from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌+◌, ◌/◌, ◌%◌, ◌
 from Rattle.numeric.types use Leaf, Node, Split
 from Rattle.tables.specs use After, finite_fault, fit_fault, needs, new_fault, or_next, width_fault
 from Rattle.tables.types use Error, Matrix
-from Rattle.tables.types.Error use InvalidModel, InvalidParameter, LengthMismatch, Shape
+from Rattle.tables.types.Error use InvalidModel, InvalidParameter, LengthMismatch, NonFinite, Shape
+from Rattle.tree_models.types use boosting-GradientBoostingRegressor as Boost, boosting-GradientBoostingModel as BoostModel
 from Rattle.tree_models.types use Set, Visit, classifier-ClassificationTree, classifier-Vote, forest-ClassificationForest, forest-IndexedTree, forest-Options, grow-Split, regressor-RegressionTree, grow-Tree, order-Orders, order-Ranks, saved-Step
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, ⊤
 from RattleIeee.Arithmetic use add, div, mul, sub
@@ -571,6 +572,91 @@ MeanTree width values max_depth least wanted targets rows start tree =
 -- The leaf where a row ends.
 abbrev pub Reached : {L : Type 0} → List (Node L) → List Float → L → Type 0
 Reached nodes row leaf = (path : List ℕ) × numbers.Follows nodes row path 0 leaf
+
+-- ---- Squared-error boosting
+
+abbrev pub rate_ok : Float → Bool
+rate_ok rate = is_finite rate && not (le rate numbers.zero)
+
+abbrev pub initial_fault : Boost → Matrix → List Float → Option Error
+initial_fault cfg x y =
+    or_next (fit_fault (length y) x)
+      (or_next (needs (not (eqb cfg.n 0) && rate_ok cfg.rate) InvalidParameter)
+        (or_next (finite_fault y) (needs (is_finite (mean_of (numbers.item y) (length y - 1))) NonFinite)))
+
+abbrev pub difference : List Float → List Float → ℕ → Float
+difference y values i = sub binary64 (numbers.number (numbers.item y i)) (numbers.number (numbers.item values i))
+
+abbrev pub Residuals : List Float → List Float → List Float → Type 0
+Residuals y values delta =
+    (length delta ≡ length y)
+      × ((i : ℕ) → i < length y → numbers.number (numbers.item delta i) ≡ difference y values i)
+
+abbrev pub Corrected : Matrix → Float → List Float → regressor-RegressionTree → ℕ → Float → Type 0
+Corrected x rate before tree i value =
+    (leaf : Float) × Reached tree.tree.nodes (numbers.row_of x.width x.values i) leaf
+      × (numbers.number value ≡ add binary64 (numbers.number (numbers.item before i))
+          (mul binary64 (numbers.number rate) (numbers.number leaf)))
+
+abbrev pub Updated : Matrix → Float → List Float → regressor-RegressionTree → List Float → Type 0
+Updated x rate before tree values =
+    (length values ≡ x.height)
+      × ((i : ℕ) → i < x.height → Corrected x rate before tree i (numbers.item values i))
+
+-- A training step may use only a full-sample least-squares tree on these finite residuals.
+abbrev pub Learns : Boost → Matrix → List Float → List Float → regressor-RegressionTree → Type 0
+Learns cfg x y before tree =
+    (delta : List Float) × Residuals y before delta × (finite_fault delta ≡ None)
+      × (length tree.tree.importances ≡ x.width)
+      × MeanTree x.width x.values cfg.depth 1 x.width delta (upto x.height) 0 tree.tree
+
+-- Ordered application of the first n trees. Each step has the actual preceding
+-- scores as a witness, including when a later step fails.
+abbrev pub Stages : Matrix → Float → Float → (List Float → regressor-RegressionTree → Type 0)
+    → ℕ → List regressor-RegressionTree → List Float → Type 0
+Stages x start rate MayUse zero trees values = (trees ≡ []) × (values ≡ replicate x.height start)
+Stages x start rate MayUse (suc n) trees values =
+    (prior : List regressor-RegressionTree) × (before : List Float) × (tree : regressor-RegressionTree)
+      × Stages x start rate MayUse n prior before × (trees ≡ prior ++ [ tree ])
+      × MayUse before tree × Updated x rate before tree values × (finite_fault values ≡ None)
+
+abbrev pub Training : Boost → Matrix → List Float → Float → ℕ → List regressor-RegressionTree → List Float → Type 0
+Training cfg x y start = Stages x start cfg.rate (Learns cfg x y)
+
+abbrev pub boost_fits : Boost → Matrix → List Float → BoostModel → Type 0
+boost_fits cfg x y model =
+    (initial_fault cfg x y ≡ None) × (numbers.number model.initial ≡ mean_of (numbers.item y) (length y - 1))
+      × (model.rate ≡ cfg.rate) × (model.width ≡ x.width) × (length model.trees ≡ cfg.n)
+      × ((values : List Float) × Training cfg x y model.initial cfg.n model.trees values)
+
+abbrev pub training_status : Boost → Matrix → List Float → Option Error → Type 0
+training_status cfg x y None = (model : BoostModel) × boost_fits cfg x y model
+training_status cfg x y (Some error) =
+    (start : Float) × (numbers.number start ≡ mean_of (numbers.item y) (length y - 1))
+      × (n : ℕ) × (n < cfg.n) × (prior : List regressor-RegressionTree) × (before : List Float)
+      × Training cfg x y start n prior before
+      × (((delta : List Float) × Residuals y before delta × (finite_fault delta ≡ Some error))
+          ⊎ ((tree : regressor-RegressionTree) × Learns cfg x y before tree
+            × (values : List Float) × Updated x cfg.rate before tree values × (finite_fault values ≡ Some error)))
+
+abbrev pub boost_refuses : Boost → Matrix → List Float → Option Error → Type 0
+boost_refuses cfg x y = After (initial_fault cfg x y) (training_status cfg x y)
+
+abbrev pub Applying : BoostModel → Matrix → ℕ → List regressor-RegressionTree → List Float → Type 0
+Applying model x = Stages x model.initial model.rate (λ _ _. ⊤)
+
+abbrev pub boost_predicts : BoostModel → Matrix → List Float → Type 0
+boost_predicts model x = Applying model x (length model.trees) model.trees
+
+abbrev pub prediction_status : BoostModel → Matrix → Option Error → Type 0
+prediction_status model x None = (values : List Float) × boost_predicts model x values
+prediction_status model x (Some error) =
+    (n : ℕ) × (tree : regressor-RegressionTree) × (get_elem? model.trees n ≡ Some tree)
+      × (before : List Float) × Applying model x n (take n model.trees) before
+      × (values : List Float) × Updated x model.rate before tree values × (finite_fault values ≡ Some error)
+
+abbrev pub boost_prediction_refuses : BoostModel → Matrix → Option Error → Type 0
+boost_prediction_refuses model x = After (width_fault model.width x) (prediction_status model x)
 
 -- Add what a leaf has for class `c`.
 abbrev pub added : List (ℕ × Float) → ℕ → Float → Float
