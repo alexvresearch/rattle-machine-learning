@@ -79,6 +79,7 @@ fn main() {
 
 | Task | Example | Guide |
 | --- | --- | --- |
+| Choose among three classes with logistic regression (main) | [multiclass.rt](examples/multiclass.rt) | [Class order and probabilities](docs/README.md#fit-one-logistic-model-per-class) |
 | Compare ridge penalties across folds | [regression.rt](examples/regression.rt) | [Model selection](docs/README.md#compare-models) |
 | Train and reload a forest on mixed columns | [forest.rt](examples/forest.rt) | [Saving a model](docs/README.md#save-a-model) |
 | Forecast orders with a reporting delay | [forecast.rt](examples/forecast.rt) | [Time windows](docs/README.md#forecast-with-a-reporting-delay) |

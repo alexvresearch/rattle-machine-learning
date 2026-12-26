@@ -2,6 +2,15 @@
 
 [Installation](docs/install.md) · [User guide](docs/README.md) · [Roadmap](ROADMAP.md) · [Project history](docs/history.md)
 
+## Unreleased
+
+- Call `LogisticRegression::new(alpha).one_vs_rest()` to fit one binary
+  model per label. Existing binary calls keep their behavior. See
+  the [worked example](docs/README.md#fit-one-logistic-model-per-class) and
+  the [coverage notes](CONTRIBUTING.md#proof-coverage).
+- Use linear algebra 0.2.1. Projects that import the library need
+  [that version](docs/install.md#add-the-library-to-a-rattle-project) too.
+
 ## 0.5.1
 
 - `Pca::fit` is about 4 times faster with 200 columns and 3 times with 50. The

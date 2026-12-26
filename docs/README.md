@@ -76,6 +76,55 @@ center. Use `fit_from(&x, &initial)` to run once from your own centers. The
 [seeding comparison](../benches/seeding.md) measures the cost of
 additional starts and their effect on four grids with outliers.
 
+## Fit one logistic model per class
+
+Run `./run examples/multiclass.rt` on `main`. The [example](../examples/multiclass.rt)
+requires a newer checkout than v0.5.1. The training rows start with
+class 91, but the fitted columns are ordered 4, 17, 91. Always read
+`model.classes()` to interpret them.
+
+```rust
+let model = LogisticRegression::new(0.5).one_vs_rest().fit(&x, &y).unwrap();
+let labels = model.predict(&query).unwrap();
+let probabilities = model.predict_proba(&query).unwrap();
+```
+
+The model trains one binary classifier for each class and divides its
+probability by the sum for that row. It scales the probabilities in log
+space first, so even very negative scores can be compared. This is
+one-vs-rest logistic regression. Multinomial logistic regression fits a
+different objective. For class predictions the model compares the scores
+directly, because distinct large scores can both produce a probability
+that rounds to one.
+
+During cross-validation, each fit sees only its training labels.
+A missing class has no column and cannot win a prediction in that fold.
+With a single training class, fitting returns `Error::InvalidLabel`.
+For a binary problem, the original `LogisticRegression` interface still
+fits once and returns only the larger label's probability per row.
+
+To reload, save `model.classes()` and the bytes of each member of
+`model.models()` in order. Load each with `LogisticModel::from_bytes`
+and pass the class and model vectors to `OneVsRestModel::from_parts`.
+A snapshot preserves the predictions and omits solver history.
+
+### Compare the example with scikit-learn
+
+In a Python 3.12 environment with [the pinned dependencies](../benches/requirements.txt)
+installed, run the [reference check](../benches/multiclass.py).
+
+```sh
+./run examples/multiclass.rt | python3 benches/multiclass.py
+```
+
+It checks the class order, five held-out predictions and all 15
+probabilities against scikit-learn's `OneVsRestClassifier`. Both fits
+leave the intercept unpenalized and limit each solver to 100 iterations.
+Each adds `0.5 / 2 * sum(weight²)` to the summed binary loss
+(`alpha = 0.5`, `C = 2`). For its mean loss, the reference solver uses
+a gradient tolerance of `1e-9 / 9` on nine rows. The check allows an
+absolute probability difference of `1e-8`.
+
 ## Compare models
 
 1. Reserve a final test set. Use `selection::train_test_split` for

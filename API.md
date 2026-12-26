@@ -78,9 +78,9 @@ vector in input order. Empty prediction batches retain the training width.
 
 ### Linear models
 
-Import from [learning::linear](linear_models/src/lib.rt). Both estimators include
-an unpenalized intercept. Each fitted model has `coefficients()` and
-`intercept()`. Use a finite, nonnegative penalty.
+Import from [learning::linear](linear_models/src/lib.rt). Use a finite,
+nonnegative penalty. Each ridge or binary logistic fit exposes
+`coefficients()` and an unpenalized `intercept()`.
 
 - `Ridge::new(alpha)` minimizes summed squared residuals plus
   `alpha * sum(weight²)`. Zero selects ordinary least squares. Rank-deficient
@@ -96,6 +96,26 @@ an unpenalized intercept. Each fitted model has `coefficients()` and
   one probability per row for the larger label. A tie selects the smaller
   label. `LogisticModel::from_parts(weights, intercept, classes)` needs two
   increasing label IDs.
+- `LogisticRegression::new(alpha).one_vs_rest()` returns
+  [`OneVsRestLogistic`](linear_models/src/multiclass.rt). Each
+  `fit(&x, &y)` needs at least two classes. It fits a separate binary
+  model for each observed label, with 1 for that label and 0 for the
+  rest. Call `with_solver` before `one_vs_rest` to configure every fit.
+- `OneVsRestModel::classes()` gives ascending labels. `models()[i]` is
+  the binary predictor for `classes()[i]`. Inspect its `converged()` and
+  `iterations()` separately. `predict(&x)` selects the largest linear
+  score, breaking ties in favor of the smaller label.
+  `predict_proba(&x)` returns a row-major matrix with one column per
+  class. It scales the binary probabilities in log space before dividing
+  by their row sum. An overflowing output shape returns `Error::Shape`.
+  Nonfinite inputs, linear scores or normalized probabilities return
+  `Error::NonFinite`. A wrong feature width returns `Error::FeatureMismatch`,
+  including for an empty batch. See [the worked example](docs/README.md#fit-one-logistic-model-per-class).
+- `OneVsRestModel::from_parts(classes, models)` accepts at least two
+  strictly increasing labels and one `LogisticModel` per label. Every
+  component must use `[0, 1]` labels and the same feature width.
+  Inconsistent parts return `Error::InvalidModel`. Keep the class list
+  alongside the individual [binary snapshots](#persistence).
 
 ### Decision trees
 
