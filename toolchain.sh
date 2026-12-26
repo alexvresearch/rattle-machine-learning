@@ -59,7 +59,7 @@ prove_from_source() {
 
 # The linear algebra library that this one is built on, at a fixed commit. Set
 # LINEAR_ALGEBRA_SOURCE to your own checkout to use that instead.
-linear_algebra=d35a6e6a2b00ef1589a35c32f70109a61fb0ef02
+linear_algebra=0667bb891d44a280c71ae41c54eb0dd2bc57a916
 
 # Puts it in .work/packages as an archive with a linear-algebra folder.
 fetch_packages() {

@@ -57,10 +57,10 @@ Use a [working Rattle Bazel toolchain](https://github.com/anthropics/rattle/blob
 The tested compiler revision is [3237c14](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56).
 Keep your application, this checkout and a checkout of the
 [linear algebra library](https://github.com/alexvresearch/rattle-linear-algebra)
-in sibling directories. This version is tested with linear algebra 0.2.0.
+in sibling directories. This version is tested with linear algebra 0.2.1.
 
 ```sh
-git clone --branch v0.2.0 https://github.com/alexvresearch/rattle-linear-algebra.git
+git clone --branch v0.2.1 https://github.com/alexvresearch/rattle-linear-algebra.git
 ```
 
 In your application's `MODULE.bazel`, declare both modules.
