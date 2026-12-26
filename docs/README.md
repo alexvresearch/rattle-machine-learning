@@ -10,6 +10,7 @@
 | Fit a line or regularize the coefficients | `Ridge` | [Select a penalty and reload the model](../examples/regression.rt) |
 | Predict the probability of a binary label | `LogisticRegression` | [Read and classify CSV rows](../examples/integrations/train.rt) |
 | Learn a series of threshold decisions | `DecisionTreeClassifier`, `DecisionTreeRegressor` | [Tree examples in the test suite](../tests/tree.rt) |
+| Fit a sequence of corrections (main) | `GradientBoostingRegressor` | [Estimate shipping charges](../examples/boosting.rt) |
 | Train a forest on named numeric and categorical columns | `MixedPipeline`, `RandomForestClassifier` | [Group machines and save a model](../examples/forest.rt) |
 | Predict a future observation | `TimePlan`, `backtest_regressor` | [Forecast daily orders](../examples/forecast.rt) |
 | Cluster unlabelled observations | `KMeans` | [Cluster and score six points](../examples/clusters.rt) |
@@ -162,6 +163,25 @@ compare both weighting modes against scikit-learn.
 ```sh
 ./run benches/class_weights.rt | python3 benches/class_weights.py
 ```
+
+## Fit the error left by a tree
+
+Run `./run examples/boosting.rt` on `main`. The [shipping example](../examples/boosting.rt)
+has eight parcels in two price bands. Four cost 2 each and four cost 10 each.
+The initial prediction is the mean charge, 6. A tree with one split learns
+the remaining error in each band. A learning rate of 0.5 applies half of
+each correction.
+
+| Step | 2.5 kg | 6.5 kg |
+| --- | ---: | ---: |
+| Start at the mean | 6 | 6 |
+| Add half of −4 or +4 | 4 | 8 |
+| Add half of −2 or +2 | 3 | 9 |
+
+The second tree learns from the errors left by the first. To inspect a
+single correction, call `predict` on one of `model.trees()`. To get the
+combined price, call `model.predict(&parcels)`. The [API](../API.md#gradient-boosting)
+describes how fitting and prediction handle overflow.
 
 ## Compare models
 

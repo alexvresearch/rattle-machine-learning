@@ -2,6 +2,11 @@
 
 [Installation](docs/install.md) · [User guide](docs/README.md) · [Roadmap](ROADMAP.md) · [Project history](docs/history.md)
 
+## Unreleased
+
+- Fit squared-error gradient boosting on dense data and inspect each tree’s
+  contribution. See the [two-round example](docs/README.md#fit-the-error-left-by-a-tree).
+
 ## 0.6.0
 
 - Call `LogisticRegression::new(alpha).one_vs_rest()` to fit one binary

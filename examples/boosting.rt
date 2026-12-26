@@ -1,0 +1,25 @@
+// Shipping charges in two weight bands. Fit the error left by each tree.
+use learning::{Matrix, Regressor, RegressorModel};
+use learning::boosting::GradientBoostingRegressor;
+
+fn main() {
+    let weights = Matrix::new(8, 1, vec![1., 2., 3., 4., 5., 6., 7., 8.]).unwrap();
+    let charges = [2., 2., 2., 2., 10., 10., 10., 10.];
+    let model = GradientBoostingRegressor::new(2, 1, 0.5)
+        .fit(&weights, &charges).unwrap();
+
+    let parcels = Matrix::new(2, 1, vec![2.5, 6.5]).unwrap();
+    let mut prices = vec![model.initial_prediction(); parcels.rows()];
+    println!("mean charge   {:.2}  {:.2}", prices[0], prices[1]);
+    for (round, tree) in model.trees().iter().enumerate() {
+        let correction = tree.predict(&parcels).unwrap();
+        for i in 0..prices.len() {
+            prices[i] += model.learning_rate() * correction[i];
+        }
+        println!("after tree {}  {:.2}  {:.2}", round + 1, prices[0], prices[1]);
+    }
+    let predicted = model.predict(&parcels).unwrap();
+    assert_eq!(predicted, prices);
+    assert!((predicted[0] - 3.).abs() < 1e-12);
+    assert!((predicted[1] - 9.).abs() < 1e-12);
+}

@@ -178,6 +178,32 @@ Assembly checks options, indices, feature widths and class alignment, then
 combines trees in index order. It cannot verify that the data were identical.
 Individual `fit_tree` calls do not share the batch rank cache.
 
+### Gradient boosting
+
+[learning::boosting](tree_models/src/boosting.rt) is available on `main`
+after 0.6.0. Use `GradientBoostingRegressor::new(n_estimators, max_depth,
+learning_rate)` for squared-error regression. Fit a positive number of
+trees with a finite positive rate. Rates above one are allowed. Depth zero
+gives every tree a single leaf.
+
+The fitted `GradientBoostingModel` starts at the running mean of the targets.
+Each tree fits the residuals on all training rows, considering all features
+and allowing one row per leaf. The leaf value is a correction. Training
+and prediction add `learning_rate * correction` to the previous prediction
+in tree order. Read the starting value, rate and unscaled trees with
+`initial_prediction()`, `learning_rate()` and `trees()`.
+[Follow two rounds by hand](docs/README.md#fit-the-error-left-by-a-tree).
+
+`fit` checks for an empty training set, a length mismatch and nonfinite
+features in that order. Invalid counts or rates then give
+`Error::InvalidParameter`. Nonfinite targets, a nonfinite mean, residuals
+or updated predictions give `Error::NonFinite` at the first failed step.
+
+`predict` checks the feature count before the feature values. A correctly
+shaped empty batch returns an empty vector. A new combination of features
+can cause overflow even when all training predictions were finite.
+The first nonfinite update returns `Error::NonFinite`.
+
 ### Nearest neighbors
 
 [learning::neighbors](neighbor_models/src/lib.rt) uses exact Euclidean search.
