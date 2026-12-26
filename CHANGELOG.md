@@ -20,7 +20,7 @@
   for regression validation and search on matrices and named tables. Existing
   calls still minimize mean squared error.
 
-- Choose [balanced accuracy or a custom score](docs/README.md#choose-a-classifier-score)
+- Choose [balanced accuracy, macro F1 or a custom score](docs/README.md#choose-a-classifier-score)
   for classifier validation and search across folds or time windows.
   Existing calls still use accuracy.
 

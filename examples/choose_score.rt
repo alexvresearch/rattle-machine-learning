@@ -1,7 +1,7 @@
 // Two folds with four good parts in the first and three in the second.
 use learning::{ClassifierModel, Matrix};
 use learning::neighbors::KNeighborsClassifier;
-use learning::selection::{BalancedAccuracy, FoldPlan, search_classifier, search_classifier_with};
+use learning::selection::{BalancedAccuracy, FoldPlan, MacroF1, search_classifier, search_classifier_with};
 
 fn main() {
     let readings = Matrix::new(10, 1, vec![
@@ -17,13 +17,18 @@ fn main() {
     let recall = search_classifier_with::<BalancedAccuracy, _>(
         &choices, &readings, &faulty, &folds,
     ).unwrap();
+    let f1 = search_classifier_with::<MacroF1, _>(
+        &choices, &readings, &faulty, &folds,
+    ).unwrap();
 
     println!("accuracy           k={}  {:.3}", k[hits.best_index], hits.mean_scores[hits.best_index]);
     println!("balanced accuracy  k={}  {:.3}", k[recall.best_index], recall.mean_scores[recall.best_index]);
+    println!("macro F1           k={}  {:.3}", k[f1.best_index], f1.mean_scores[f1.best_index]);
     assert_eq!(hits.best_index, 0);
     assert_eq!(recall.best_index, 1);
+    assert_eq!(f1.best_index, 1);
 
     // Search has refitted the winner on all ten parts.
     let next = Matrix::new(2, 1, vec![10.1, 13.1]).unwrap();
-    println!("next two parts     {:?}", recall.model.predict(&next).unwrap());
+    println!("next two parts     {:?}", f1.model.predict(&next).unwrap());
 }

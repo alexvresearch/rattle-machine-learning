@@ -339,6 +339,13 @@ The existing functions use `Accuracy`. `BalancedAccuracy` averages recall
 over labels present in the actual rows of each fold or window. A label
 that appears only in the predictions adds no term.
 
+`MacroF1` averages F1 over the union of actual and predicted labels in
+each fold or window. Every distinct `usize` label gets equal weight. Its
+F1 is twice the number of correct predictions for that label divided by
+the sum of its actual and predicted counts. A label seen on just one
+side contributes zero. The result equals `macro_f1` from that split's
+[`classification_report`](#metrics).
+
 | Call with score type `S` | Result |
 | --- | --- |
 | `cross_validate_classifier_with::<S, _>(estimator, x, y, plan)` | Per-fold scores and predictions in original row order. |

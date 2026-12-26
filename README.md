@@ -83,7 +83,7 @@ fn main() {
 | Choose among three classes with logistic regression | [multiclass.rt](examples/multiclass.rt) | [Class order and probabilities](docs/README.md#fit-one-logistic-model-per-class) |
 | Weigh missed faults against false alarms | [imbalance.rt](examples/imbalance.rt) | [Class weights and balanced accuracy](docs/README.md#when-one-class-is-rare) |
 | Fit a tree to the previous model’s errors (main) | [boosting.rt](examples/boosting.rt) | [Gradient boosting](docs/README.md#fit-the-error-left-by-a-tree) |
-| Choose a classifier when faults are rare (main) | [choose_score.rt](examples/choose_score.rt) | [Choosing a score](docs/README.md#choose-a-classifier-score) |
+| Compare accuracy, balanced accuracy and macro F1 when faults are rare (main) | [choose_score.rt](examples/choose_score.rt) | [Choosing a score](docs/README.md#choose-a-classifier-score) |
 | Choose a regression loss (main) | [choose_loss.rt](examples/choose_loss.rt) | [Squared and absolute errors](docs/README.md#choose-a-regression-loss) |
 | Compare ridge penalties across folds | [regression.rt](examples/regression.rt) | [Model selection](docs/README.md#compare-models) |
 | Train and reload a forest on mixed columns | [forest.rt](examples/forest.rt) | [Saving a model](docs/README.md#save-a-model) |

@@ -240,7 +240,7 @@ A one-neighbor classifier gets fewer parts right in total, but catches
 all three faults. Which one you pick depends on the cost of a miss.
 
 Run [the comparison](../examples/choose_score.rt) with
-`./run examples/choose_score.rt` on `main`. Both searches use the same
+`./run examples/choose_score.rt` on `main`. All three searches use the same
 readings and the same two folds.
 
 ```rust
@@ -248,11 +248,15 @@ let hits = search_classifier(&choices, &readings, &faulty, &folds).unwrap();
 let recall = search_classifier_with::<BalancedAccuracy, _>(
     &choices, &readings, &faulty, &folds,
 ).unwrap();
+let f1 = search_classifier_with::<MacroF1, _>(
+    &choices, &readings, &faulty, &folds,
+).unwrap();
 ```
 
 ```text
 accuracy           k=5  0.700
 balanced accuracy  k=1  0.708
+macro F1           k=1  0.583
 next two parts     [1, 0]
 ```
 
@@ -262,7 +266,14 @@ both folds. One neighbor scores 0.750 and about 0.667. Search averages
 those two scores to get 0.708. Pooling all ten predictions would give
 0.714 because the two folds have different numbers of faults.
 
-The second model, refitted on all ten readings, flags the first new part
+`MacroF1` accounts for false alarms as well as missed faults. In the
+first fold, one neighbor flags three parts and catches the only fault.
+The F1 score for faulty parts is 2 / (1 + 3) = 0.500. For good parts it
+is 4 / (4 + 2), about 0.667. Their average is about 0.583. The second
+fold gives the same average. A class that appears only in predictions
+still counts in this average with a score of zero.
+
+The one-neighbor model, refitted on all ten readings, flags the first new part
 for inspection. For chronological data, use
 [`search_time_classifier_with`](../API.md#classifier-scores) with a `TimePlan`.
 Import it from `learning::selection` for a matrix or `learning::mixed` for
