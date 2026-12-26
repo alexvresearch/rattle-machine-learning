@@ -10,7 +10,7 @@ use Rattle.numeric.specs as numbers
 use Rattle.scores.specs as measures
 from Rattle.tables.specs use After, InTurn, needs, Next, select_fault
 from Rattle.tables.types use Empty, Error, InvalidSplit, LengthMismatch, Matrix, NonFinite
-from RattleGenerated.Prelude use None, Option, Some
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
 from RattleIeee.Arithmetic use add, div, mul
 from RattleIeee.Compare use eq
 from RattleIeee.Float use Float, binary64, is_nan
@@ -20,6 +20,10 @@ from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
+
+-- Which error was returned, or that there was none.
+abbrev pub Told : {A : Type 0} → (Option Error → Type 0) → Result A Error → Type 0
+Told fault answer = elim answer [ Err error ↦ fault (Some error) | Ok _ ↦ fault None ]
 
 -- The rows of a table, in the order of these numbers.
 abbrev pub Copied : Matrix → List ℕ → Matrix → Type 0
@@ -50,6 +54,10 @@ NoError actual predicted fault = measures.square_fault actual predicted ≡ faul
 -- The share of right labels.
 abbrev pub Right : List ℕ → List ℕ → Float → Type 0
 Right actual predicted score = numbers.number score ≡ measures.ratio (counts.pairs eqb actual predicted) (length actual)
+
+-- Mean recall over labels present in the held-out rows.
+abbrev pub Balanced : List ℕ → List ℕ → Float → Type 0
+Balanced actual predicted score = measures.Balanced actual predicted (numbers.number score)
 
 -- The mean squared error.
 abbrev pub Off : List Float → List Float → Float → Type 0

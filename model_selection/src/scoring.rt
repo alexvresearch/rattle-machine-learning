@@ -128,15 +128,46 @@ pub trait Judge<E, X, T> {
         ensures told { elim result [ Err error ↦ unscored actual.now predicted.now (Some error) | Ok _ ↦ unscored actual.now predicted.now None ] };
 }
 
+/// A label score to maximize. Only the labels in the test fold enter the score.
+pub trait ClassifierScore {
+    /// The relation between the held-out labels, predictions and returned score.
+    ghost scored: { List ℕ → List ℕ → Float → Type 0 };
+
+    /// Unequal lengths give LengthMismatch. Two empty slices give Empty.
+    fn measure(actual: &[usize], predicted: &[usize]) -> Result<f64, Error>
+        ensures paired { (it : _) → result ≡ Ok it → length actual.now ≡ length predicted.now }
+        ensures scored { (it : _) → result ≡ Ok it → scored actual.now predicted.now it }
+        ensures told { meaning.Told (meaning.NoShare actual.now predicted.now) result };
+}
+
 /// The share of right labels.
 pub struct Accuracy;
+
+impl ClassifierScore for Accuracy {
+    ghost scored = { meaning.Right };
+
+    fn measure(actual: &[usize], predicted: &[usize]) -> Result<f64, Error> {
+        scores::accuracy(actual, predicted)
+    }
+}
+
+/// Mean recall over the labels present in each test fold.
+pub struct BalancedAccuracy;
+
+impl ClassifierScore for BalancedAccuracy {
+    ghost scored = { meaning.Balanced };
+
+    fn measure(actual: &[usize], predicted: &[usize]) -> Result<f64, Error> {
+        scores::balanced_accuracy(actual, predicted)
+    }
+}
 
 /// The mean squared error.
 pub struct SquaredError;
 
-impl<E: Classifier> Judge<E, Matrix, usize> for Accuracy {
+impl<S: ClassifierScore, E: Classifier> Judge<E, Matrix, usize> for S {
     ghost judged = { meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts };
-    ghost scored = { meaning.Right };
+    ghost scored = { S-ClassifierScore.scored };
     ghost fails = { meaning.Thwarted E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses };
     ghost unscored = { meaning.NoShare };
 
@@ -145,7 +176,7 @@ impl<E: Classifier> Judge<E, Matrix, usize> for Accuracy {
     }
 
     fn score(actual: &[usize], predicted: &[usize]) -> Result<f64, Error> {
-        scores::accuracy(actual, predicted)
+        S::measure(actual, predicted)
     }
 }
 
@@ -287,17 +318,30 @@ pub fn cross_validate_classifier<E: Classifier>(estimator: &E, x: &Matrix, y: &[
           → meaning.Evaluated meaning.Copied (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts) meaning.Right estimator.now x.now y.now plan.now it
     }
     ensures told {
-        elim result [
-          | Err error ↦ (meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
-              (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts)
-              (meaning.Thwarted E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare estimator.now x.now y.now plan.now) (Some error)
-          | Ok _ ↦ (meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
-              (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts)
-              (meaning.Thwarted E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare estimator.now x.now y.now plan.now) None
-          ]
+        meaning.Told (meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
+          (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts)
+          (meaning.Thwarted E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare estimator.now x.now y.now plan.now) result
     }
 {
-    evaluate::<Accuracy, _, _, _>(estimator, x, y, plan)
+    cross_validate_classifier_with::<Accuracy, _>(estimator, x, y, plan)
+}
+
+/// Fit each fold independently and score its test labels with S.
+pub fn cross_validate_classifier_with<S: ClassifierScore, E: Classifier>(estimator: &E, x: &Matrix, y: &[usize], plan: &FoldPlan)
+    -> Result<Validation<usize>, Error>
+    panics_only_if { ⊤ }
+    ensures long { (it : _) → result ≡ Ok it → length it.predictions ≡ length y.now }
+    ensures evaluated {
+        (it : _) → result ≡ Ok it
+          → meaning.Evaluated meaning.Copied (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts) S-ClassifierScore.scored estimator.now x.now y.now plan.now it
+    }
+    ensures told {
+        meaning.Told (meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
+          (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts)
+          (meaning.Thwarted E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare estimator.now x.now y.now plan.now) result
+    }
+{
+    evaluate::<S, _, _, _>(estimator, x, y, plan)
 }
 
 /// Per-fold scores are mean squared errors. Smaller values are better.
@@ -332,17 +376,29 @@ pub fn backtest_classifier<E: Classifier>(estimator: &E, x: &Matrix, y: &[usize]
           → meaning.Backtested meaning.Copied (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts) meaning.Right estimator.now x.now y.now plan.now it
     }
     ensures told {
-        elim result [
-          | Err error ↦ (meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
-              (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts)
-              (meaning.Thwarted E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare estimator.now x.now y.now plan.now) (Some error)
-          | Ok _ ↦ (meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
-              (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts)
-              (meaning.Thwarted E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare estimator.now x.now y.now plan.now) None
-          ]
+        meaning.Told (meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
+          (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts)
+          (meaning.Thwarted E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare estimator.now x.now y.now plan.now) result
     }
 {
-    backtest::<Accuracy, _, _, _>(estimator, x, y, plan)
+    backtest_classifier_with::<Accuracy, _>(estimator, x, y, plan)
+}
+
+/// Fit on past rows and score the test labels of each window with S.
+pub fn backtest_classifier_with<S: ClassifierScore, E: Classifier>(estimator: &E, x: &Matrix, y: &[usize], plan: &TimePlan)
+    -> Result<TimeValidation<usize>, Error>
+    panics_only_if { ⊤ }
+    ensures tested {
+        (it : _) → result ≡ Ok it
+          → meaning.Backtested meaning.Copied (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts) S-ClassifierScore.scored estimator.now x.now y.now plan.now it
+    }
+    ensures told {
+        meaning.Told (meaning.Untested meaning.Height meaning.Copied meaning.NotCopied
+          (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts)
+          (meaning.Thwarted E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare estimator.now x.now y.now plan.now) result
+    }
+{
+    backtest::<S, _, _, _>(estimator, x, y, plan)
 }
 
 /// Train using past rows and score mean squared error on each test window.

@@ -1,8 +1,8 @@
 use learning::{ClassifierModel, Error, Matrix, Pipeline, RegressorModel};
 use learning::neighbors::{KNeighborsClassifier, KNeighborsRegressor};
 use learning::selection::{
-    FoldPlan, TimePlan, backtest_classifier, backtest_regressor, cross_validate_regressor,
-    search_time_classifier, search_time_regressor,
+    BalancedAccuracy, FoldPlan, TimePlan, backtest_classifier, backtest_classifier_with, backtest_regressor,
+    cross_validate_regressor, search_time_classifier, search_time_classifier_with, search_time_regressor,
 };
 
 fn groups() {
@@ -111,6 +111,36 @@ fn backtests() {
     assert_eq!(grouped.predictions[8..], [70.0, 70.0]);
 }
 
+fn imbalanced_windows() {
+    let times: Vec<usize> = (0..15).collect();
+    let plan = TimePlan::new(&times, 2, 5, 0, Some(5)).unwrap();
+    let x = Matrix::new(15, 1, vec![
+        0.0, 1.0, 8.0, 9.0, 10.0,
+        0.0, 1.0, 12.0, 13.0, 11.0,
+        0.0, 1.0, 8.0, 9.0, 10.0,
+    ]).unwrap();
+    let y = [4usize, 4, 4, 4, 9, 4, 4, 4, 4, 9, 4, 4, 4, 4, 9];
+    let make = |k| Pipeline::new(KNeighborsClassifier::new(k)).standardize();
+    let candidates = [make(3), make(1), make(1)];
+    let test = backtest_classifier_with::<BalancedAccuracy, _>(&candidates[1], &x, &y, &plan).unwrap();
+    assert_eq!(test.indices, times[5..].to_vec());
+    assert_eq!(test.predictions, vec![4, 4, 9, 9, 9, 4, 4, 9, 9, 9]);
+    assert_eq!(test.scores, vec![0.75, 0.75]);
+    let ordinary = search_time_classifier(&candidates, &x, &y, &plan).unwrap();
+    assert_eq!(ordinary.best_index, 0);
+    assert_eq!(ordinary.mean_scores, vec![0.8, 0.6, 0.6]);
+    let chosen = search_time_classifier_with::<BalancedAccuracy, _>(&candidates, &x, &y, &plan).unwrap();
+    assert_eq!(chosen.best_index, 1);
+    assert_eq!(chosen.mean_scores, vec![0.5, 0.75, 0.75]);
+    assert_eq!(chosen.model.predict(&x).unwrap(), y.to_vec());
+    assert!((chosen.model.scaler().unwrap().means()[0] - 6.2).abs() < 1e-12);
+    let short = TimePlan::new(&times[..14], 2, 5, 0, Some(5)).unwrap();
+    assert_eq!(backtest_classifier_with::<BalancedAccuracy, _>(&candidates[1], &x, &y, &short).unwrap_err(),
+               Error::InvalidSplit);
+    assert_eq!(search_time_classifier_with::<BalancedAccuracy, _>(&[make(1), make(6)], &x, &y, &plan).unwrap_err(),
+               Error::InvalidParameter);
+}
+
 fn bounded_scores() {
     let times: Vec<_> = (0..18).collect();
     let x = Matrix::new(18, 1, vec![0.0; 18]).unwrap();
@@ -134,6 +164,7 @@ fn bounded_scores() {
 }
 
 fn main() {
+    imbalanced_windows();
     bounded_scores();
     groups();
     windows();

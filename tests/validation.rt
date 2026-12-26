@@ -1,11 +1,95 @@
 use learning::{Classifier, ClassifierModel, RegressorModel, Matrix, Pipeline, Error};
-use learning::selection::{FoldPlan, cross_validate_classifier, cross_validate_regressor,
-                          search_classifier, search_regressor};
+use learning::selection::{
+    Accuracy, BalancedAccuracy, ClassifierScore, FoldPlan, cross_validate_classifier, cross_validate_classifier_with,
+    cross_validate_regressor, search_classifier, search_classifier_with, search_regressor,
+};
 use learning::neighbors::KNeighborsClassifier;
 use learning::linear::Ridge;
 use learning::metrics::accuracy;
 
+ghost { use Rattle.model_selection.specs.Scoring as meaning };
+ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
+ghost { from std.Bool use false };
+
+// Exercise the public implementation path from outside the library.
+struct MacroRecall;
+
+impl ClassifierScore for MacroRecall {
+    ghost scored = { meaning.Balanced };
+
+    fn measure(actual: &[usize], predicted: &[usize]) -> Result<f64, Error> {
+        learning::metrics::balanced_accuracy(actual, predicted)
+    }
+}
+
+struct Overflow;
+
+impl ClassifierScore for Overflow {
+    ghost scored = { λ actual predicted value. is_finite value ≡ false };
+
+    fn measure(actual: &[usize], predicted: &[usize]) -> Result<f64, Error> {
+        accuracy(actual, predicted)?;
+        Ok(f64::INFINITY)
+    }
+}
+
+fn imbalanced_folds() {
+    let x = Matrix::new(10, 1, vec![0.0, 1.0, 8.0, 9.0, 10.0, 2.0, 13.0, 14.0, 12.0, 11.0]).unwrap();
+    let y = [0usize, 0, 0, 0, 1, 0, 0, 0, 1, 1];
+    let plan = FoldPlan::k_fold(10, 2).unwrap();
+    let nearest = KNeighborsClassifier::new(1);
+    let ordinary = cross_validate_classifier(&nearest, &x, &y, &plan).unwrap();
+    let balanced = cross_validate_classifier_with::<BalancedAccuracy, _>(&nearest, &x, &y, &plan).unwrap();
+    assert_eq!(balanced.predictions, vec![0, 0, 1, 1, 1, 0, 1, 1, 1, 1]);
+    assert_eq!(balanced.predictions, ordinary.predictions);
+    assert_eq!(ordinary.scores, vec![0.6, 0.6]);
+    assert_eq!(balanced.scores, vec![0.75, 2.0 / 3.0]);
+    // The folds have different class counts. Pooling their predictions would give 5/7.
+    assert!((balanced.mean_score() - 17.0 / 24.0).abs() < 1e-14);
+
+    let candidates = [KNeighborsClassifier::new(5), nearest];
+    let default = search_classifier(&candidates, &x, &y, &plan).unwrap();
+    let explicit = search_classifier_with::<Accuracy, _>(&candidates, &x, &y, &plan).unwrap();
+    assert_eq!(default.best_index, 0);
+    assert_eq!(explicit.best_index, default.best_index);
+    assert_eq!(explicit.mean_scores, default.mean_scores);
+    assert!((default.mean_scores[0] - 0.7).abs() < 1e-14);
+    assert_eq!(default.mean_scores[1], 0.6);
+    let chosen = search_classifier_with::<BalancedAccuracy, _>(&candidates, &x, &y, &plan).unwrap();
+    let custom = search_classifier_with::<MacroRecall, _>(&candidates, &x, &y, &plan).unwrap();
+    assert_eq!(custom.best_index, chosen.best_index);
+    assert_eq!(custom.mean_scores, chosen.mean_scores);
+    assert_eq!(search_classifier_with::<Overflow, _>(&candidates, &x, &y, &plan).unwrap_err(),
+               Error::NonFinite);
+    assert_eq!(chosen.best_index, 1);
+    assert_eq!(chosen.mean_scores, vec![0.5, balanced.mean_score()]);
+    assert_eq!(chosen.model.predict(&x).unwrap(), y.to_vec());
+}
+
+fn missing_labels_and_errors() {
+    let x = Matrix::new(4, 1, vec![0.0, 2.0, 0.0, 2.0]).unwrap();
+    let y = [4usize, 4, 4, 9];
+    let plan = FoldPlan::k_fold(4, 2).unwrap();
+    let nearest = KNeighborsClassifier::new(1);
+    // A predicted-only label contributes no extra term to the first fold.
+    let check = cross_validate_classifier_with::<BalancedAccuracy, _>(&nearest, &x, &y, &plan).unwrap();
+    assert_eq!(check.predictions, vec![4, 9, 4, 4]);
+    assert_eq!(check.scores, vec![0.5, 0.5]);
+    assert_eq!(BalancedAccuracy::measure(&[], &[]), Err(Error::Empty));
+    assert_eq!(BalancedAccuracy::measure(&y, &[]), Err(Error::LengthMismatch));
+    assert_eq!(cross_validate_classifier_with::<BalancedAccuracy, _>(&nearest, &x, &y[..3], &plan).unwrap_err(),
+               Error::LengthMismatch);
+    assert_eq!(search_classifier_with::<BalancedAccuracy, KNeighborsClassifier>(&[], &x, &y, &plan).unwrap_err(),
+               Error::Empty);
+    // The second candidate fits the entire table, but fails on a training fold.
+    let candidates = [nearest, KNeighborsClassifier::new(3)];
+    assert_eq!(search_classifier_with::<BalancedAccuracy, _>(&candidates, &x, &y, &plan).unwrap_err(),
+               Error::InvalidParameter);
+}
+
 fn main() {
+    imbalanced_folds();
+    missing_labels_and_errors();
     let x = Matrix::new(12, 1, (0..12).map(|i| i as f64).collect()).unwrap();
     let classes: Vec<usize> = (0..12).map(|i| if i < 6 { 2 } else { 8 }).collect();
     let plan = FoldPlan::stratified(&classes, 3, 142).unwrap();
