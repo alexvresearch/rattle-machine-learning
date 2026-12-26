@@ -25,6 +25,21 @@ or go directly to [features](#features), [estimators](#estimators),
 | `StandardScaler::fit(x)` | `transform(x)` centers and scales. `inverse_transform(x)` reverses it. Inspect `means()` and `scales()`. Variances use the population denominator. |
 | `OneHotEncoder::fit(labels)` | Fit one `&[&str]` column. `categories()` gives output order. `transform(labels)` rejects unknowns. `transform_or_zero(labels)` encodes an unknown as a row of zeros. |
 
+### Sparse one-hot rows
+
+On `main`, a fitted `OneHotEncoder` can return the active column of each
+row without allocating the dense matrix. The width is `categories().len()`,
+even when a batch contains only unseen labels or no rows.
+
+| Call | Result |
+| --- | --- |
+| `indices(labels)` | `Result<Vec<Option<usize>>, Error>`. Every entry is `Some(j)` on success. Any unseen label returns `Error::UnknownCategory`. |
+| `indices_or_zero(labels)` | `Vec<Option<usize>>`. Each unseen label contributes one `None` in its original position, representing a row of zeros. |
+
+Both calls use one binary search per label and store one optional index
+per row. Each index is zero-based and refers to `categories()`. See the
+[scoring example](examples/one_hot_indices.rt).
+
 ### Fewer columns
 
 `Pca::fit(x, count)` finds the `count` directions along which the rows differ

@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Get [sparse one-hot rows](API.md#sparse-one-hot-rows) from a fitted
+  `OneHotEncoder`. Use `indices` to reject unseen labels or
+  `indices_or_zero` to preserve each one as an empty row.
+
 - [Search named tables](docs/README.md#search-a-named-table) for a classifier
   or regressor. Relearn the schema in each fold and refit the first winner
   on all supplied rows.

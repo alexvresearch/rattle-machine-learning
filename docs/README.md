@@ -58,7 +58,12 @@ has two measurements per machine, a missing temperature and a site name.
 
 For regression, use `fit_regressor` and `predict_regressor`. For direct
 control over a single string column, fit a `OneHotEncoder` on the training
-strings, then append its output with `Matrix::hstack`.
+strings, then append the result of `transform` with `Matrix::hstack`.
+
+On `main`, use [sparse one-hot rows](../API.md#sparse-one-hot-rows) when
+you only need the active column. The [site example](../examples/one_hot_indices.rt)
+uses `indices_or_zero` to look up a weight per site. An unseen site gets
+`None` and contributes zero. Use `indices` to reject unseen sites instead.
 
 ## Choose K-means starting centers
 

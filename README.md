@@ -79,6 +79,7 @@ fn main() {
 
 | Task | Example | Guide |
 | --- | --- | --- |
+| Score one-hot features without a dense matrix (main) | [one_hot_indices.rt](examples/one_hot_indices.rt) | [Sparse one-hot rows](API.md#sparse-one-hot-rows) |
 | Choose among three classes with logistic regression | [multiclass.rt](examples/multiclass.rt) | [Class order and probabilities](docs/README.md#fit-one-logistic-model-per-class) |
 | Weigh missed faults against false alarms | [imbalance.rt](examples/imbalance.rt) | [Class weights and balanced accuracy](docs/README.md#when-one-class-is-rare) |
 | Fit a tree to the previous model’s errors (main) | [boosting.rt](examples/boosting.rt) | [Gradient boosting](docs/README.md#fit-the-error-left-by-a-tree) |
