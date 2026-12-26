@@ -125,6 +125,44 @@ Each adds `0.5 / 2 * sum(weight²)` to the summed binary loss
 a gradient tolerance of `1e-9 / 9` on nine rows. The check allows an
 absolute probability difference of `1e-8`.
 
+## When one class is rare
+
+Run `./run examples/imbalance.rt` on `main`. In this [example](../examples/imbalance.rt),
+a sensor flag appears on three healthy parts and both faulty parts in
+the training set. The other five healthy parts have no flag. The two
+models see the same rows.
+
+```rust
+let balanced = LogisticRegression::new(1.)
+    .with_balanced_class_weights()
+    .fit(&train, &faults).unwrap();
+```
+
+On the five held-out parts, one is faulty. The ordinary model calls
+every part healthy. Weighting catches the fault at the cost of two
+false alarms.
+
+| Fit | Faults found | False alarms | Accuracy | Balanced accuracy |
+| --- | ---: | ---: | ---: | ---: |
+| Ordinary | 0 of 1 | 0 | 80% | 50% |
+| Weighted | 1 of 1 | 2 | 60% | 75% |
+
+`metrics::balanced_accuracy` gives equal weight to the recall of each
+observed class. For the weighted model that is the mean of 2/4 healthy
+parts and 1/1 faulty part classified correctly. Choose a score that
+reflects the cost of a miss and a false alarm in your application.
+
+To use fixed costs, call `with_class_weights([1., 4.])` to put four
+times the weight on the larger label. In a one-vs-rest fit that larger
+label is always the membership indicator 1. See the [weighting rules](../API.md#linear-models).
+
+With the [benchmark dependencies](../benches/requirements.txt) installed,
+compare both weighting modes against scikit-learn.
+
+```sh
+./run benches/class_weights.rt | python3 benches/class_weights.py
+```
+
 ## Compare models
 
 1. Reserve a final test set. Use `selection::train_test_split` for

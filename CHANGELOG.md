@@ -8,6 +8,9 @@
   model per label. Existing binary calls keep their behavior. See
   the [worked example](docs/README.md#fit-one-logistic-model-per-class) and
   the [coverage notes](CONTRIBUTING.md#proof-coverage).
+- Give the two classes fixed weights or balance them by training count.
+  Use `metrics::balanced_accuracy` to give the recall of each actual
+  class equal weight. See [the fault detection example](docs/README.md#when-one-class-is-rare).
 - Use linear algebra 0.2.1. Projects that import the library need
   [that version](docs/install.md#add-the-library-to-a-rattle-project) too.
 

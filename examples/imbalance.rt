@@ -1,0 +1,23 @@
+// A sensor flag occurs in both healthy and faulty parts.
+use learning::{Classifier, ClassifierModel, Matrix};
+use learning::linear::LogisticRegression;
+use learning::metrics::{accuracy, balanced_accuracy};
+
+fn main() {
+    let train = Matrix::new(10, 1, vec![0., 0., 0., 0., 0., 1., 1., 1., 1., 1.]).unwrap();
+    let faults = [0usize, 0, 0, 0, 0, 0, 0, 0, 1, 1];
+    let test = Matrix::new(5, 1, vec![0., 0., 1., 1., 1.]).unwrap();
+    let actual = [0usize, 0, 0, 0, 1];
+
+    let ordinary = LogisticRegression::new(1.).fit(&train, &faults).unwrap();
+    let balanced = LogisticRegression::new(1.)
+        .with_balanced_class_weights()
+        .fit(&train, &faults).unwrap();
+
+    let first = ordinary.predict(&test).unwrap();
+    let second = balanced.predict(&test).unwrap();
+    println!("ordinary  {:?}  accuracy {:.2}  balanced accuracy {:.2}",
+        first, accuracy(&actual, &first).unwrap(), balanced_accuracy(&actual, &first).unwrap());
+    println!("weighted  {:?}  accuracy {:.2}  balanced accuracy {:.2}",
+        second, accuracy(&actual, &second).unwrap(), balanced_accuracy(&actual, &second).unwrap());
+}

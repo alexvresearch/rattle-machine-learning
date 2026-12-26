@@ -10,7 +10,7 @@ and separately fitted models.
 | Workflow | What works today | Current limit |
 | --- | --- | --- |
 | [Features](API.md#mixed-columns) | Numeric imputation and scaling, named columns and one-hot vocabularies learned inside each split | A dense indicator matrix can be expensive for high-cardinality data. |
-| [Classification and regression](API.md#estimators) | Ridge, binary and [one-vs-rest logistic regression](docs/README.md#fit-one-logistic-model-per-class), exact neighbors, decision trees and seeded random forests | One-vs-rest fits one binary model per class. Multinomial regression is unavailable. |
+| [Classification and regression](API.md#estimators) | Ridge, binary and [one-vs-rest logistic regression](docs/README.md#fit-one-logistic-model-per-class), exact neighbors, decision trees and seeded random forests | Logistic regression supports [class weights and balanced accuracy](docs/README.md#when-one-class-is-rare). Multinomial regression is unavailable. |
 | [Fewer columns](API.md#fewer-columns) | Principal component analysis with variances, ratios and the way back | Dense data only. Not a pipeline step yet. |
 | [Clustering](API.md#clustering) | K-means with farthest-first, explicit or repeated greedy k-means++ starts, inertia and silhouette scoring | Dense Euclidean data only. |
 | [Validation](API.md#selection) | Ordered, shuffled, stratified and grouped folds, forward-only evaluation with expanding or rolling windows | Groups and time are separate constraints. |
@@ -20,13 +20,12 @@ and separately fitted models.
 
 ## Next
 
-1. Add class weights and metrics for class imbalance.
-2. Add gradient boosting on the existing trees.
-3. Add sparse feature storage and support high-cardinality one-hot inputs
+1. Add gradient boosting on the existing trees.
+2. Add sparse feature storage and support high-cardinality one-hot inputs
    without allocating a dense matrix for every training fold.
-4. Extend candidate search to named tables and caller-provided scores.
+3. Extend candidate search to named tables and caller-provided scores.
    Support combining group boundaries with chronological windows.
-5. Measure forest fitting and batch prediction on native x86-64 hardware
+4. Measure forest fitting and batch prediction on native x86-64 hardware
    and real datasets. Compare parallel fits under matched CPU budgets.
    The [serial comparison](benches/forests.md) uses synthetic data and
    translated Linux x86-64.

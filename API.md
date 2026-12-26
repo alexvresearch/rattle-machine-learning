@@ -92,6 +92,15 @@ nonnegative penalty. Each ridge or binary logistic fit exposes
   largest absolute gradient component. Defaults are 100 and `1e-8`.
   Check `converged()` and `iterations()` after fitting. A limit can yield
   a usable but unconverged predictor. Imported predictors return `None`.
+- `with_class_weights([low, high])` multiplies each row's log loss by the
+  weight for the smaller or larger label. Both weights must be finite
+  and positive. Otherwise fitting returns `Error::InvalidParameter`.
+  The penalty stays the same. The solver checks the gradient of the
+  weighted sum, so multiplying both weights can change the fit.
+- `with_balanced_class_weights()` gives each class equal total weight.
+  A class with `k` rows in a binary fit of `n` rows gets `n / (2 * k)`
+  per row. Counts come from the training rows of that fit. The last
+  weighting call wins. The default gives each row weight one.
 - `LogisticModel::classes()` returns sorted labels. `predict_proba(x)` gives
   one probability per row for the larger label. A tie selects the smaller
   label. `LogisticModel::from_parts(weights, intercept, classes)` needs two
@@ -100,7 +109,9 @@ nonnegative penalty. Each ridge or binary logistic fit exposes
   [`OneVsRestLogistic`](linear_models/src/multiclass.rt). Each
   `fit(&x, &y)` needs at least two classes. It fits a separate binary
   model for each observed label, with 1 for that label and 0 for the
-  rest. Call `with_solver` before `one_vs_rest` to configure every fit.
+  rest. Configure the solver and weights before `one_vs_rest`. Fixed
+  weights mean `[rest, member]` for each binary fit. Balancing recomputes
+  the two counts independently for every class and fold.
 - `OneVsRestModel::classes()` gives ascending labels. `models()[i]` is
   the binary predictor for `classes()[i]`. Inspect its `converged()` and
   `iterations()` separately. `predict(&x)` selects the largest linear
@@ -277,6 +288,12 @@ predictions or scores. Both inputs must have the same nonzero length.
 - `accuracy`, `confusion_matrix` and `classification_report` accept class IDs.
   The matrix uses sorted labels and `counts[actual][predicted]`. The report
   provides per-class support and scores plus unweighted macro averages.
+- `balanced_accuracy(actual, predicted)` averages recall over the labels in
+  `actual`. A label that appears only in `predicted` still counts as a wrong
+  prediction but adds no class to this average. The report's `macro_recall`
+  includes that extra class with zero recall. For four rows of class 7
+  and one of class 9, guessing 7 every time gives 80% accuracy and 50%
+  balanced accuracy.
 - `precision`, `recall` and `f1_score` take the positive label as the third
   argument. Undefined ratios return zero.
 - `roc_auc_score` and `log_loss` require two actual classes. The larger label
