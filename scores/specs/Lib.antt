@@ -1,3 +1,4 @@
+use Rattle.counting.specs as counts
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.F64 use abs
 from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite, least
@@ -16,10 +17,10 @@ from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64, fin, neg
 from RattleIntegers.Integer use negsuc, pos
 from native.Bool use eqb, ltb
-from native.List use get_elem?, length, take
+from native.List use get_elem?, get_or, length, take
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
-from std.List use List, [], ◌∷◌
-from std.Logic use ◌⊎◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌, ◌↔◌
 from std.Path use ◌≡◌
 
 abbrev pub float : ℕ → Float
@@ -42,6 +43,30 @@ balance hits support claimed =
 
 abbrev pub hits : List ℕ → List ℕ → ℕ → ℕ
 hits actual predicted label = pairs (both label label) actual predicted
+
+-- Predicted-only labels contribute neither a recall nor a class to its mean.
+abbrev pub represented : List ℕ → ℕ → ℕ
+represented _ zero = 0
+represented support (suc i) =
+    represented support i + cond (eqb (get_or support i 0) 0) 0 1
+
+abbrev pub recall_sum : List ℕ → List ℕ → ℕ → Float
+recall_sum _ _ zero = nought
+recall_sum support correct (suc i) =
+    let before = recall_sum support correct i in
+    let n = get_or support i 0 in
+    cond (eqb n 0) before (add binary64 before (ratio (get_or correct i 0) n))
+
+abbrev pub Balanced : List ℕ → List ℕ → Float → Type 0
+Balanced actual predicted result =
+    (names : List ℕ) × (support : List ℕ) × (correct : List ℕ)
+      × counts.Ascending names
+      × ((label : ℕ) → Among label names ↔ Among label (actual ++ predicted))
+      × counts.Tallies names support actual
+      × ((i label : ℕ) → get_elem? names i ≡ Some label
+          → get_or correct i 0 ≡ hits actual predicted label)
+      × (result ≡ div binary64 (recall_sum support correct (length names))
+          (float (positive (represented support (length names)))))
 
 abbrev pub Scores : ℕ → ℕ → ℕ → ℕ → ClassScores → Type 0
 Scores label support claimed right row =

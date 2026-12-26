@@ -101,6 +101,30 @@ fn at_least_one(value: usize) -> usize
     ensures { result ≡ specs.positive value }
 { if value == 0 { 1 } else { value } }
 
+/// Mean recall over labels that occur in the actual data.
+pub fn balanced_accuracy(actual: &[usize], predicted: &[usize]) -> Result<f64, Error>
+    ensures exact {
+        (it : _) → result ≡ Ok it
+        → specs.Balanced actual.now predicted.now (numbers.number it)
+    }
+    ensures told { elim result [ Err error ↦ specs.paired_fault (length actual.now) (length predicted.now) ≡ Some error | Ok _ ↦ specs.paired_fault (length actual.now) (length predicted.now) ≡ None ] }
+{
+    paired(actual.len(), predicted.len())?;
+    let found = counting::tallies(actual, predicted);
+    let mut total = float(0.0);
+    let mut classes = 0usize;
+    let mut i = 0usize;
+    while i < found.labels.len() {
+        let support = found.support[i];
+        if support != 0 {
+            total = total + count(found.hits[i]) / count(support);
+            classes += 1;
+        }
+        i += 1;
+    }
+    Ok(plain(total / count(at_least_one(classes))))
+}
+
 fn class_scores(label: usize, support: usize, claimed: usize, hits: usize) -> ClassScores
     requires small { support + claimed < 2 ^ 64 }
     ensures { specs.Scores label support claimed hits result }

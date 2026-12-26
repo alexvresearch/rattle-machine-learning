@@ -425,3 +425,50 @@ decisions-returns-clause-told known =
       | inr way ↦ subst (λ it. elim it [ Err error ↦ specs.Undecided actual scores error | Ok _ ↦ specs.scored_fault actual scores ≡ None ]) (sym way.value-is)
           (inr (checked, refl, known.positive_label.ensures.none way.in-None.is))
     ]
+
+pub balanced_accuracy-loop-i-preserved : goal.balanced_accuracy-loop-i-preserved-goal
+balanced_accuracy-loop-i-preserved known =
+    let found = known.tallies-found.result in
+    let i = known.loop-i.i in
+    let before = known.loop-i.invariant in
+    let next = known.i.is ∙ plus-one i in
+    let support = read found.support i known.element-value.value
+      (ap (λ it. get_elem? it i) (sym known.deref-support.ensures.value) ∙ known.element-value.is) in
+    let inside : known.i.result ≤ length found.labels =
+      omega only (known.i.is, known.loop-i-test.is, known.len-3.ensures.value) in
+    elim known.if-support-ne0.branch [
+      | inl way ↦
+        let count = read found.hits i way.element-value-2.value
+          (ap (λ it. get_elem? it i) (sym way.deref.ensures.value) ∙ way.element-value-2.is) in
+        let nonzero : eqb (get_or found.support i 0) 0 ≡ false =
+          grind only (support, way.if-support-ne0.is) in
+        record {
+          inside = inside;
+          few = omega only (before.few, known.i.is, way.classes-is, way.classes.is);
+          used = way.classes-is ∙ way.classes.is ∙ ap (λ n. n + 1) before.used
+            ∙ sym (ap (specs.represented found.support) next ∙
+                ap (λ b. specs.represented found.support i + cond b 0 1) nonzero);
+          recalled = grind only (next, nonzero, count, support, before.recalled, way.total-is, way.total.is,
+            way.count.ensures.value, way.count-then-support-ne0.ensures.value);
+        }
+      | inr way ↦
+        let missing : eqb (get_or found.support i 0) 0 ≡ true =
+          ap (λ n. eqb n 0) (support ∙ way.if-support-ne0.is) in
+        record {
+          inside = inside;
+          few = omega only (before.few, known.i.is, way.classes-is);
+          used = grind only (next, missing, before.used, way.classes-is);
+          recalled = grind only (next, missing, before.recalled, way.total-is);
+        }
+    ]
+
+pub balanced_accuracy-returns-clause-exact : goal.balanced_accuracy-returns-clause-exact-goal
+balanced_accuracy-returns-clause-exact known = λ it same.
+    let found = known.tallies-found.result in
+    let proof = known.tallies-found.ensures in
+    let done = known.loop-i.invariant in
+    let all : known.loop-i.i ≡ length found.labels =
+      omega only (done.inside, known.loop-i-test.is, known.len-3.ensures.value) in
+    ( found.labels, found.support, found.hits, proof.ascending, proof.same, proof.support, proof.hits
+    , grind only (same, all, done.used, done.recalled, known.plain.ensures.value, known.count-2.ensures.value,
+        known.at_least_one.ensures.value) )

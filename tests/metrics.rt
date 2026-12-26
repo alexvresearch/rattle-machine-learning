@@ -20,6 +20,8 @@ fn classification() {
     assert_eq!(report.classes[3].recall, 0.0);
     close(report.macro_precision, 0.375);
     close(report.macro_recall, 0.25);
+    // Label 40 was predicted but never observed. Only three recalls count.
+    close(balanced_accuracy(&y, &pred).unwrap(), 1.0 / 3.0);
     close(report.macro_f1, 7.0 / 24.0);
 
     assert_eq!(precision(&y, &pred, 10), Ok(1.0));
@@ -69,7 +71,21 @@ fn regression() {
     close(r2_score(&[1e-200, -1e-200], &[0.0, 0.0]).unwrap(), 0.0);
 }
 
+fn imbalanced() {
+    // A majority-only guess gets four of five rows right but misses a class.
+    let actual = [7, 7, 7, 7, usize::MAX];
+    let guesses = [7; 5];
+    assert_eq!(balanced_accuracy(&actual, &guesses), Ok(0.5));
+    assert_eq!(balanced_accuracy(&[4, 4, 4], &[4, 8, 4]), Ok(2.0 / 3.0));
+    assert_eq!(balanced_accuracy(&[2, 8], &[1, 1]), Ok(0.0));
+    assert_eq!(balanced_accuracy(&actual, &actual), Ok(1.0));
+    assert_eq!(balanced_accuracy(&[], &[]), Err(Error::Empty));
+    assert_eq!(balanced_accuracy(&[], &[1]), Err(Error::LengthMismatch));
+    assert_eq!(balanced_accuracy(&[2, 3], &[2]), Err(Error::LengthMismatch));
+}
+
 fn main() {
+    imbalanced();
     regression();
     binary();
     classification();
