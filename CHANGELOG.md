@@ -2,7 +2,7 @@
 
 [Installation](docs/install.md) · [User guide](docs/README.md) · [Roadmap](ROADMAP.md) · [Project history](docs/history.md)
 
-## Unreleased
+## 0.6.0
 
 - Call `LogisticRegression::new(alpha).one_vs_rest()` to fit one binary
   model per label. Existing binary calls keep their behavior. See

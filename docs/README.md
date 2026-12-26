@@ -78,8 +78,8 @@ additional starts and their effect on four grids with outliers.
 
 ## Fit one logistic model per class
 
-Run `./run examples/multiclass.rt` on `main`. The [example](../examples/multiclass.rt)
-requires a newer checkout than v0.5.1. The training rows start with
+Run `./run examples/multiclass.rt`. In the [example](../examples/multiclass.rt),
+the training rows start with
 class 91, but the fitted columns are ordered 4, 17, 91. Always read
 `model.classes()` to interpret them.
 
@@ -127,7 +127,7 @@ absolute probability difference of `1e-8`.
 
 ## When one class is rare
 
-Run `./run examples/imbalance.rt` on `main`. In this [example](../examples/imbalance.rt),
+Run `./run examples/imbalance.rt`. In this [example](../examples/imbalance.rt),
 a sensor flag appears on three healthy parts and both faulty parts in
 the training set. The other five healthy parts have no flag. The two
 models see the same rows.
