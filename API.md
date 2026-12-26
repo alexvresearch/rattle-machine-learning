@@ -35,10 +35,23 @@ even when a batch contains only unseen labels or no rows.
 | --- | --- |
 | `indices(labels)` | `Result<Vec<Option<usize>>, Error>`. Every entry is `Some(j)` on success. Any unseen label returns `Error::UnknownCategory`. |
 | `indices_or_zero(labels)` | `Vec<Option<usize>>`. Each unseen label contributes one `None` in its original position, representing a row of zeros. |
+| `dense_cells(row_count)` | Return `Some(row_count * categories().len())` without allocating, or `None` if the byte length would exceed `isize::MAX`. |
+| `expand(rows)` | Convert `&[Option<usize>]` to `Result<Matrix, Error>` in fitted column order. After the shape check, reject any index at or above the fitted width with `Error::InvalidLabel` before allocating. |
 
-Both calls use one binary search per label and store one optional index
-per row. Each index is zero-based and refers to `categories()`. See the
-[scoring example](examples/one_hot_indices.rt).
+Both index methods use one binary search per label. Each index is zero-based
+and refers to `categories()`. Use the same encoder to expand cached rows.
+The indices alone cannot identify which vocabulary produced them.
+
+`expand`, `transform` and `transform_or_zero` return `Error::Shape` for
+`2^60` cells or more, before checking indices or labels. Each `f64` takes
+eight bytes. The size check covers the signed byte limit. Compare
+`8 * cells` with your own memory budget before allocating.
+
+Given the same labels and encoder, `expand` on the output of `indices`
+agrees with `transform` whenever both succeed. The same holds for
+`indices_or_zero` and `transform_or_zero`. In each dense result, cell
+`(i, j)` is `1.0` exactly when `rows[i] == Some(j)` and `0.0` otherwise.
+See the [scoring example](examples/one_hot_indices.rt).
 
 ### Fewer columns
 

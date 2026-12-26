@@ -64,6 +64,13 @@ On `main`, use [sparse one-hot rows](../API.md#sparse-one-hot-rows) when
 you only need the active column. The [site example](../examples/one_hot_indices.rt)
 uses `indices_or_zero` to look up a weight per site. An unseen site gets
 `None` and contributes zero. Use `indices` to reject unseen sites instead.
+If a second model needs a dense table, check `sites.dense_cells(rows.len())`
+before calling `sites.expand(&rows)` on the same encoder. The example needs
+12 cells, or 96 bytes of site data. The helper checks the signed byte limit.
+Available memory depends on the machine and other allocations.
+Expansion reuses the indices without looking up the labels again.
+The example appends the site columns to a temperature column. The unseen
+site keeps its temperature of 22 and gets zeros in all three site columns.
 
 ## Choose K-means starting centers
 

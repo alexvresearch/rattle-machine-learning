@@ -6,7 +6,10 @@
 
 - Get [sparse one-hot rows](API.md#sparse-one-hot-rows) from a fitted
   `OneHotEncoder`. Use `indices` to reject unseen labels or
-  `indices_or_zero` to preserve each one as an empty row.
+  `indices_or_zero` to preserve each one as an empty row. Check the size with
+  `dense_cells` and use `expand` to turn cached indices into a dense matrix
+  without repeating the lookups. Dense one-hot operations return
+  `Error::Shape` if the byte length would exceed `isize::MAX`.
 
 - [Search named tables](docs/README.md#search-a-named-table) for a classifier
   or regressor. Relearn the schema in each fold and refit the first winner

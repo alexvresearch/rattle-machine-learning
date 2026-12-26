@@ -79,7 +79,7 @@ from the trait that they implement.
 | --- | --- |
 | [tables](tables/src/lib.rt) | A matrix always holds height times width values. `row`, `select` and `hstack` return the right cells. `validate` accepts only finite cells. |
 | [draws](draws/src/lib.rt) | Each number is the one that SplitMix64 gives for the seed. |
-| [scaling](scaling/src/lib.rt) | The learned means, scales and categories, and every cell of a transform. Sparse one-hot rows preserve input length and identify the fitted column or an unseen label. |
+| [scaling](scaling/src/lib.rt) | The learned means, scales and categories, and every cell of a transform. Sparse one-hot rows preserve input length and identify the fitted column or an unseen label. Both dense transforms and `expand` give one exactly in the selected column and zero elsewhere, including every cell of a `None` row. |
 | [scores](scores/src/lib.rt) | Every metric equals its formula. Balanced accuracy includes only labels observed in the actual rows. ROC AUC is the share of pairs that the positives win, where a tie counts half. |
 | [linear_models](linear_models/src/lib.rt) | Ridge coefficients are what the stated Givens rotations and back substitution give. Logistic loss and its gradient use the stated fixed or fold-specific weights. Convergence means every gradient component is within the tolerance. Predictions and probabilities follow from the coefficients. |
 | [One-vs-rest logistic regression](linear_models/src/multiclass.rt) | Each distinct label gets a binary fit with the training width. Predictions use the first largest linear score in ascending label order. The probability matrix uses that same order and the stated normalization. Reloading checks the label order, the component labels and the common width. |

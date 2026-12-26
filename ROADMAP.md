@@ -9,7 +9,7 @@ and separately fitted models.
 
 | Workflow | What works today | Current limit |
 | --- | --- | --- |
-| [Features](API.md#mixed-columns) | Numeric imputation and scaling, named columns and one-hot vocabularies learned inside each split. On `main`, a fitted encoder also returns [sparse one-hot rows](API.md#sparse-one-hot-rows). | Mixed pipelines still expand each string column into a dense matrix. |
+| [Features](API.md#mixed-columns) | Numeric imputation and scaling, named columns and one-hot vocabularies learned inside each split. On `main`, a fitted encoder also returns [sparse one-hot rows](API.md#sparse-one-hot-rows) and expands them on demand. | Mixed pipelines still expand each string column into a dense matrix. |
 | [Classification and regression](API.md#estimators) | Ridge, binary and [one-vs-rest logistic regression](docs/README.md#fit-one-logistic-model-per-class), exact neighbors, decision trees, seeded random forests and [squared-error boosting](API.md#gradient-boosting) | Logistic regression supports [class weights and balanced accuracy](docs/README.md#when-one-class-is-rare). Multinomial regression is unavailable. |
 | [Fewer columns](API.md#fewer-columns) | Principal component analysis with variances, ratios and the way back | Dense data only. Not a pipeline step yet. |
 | [Clustering](API.md#clustering) | K-means with farthest-first, explicit or repeated greedy k-means++ starts, inertia and silhouette scoring | Dense Euclidean data only. |
