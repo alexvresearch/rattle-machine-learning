@@ -16,7 +16,7 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, same_or_n
 from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
 from RattleIeee.Compare use eq
 from RattleIeee.Float use Float, binary64, fin, inf, is_nan, nan
-from native.List use drop, drop_of_length-le, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-set, replicate, set, take
+from native.List use drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-set-ne, get_or-set_same, length, length-append, length-set, replicate, set, take
 from std.Bool use cond, false, true
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -563,6 +563,72 @@ set-tame (cell ∷ rest) zero value small tame = grind (small, tame)
 set-tame (fin a b c ∷ rest) (suc i) value small tame = set-tame rest i value small tame
 set-tame (nan a b c ∷ rest) (suc i) value small tame = set-tame rest i value small tame
 set-tame (inf a ∷ rest) (suc i) value small tame = absurd (grind only tame)
+
+pub impl-OneHotEncoder-indices-loop-i-preserved : goal.impl-OneHotEncoder-indices-loop-i-preserved-goal
+impl-OneHotEncoder-indices-loop-i-preserved known =
+    let rows = known.indices_or_zero-rows.result in
+    let i = known.loop-i.i in
+    let at = ap (λ it. get_elem? it i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let here = read rows i known.element-value.value None at in
+    let next = known.i.is in
+    ( omega
+    , λ k early missing.
+        let cases : (k < i) ⊎ (k ≡ i) = omega only (early, next) in
+        elim cases [
+          | inl old ↦ known.loop-i.invariant.1 k old missing
+          | inr new ↦ grind only (here, new, missing, known.is_none.ensures.value, known.if-is_none.is)
+          ] )
+
+pub impl-OneHotEncoder-indices-returns-then-is_none-clause-told : goal.impl-OneHotEncoder-indices-returns-then-is_none-clause-told-goal
+impl-OneHotEncoder-indices-returns-then-is_none-clause-told known =
+    let rows = known.indices_or_zero-rows.result in
+    let labels = known.args.labels.now in
+    let i = known.loop-i.i in
+    let at = ap (λ it. get_elem? it i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let below = at_bound rows i at in
+    let here = read rows i known.element-value.value None at in
+    let missing : get_or rows i None ≡ None = grind only (here, known.is_none.ensures.value, known.if-is_none.is) in
+    let inside : i < length labels = omega only (below, known.indices_or_zero-rows.ensures.size) in
+    let label = get_or labels i (record { now = [] }) in
+    let seen = get_elem?-eq-get_or labels (record { now = [] }) inside in
+    (refl, i, label.now, seen, (known.indices_or_zero-rows.ensures.rows i label.now below seen).1 missing)
+
+pub impl-OneHotEncoder-indices_or_zero-loop-i-preserved : goal.impl-OneHotEncoder-indices_or_zero-loop-i-preserved-goal
+impl-OneHotEncoder-indices_or_zero-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let names = known.args.self.now.categories in
+    let labels = known.args.labels.now in
+    let rows = known.loop-i.rows in
+    let before = known.loop-i.invariant in
+    let long = before.long in
+    let next = known.i.is in
+    let pushed = known.push.ensures.value in
+    let index = known.find_text.result in
+    let label = known.element-labels.value.now in
+    let list : known.deref.result.now ≡ names = known.deref.ensures.value in
+    let placed : specs.Position names label index =
+      subst (λ it. specs.Position it label index) list (known.find_text.ensures.place, known.find_text.ensures.missing) in
+    let size = length-append rows [ index ] ∙ ap (◌+ 1) long in
+    let below = at_bound labels i known.element-labels.is in
+    record {
+      inside = omega only (next, below);
+      long = ap length pushed ∙ size ∙ sym next;
+      rows = subst (specs.Indexed names labels) (sym pushed) (λ k text early at.
+        let cases : (k < i) ⊎ (k ≡ i) = omega only (early, size) in
+        elim cases [
+          | inl old ↦
+              let less : k < length rows = omega only (old, long) in
+              subst (specs.Position names text) (sym (get_or-append rows [ index ] None k less))
+                (before.rows k text less at)
+          | inr new ↦
+              let same : text ≡ label = grind only (at, new, known.element-labels.is) in
+              let last : k - length rows ≡ 0 = omega only (new, long) in
+              let found : get_or (rows ++ [ index ]) k None ≡ index =
+                get_or-append_right rows [ index ] None k (omega only (new, long))
+                  ∙ ap (λ it. get_or [ index ] it None) last in
+              subst (specs.Position names text) (sym found) (subst (λ it. specs.Position names it index) (sym same) placed)
+          ]);
+    }
 
 pub impl-OneHotEncoder-encode-loop-i-init : goal.impl-OneHotEncoder-encode-loop-i-init-goal
 impl-OneHotEncoder-encode-loop-i-init known =

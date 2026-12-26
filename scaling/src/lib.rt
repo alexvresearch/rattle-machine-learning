@@ -324,6 +324,37 @@ impl OneHotEncoder {
         ensures alphabetical { texts.Alphabetical result.now }
     { &self.categories }
 
+    /// Return the active column of every row, rejecting unseen labels.
+    pub fn indices(&self, labels: &[&str]) -> Result<Vec<Option<usize>>, Error>
+        ensures size { (it : _) → result ≡ Ok it → length it ≡ length labels.now }
+        ensures rows { (it : _) → result ≡ Ok it → specs.Indexed self.now.categories labels.now it }
+        ensures told { elim result [ Err error ↦ specs.Unseen self.now.categories labels.now error | Ok it ↦ specs.Active it (length it) ] }
+    {
+        let rows = self.indices_or_zero(labels);
+        let mut i = 0usize;
+        while i < rows.len() {
+            if rows[i].is_none() {
+                return Err(Error::UnknownCategory);
+            }
+            i += 1;
+        }
+        Ok(rows)
+    }
+
+    /// One fitted column per row. An unseen label has no active column.
+    pub fn indices_or_zero(&self, labels: &[&str]) -> Vec<Option<usize>>
+        ensures size { length result ≡ length labels.now }
+        ensures rows { specs.Indexed self.now.categories labels.now result }
+    {
+        let mut rows = Vec::with_capacity(labels.len());
+        let mut i = 0usize;
+        while i < labels.len() {
+            rows.push(find_text(&self.categories, labels[i]));
+            i += 1;
+        }
+        rows
+    }
+
     /// Encode labels that were all seen in `fit`.
     pub fn transform(&self, labels: &[&str]) -> Result<Matrix, Error>
         ensures size { (it : _) → result ≡ Ok it → (it.height ≡ length labels.now) × (it.width ≡ length self.now.categories) }

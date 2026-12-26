@@ -1,0 +1,54 @@
+use learning::{Error, OneHotEncoder};
+
+fn compare_dense(enc: &OneHotEncoder, labels: &[&str]) {
+    let dense = enc.transform_or_zero(labels).unwrap();
+    let rows = enc.indices_or_zero(labels);
+    assert_eq!(dense.cols(), enc.categories().len());
+    assert_eq!(rows.len(), labels.len());
+    assert_eq!(dense.rows(), rows.len());
+    for i in 0..rows.len() {
+        for j in 0..dense.cols() {
+            let value = if rows[i] == Some(j) { 1.0 } else { 0.0 };
+            assert_eq!(dense.row(i)[j], value);
+        }
+    }
+    match enc.transform(labels) {
+        Ok(_) => assert_eq!(enc.indices(labels).unwrap(), rows),
+        Err(error) => assert_eq!(enc.indices(labels).unwrap_err(), error),
+    }
+}
+
+fn many_categories() {
+    // The equivalent dense table would contain 268,435,456 doubles.
+    let n = 16384usize;
+    let sites: Vec<String> = (0..n).map(|i| format!("site{}", 100000 + n - i)).collect();
+    let mut labels = Vec::with_capacity(n);
+    for site in &sites { labels.push(site.as_str()); }
+    let enc = OneHotEncoder::fit(&labels).unwrap();
+    assert_eq!(enc.categories().len(), n);
+    let rows = enc.indices(&labels).unwrap();
+    assert_eq!(rows.len(), n);
+    for i in 0..n {
+        assert_eq!(rows[i], Some(n - 1 - i));
+    }
+}
+
+fn main() {
+    let enc = OneHotEncoder::fit(&["west", "east", "east", "north"]).unwrap();
+    let rows = enc.indices_or_zero(&["west", "new", "other", "east", "new"]);
+    assert_eq!(rows, vec![Some(2usize), None, None, Some(0usize), None]);
+    let known = ["west", "east", "west"];
+    assert_eq!(enc.indices(&known).unwrap(), enc.indices_or_zero(&known));
+    assert_eq!(enc.indices(&["west", "new"]).unwrap_err(), Error::UnknownCategory);
+    compare_dense(&enc, &known);
+    compare_dense(&enc, &["new", "west", "other", "new", "east", "new"]);
+    compare_dense(&enc, &["new", "new"]);
+    compare_dense(&enc, &[]);
+    assert_eq!(enc.categories().len(), 3);
+    assert_eq!(enc.indices(&["north"]).unwrap(), vec![Some(1usize)]);
+    assert_eq!(OneHotEncoder::fit(&[]).unwrap_err(), Error::Empty);
+    let text = OneHotEncoder::fit(&["", "é", "a", ""]).unwrap();
+    compare_dense(&text, &["é", "", "a", "x"]);
+    many_categories();
+    println!("sparse one-hot rows match fitted columns and dense transforms");
+}

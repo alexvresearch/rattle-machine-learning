@@ -81,6 +81,24 @@ Marked names labels table =
 abbrev pub Known : List Text → List (RefValue Text) → Type 0
 Known names labels = (i : ℕ) (label : Text) → get_elem? labels i ≡ Some (record { now = label }) → Listed label names
 
+-- A present index selects the fitted name. Only unseen names have no index.
+abbrev pub Position : List Text → Text → Option ℕ → Type 0
+Position names label index =
+    ((j : ℕ) → index ≡ Some j → get_elem? names j ≡ Some label)
+      × (index ≡ None → Listed label names → ⊥)
+
+abbrev pub Indexed : List Text → List (RefValue Text) → List (Option ℕ) → Type 0
+Indexed names labels rows = (i : ℕ) (label : Text) → i < length rows
+    → get_elem? labels i ≡ Some (record { now = label }) → Position names label (get_or rows i None)
+
+abbrev pub Active : List (Option ℕ) → ℕ → Type 0
+Active rows count = (i : ℕ) → i < count → get_or rows i None ≡ None → ⊥
+
+abbrev pub Unseen : List Text → List (RefValue Text) → Error → Type 0
+Unseen names labels error =
+    (error ≡ UnknownCategory) × (i : ℕ) × (label : Text)
+      × (get_elem? labels i ≡ Some (record { now = label })) × (Listed label names → ⊥)
+
 -- ---- Fitted steps as a whole
 
 -- The scaler of a table: each column's mean and scale.
