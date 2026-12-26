@@ -87,6 +87,7 @@ shortcut `Column::categorical(&[&str])`. Tables support `rows()`, `cols()`,
 | `fit_classifier(table, y)`, `fit_regressor(table, y)` | Learn preprocessing and fit the estimator. Return a `FittedMixed` model. |
 | `cross_validate_classifier(table, y, plan)`, `cross_validate_regressor(table, y, plan)` | Fit a fresh schema per `FoldPlan` split. Return `Validation`. |
 | `backtest_classifier(table, y, plan)`, `backtest_regressor(table, y, plan)` | Fit a fresh schema per `TimePlan` window. Return `TimeValidation`. |
+| `cross_validate_regressor_with::<L>(table, y, plan)`, `backtest_regressor_with::<L>(table, y, plan)` | On `main`, use a [regression loss](#regression-losses) on each fold or window. |
 | `predict_classifier(table)`, `predict_regressor(table)` | Apply the fitted schema and predict. Input names, order and types must match training. |
 
 On `main`, the search functions in `learning::mixed` take a slice of
@@ -96,9 +97,11 @@ On `main`, the search functions in `learning::mixed` take a slice of
 | --- | --- | --- |
 | `search_classifier(candidates, table, y, plan)` | `FoldPlan` | Highest mean accuracy |
 | `search_regressor(candidates, table, y, plan)` | `FoldPlan` | Lowest mean squared error |
+| `search_regressor_with::<L, _>(candidates, table, y, plan)` | `FoldPlan` | Lowest mean [regression loss](#regression-losses) |
 | `search_time_classifier(candidates, table, y, plan)` | `TimePlan` | Highest mean accuracy |
 | `search_time_classifier_with::<S, _>(candidates, table, y, plan)` | `TimePlan` | Highest mean [classifier score](#classifier-scores) |
 | `search_time_regressor(candidates, table, y, plan)` | `TimePlan` | Lowest mean squared error |
+| `search_time_regressor_with::<L, _>(candidates, table, y, plan)` | `TimePlan` | Lowest mean [regression loss](#regression-losses) |
 
 Each candidate learns a fresh schema on the training rows of each split.
 Each fold or [time window](#time-windows) has equal weight. A category
@@ -353,6 +356,32 @@ Return `Error::LengthMismatch` for unequal lengths and `Error::Empty` for
 two empty slices. All other pairs must produce a score. Define the
 `ghost scored` relation that a successful result must satisfy. See the
 [caller test](tests/validation.rt) for a complete implementation.
+
+### Regression losses
+
+On `main`, pass a loss type from `learning::selection`. `SquaredError`
+gives the default mean squared error. `AbsoluteError` gives mean absolute
+error in the target's units. See the [delivery example](docs/README.md#choose-a-regression-loss).
+
+| Call with loss type `L` | Result |
+| --- | --- |
+| `cross_validate_regressor_with::<L, _>(estimator, x, y, plan)` | One loss per fold and predictions in original row order. |
+| `search_regressor_with::<L, _>(candidates, x, y, plan)` | Minimize mean fold loss. |
+| `backtest_regressor_with::<L, _>(estimator, x, y, plan)` | One loss per window, held-out indices and their predictions. |
+| `search_time_regressor_with::<L, _>(candidates, x, y, plan)` | Minimize mean window loss. |
+
+Each split has equal weight. Search stops on the first error, rejects
+a nonfinite mean with `Error::NonFinite` and refits the first minimum
+on all rows. For [named tables](#mixed-columns), import the two searches
+from `learning::mixed` and call the validation methods on `MixedPipeline`.
+
+To supply a loss, implement [`RegressorLoss`](model_selection/src/scoring.rt).
+`measure(actual, predicted)` receives two `&[f64]` slices for one held-out
+split and returns `Result<f64, Error>`. Success requires equal lengths.
+Define `ghost scored` for the returned value and `ghost unscored` for the
+error, using `None` on success. The [caller test](tests/regression_loss.rt)
+uses root mean squared error to rank candidates by the mean of the
+window RMSEs.
 
 ### Time windows
 

@@ -16,6 +16,10 @@
   [time window](docs/README.md#forecast-with-a-reporting-delay) and refit the
   first winner on all supplied rows.
 
+- Choose [mean absolute error or a custom loss](docs/README.md#choose-a-regression-loss)
+  for regression validation and search on matrices and named tables. Existing
+  calls still minimize mean squared error.
+
 - Choose [balanced accuracy or a custom score](docs/README.md#choose-a-classifier-score)
   for classifier validation and search across folds or time windows.
   Existing calls still use accuracy.

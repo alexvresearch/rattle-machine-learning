@@ -270,6 +270,30 @@ a named table. In the [daily inspection test](../tests/validation.rt),
 three neighbors miss the one fault each day. Balanced accuracy chooses
 one neighbor, which catches the fault and flags two good parts too.
 
+### Choose a regression loss
+
+How much should a large miss cost? In [the delivery example](../examples/choose_loss.rt),
+one neighbor predicts two delays exactly and misses the other two by six
+minutes each. Two neighbors miss by four, two, one and seven minutes.
+
+Run `./run examples/choose_loss.rt` on `main`. Both searches use the same
+four deliveries and the same two folds.
+
+| Neighbors | Mean squared error (min²) | Mean absolute error (min) |
+| --- | --- | --- |
+| 2 | **17.50** | 3.50 |
+| 1 | 18.00 | **3.00** |
+
+The default `search_regressor` picks two neighbors. If each minute of
+error costs the same, call `search_regressor_with::<AbsoluteError, _>`
+to pick one neighbor. After refitting, those two models predict delays
+of five and eight minutes for the next delivery.
+
+For a named table, import the search functions from `learning::mixed`.
+Use [`search_time_regressor_with`](../API.md#regression-losses) to compare
+forecasts on a `TimePlan`. Each window then counts once, even when
+the number of deliveries varies by day.
+
 ## Forecast with a reporting delay
 
 On `main`, run `./run examples/forecast.rt`. The [daily orders example](../examples/forecast.rt)

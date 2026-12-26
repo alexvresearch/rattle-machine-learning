@@ -88,7 +88,7 @@ from the trait that they implement.
 | [cluster_models](cluster_models/src/lib.rt) | The centers come from the reported number of Lloyd steps. The starting rows are the ones that greedy k-means++ or farthest-first picks. Each row has the first of its nearest centers. Inertia is the sum of the squared distances. The silhouette score equals its formula. |
 | [tree_models](tree_models/src/lib.rt) | Each split is the best one among the columns that were tried. Leaves hold the class shares or the mean of their rows. Forests combine their trees as stated. |
 | [Gradient boosting](tree_models/src/boosting.rt) | Every tree fits the residuals from earlier rounds. Training and prediction update the running value in tree order with binary64 arithmetic. Errors identify a failed input check or a nonfinite step after successful earlier rounds. The contract makes no claim about loss reduction, convergence or prediction quality. |
-| [model_selection](model_selection/src/lib.rt) | Each row is tested once over all folds. Stratified folds differ by at most one row per class. Groups stay whole. The largest is placed first, and each goes to the smallest fold so far. Time windows train only on earlier periods. Predictions use training rows from the corresponding split. Classifier scores satisfy the chosen score relation on held-out labels and predictions. Search returns the first best candidate and refits it on all supplied rows. |
+| [model_selection](model_selection/src/lib.rt) | Each row is tested once over all folds. Stratified folds differ by at most one row per class. Groups stay whole. The largest is placed first, and each goes to the smallest fold so far. Time windows train only on earlier periods. Predictions use training rows from the corresponding split. Classifier scores and regression losses satisfy the chosen relation on held-out targets and predictions. Search returns the first best candidate and refits it on all supplied rows. |
 | [pipelines](pipelines/src/lib.rt), [mixed_tables](mixed_tables/src/lib.rt) | Each fold or time window learns numeric statistics and category vocabularies from its training rows alone. Search scores each such fit on the held-out rows and refits the winning schema and estimator on all rows. Every cell of a transformed table is stated. Column names are all different. |
 | [wire](wire/src/lib.rt) and saved models | The exact bytes that are written. A file that loads is a model that saves as the same bytes. |
 
@@ -117,6 +117,7 @@ Example, test and benchmark programs compile with `--unproved`. See
 the [split tests](tests/split.rt), [time and group tests](tests/time.rt),
 [mixed backtests](tests/mixed_time.rt), named table searches over
 [folds](tests/mixed_search.rt) and [time windows](tests/mixed_time_search.rt),
-[caller-defined scores](tests/validation.rt) and the
+[caller-defined scores](tests/validation.rt), [regression losses](tests/regression_loss.rt)
+and the
 [worker-count checks](examples/integrations/train.rt).
 

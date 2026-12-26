@@ -1,0 +1,24 @@
+// Predict a delivery delay in minutes from the distance to the depot.
+use learning::{Matrix, RegressorModel};
+use learning::neighbors::KNeighborsRegressor;
+use learning::selection::{AbsoluteError, FoldPlan, search_regressor, search_regressor_with};
+
+fn main() {
+    let distance = Matrix::new(4, 1, vec![1., 11., 2., 12.]).unwrap();
+    let delay = [0., 2., 0., 8.];
+    let folds = FoldPlan::k_fold(4, 2).unwrap();
+    let k = [2usize, 1];
+    let choices = [KNeighborsRegressor::new(k[0]), KNeighborsRegressor::new(k[1])];
+
+    let mse = search_regressor(&choices, &distance, &delay, &folds).unwrap();
+    let mae = search_regressor_with::<AbsoluteError, _>(&choices, &distance, &delay, &folds).unwrap();
+    println!("squared error   k={}  {:.2} min²", k[mse.best_index], mse.mean_scores[mse.best_index]);
+    println!("absolute error  k={}  {:.2} min", k[mae.best_index], mae.mean_scores[mae.best_index]);
+    assert_eq!(k[mse.best_index], 2);
+    assert_eq!(k[mae.best_index], 1);
+
+    // Both winners have been refitted on all four deliveries.
+    let next = Matrix::new(1, 1, vec![12.5]).unwrap();
+    println!("next delivery   {:.1} or {:.1} min",
+             mse.model.predict(&next).unwrap()[0], mae.model.predict(&next).unwrap()[0]);
+}
