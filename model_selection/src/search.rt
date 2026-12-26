@@ -1,17 +1,18 @@
 //! The best of several candidates, fitted on all rows.
 
-use crate::{backtest_classifier_with, backtest_regressor, cross_validate_classifier_with, cross_validate_regressor};
-use crate::{Accuracy, ClassifierScore, FoldPlan, TimePlan};
+use crate::{backtest_classifier_with, backtest_regressor, evaluate};
+use crate::{Accuracy, ClassifierScore, FoldPlan, Judge, Samples, SquaredError, TimePlan};
 use tables::{Classifier, Error, Matrix, Regressor};
 
 ghost { from Prim.Native.Nat use ◌<◌ };
 ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
 ghost { from Rattle.tables.specs use needs };
 ghost { from Rattle.tables.types use NonFinite };
-ghost { from RattleGenerated.Prelude use Err, None, Ok, Some, ⊤ };
+ghost { use Rattle.tables.types as tables_types };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Option, Some, ⊤ };
 ghost { from native.List use get_elem?, length };
 ghost { from std.Bool use false, true };
-ghost { from std.List use [], ◌∷◌, ◌++◌ };
+ghost { from std.List use List, [], ◌∷◌, ◌++◌ };
 ghost { use Rattle.model_selection.specs.Scoring as meaning };
 
 #[derive(Debug, Clone, Drop)]
@@ -52,6 +53,78 @@ impl Race {
         self.scores.push(score);
         Ok(())
     }
+}
+
+/// Fit the selected candidate on the original input, including any preprocessing.
+pub trait Refit<X, T> {
+    type Fitted: Drop;
+    ghost fits: { Self → X → List T → Self-Fitted → Type 0 };
+    ghost refuses: { Self → X → List T → Option tables_types.Error → Type 0 };
+
+    fn refit(&self, x: &X, y: &[T]) -> Result<Self::Fitted, Error>
+        ensures fitted { (it : _) → result ≡ Ok it → fits self.now x.now y.now it }
+        ensures told { meaning.Told (refuses self.now x.now y.now) result };
+}
+
+impl<E: Classifier> Refit<Matrix, usize> for E {
+    type Fitted = E::Model;
+    ghost fits = { E-Classifier.fits };
+    ghost refuses = { E-Classifier.refuses };
+
+    fn refit(&self, x: &Matrix, y: &[usize]) -> Result<Self::Fitted, Error> {
+        self.fit(x, y)
+    }
+}
+
+impl<E: Regressor> Refit<Matrix, f64> for E {
+    type Fitted = E::Model;
+    ghost fits = { E-Regressor.fits };
+    ghost refuses = { E-Regressor.refuses };
+
+    fn refit(&self, x: &Matrix, y: &[f64]) -> Result<Self::Fitted, Error> {
+        self.fit(x, y)
+    }
+}
+
+/// Rank candidates by mean fold score and refit the first winner on all rows.
+pub fn search_folds<J: Judge<E, X, T>, E: Refit<X, T>, X: Samples + Drop, T: Copy>(
+    candidates: &[E], x: &X, y: &[T], plan: &FoldPlan, maximize: bool,
+)
+    -> Result<SearchResult<E::Fitted>, Error>
+    panics_only_if { ⊤ }
+    ensures best { (it : _) → result ≡ Ok it → it.best_index < length candidates.now }
+    ensures winner {
+        (it : _) → result ≡ Ok it
+          → (length it.mean_scores ≡ length candidates.now) × meaning.Winner maximize it.mean_scores it.best_index
+    }
+    ensures ranked {
+        (it : _) → result ≡ Ok it
+          → meaning.Ranked
+              (λ candidate found.
+                meaning.Evaluated X-Samples.picks J-Judge.judged J-Judge.scored candidate x.now y.now plan.now found)
+              (λ found. found.scores) candidates.now it.mean_scores
+    }
+    ensures fitted {
+        (it : _) (candidate : _) → result ≡ Ok it → get_elem? candidates.now it.best_index ≡ Some candidate
+          → E-Refit.fits candidate x.now y.now it.model
+    }
+    ensures told {
+        meaning.Told (meaning.Unsearched maximize
+          (λ candidate.
+            meaning.Unevaluated X-Samples.counted X-Samples.picks X-Samples.misses
+              J-Judge.judged J-Judge.fails J-Judge.unscored candidate x.now y.now plan.now)
+          (λ candidate found.
+            meaning.Evaluated X-Samples.picks J-Judge.judged J-Judge.scored candidate x.now y.now plan.now found)
+          (λ found. found.scores) (λ candidate. E-Refit.refuses candidate x.now y.now) candidates.now) result
+    }
+{
+    if candidates.len() == 0 { return Err(Error::Empty); }
+    let mut race = Race::new(maximize);
+    while race.scores.len() < candidates.len() {
+        race.enter(evaluate::<J, _, _, _>(&candidates[race.scores.len()], x, y, plan)?.mean_score())?;
+    }
+    let model = candidates[race.best].refit(x, y)?;
+    Ok(SearchResult { best_index: race.best, mean_scores: race.scores, model })
 }
 
 /// Maximize mean fold accuracy. Refit the first winner on all supplied rows.
@@ -119,13 +192,7 @@ pub fn search_classifier_with<S: ClassifierScore, E: Classifier>(candidates: &[E
           (λ found. found.scores) (λ candidate. E-Classifier.refuses candidate x.now y.now) candidates.now) result
     }
 {
-    if candidates.len() == 0 { return Err(Error::Empty); }
-    let mut race = Race::new(true);
-    while race.scores.len() < candidates.len() {
-        race.enter(cross_validate_classifier_with::<S, _>(&candidates[race.scores.len()], x, y, plan)?.mean_score())?;
-    }
-    let model = candidates[race.best].fit(x, y)?;
-    Ok(SearchResult { best_index: race.best, mean_scores: race.scores, model })
+    search_folds::<S, _, _, _>(candidates, x, y, plan, true)
 }
 
 /// Minimize mean fold MSE. Refit the first winner on all supplied rows.
@@ -169,13 +236,7 @@ pub fn search_regressor<E: Regressor>(candidates: &[E], x: &Matrix, y: &[f64], p
           ]
     }
 {
-    if candidates.len() == 0 { return Err(Error::Empty); }
-    let mut race = Race::new(false);
-    while race.scores.len() < candidates.len() {
-        race.enter(cross_validate_regressor(&candidates[race.scores.len()], x, y, plan)?.mean_score())?;
-    }
-    let model = candidates[race.best].fit(x, y)?;
-    Ok(SearchResult { best_index: race.best, mean_scores: race.scores, model })
+    search_folds::<SquaredError, _, _, _>(candidates, x, y, plan, false)
 }
 
 /// Maximize mean forward accuracy. Refit the first winner on all supplied rows.

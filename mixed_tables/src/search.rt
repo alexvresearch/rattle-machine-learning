@@ -1,0 +1,109 @@
+//! Model selection with fold-local preprocessing for named columns.
+
+use crate::{FittedMixed, MixedPipeline, Table};
+use model_selection::{search_folds, Accuracy, FoldPlan, Refit, SearchResult, SquaredError};
+use tables::{Classifier, Error, Regressor};
+
+ghost { use Rattle.model_selection.specs.Scoring as meaning };
+ghost { from Prim.Native.Nat use ◌<◌ };
+ghost { from RattleGenerated.Prelude use Ok, Some, ⊤ };
+ghost { from native.List use get_elem?, length };
+ghost { from std.Bool use false, true };
+
+impl<E: Classifier> Refit<Table, usize> for MixedPipeline<E> {
+    type Fitted = FittedMixed<E::Model>;
+    ghost fits = { specs.Trained E-Classifier.fits };
+    ghost refuses = { specs.Unfitted E-Classifier.refuses };
+
+    fn refit(&self, x: &Table, y: &[usize]) -> Result<Self::Fitted, Error>
+        panics_only_if { ⊤ }
+    {
+        self.fit_classifier(x, y)
+    }
+}
+
+impl<E: Regressor> Refit<Table, f64> for MixedPipeline<E> {
+    type Fitted = FittedMixed<E::Model>;
+    ghost fits = { specs.Trained E-Regressor.fits };
+    ghost refuses = { specs.Unfitted E-Regressor.refuses };
+
+    fn refit(&self, x: &Table, y: &[f64]) -> Result<Self::Fitted, Error>
+        panics_only_if { ⊤ }
+    {
+        self.fit_regressor(x, y)
+    }
+}
+
+/// Maximize mean fold accuracy. Learn the schema separately per fold and
+/// refit the first winner, including its schema, on all rows.
+pub fn search_classifier<E: Classifier>(
+    candidates: &[MixedPipeline<E>], x: &Table, y: &[usize], plan: &FoldPlan,
+)
+    -> Result<SearchResult<FittedMixed<E::Model>>, Error>
+    panics_only_if { ⊤ }
+    ensures best { (it : _) → result ≡ Ok it → it.best_index < length candidates.now }
+    ensures winner {
+        (it : _) → result ≡ Ok it
+          → (length it.mean_scores ≡ length candidates.now) × meaning.Winner true it.mean_scores it.best_index
+    }
+    ensures ranked {
+        (it : _) → result ≡ Ok it
+          → meaning.Ranked
+              (λ candidate found.
+                meaning.Evaluated specs.Picked (specs.Apart E-Classifier.fits E-Model-ClassifierModel.predicts) meaning.Right candidate x.now y.now plan.now found)
+              (λ found. found.scores) candidates.now it.mean_scores
+    }
+    ensures fitted {
+        (it : _) (candidate : _) → result ≡ Ok it → get_elem? candidates.now it.best_index ≡ Some candidate
+          → specs.Trained E-Classifier.fits candidate x.now y.now it.model
+    }
+    ensures told {
+        meaning.Told (meaning.Unsearched true
+          (λ candidate.
+            meaning.Unevaluated specs.Rows specs.Picked specs.Unpicked
+              (specs.Apart E-Classifier.fits E-Model-ClassifierModel.predicts)
+              (specs.Barred E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare candidate x.now y.now plan.now)
+          (λ candidate found.
+            meaning.Evaluated specs.Picked (specs.Apart E-Classifier.fits E-Model-ClassifierModel.predicts) meaning.Right candidate x.now y.now plan.now found)
+          (λ found. found.scores) (λ candidate. specs.Unfitted E-Classifier.refuses candidate x.now y.now) candidates.now) result
+    }
+{
+    search_folds::<Accuracy, _, _, _>(candidates, x, y, plan, true)
+}
+
+/// Minimize mean fold squared error. Learn the schema separately per fold and
+/// refit the first winner, including its schema, on all rows.
+pub fn search_regressor<E: Regressor>(
+    candidates: &[MixedPipeline<E>], x: &Table, y: &[f64], plan: &FoldPlan,
+)
+    -> Result<SearchResult<FittedMixed<E::Model>>, Error>
+    panics_only_if { ⊤ }
+    ensures best { (it : _) → result ≡ Ok it → it.best_index < length candidates.now }
+    ensures winner {
+        (it : _) → result ≡ Ok it
+          → (length it.mean_scores ≡ length candidates.now) × meaning.Winner false it.mean_scores it.best_index
+    }
+    ensures ranked {
+        (it : _) → result ≡ Ok it
+          → meaning.Ranked
+              (λ candidate found.
+                meaning.Evaluated specs.Picked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off candidate x.now y.now plan.now found)
+              (λ found. found.scores) candidates.now it.mean_scores
+    }
+    ensures fitted {
+        (it : _) (candidate : _) → result ≡ Ok it → get_elem? candidates.now it.best_index ≡ Some candidate
+          → specs.Trained E-Regressor.fits candidate x.now y.now it.model
+    }
+    ensures told {
+        meaning.Told (meaning.Unsearched false
+          (λ candidate.
+            meaning.Unevaluated specs.Rows specs.Picked specs.Unpicked
+              (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts)
+              (specs.Barred E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) meaning.NoError candidate x.now y.now plan.now)
+          (λ candidate found.
+            meaning.Evaluated specs.Picked (specs.Apart E-Regressor.fits E-Model-RegressorModel.predicts) meaning.Off candidate x.now y.now plan.now found)
+          (λ found. found.scores) (λ candidate. specs.Unfitted E-Regressor.refuses candidate x.now y.now) candidates.now) result
+    }
+{
+    search_folds::<SquaredError, _, _, _>(candidates, x, y, plan, false)
+}

@@ -1,0 +1,84 @@
+use learning::Error;
+use learning::linear::LogisticRegression;
+use learning::mixed::{search_classifier, search_regressor, Column, FittedMixed, MixedPipeline, Table};
+use learning::neighbors::{KNeighborsClassifier, KNeighborsClassifierModel, KNeighborsRegressor};
+use learning::persistence::Snapshot;
+use learning::selection::FoldPlan;
+
+fn vocabulary() {
+    let x = Table::new(vec![
+        ("region", Column::categorical(&["north", "east", "west", "east", "west", "west"])),
+    ]).unwrap();
+    let y = [9usize, 4, 9, 4, 9, 9];
+    let folds = FoldPlan::k_fold(6, 3).unwrap();
+    let strict = MixedPipeline::new(KNeighborsClassifier::new(1));
+    // The second candidate must fail on "north" even after the first succeeds.
+    let candidates = [strict.clone().ignore_unknown(), strict];
+    assert_eq!(search_classifier(&candidates, &x, &y, &folds).unwrap_err(), Error::UnknownCategory);
+    let found = search_classifier(&candidates[..1], &x, &y, &folds).unwrap();
+    assert_eq!(found.model.schema().width(), 3);
+    assert_eq!(found.model.predict_classifier(&x).unwrap(), y.to_vec());
+    assert_eq!(search_classifier(&candidates[..0], &x, &y, &folds).unwrap_err(), Error::Empty);
+    assert_eq!(search_classifier(&candidates, &x, &y[..5], &folds).unwrap_err(), Error::LengthMismatch);
+    let wrong = FoldPlan::k_fold(5, 2).unwrap();
+    assert_eq!(search_classifier(&candidates, &x, &y, &wrong).unwrap_err(), Error::InvalidSplit);
+}
+
+fn rank_and_refit() {
+    let x = Table::new(vec![
+        ("zone", Column::categorical(&["A", "A", "B", "A", "B", "B"])),
+        ("price", Column::Numeric(vec![0., 1., 2., f64::NAN, 3., 4.])),
+    ]).unwrap();
+    let y = [0usize, 0, 1, 1, 0, 1];
+    let folds = FoldPlan::k_fold(6, 2).unwrap();
+    let make = |k| MixedPipeline::new(KNeighborsClassifier::new(k)).impute();
+    let candidates = [make(3), make(1), make(1).ignore_unknown()];
+    let result = search_classifier(&candidates, &x, &y, &folds).unwrap();
+    // Impute with 3.5 and 1 on the two training sets. Using 2 on both would
+    // lower the 1-neighbor score to 1/6 and select 3 neighbors instead.
+    assert_eq!(result.mean_scores, vec![1. / 3., 0.5, 0.5]);
+    assert_eq!(result.best_index, 1);
+    assert!(!result.model.schema().ignores_unknown());
+    assert_eq!(result.model.schema().imputer().unwrap().means(), &[2.]);
+    let bytes = result.model.to_bytes();
+    assert_eq!(bytes, candidates[1].fit_classifier(&x, &y).unwrap().to_bytes());
+    let loaded = FittedMixed::<KNeighborsClassifierModel>::from_bytes(&bytes).unwrap();
+    assert_eq!(loaded.predict_classifier(&x).unwrap(), y.to_vec());
+}
+
+fn refit_error() {
+    // Each training fold has two labels, but the final fit has three.
+    let x = Table::new(vec![("age", Column::Numeric(vec![0., 1., 2., 3., 4., 5.]))]).unwrap();
+    let y = [2usize, 2, 4, 4, 8, 8];
+    let folds = FoldPlan::k_fold(6, 3).unwrap();
+    let candidate = MixedPipeline::new(LogisticRegression::new(1.));
+    assert!(candidate.cross_validate_classifier(&x, &y, &folds).is_ok());
+    assert_eq!(search_classifier(&[candidate], &x, &y, &folds).unwrap_err(), Error::InvalidLabel);
+}
+
+fn regression() {
+    let x = Table::new(vec![
+        ("region", Column::categorical(&["north", "east", "west", "east", "west", "west"])),
+        ("price", Column::Numeric(vec![9., 1., 8., 1., 8., 9.])),
+    ]).unwrap();
+    let y = [6., 0., 6., 0., 6., 6.];
+    let folds = FoldPlan::k_fold(6, 3).unwrap();
+    let make = |k| MixedPipeline::new(KNeighborsRegressor::new(k)).standardize();
+    assert_eq!(search_regressor(&[make(1)], &x, &y, &folds).unwrap_err(), Error::UnknownCategory);
+    let candidates = [make(3).ignore_unknown(), make(1).ignore_unknown()];
+    let result = search_regressor(&candidates, &x, &y, &folds).unwrap();
+    assert!((result.mean_scores[0] - 20. / 3.).abs() < 1e-12);
+    assert_eq!(result.mean_scores[1], 0.);
+    assert_eq!(result.best_index, 1);
+    assert_eq!(result.model.schema().width(), 4);
+    assert_eq!(result.model.schema().scaler().unwrap().means(), &[6.]);
+    assert_eq!(result.model.predict_regressor(&x).unwrap(), y.to_vec());
+}
+
+fn main() {
+    vocabulary();
+    rank_and_refit();
+    refit_error();
+    regression();
+    println!("named table search ok");
+}
