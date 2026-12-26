@@ -13,6 +13,11 @@ from Rattle.tables.specs use finite_fault, fit_fault, or_next, tabled, width_fau
 from Rattle.tables.types use Error, Matrix
 from Rattle.tables.types.Error use InvalidLabel, InvalidModel, InvalidParameter, NoConvergence, NonFinite, Shape, Singular
 from Rattle.linear_models.types use LogisticModel, LogisticRegression, Ridge, RidgeModel
+from Rattle.linear_models.types use multiclass-OneVsRestLogistic as OvR, multiclass-OneVsRestModel as OvRModel
+use Rattle.counting.specs as counting
+use Rattle.numeric.specs as numbers
+from Rattle.tables.specs use first_fault, InTurn
+from std.Logic use ◌↔◌
 from Rattle.numeric.specs use item, linear, number, row_of
 from Rattle.numeric.specs use zero as nought
 from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
@@ -326,6 +331,7 @@ logistic_labelled self x y fault =
 abbrev pub logistic_fits : LogisticRegression → Matrix → List ℕ → LogisticModel → Type 0
 logistic_fits self x y model =
     (low : ℕ) × (high : ℕ) × (rounds : ℕ) × (converged : Bool)
+      × (length model.linear.coefficients ≡ x.width)
       × (model.classes ≡ low ∷ high ∷ [])
       × TwoLabels y low high
       × (model.training ≡ Some (rounds, converged))
@@ -388,3 +394,142 @@ weigh_logistic (Some it) = classes_fault it.1.1 it.1.0 it.0
 
 abbrev pub logistic_bytes_fault : List ℕ → Option Error
 logistic_bytes_fault bytes = weigh_logistic (read_logistic bytes)
+
+-- ---- One versus rest
+
+abbrev pub Classes : List ℕ → List ℕ → Type 0
+Classes classes y = counting.Ascending classes × ((label : ℕ) → counting.Among label classes ↔ counting.Among label y)
+
+abbrev pub Width : ℕ → List LogisticModel → Type 0
+Width width models = (i : ℕ) (model : LogisticModel) → get_elem? models i ≡ Some model → length model.linear.coefficients ≡ width
+
+-- Each classifier recognizes membership in its class as 1 and nonmembership as 0.
+abbrev pub Binary : List LogisticModel → Type 0
+Binary models = (i : ℕ) (model : LogisticModel) → get_elem? models i ≡ Some model
+    → (get_or model.classes 0 0 ≡ 0) × (get_or model.classes 1 0 ≡ 1)
+
+-- A one exactly where this label occurs, in the original row order.
+abbrev pub indicators : List ℕ → ℕ → ℕ → List ℕ
+indicators y label zero = []
+indicators y label (suc n) = indicators y label n ++ [ cond (eqb (get_or y n 0) label) 1 0 ]
+
+abbrev pub target : List ℕ → List ℕ → ℕ → List ℕ
+target y classes c = indicators y (get_or classes c 0) (length y)
+
+abbrev pub Fitted : OvR → Matrix → List ℕ → List ℕ → List LogisticModel → Type 0
+Fitted self x y classes models =
+    (i : ℕ) (model : LogisticModel) → get_elem? models i ≡ Some model
+      → logistic_fits self.solver x (target y classes i) model
+
+abbrev pub multiclass_fits : OvR → Matrix → List ℕ → OvRModel → Type 0
+multiclass_fits self x y model =
+    Classes model.classes y × (model.width ≡ x.width) × Fitted self x y model.classes model.models
+
+abbrev pub binary_refuses : OvR → Matrix → List ℕ → List ℕ → ℕ → Option Error → Type 0
+binary_refuses self x y classes c None =
+    logistic_refuses self.solver x (target y classes c) None
+      × ((model : LogisticModel) × logistic_fits self.solver x (target y classes c) model)
+binary_refuses self x y classes c (Some error) = logistic_refuses self.solver x (target y classes c) (Some error)
+
+abbrev pub multiclass_refuses : OvR → Matrix → List ℕ → Option Error → Type 0
+multiclass_refuses self x y =
+    After (logistic_checks self.solver x y) (λ fault.
+      (classes : List ℕ) × Classes classes y
+        × After (needs (ltb 1 (length classes)) InvalidLabel)
+            (InTurn (binary_refuses self x y classes) (length classes)) fault)
+
+abbrev pub margin : OvRModel → List Float → ℕ → Float
+margin self row c =
+    elim (get_elem? self.models c) [
+      | None ↦ nought
+      | Some model ↦ linear (number model.linear.intercept) model.linear.coefficients row
+      ]
+
+abbrev pub margins : OvRModel → List Float → ℕ → List Float
+margins self row zero = []
+margins self row (suc c) = margins self row c ++ [ margin self row c ]
+
+abbrev pub row_scores : OvRModel → List Float → List Float
+row_scores self row = margins self row (length self.models)
+
+abbrev pub row_fault : OvRModel → List Float → Option Error
+row_fault self row = finite_fault (tabled (margin self row) 0 (length self.models))
+
+abbrev pub query_fault : OvRModel → Matrix → ℕ → Option Error
+query_fault self x i = row_fault self (row_of x.width x.values i)
+
+abbrev pub multiclass_fault : OvRModel → Matrix → Option Error
+multiclass_fault self x = or_next (width_fault self.width x) (first_fault (query_fault self x) 0 x.height)
+
+abbrev pub Chosen : OvRModel → Matrix → ℕ → ℕ → Type 0
+Chosen self x i label =
+    (best : ℕ) × (best < length self.classes)
+      × numbers.First numbers.smaller (item (row_scores self (row_of x.width x.values i))) (length self.classes) best
+      × (get_elem? self.classes best ≡ Some label)
+
+abbrev pub multiclass_predicts : OvRModel → Matrix → List ℕ → Type 0
+multiclass_predicts self x labels =
+    (i : ℕ) → i < x.height → Chosen self x i (get_or labels i 0)
+
+-- Imported components carry their own validated weights and intercepts.
+abbrev pub saved_width : List LogisticModel → ℕ
+saved_width [] = 0
+saved_width (first ∷ _) = length first.linear.coefficients
+
+abbrev pub Member : List ℕ → ℕ → ℕ → LogisticModel → Type 0
+Member classes width i model =
+    (length model.linear.coefficients ≡ width)
+      × (get_or model.classes 0 0 ≡ 0) × (get_or model.classes 1 0 ≡ 1)
+      × (0 < i → get_or classes (i - 1) 0 < get_or classes i 0)
+
+abbrev pub Checked : List ℕ → List LogisticModel → ℕ → Type 0
+Checked classes models count =
+    (i : ℕ) (model : LogisticModel) → i < count → get_elem? models i ≡ Some model
+      → Member classes (saved_width models) i model
+
+abbrev pub Compatible : List ℕ → List LogisticModel → Type 0
+Compatible classes models =
+    (1 < length classes) × (length models ≡ length classes) × Checked classes models (length models)
+
+-- Normalize exp(log(sigmoid(score)) - log(sigmoid(maximum))) in column order.
+abbrev pub relative : Float → Float → Float
+relative reference score = core.exp_model.exp64 (sub binary64 reference (cost true (number score)))
+
+abbrev pub weight_at : List Float → ℕ → Float
+weight_at scores c =
+    relative (cost true (number (item scores (numbers.pick numbers.smaller (item scores) (length scores))))) (item scores c)
+
+abbrev pub sum_weights : List Float → ℕ → Float
+sum_weights scores zero = nought
+sum_weights scores (suc c) = add binary64 (sum_weights scores c) (weight_at scores c)
+
+abbrev pub share : List Float → ℕ → Float
+share scores c = div binary64 (weight_at scores c) (sum_weights scores (length scores))
+
+abbrev pub shares : List Float → ℕ → List Float
+shares scores zero = []
+shares scores (suc c) = shares scores c ++ [ share scores c ]
+
+abbrev pub distribution : List Float → List Float
+distribution scores = shares scores (length scores)
+
+abbrev pub distribution_fault : List Float → Option Error
+distribution_fault scores = finite_fault (tabled (share scores) 0 (length scores))
+
+abbrev pub probability_fault : OvRModel → List Float → Option Error
+probability_fault self row = or_next (row_fault self row) (distribution_fault (row_scores self row))
+
+abbrev pub probabilities : OvRModel → Matrix → ℕ → List Float
+probabilities self x zero = []
+probabilities self x (suc i) =
+    probabilities self x i ++ distribution (row_scores self (row_of x.width x.values i))
+
+abbrev pub batch_fault : OvRModel → Matrix → ℕ → Option Error
+batch_fault self x i = probability_fault self (row_of x.width x.values i)
+
+abbrev pub proba_fault : OvRModel → Matrix → Option Error
+proba_fault self x =
+    or_next (width_fault self.width x)
+      (or_next (needs (ltb (x.height * length self.classes) (2 ^ 64)) Shape)
+        (or_next (first_fault (batch_fault self x) 0 x.height)
+          (Rattle.tables.specs.new_fault x.height (length self.classes) (probabilities self x x.height))))

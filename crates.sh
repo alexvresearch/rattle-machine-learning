@@ -6,7 +6,7 @@ numeric
 tables counting
 wire tables
 scaling counting,numeric,tables
-linear_models numeric,tables,wire,matrices,squares
+linear_models counting,numeric,tables,wire,matrices,squares
 reductions numeric,scaling,tables,matrices,spectra
 scores counting,numeric,tables
 neighbor_models counting,numeric,tables,wire

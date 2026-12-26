@@ -1,0 +1,229 @@
+//! One binary logistic regression per class.
+
+use crate::{Float, LogisticModel, LogisticRegression, cost, float, settings_fine};
+use numeric::{largest, linear, plain};
+use tables::{Classifier, ClassifierModel, Error, Matrix};
+
+ghost { use Rattle.counting.specs as counts };
+ghost { from Prim.Native.Nat use ◌<◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use length };
+ghost { from Rattle.tables.types use InvalidModel };
+ghost { from std.Path use ◌≡◌ };
+
+/// Fit each label against all other labels, using the same solver settings.
+#[derive(Clone, Debug, Drop)]
+pub struct OneVsRestLogistic {
+    solver: LogisticRegression,
+}
+
+impl LogisticRegression {
+    /// Switch from a single binary fit to one fit per observed class.
+    pub fn one_vs_rest(self) -> OneVsRestLogistic
+        ensures { result.solver ≡ self }
+    { OneVsRestLogistic { solver: self } }
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct OneVsRestModel {
+    classes: Vec<usize>,
+    models: Vec<LogisticModel>,
+    width: usize,
+    ghost many: { 1 < length classes },
+    ghost paired: { length models ≡ length classes },
+    ghost same: { specs.Width width models },
+    ghost ascending: { counts.Ascending classes },
+    ghost binary: { specs.Binary models },
+}
+
+fn indicators(y: &[usize], label: usize) -> Vec<usize>
+    ensures { result ≡ specs.indicators y.now label (length y.now) }
+{
+    let mut out = Vec::with_capacity(y.len());
+    let mut i = 0usize;
+    while i < y.len() {
+        out.push(if y[i] == label { 1 } else { 0 });
+        i += 1;
+    }
+    out
+}
+
+impl Classifier for OneVsRestLogistic {
+    type Model = OneVsRestModel;
+    ghost fits = { specs.multiclass_fits };
+    ghost refuses = { specs.multiclass_refuses };
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<OneVsRestModel, Error> {
+        x.check_fit(y.len())?;
+        if !settings_fine(self.solver.alpha, self.solver.max_iter, self.solver.tolerance) {
+            return Err(Error::InvalidParameter);
+        }
+        let classes = counting::distinct(y);
+        if classes.len() < 2 {
+            return Err(Error::InvalidLabel);
+        }
+        let mut models = Vec::with_capacity(classes.len());
+        let mut i = 0usize;
+        while i < classes.len() {
+            let target = indicators(y, classes[i]);
+            models.push(self.solver.fit(x, &target)?);
+            i += 1;
+        }
+        Ok(OneVsRestModel { classes, models, width: x.cols() })
+    }
+}
+
+impl OneVsRestModel {
+    /// Original labels, in increasing order.
+    pub fn classes(&self) -> &[usize]
+        ensures { result.now ≡ self.now.classes }
+    { &self.classes }
+
+    /// Entry i predicts membership of classes()[i]. Inspect each fit's convergence here.
+    pub fn models(&self) -> &[LogisticModel]
+        ensures { result.now ≡ self.now.models }
+    { &self.models }
+
+    /// Pair ascending labels with 0/1 logistic models in the same order.
+    pub fn from_parts(classes: Vec<usize>, models: Vec<LogisticModel>) -> Result<Self, Error>
+        ensures kept {
+            (it : _) → result ≡ Ok it
+              → (it.classes ≡ classes) × (it.models ≡ models) × (it.width ≡ specs.saved_width models)
+        }
+        ensures checked {
+            elim result [
+              | Err error ↦ (error ≡ InvalidModel) × (specs.Compatible classes models → ⊥)
+              | Ok _ ↦ specs.Compatible classes models
+              ]
+        }
+    {
+        if classes.len() < 2 || models.len() != classes.len() {
+            return Err(Error::InvalidModel);
+        }
+        let width = models[0].coefficients().len();
+        let mut i = 0usize;
+        while i < models.len() {
+            let model = &models[i];
+            let pair = model.classes();
+            if pair[0] != 0 || pair[1] != 1 || model.coefficients().len() != width {
+                return Err(Error::InvalidModel);
+            }
+            if i > 0 && classes[i - 1] >= classes[i] {
+                return Err(Error::InvalidModel);
+            }
+            i += 1;
+        }
+        Ok(Self { classes, models, width })
+    }
+
+    fn scores(&self, row: &[f64]) -> Result<Vec<f64>, Error>
+        requires right { length row.now ≡ self.now.width }
+        ensures exact { (it : _) → result ≡ Ok it → it ≡ specs.row_scores self.now row.now }
+        ensures long { (it : _) → result ≡ Ok it → length it ≡ length self.now.classes }
+        ensures told { elim result [ Err error ↦ specs.row_fault self.now row.now ≡ Some error | Ok _ ↦ specs.row_fault self.now row.now ≡ None ] }
+    {
+        let mut scores = Vec::with_capacity(self.models.len());
+        let mut c = 0usize;
+        while c < self.models.len() {
+            let model = &self.models[c];
+            let score = linear(model.intercept(), model.coefficients(), row);
+            if !score.is_finite() {
+                return Err(Error::NonFinite);
+            }
+            scores.push(score);
+            c += 1;
+        }
+        Ok(scores)
+    }
+}
+
+impl ClassifierModel for OneVsRestModel {
+    ghost predicts = { specs.multiclass_predicts };
+    ghost refuses = { λ self x fault. specs.multiclass_fault self x ≡ fault };
+
+    /// Take the largest linear score. Ties go to the smallest label.
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
+        x.check_width(self.width)?;
+        let mut out = Vec::with_capacity(x.rows());
+        let mut i = 0usize;
+        while i < x.rows() {
+            let scores = self.scores(x.row(i))?;
+            out.push(self.classes[largest(&scores)]);
+            i += 1;
+        }
+        Ok(out)
+    }
+}
+
+// Scale every sigmoid by the largest sigmoid before normalizing. The largest
+// weight is then one, even when every sigmoid alone would underflow.
+fn relative(reference: Float, score: f64) -> Float
+    ensures { result ≡ specs.relative reference score }
+{
+    float(plain(reference - cost(score, true)).exp())
+}
+
+fn distribution(scores: &[f64]) -> Result<Vec<f64>, Error>
+    requires some { 0 < length scores.now }
+    ensures long { (it : _) → result ≡ Ok it → length it ≡ length scores.now }
+    ensures exact { (it : _) → result ≡ Ok it → it ≡ specs.distribution scores.now }
+    ensures told { elim result [ Err error ↦ specs.distribution_fault scores.now ≡ Some error | Ok _ ↦ specs.distribution_fault scores.now ≡ None ] }
+{
+    let reference = cost(scores[largest(scores)], true);
+    let mut weights = Vec::with_capacity(scores.len());
+    let mut total = float(0.0);
+    let mut c = 0usize;
+    while c < scores.len() {
+        let weight = relative(reference, scores[c]);
+        weights.push(weight);
+        total = total + weight;
+        c += 1;
+    }
+    let mut out = Vec::with_capacity(scores.len());
+    let mut j = 0usize;
+    while j < weights.len() {
+        let share = plain(weights[j] / total);
+        if !share.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        out.push(share);
+        j += 1;
+    }
+    Ok(out)
+}
+
+impl OneVsRestModel {
+    fn probabilities(&self, row: &[f64]) -> Result<Vec<f64>, Error>
+        requires right { length row.now ≡ self.now.width }
+        ensures long { (it : _) → result ≡ Ok it → length it ≡ length self.now.classes }
+        ensures exact { (it : _) → result ≡ Ok it → it ≡ specs.distribution (specs.row_scores self.now row.now) }
+        ensures told { elim result [ Err error ↦ specs.probability_fault self.now row.now ≡ Some error | Ok _ ↦ specs.probability_fault self.now row.now ≡ None ] }
+    {
+        let scores = self.scores(row)?;
+        distribution(&scores)
+    }
+
+    /// One column per class, in classes() order. Each row holds normalized binary probabilities.
+    pub fn predict_proba(&self, x: &Matrix) -> Result<Matrix, Error>
+        ensures exact {
+            (it : _) → result ≡ Ok it
+              → (it.height ≡ x.now.height) × (it.width ≡ length self.now.classes)
+                × (it.values ≡ specs.probabilities self.now x.now x.now.height)
+        }
+        ensures told { elim result [ Err error ↦ specs.proba_fault self.now x.now ≡ Some error | Ok _ ↦ specs.proba_fault self.now x.now ≡ None ] }
+    {
+        x.check_width(self.width)?;
+        let width = self.classes.len();
+        let Some(cells) = x.rows().checked_mul(width) else {
+            return Err(Error::Shape);
+        };
+        let mut out = Vec::with_capacity(cells);
+        let mut i = 0usize;
+        while i < x.rows() {
+            let row = self.probabilities(x.row(i))?;
+            out.extend_from_slice(&row);
+            i += 1;
+        }
+        Matrix::new(x.rows(), width, out)
+    }
+}

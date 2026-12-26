@@ -9,7 +9,7 @@ from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from RattleIeee.Arithmetic use add, mul
 from RattleIeee.Compare use le
 from RattleIeee.Float use binary64
-from RattleGenerated.Prelude use Some
+from RattleGenerated.Prelude use None, Some
 from Rattle.core.specs.Numbers.F64 use abs
 from std.Bool use false, true
 from native.List use drop, get_elem?, get_or, length
@@ -166,5 +166,75 @@ search = record {
     few : now.tries ≤ 40;
     loss : now.next ≡ specs.total_loss now.alpha now.alpha now.positive now.x.now.width now.x.now.values now.y.now 0 now.candidate;
     halved : specs.Halvings (specs.total_loss now.alpha now.alpha now.positive now.x.now.width now.x.now.values now.y.now 0) now.bound now.params.now now.args.first now.tries now.candidate;
+  };
+}
+
+abbrev pub multiclass-indicators : goal.multiclass-indicators-given {0}
+multiclass-indicators = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.y.now;
+    done : now.out ≡ specs.indicators now.y.now now.label now.i;
+  };
+}
+
+abbrev pub multiclass-impl-Classifier-for-OneVsRestLogistic-fit : goal.multiclass-impl-Classifier-for-OneVsRestLogistic-fit-given {0}
+multiclass-impl-Classifier-for-OneVsRestLogistic-fit = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.classes;
+    long : length now.models ≡ now.i;
+    done : specs.Fitted now.self.now now.x.now now.y.now now.classes now.models;
+    clean : (j : ℕ) → j < now.i → specs.binary_refuses now.self.now now.x.now now.y.now now.classes j None;
+  };
+}
+
+abbrev pub multiclass-impl-OneVsRestModel-scores : goal.multiclass-impl-OneVsRestModel-scores-given {0}
+multiclass-impl-OneVsRestModel-scores = record {
+  loop-c = λ now. record {
+    inside : now.c ≤ length now.self.now.models;
+    long : length now.scores ≡ now.c;
+    done : now.scores ≡ specs.margins now.self.now now.row.now now.c;
+    clean : (j : ℕ) → j < now.c → is_finite (specs.margin now.self.now now.row.now j) ≡ true;
+  };
+}
+
+abbrev pub multiclass-impl-ClassifierModel-for-OneVsRestModel-predict : goal.multiclass-impl-ClassifierModel-for-OneVsRestModel-predict-given {0}
+multiclass-impl-ClassifierModel-for-OneVsRestModel-predict = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ now.x.now.height;
+    long : length now.out ≡ now.i;
+    done : (j : ℕ) → j < now.i → specs.Chosen now.self.now now.x.now j (get_or now.out j 0);
+    clean : (j : ℕ) → j < now.i → specs.query_fault now.self.now now.x.now j ≡ None;
+  };
+}
+
+abbrev pub multiclass-impl-OneVsRestModel-from_parts : goal.multiclass-impl-OneVsRestModel-from_parts-given {0}
+multiclass-impl-OneVsRestModel-from_parts = record {
+  loop-i = λ now. record {
+    checked : specs.Checked now.classes now.models now.i;
+  };
+}
+
+abbrev pub multiclass-distribution : goal.multiclass-distribution-given {0}
+multiclass-distribution = record {
+  loop-c = λ now. record {
+    inside : now.c ≤ length now.scores.now;
+    long : length now.weights ≡ now.c;
+    summed : now.total ≡ specs.sum_weights now.scores.now now.c;
+    done : (k : ℕ) → k < now.c → numbers.item now.weights k ≡ specs.weight_at now.scores.now k;
+  };
+  loop-j = λ now. record {
+    inside : now.j ≤ length now.scores.now;
+    long : length now.out ≡ now.j;
+    done : now.out ≡ specs.shares now.scores.now now.j;
+    clean : (k : ℕ) → k < now.j → is_finite (specs.share now.scores.now k) ≡ true;
+  };
+}
+
+abbrev pub multiclass-impl-OneVsRestModel-2-predict_proba : goal.multiclass-impl-OneVsRestModel-2-predict_proba-given {0}
+multiclass-impl-OneVsRestModel-2-predict_proba = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ now.x.now.height;
+    done : now.out ≡ specs.probabilities now.self.now now.x.now now.i;
+    clean : (j : ℕ) → j < now.i → specs.batch_fault now.self.now now.x.now j ≡ None;
   };
 }

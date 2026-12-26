@@ -21,12 +21,21 @@ from native.Bool use eqb, ltb
 from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-replicate, get_or-set-ne, get_or-set_same, drop, length, replicate, length-take_of_le, set, take, length-append, length-drop, length-set, drop_of_length-le
 from RattleGenerated.Prelude use Err, None, Ok, Result, Some, ⊤, usize_bits
 use Rattle.tables.specs as faults
-from Rattle.tables.specs.Faults use tabled-broken, tabled-clean
+from Rattle.tables.specs.Faults use tabled-broken, tabled-clean, clean-next, all-clean, one-broken
 from Rattle.tables.types use Error
 from Rattle.tables.types.Error use InvalidParameter, NonFinite, Shape, Singular
 from Rattle.tables.types use Matrix
-from Rattle.linear_models.types use LogisticRegression, Ridge
-from std.Bool use cond, true
+from Rattle.linear_models.types use LogisticModel, LogisticRegression, Ridge
+from Rattle.linear_models.types use multiclass-OneVsRestLogistic as OvR, multiclass-OneVsRestModel as OvRModel
+from Rattle.numeric.specs.Rows use place-or
+from Rattle.tables.types.Error use InvalidLabel
+use Rattle.linear_models.contracts {𝓁} as contracts
+from Rattle.core.specs.Traits.Clone use all_equal, IsEquality, same as same-number
+from RattleLanguage.Options use is_some
+from RattleGenerated.Prelude use Option
+from std.Option use none as absent-copy, some as known-copy
+from std.Bool use Bool, cond, false, true
+from Rattle.counting.specs use Ascending
 from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
 from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
 from Prim.Native.Nat use min
@@ -1343,6 +1352,8 @@ impl-Classifier-for-LogisticRegression-fit-returns known =
     let model = known.of.result in
     let converged = known.after-loop-x.converged in
     let split : params ≡ model.intercept ∷ model.coefficients = sym known.deref-4.ensures.value ∙ known.of.ensures.whole in
+    let measured : length model.coefficients ≡ x.width =
+      let tally : length params ≡ suc (length model.coefficients) = ap length split in omega only (tally, before.long, span-is) in
     let Settles = specs.Settled alpha tolerance high x.width x.values y in
     let stopped : specs.Finished alpha tolerance high x.width x.values y most rounds converged params × (converged ≡ true → Settles params) =
       elim known.after-loop-x.branch [
@@ -1403,7 +1414,7 @@ impl-Classifier-for-LogisticRegression-fit-returns known =
       fitted = λ it is.
         let same : record { linear = model; classes = low ∷ high ∷ []; training = Some (rounds, converged); } ≡ it = grind only is in
         subst (λ it. specs.logistic_fits self x y it) same
-          ( low, high, rounds, converged, refl, both, refl, before.few
+          ( low, high, rounds, converged, measured, refl, both, refl, before.few
           , subst (specs.Finished alpha tolerance high x.width x.values y most rounds converged) split stopped.0
           , λ yes. subst Settles split (stopped.1 yes) );
       told = subst (λ it. specs.After it (specs.logistic_labelled self x y) None) (sym checks)
@@ -1418,3 +1429,537 @@ saved-body-returns known = grind (default_tactic, append-nil, append_assoc)
 
 pub saved-finish-returns-clause-held : goal.saved-finish-returns-clause-held-goal
 saved-finish-returns-clause-held known = grind (default_tactic, append-nil, append_assoc)
+
+-- ---- One versus rest
+
+clone-equality : {A : Type 0} {R : A → A → Type 0} (exact : Option (IsEquality R)) → is_some exact ≡ true → IsEquality R
+clone-equality absent-copy never = absurd (grind only never)
+clone-equality (known-copy it) _ = it
+
+pub multiclass-OneVsRestModel-impl-Clone-clone-invariant_of-result :
+    goal.multiclass-OneVsRestModel-impl-Clone-clone-invariant_of-result-goal
+multiclass-OneVsRestModel-impl-Clone-clone-invariant_of-result known =
+    let classes : known.clone.result ≡ known.args.self.now.classes = all_equal same-number _ _ known.clone.ensures.value in
+    let models : known.clone-2.result ≡ known.args.self.now.models =
+      all_equal (clone-equality contracts.LogisticModel-impl-Clone-members.exact refl) _ _ known.clone-2.ensures.value in
+    let before = known.ranges.self-invariant in
+    record {
+      many = rw classes before.many;
+      paired = rw (models, classes) before.paired;
+      same = rw (models, known.clone-3.ensures.value) before.same;
+      ascending = rw classes before.ascending;
+      binary = rw models before.binary;
+    }
+
+pub multiclass-indicators-loop-i-preserved : goal.multiclass-indicators-loop-i-preserved-goal
+multiclass-indicators-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let y = known.args.y.now in
+    let label = known.args.label in
+    let at = read y i known.element-y.value 0 known.element-y.is in
+    let value : known.if-y-label.value ≡ cond (eqb (get_or y i 0) label) 1 0 =
+        elim known.if-y-label.branch [
+          | inl hit ↦ hit.value-is ∙ ap (λ it. cond it 1 0) (sym (is-same _ _ (at ∙ hit.if-y-label.is)))
+          | inr miss ↦ miss.value-is ∙ ap (λ it. cond it 1 0) (sym (not-same _ _ (λ same. miss.if-y-label.is (sym at ∙ same))))
+          ] in
+    record {
+      inside = omega only (known.loop-i-test.is, known.len-2.ensures.value, known.i.is);
+      done = known.push.ensures.value
+        ∙ ap₂ (λ (list : List ℕ) (last : ℕ). list ++ [ last ]) known.loop-i.invariant.done value
+        ∙ ap (specs.indicators y label) (let next : known.i.result ≡ suc i = omega only known.i.is in sym next);
+    }
+
+-- The column selected by indexing the class array names the binary training labels.
+training-labels : (y classes : List ℕ) (i label : ℕ) → get_elem? classes i ≡ Some label
+    → specs.indicators y label (length y) ≡ specs.target y classes i
+training-labels y classes i label at =
+    ap (λ it. specs.indicators y it (length y)) (sym (read classes i label 0 at))
+
+-- Fitting column i extends the fitted prefix, retaining the exact binary contract at every earlier column.
+fit-more : (self : OvR) (x : Matrix) (y classes : List ℕ) (models : List LogisticModel) (i : ℕ) (last : LogisticModel)
+    → length models ≡ i → specs.Fitted self x y classes models
+    → specs.logistic_fits self.solver x (specs.target y classes i) last
+    → specs.Fitted self x y classes (models ++ [ last ])
+fit-more self x y classes models i last long done fitted j model at =
+    elim (place-or models last j model at) [
+      | inl old ↦ done j model old
+      | inr new ↦ rw (new.0 ∙ long, new.1) fitted
+      ]
+
+pub multiclass-impl-Classifier-for-OneVsRestLogistic-fit-loop-i-preserved :
+    goal.multiclass-impl-Classifier-for-OneVsRestLogistic-fit-loop-i-preserved-goal
+multiclass-impl-Classifier-for-OneVsRestLogistic-fit-loop-i-preserved known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let classes = known.distinct-classes.result in
+    let i = known.loop-i.i in
+    let before = known.loop-i.invariant in
+    let model = known.in_ok-fit.field-0 in
+    let target = known.deref-2.ensures.value ∙ known.indicators-target.ensures.value
+      ∙ training-labels y classes i known.element-value.value
+          (ap (λ it. get_elem? it i) (sym known.deref.ensures.value) ∙ known.element-value.is) in
+    let fitted = subst (λ it. specs.logistic_fits self.solver x it model) target
+        (known.fit.ensures.fitted model known.in_ok-fit.is) in
+    let clean : specs.binary_refuses self x y classes i None =
+      ( subst (λ it. specs.logistic_refuses self.solver x it None) target
+          (grind only (known.fit.ensures.told, known.in_ok-fit.is))
+      , (model, fitted) ) in
+    record {
+      inside = omega only (known.loop-i-test.is, known.len-4.ensures.value, known.i.is);
+      long = ap length known.push.ensures.value ∙ length-append known.loop-i.models [ model ]
+        ∙ ap (◌+ 1) before.long ∙ sym known.i.is;
+      done = subst (specs.Fitted self x y classes) (sym known.push.ensures.value)
+        (fit-more self x y classes known.loop-i.models i model before.long before.done fitted);
+      clean = λ j less. elim (last-or j i (omega only (less, known.i.is))) [
+        | inl old ↦ before.clean j old
+        | inr new ↦ subst (λ at. specs.binary_refuses self x y classes at None) (sym new) clean
+        ];
+    }
+
+indicator-bound : (y : List ℕ) (label n i value : ℕ) → get_elem? (specs.indicators y label n) i ≡ Some value → value ≤ 1
+indicator-bound y label zero i value at = absurd (grind only at)
+indicator-bound y label (suc n) i value at =
+    elim (place-or (specs.indicators y label n) (cond (eqb (get_or y n 0) label) 1 0) i value at) [
+      | inl old ↦ indicator-bound y label n i value old
+      | inr last ↦ let bound = bit-bound (eqb (get_or y n 0) label) in omega only (last.1, bound)
+      ]
+  where
+    bit-bound : (hit : Bool) → cond hit 1 0 ≤ 1
+    bit-bound true = omega
+    bit-bound false = omega
+
+-- Two distinct natural labels, both at most 1, can only be 0 and 1.
+fitted-binary : (self : OvR) (x : Matrix) (y classes : List ℕ) (models : List LogisticModel)
+    → specs.Fitted self x y classes models → specs.Binary models
+fitted-binary self x y classes models done i model at =
+    let fitted = done i model at in
+    let low = fitted.0 in
+    let high = fitted.1 in
+    let both : specs.TwoLabels (specs.target y classes i) low high = fitted.6 in
+    let bound = indicator-bound y (get_or classes i 0) (length y) both.2.0 high both.2.1 in
+    let zero-is : low ≡ 0 = omega only (both.0, bound) in
+    let one-is : high ≡ 1 = omega only (both.0, bound) in
+    (ap (λ it. get_or it 0 0) fitted.5 ∙ zero-is, ap (λ it. get_or it 1 0) fitted.5 ∙ one-is)
+
+pub multiclass-impl-Classifier-for-OneVsRestLogistic-fit-invariant_of-result :
+    goal.multiclass-impl-Classifier-for-OneVsRestLogistic-fit-invariant_of-result-goal
+multiclass-impl-Classifier-for-OneVsRestLogistic-fit-invariant_of-result known =
+    let before = known.loop-i.invariant in
+    record {
+      many = omega only (known.if-len-lt2.is, known.len-2.ensures.value);
+      paired = omega only (before.long, before.inside, known.loop-i-test.is, known.len-4.ensures.value);
+      same = λ i model at. (before.done i model at).4 ∙ sym known.cols.ensures.value;
+      ascending = known.distinct-classes.ensures.ascending;
+      binary = fitted-binary known.args.self.now known.args.x.now known.args.y.now known.distinct-classes.result known.loop-i.models before.done;
+    }
+
+accepted-columns : (self : OvR) (x : Matrix) (y classes : List ℕ) (fault : Option Error)
+    → specs.logistic_checks self.solver x y ≡ None → specs.Classes classes y → 1 < length classes
+    → faults.InTurn (specs.binary_refuses self x y classes) (length classes) fault
+    → specs.multiclass_refuses self x y fault
+accepted-columns self x y classes fault valid sorted many refusal =
+    let checked : faults.needs (ltb 1 (length classes)) InvalidLabel ≡ None =
+      ap (λ it. faults.needs it InvalidLabel) (is-below 1 _ many) in
+    rw valid (classes, sorted, rw checked refusal)
+
+pub multiclass-impl-Classifier-for-OneVsRestLogistic-fit-returns-in_err-fit :
+    goal.multiclass-impl-Classifier-for-OneVsRestLogistic-fit-returns-in_err-fit-goal
+multiclass-impl-Classifier-for-OneVsRestLogistic-fit-returns-in_err-fit known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let i = known.loop-i.i in
+    let classes = known.distinct-classes.result in
+    let error = known.in_err-fit.field-0 in
+    let target = known.deref-2.ensures.value ∙ known.indicators-target.ensures.value
+      ∙ training-labels y classes i known.element-value.value
+          (ap (λ it. get_elem? it i) (sym known.deref.ensures.value) ∙ known.element-value.is) in
+    let broken : specs.binary_refuses self x y classes i (Some error) =
+      subst (λ it. specs.logistic_refuses self.solver x it (Some error)) target
+        (grind only (known.fit.ensures.told, known.in_err-fit.is)) in
+    record {
+      fitted = λ it is. absurd (grind only is);
+      told = accepted-columns self x y classes (Some error)
+        (grind (known.len.ensures.value, known.check_fit.ensures.told, known.in_ok-check_fit.is,
+                known.settings_fine.ensures.value, known.if-not-settings_fine.is))
+        (known.distinct-classes.ensures.ascending, known.distinct-classes.ensures.same)
+        (omega only (known.if-len-lt2.is, known.len-2.ensures.value))
+        (i, (omega only (known.loop-i-test.is, known.len-4.ensures.value)), known.loop-i.invariant.clean, broken);
+    }
+
+pub multiclass-impl-Classifier-for-OneVsRestLogistic-fit-returns :
+    goal.multiclass-impl-Classifier-for-OneVsRestLogistic-fit-returns-goal
+multiclass-impl-Classifier-for-OneVsRestLogistic-fit-returns known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let classes = known.distinct-classes.result in
+    let sorted : specs.Classes classes y = (known.distinct-classes.ensures.ascending, known.distinct-classes.ensures.same) in
+    record {
+      fitted = λ it is.
+        let same : record { classes = classes; models = known.loop-i.models; width = known.cols.result; } ≡ it = grind only is in
+        subst (specs.multiclass_fits self x y) same (sorted, known.cols.ensures.value, known.loop-i.invariant.done);
+      told = accepted-columns self x y classes None
+        (grind (known.len.ensures.value, known.check_fit.ensures.told, known.in_ok-check_fit.is,
+                known.settings_fine.ensures.value, known.if-not-settings_fine.is))
+        sorted (omega only (known.if-len-lt2.is, known.len-2.ensures.value))
+        (λ j less. known.loop-i.invariant.clean j (omega only (less, known.loop-i-test.is, known.len-4.ensures.value)));
+    }
+
+-- A margin has exactly the summation order of the underlying binary predictor.
+margin-at : (self : OvRModel) (row : List Float) (c : ℕ) (model : LogisticModel)
+    → get_elem? self.models c ≡ Some model
+    → numbers.linear (numbers.number model.linear.intercept) model.linear.coefficients row ≡ specs.margin self row c
+margin-at self row c model at = grind only at
+
+pub multiclass-impl-OneVsRestModel-scores-loop-c-preserved :
+    goal.multiclass-impl-OneVsRestModel-scores-loop-c-preserved-goal
+multiclass-impl-OneVsRestModel-scores-loop-c-preserved known =
+    let self = known.args.self.now in
+    let row = known.args.row.now in
+    let c = known.loop-c.c in
+    let model = known.element-value.value in
+    let score = known.linear-score.result in
+    let before = known.loop-c.invariant in
+    let finite = sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is in
+    let hit : score ≡ specs.margin self row c =
+      sym (whole-number score finite) ∙ known.linear-score.ensures.value
+        ∙ ap₂ (λ a b. numbers.linear (numbers.number a) b row) known.intercept.ensures.value known.coefficients.ensures.value
+        ∙ margin-at self row c model (ap (λ it. get_elem? it c) (sym known.deref-model.ensures.value) ∙ known.element-value.is) in
+    record {
+      inside = omega only (known.loop-c-test.is, known.len-2.ensures.value, known.c.is);
+      long = ap length known.push.ensures.value ∙ length-append known.loop-c.scores [ score ] ∙ ap (◌+ 1) before.long ∙ sym known.c.is;
+      done = known.push.ensures.value
+        ∙ ap₂ (λ (list : List Float) (last : Float). list ++ [ last ]) before.done hit
+        ∙ ap (specs.margins self row) (let next : known.c.result ≡ suc c = omega only known.c.is in sym next);
+      clean = λ j less. elim (last-or j c (omega only (less, known.c.is))) [
+        | inl old ↦ before.clean j old
+        | inr new ↦ ap (λ it. is_finite (specs.margin self row it)) new ∙ ap is_finite (sym hit) ∙ finite
+        ];
+    }
+
+pub multiclass-impl-OneVsRestModel-scores-returns-then-not-is_finite-clause-told :
+    goal.multiclass-impl-OneVsRestModel-scores-returns-then-not-is_finite-clause-told-goal
+multiclass-impl-OneVsRestModel-scores-returns-then-not-is_finite-clause-told known =
+    let self = known.args.self.now in
+    let row = known.args.row.now in
+    let c = known.loop-c.c in
+    let model = known.element-value.value in
+    let hit : numbers.number known.linear-score.result ≡ specs.margin self row c =
+      known.linear-score.ensures.value
+        ∙ ap₂ (λ a b. numbers.linear (numbers.number a) b row) known.intercept.ensures.value known.coefficients.ensures.value
+        ∙ margin-at self row c model (ap (λ it. get_elem? it c) (sym known.deref-model.ensures.value) ∙ known.element-value.is) in
+    tabled-broken (specs.margin self row) 0 (length self.models) c
+      (omega only (known.loop-c-test.is, known.len-2.ensures.value))
+      (ap (λ it. is_finite (specs.margin self row it)) (let same : 0 + c ≡ c = omega in same)
+        ∙ ap is_finite (sym hit) ∙ finite-number known.linear-score.result ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is)
+
+pub multiclass-impl-OneVsRestModel-scores-returns-clause-told :
+    goal.multiclass-impl-OneVsRestModel-scores-returns-clause-told-goal
+multiclass-impl-OneVsRestModel-scores-returns-clause-told known =
+    let self = known.args.self.now in
+    let row = known.args.row.now in
+    tabled-clean (specs.margin self row) 0 (length self.models)
+      (λ c below. ap (λ it. is_finite (specs.margin self row it)) (let same : 0 + c ≡ c = omega in same)
+        ∙ known.loop-c.invariant.clean c (omega only (below, known.loop-c-test.is, known.len-2.ensures.value)))
+
+pub multiclass-impl-ClassifierModel-for-OneVsRestModel-predict-loop-i-preserved :
+    goal.multiclass-impl-ClassifierModel-for-OneVsRestModel-predict-loop-i-preserved-goal
+multiclass-impl-ClassifierModel-for-OneVsRestModel-predict-loop-i-preserved known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let scores = known.in_ok-scores.field-0 in
+    let i = known.loop-i.i in
+    let before = known.loop-i.invariant in
+    let best = known.largest.result in
+    let label = known.element-value.value in
+    let long = ap length known.deref-2.ensures.value ∙ known.scores-scores.ensures.long scores known.in_ok-scores.is in
+    let exact = known.deref-2.ensures.value ∙ known.scores-scores.ensures.exact scores known.in_ok-scores.is
+        ∙ ap (specs.row_scores self) known.row.ensures.value in
+    let chosen : specs.Chosen self x i label =
+      ( best, subst (λ it. best < it) long known.largest.ensures.inside
+      , rw (sym exact, sym long) known.largest.ensures.first
+      , ap (λ it. get_elem? it best) (sym known.deref.ensures.value) ∙ known.element-value.is ) in
+    record {
+      inside = omega only (known.loop-i-test.is, known.rows-2.ensures.value, known.i.is);
+      long = ap length known.push.ensures.value ∙ length-append known.loop-i.out [ label ] ∙ ap (◌+ 1) before.long ∙ sym known.i.is;
+      done = λ j less.
+        subst (λ it. specs.Chosen self x j (get_or it j 0)) (sym known.push.ensures.value)
+          (grow 0 (specs.Chosen self x) known.loop-i.out i label before.long before.done chosen j (omega only (less, known.i.is)));
+      clean = clean-next (specs.query_fault self x) i known.i.result known.i.is before.clean
+        (ap (specs.row_fault self) (sym known.row.ensures.value) ∙ (grind only (known.scores-scores.ensures.told, known.in_ok-scores.is)));
+    }
+
+pub multiclass-impl-ClassifierModel-for-OneVsRestModel-predict-returns-in_err-scores :
+    goal.multiclass-impl-ClassifierModel-for-OneVsRestModel-predict-returns-in_err-scores-goal
+multiclass-impl-ClassifierModel-for-OneVsRestModel-predict-returns-in_err-scores known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let broken = one-broken (specs.query_fault self x) known.in_err-scores.field-0 x.height known.loop-i.i
+      (omega only (known.loop-i-test.is, known.rows-2.ensures.value)) known.loop-i.invariant.clean
+      (ap (specs.row_fault self) (sym known.row.ensures.value) ∙ (grind only (known.scores-scores.ensures.told, known.in_err-scores.is))) in
+    record {
+      rows = λ it is. absurd (grind only is);
+      predicted = λ it is. absurd (grind only is);
+      told = grind (broken, known.check_width.ensures.told, known.in_ok-check_width.is);
+    }
+
+pub multiclass-impl-ClassifierModel-for-OneVsRestModel-predict-returns :
+    goal.multiclass-impl-ClassifierModel-for-OneVsRestModel-predict-returns-goal
+multiclass-impl-ClassifierModel-for-OneVsRestModel-predict-returns known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let past : x.height ≤ known.loop-i.i = omega only (known.loop-i-test.is, known.rows-2.ensures.value) in
+    let clean = all-clean (specs.query_fault self x) x.height known.loop-i.i past known.loop-i.invariant.clean in
+    record {
+      rows = λ it is. grind only (is, known.loop-i.invariant.long, known.loop-i.invariant.inside, past);
+      predicted = λ it is j less.
+        let same : it ≡ known.loop-i.out = grind only is in
+        subst (λ it. specs.Chosen self x j (get_or it j 0)) (sym same) (known.loop-i.invariant.done j (omega only (less, past)));
+      told = grind (clean, known.check_width.ensures.told, known.in_ok-check_width.is);
+    }
+
+-- Every imported component is read in the feature space of the first.
+first-width : (models : List LogisticModel) (model : LogisticModel)
+    → get_elem? models 0 ≡ Some model → length model.linear.coefficients ≡ specs.saved_width models
+first-width [] model at = absurd (grind only at)
+first-width (first ∷ _) model at = let same : model ≡ first = grind only at in ap (λ (it : LogisticModel). length it.linear.coefficients) same
+
+pub multiclass-impl-OneVsRestModel-from_parts-returns-then-deref-deref-clause-checked :
+    goal.multiclass-impl-OneVsRestModel-from_parts-returns-then-deref-deref-clause-checked-goal
+multiclass-impl-OneVsRestModel-from_parts-returns-then-deref-deref-clause-checked known =
+    let i = known.loop-i.i in
+    let labels = known.args.classes in
+    let model = known.element-value-2.value in
+    let left = read labels (i - 1) known.element-value-3.value 0
+      (ap (λ it. get_elem? it (i - 1)) (sym known.deref-then-i-gt0.ensures.value) ∙ known.element-value-3.is) in
+    let right = read labels i known.element-value-4.value 0
+      (ap (λ it. get_elem? it i) (sym known.deref-then-i-gt0-2.ensures.value) ∙ known.element-value-4.is) in
+    (refl, λ valid.
+      let member = valid.2 i model (omega only (known.loop-i-test.is, known.len-2.ensures.value))
+        (ap (λ it. get_elem? it i) (sym known.deref-model.ensures.value) ∙ known.element-value-2.is) in
+      let rising = member.3 known.if-i-gt0.is in
+      absurd (omega only (left, right, rising, known.if-deref-deref.is)))
+
+pub multiclass-impl-OneVsRestModel-from_parts-loop-i-preserved :
+    goal.multiclass-impl-OneVsRestModel-from_parts-loop-i-preserved-goal
+multiclass-impl-OneVsRestModel-from_parts-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let labels = known.args.classes in
+    let models = known.args.models in
+    let model = known.element-value-2.value in
+    let at : get_elem? models i ≡ Some model =
+      ap (λ it. get_elem? it i) (sym known.deref-model.ensures.value) ∙ known.element-value-2.is in
+    let width = known.len-width.ensures.value ∙ ap length known.coefficients.ensures.value
+      ∙ first-width models known.element-value.value (ap (λ it. get_elem? it 0) (sym known.deref.ensures.value) ∙ known.element-value.is) in
+    let valid : specs.Member labels (specs.saved_width models) i model =
+      ( sym (known.len-else-pair-ne1.ensures.value ∙ ap length known.coefficients-else-pair-ne1.ensures.value)
+          ∙ known.if-len-width.is ∙ width
+      , ap (λ it. get_or it 0 0) (sym known.classes-pair.ensures.value)
+          ∙ read known.classes-pair.result 0 known.element-pair.value 0 known.element-pair.is ∙ known.if-pair-ne0.is
+      , ap (λ it. get_or it 1 0) (sym known.classes-pair.ensures.value)
+          ∙ read known.classes-pair.result 1 known.element-pair-2.value 0 known.element-pair-2.is ∙ known.if-pair-ne1.is
+      , λ past. elim known.not-then-i-gt0.branch [
+        | inl first ↦ absurd (omega only (past, first.if-i-gt0.is))
+        | inr next ↦
+          let left = read labels (i - 1) next.element-value-3.value 0
+            (ap (λ it. get_elem? it (i - 1)) (sym next.deref-then-i-gt0.ensures.value) ∙ next.element-value-3.is) in
+          let right = read labels i next.element-value-4.value 0
+            (ap (λ it. get_elem? it i) (sym next.deref-then-i-gt0-2.ensures.value) ∙ next.element-value-4.is) in
+          omega only (left, right, next.if-deref-deref.is)
+        ] ) in
+    record {
+      checked = λ j item less where-at. elim (last-or j i (omega only (less, known.i.is))) [
+        | inl old ↦ known.loop-i.invariant.checked j item old where-at
+        | inr new ↦ let same : item ≡ model = grind only (at, where-at, new) in rw (new, same) valid
+        ];
+    }
+
+-- Adjacent checks imply the full increasing order used to break prediction ties.
+earlier-label : (labels : List ℕ) (i j : ℕ) → i < j
+    → ((k : ℕ) → 0 < k → k ≤ j → get_or labels (k - 1) 0 < get_or labels k 0)
+    → get_or labels i 0 < get_or labels j 0
+earlier-label labels i zero less _ = absurd (omega only less)
+earlier-label labels i (suc j) less adjacent =
+    let previous : suc j - 1 ≡ j = omega in
+    let step : get_or labels j 0 < get_or labels (suc j) 0 =
+      subst (λ it. get_or labels it 0 < get_or labels (suc j) 0) previous (adjacent (suc j) (omega) (omega)) in
+    elim (last-or i j (omega only less)) [
+      | inl prior ↦
+        let known = earlier-label labels i j prior (λ k past within. adjacent k past (omega only within)) in
+        omega only (known, step)
+      | inr here ↦ subst (λ it. get_or labels it 0 < get_or labels (suc j) 0) (sym here) step
+      ]
+
+checked-order : (labels : List ℕ) (models : List LogisticModel) (first : LogisticModel) (count : ℕ)
+    → length models ≡ length labels → length models ≤ count → specs.Checked labels models count → Ascending labels
+checked-order labels models first count size past checked i j a b less left right =
+    let end = at_bound labels j right in
+    let rising = earlier-label labels i j less (λ k positive within.
+      (checked k (get_or models k first) (omega only (within, end, size, past))
+        (get_elem?-eq-get_or models first (omega only (within, end, size)))).3 positive) in
+    let one = read labels i a 0 left in
+    let two = read labels j b 0 right in
+    omega only (one, two, rising)
+
+pub multiclass-impl-OneVsRestModel-from_parts-invariant_of-result :
+    goal.multiclass-impl-OneVsRestModel-from_parts-invariant_of-result-goal
+multiclass-impl-OneVsRestModel-from_parts-invariant_of-result known =
+    let models = known.args.models in
+    let labels = known.args.classes in
+    let width = known.len-width.ensures.value ∙ ap length known.coefficients.ensures.value
+      ∙ first-width models known.element-value.value (ap (λ it. get_elem? it 0) (sym known.deref.ensures.value) ∙ known.element-value.is) in
+    let size = sym known.len-else-len-lt2.ensures.value ∙ known.if-len-len.is ∙ known.len-else-len-lt2-2.ensures.value in
+    let past : length models ≤ known.loop-i.i = omega only (known.loop-i-test.is, known.len-2.ensures.value) in
+    let checked = known.loop-i.invariant.checked in
+    record {
+      many = omega only (known.if-len-lt2.is, known.len.ensures.value);
+      paired = size;
+      same = λ i model at. (checked i model (let inside = at_bound models i at in omega only (inside, past)) at).0 ∙ sym width;
+      ascending = checked-order labels models known.element-value.value known.loop-i.i size past checked;
+      binary = λ i model at.
+        let member = checked i model (let inside = at_bound models i at in omega only (inside, past)) at in
+        (member.1, member.2);
+    }
+
+-- ---- Probabilities
+
+same-power : (x : Float) → exp64 x ≡ exp64 (numbers.number x)
+unfolding exp64
+same-power (fin _ _ _) = refl
+same-power (inf _) = refl
+same-power (nan _ _ _) = refl
+
+pub multiclass-relative-returns : goal.multiclass-relative-returns-goal
+multiclass-relative-returns known =
+    known.float.ensures.value ∙ known.exp.ensures.same ∙ same-power known.plain.result
+      ∙ ap exp64 known.plain.ensures.value ∙ ap (λ it. exp64 (sub binary64 known.args.reference it)) known.cost.ensures.value
+
+pub multiclass-distribution-loop-c-preserved : goal.multiclass-distribution-loop-c-preserved-goal
+multiclass-distribution-loop-c-preserved known =
+    let scores = known.args.scores.now in
+    let before = known.loop-c.invariant in
+    let c = known.loop-c.c in
+    let weight = known.relative-weight.result in
+    let best : numbers.item scores (numbers.pick numbers.smaller (numbers.item scores) (length scores)) ≡ known.element-scores.value =
+      ap (numbers.item scores) (sym known.largest.ensures.exact)
+        ∙ read scores known.largest.result known.element-scores.value numbers.zero known.element-scores.is in
+    let at = read scores c known.element-scores-2.value numbers.zero known.element-scores-2.is in
+    let hit : weight ≡ specs.weight_at scores c =
+      known.relative-weight.ensures.value
+        ∙ ap₂ specs.relative (known.cost-reference.ensures.value ∙ ap (λ it. specs.cost true (numbers.number it)) (sym best)) (sym at) in
+    record {
+      inside = omega only (known.loop-c-test.is, known.len-2.ensures.value, known.c.is);
+      long = ap length known.push.ensures.value ∙ length-append known.loop-c.weights [ weight ] ∙ ap (◌+ 1) before.long ∙ sym known.c.is;
+      summed = known.total.is ∙ ap₂ (add binary64) before.summed hit
+        ∙ ap (specs.sum_weights scores) (let next : known.c.result ≡ suc c = omega only known.c.is in sym next);
+      done = λ k less.
+        ap (λ it. numbers.item it k) known.push.ensures.value
+          ∙ grow numbers.zero (λ j w. w ≡ specs.weight_at scores j) known.loop-c.weights c weight before.long before.done hit
+              k (omega only (less, known.c.is));
+    }
+
+pub multiclass-distribution-loop-j-preserved : goal.multiclass-distribution-loop-j-preserved-goal
+multiclass-distribution-loop-j-preserved known =
+    let scores = known.args.scores.now in
+    let weights = known.loop-c.weights in
+    let j = known.loop-j.j in
+    let before = known.loop-j.invariant in
+    let share = known.plain-share.result in
+    let counted = known.loop-c.invariant in
+    let last : known.loop-c.c ≡ length scores = omega only (known.loop-c-test.is, known.len-2.ensures.value, counted.inside) in
+    let inside : j < known.loop-c.c = omega only (known.loop-j-test.is, known.len-4.ensures.value, counted.long) in
+    let held : numbers.item weights j ≡ known.element-value.value =
+      ap (λ it. numbers.item it j) (sym known.deref.ensures.value)
+        ∙ read known.deref.result.now j known.element-value.value numbers.zero known.element-value.is in
+    let finite = sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is in
+    let hit : share ≡ specs.share scores j =
+      sym (whole-number share finite) ∙ known.plain-share.ensures.value
+        ∙ ap₂ (div binary64) (sym held ∙ counted.done j inside) (counted.summed ∙ ap (specs.sum_weights scores) last) in
+    record {
+      inside = omega only (inside, last, known.j.is);
+      long = ap length known.push-2.ensures.value ∙ length-append known.loop-j.out [ share ] ∙ ap (◌+ 1) before.long ∙ sym known.j.is;
+      done = known.push-2.ensures.value
+        ∙ ap₂ (λ (list : List Float) (last : Float). list ++ [ last ]) before.done hit
+        ∙ ap (specs.shares scores) (let next : known.j.result ≡ suc j = omega only known.j.is in sym next);
+      clean = λ k less. elim (last-or k j (omega only (less, known.j.is))) [
+        | inl old ↦ before.clean k old
+        | inr new ↦ ap (λ it. is_finite (specs.share scores it)) new ∙ ap is_finite (sym hit) ∙ finite
+        ];
+    }
+
+pub multiclass-distribution-returns-then-not-is_finite-clause-told :
+    goal.multiclass-distribution-returns-then-not-is_finite-clause-told-goal
+multiclass-distribution-returns-then-not-is_finite-clause-told known =
+    let scores = known.args.scores.now in
+    let weights = known.loop-c.weights in
+    let j = known.loop-j.j in
+    let counted = known.loop-c.invariant in
+    let last : known.loop-c.c ≡ length scores = omega only (known.loop-c-test.is, known.len-2.ensures.value, counted.inside) in
+    let inside : j < known.loop-c.c = omega only (known.loop-j-test.is, known.len-4.ensures.value, counted.long) in
+    let held : numbers.item weights j ≡ known.element-value.value =
+      ap (λ it. numbers.item it j) (sym known.deref.ensures.value)
+        ∙ read known.deref.result.now j known.element-value.value numbers.zero known.element-value.is in
+    let hit : numbers.number known.plain-share.result ≡ specs.share scores j =
+      known.plain-share.ensures.value
+        ∙ ap₂ (div binary64) (sym held ∙ counted.done j inside) (counted.summed ∙ ap (specs.sum_weights scores) last) in
+    tabled-broken (specs.share scores) 0 (length scores) j (omega only (last, inside))
+      (ap (λ it. is_finite (specs.share scores it)) (let same : 0 + j ≡ j = omega in same)
+        ∙ ap is_finite (sym hit) ∙ finite-number known.plain-share.result ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is)
+
+pub multiclass-distribution-returns-clause-told : goal.multiclass-distribution-returns-clause-told-goal
+multiclass-distribution-returns-clause-told known =
+    let scores = known.args.scores.now in
+    let counted = known.loop-c.invariant in
+    let last : known.loop-c.c ≡ length scores = omega only (known.loop-c-test.is, known.len-2.ensures.value, counted.inside) in
+    tabled-clean (specs.share scores) 0 (length scores)
+      (λ j below. ap (λ it. is_finite (specs.share scores it)) (let same : 0 + j ≡ j = omega in same)
+        ∙ known.loop-j.invariant.clean j (omega only (below, known.loop-j-test.is, known.len-4.ensures.value, counted.long, last)))
+
+pub multiclass-impl-OneVsRestModel-2-predict_proba-loop-i-preserved :
+    goal.multiclass-impl-OneVsRestModel-2-predict_proba-loop-i-preserved-goal
+multiclass-impl-OneVsRestModel-2-predict_proba-loop-i-preserved known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let i = known.loop-i.i in
+    let before = known.loop-i.invariant in
+    let copied = known.extend_from_slice.ensures.value in
+    let row = all_equal same-number _ _ copied.1 ∙ known.deref.ensures.value
+      ∙ known.probabilities-row.ensures.exact known.in_ok-row.field-0 known.in_ok-row.is
+      ∙ ap (λ it. specs.distribution (specs.row_scores self it)) known.row.ensures.value in
+    record {
+      inside = omega only (known.loop-i-test.is, known.rows-2.ensures.value, known.i.is);
+      done = copied.2 ∙ ap₂ (λ (left right : List Float). left ++ right) before.done row
+        ∙ ap (specs.probabilities self x) (let next : known.i.result ≡ suc i = omega only known.i.is in sym next);
+      clean = clean-next (specs.batch_fault self x) i known.i.result known.i.is before.clean
+        (ap (specs.probability_fault self) (sym known.row.ensures.value)
+          ∙ (grind only (known.probabilities-row.ensures.told, known.in_ok-row.is)));
+    }
+
+pub multiclass-impl-OneVsRestModel-2-predict_proba-returns-in_err-row-clause-told :
+    goal.multiclass-impl-OneVsRestModel-2-predict_proba-returns-in_err-row-clause-told-goal
+multiclass-impl-OneVsRestModel-2-predict_proba-returns-in_err-row-clause-told known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let small : ltb (x.height * length self.classes) (2 ^ 64) ≡ true =
+      grind (known.checked_mul-cells.ensures.value, known.in-Some.is, known.rows.ensures.value, known.len-width.ensures.value, known.wide_words.address_space) in
+    let broken = one-broken (specs.batch_fault self x) known.in_err-row.field-0 x.height known.loop-i.i
+      (omega only (known.loop-i-test.is, known.rows-2.ensures.value)) known.loop-i.invariant.clean
+      (ap (specs.probability_fault self) (sym known.row.ensures.value)
+        ∙ (grind only (known.probabilities-row.ensures.told, known.in_err-row.is))) in
+    grind (broken, small, known.check_width.ensures.told, known.in_ok-check_width.is)
+
+pub multiclass-impl-OneVsRestModel-2-predict_proba-returns-clause-told :
+    goal.multiclass-impl-OneVsRestModel-2-predict_proba-returns-clause-told-goal
+multiclass-impl-OneVsRestModel-2-predict_proba-returns-clause-told known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let small : ltb (x.height * length self.classes) (2 ^ 64) ≡ true =
+      grind (known.checked_mul-cells.ensures.value, known.in-Some.is, known.rows.ensures.value, known.len-width.ensures.value, known.wide_words.address_space) in
+    let end : known.loop-i.i ≡ x.height = omega only (known.loop-i-test.is, known.rows-2.ensures.value, known.loop-i.invariant.inside) in
+    let clean = all-clean (specs.batch_fault self x) x.height known.loop-i.i (omega only end) known.loop-i.invariant.clean in
+    let whole = known.loop-i.invariant.done ∙ ap (specs.probabilities self x) end in
+    let is : specs.proba_fault self x ≡ faults.new_fault known.rows-3.result known.len-width.result known.loop-i.out =
+      grind (clean, small, whole, known.rows-3.ensures.value, known.len-width.ensures.value, known.check_width.ensures.told, known.in_ok-check_width.is) in
+    subst (λ it. elim known.new.result [ Err error ↦ it ≡ Some error | Ok _ ↦ it ≡ None ]) (sym is) known.new.ensures.told
