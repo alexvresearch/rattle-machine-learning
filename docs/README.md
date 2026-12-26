@@ -252,8 +252,8 @@ The example checks probabilities, regression predictions and saved bytes
 against sequential fits with one, two and four workers.
 
 The [runner](../examples/integrations/run.sh) pins
-[DataFrame v0.1.1](https://github.com/alexvresearch/rattle-dataframe/tree/v0.1.1)
-and [Parallel v0.2.0](https://github.com/alexvresearch/rattle-parallel/tree/v0.2.0).
+[DataFrame v0.4.0](https://github.com/alexvresearch/rattle-dataframe/tree/v0.4.0)
+and [Parallel v0.3.1](https://github.com/alexvresearch/rattle-parallel/tree/v0.3.1).
 It uses those exact commits from sibling repositories when available
 and otherwise fetches them with Git.
 The model file lives in the disposable example container. The example

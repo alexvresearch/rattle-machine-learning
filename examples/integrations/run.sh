@@ -22,8 +22,11 @@ snapshot() {
     git -C "$checkout" archive --prefix="$project/" "$revision" "$@" > ".work/links/$project.tar"
 }
 
-snapshot rattle-dataframe a4267de554d44ce812761d25c24771edf348a535 src
-snapshot rattle-parallel df641e567d36dc03d550514b99d41d5150b1e4ce src layout/src gather/src mapping/src inplace/src owning/src searching/src sorting/src
+snapshot rattle-dataframe aafc03bde613f8493f01a4a024314c98a634fe70 \
+    crates.sh src lz4/src zstd/src dataframe_calendar/src dataframe_codecs/src \
+    dataframe_floats/src dataframe_frame/src dataframe_texts/src
+snapshot rattle-parallel 278191467d9c008f739502002d8f487b140d3ad3 \
+    src layout/src mapping/src inplace/src owning/src searching/src sorting/src streams/src
 COPYFILE_DISABLE=1 tar -cf - crates.sh src $sources examples/integrations/train.rt examples/integrations/parts.csv \
     .work/links/rattle-dataframe.tar .work/links/rattle-parallel.tar "$package" |
     with_rattle sh -ec '
@@ -43,14 +46,14 @@ COPYFILE_DISABLE=1 tar -cf - crates.sh src $sources examples/integrations/train.
             "limits=$compiler/limits/src/lib.rt,core,os,std" \
             "pool=$compiler/pool/src/lib.rt,core,os,std,limits" \
             "layout=$lib/layout/src/lib.rt,core,os,std" \
-            "gather=$lib/gather/src/lib.rt,core,os,std" \
             "mapping=$lib/mapping/src/lib.rt,core,os,std,pool" \
             "inplace=$lib/inplace/src/lib.rt,core,os,std,pool" \
             "owning=$lib/owning/src/lib.rt,core,os,std,pool,inplace" \
             "searching=$lib/searching/src/lib.rt,core,os,std,pool,layout" \
             "sorting=$lib/sorting/src/lib.rt,core,os,std,pool,inplace" \
-            "parallel=$lib/src/lib.rt,core,os,std,pool,layout,gather,mapping,inplace,owning,searching,sorting" \
-            "dataframe=$PWD/rattle-dataframe/src/lib.rt,core,os,std" \
+            "streams=$lib/streams/src/lib.rt,core,os,std,pool,mapping" \
+            "parallel=$lib/src/lib.rt,core,os,std,pool,layout,mapping,inplace,owning,searching,sorting,streams" \
+            $(cd rattle-dataframe && . ./crates.sh && links) \
             $(links) \
             "app=$PWD/examples/integrations/train.rt,core,os,std,learning,parallel,dataframe"
         exec timeout -k 3s 120s "$PWD/app"
