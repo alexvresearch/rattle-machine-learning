@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Choose [balanced accuracy or a custom score](docs/README.md#choose-a-classifier-score)
+  for classifier validation and search across folds or time windows.
+  Existing calls still use accuracy.
+
 - Fit squared-error gradient boosting on dense data and inspect each tree’s
   contribution. See the [two-round example](docs/README.md#fit-the-error-left-by-a-tree).
 

@@ -281,6 +281,31 @@ row order. A seed determines the permutation for reproducible comparisons.
 folds equally. `SearchResult` contains `best_index`, `mean_scores` and the
 refitted `model`. Search stops on error and resolves ties by input order.
 
+### Classifier scores
+
+On `main` after 0.6.0, pass a score type from `learning::selection`.
+The existing functions use `Accuracy`. `BalancedAccuracy` averages recall
+over labels present in the actual rows of each fold or window. A label
+that appears only in the predictions adds no term.
+
+| Call with score type `S` | Result |
+| --- | --- |
+| `cross_validate_classifier_with::<S, _>(estimator, x, y, plan)` | Per-fold scores and predictions in original row order. |
+| `search_classifier_with::<S, _>(candidates, x, y, plan)` | Maximize the mean fold score. |
+| `backtest_classifier_with::<S, _>(estimator, x, y, plan)` | Per-window scores, held-out indices and their predictions. |
+| `search_time_classifier_with::<S, _>(candidates, x, y, plan)` | Maximize the mean window score. |
+
+Each fold or window has equal weight. Search rejects a nonfinite mean
+with `Error::NonFinite` and refits the first winner on all supplied rows.
+See the [worked example](docs/README.md#choose-a-classifier-score).
+
+To supply a label score, implement [`ClassifierScore`](model_selection/src/scoring.rt).
+`measure(actual, predicted)` receives only held-out labels and predictions.
+Return `Error::LengthMismatch` for unequal lengths and `Error::Empty` for
+two empty slices. All other pairs must produce a score. Define the
+`ghost scored` relation that a successful result must satisfy. See the
+[caller test](tests/validation.rt) for a complete implementation.
+
 ### Time windows
 
 `TimePlan::new(timestamps, k, horizon, gap, max_train)` accepts a
@@ -303,7 +328,7 @@ Inspect `rows()`, `len()` and `fold(i)` as for a fold plan.
 
 `TimeValidation` contains `scores`, `indices` and `predictions`. Pair
 `indices[i]` with `predictions[i]`. Only validation rows appear.
-`mean_score()` gives each window equal weight. The two search functions
+`mean_score()` gives each window equal weight. Search functions
 return `SearchResult`. See the [forecast example](examples/forecast.rt).
 
 ## Metrics

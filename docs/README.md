@@ -208,6 +208,40 @@ contains both labels for binary logistic regression. The search functions
 take numeric matrices. For mixed inputs compare the scores from each
 recipe's validation method on the same raw table and plan.
 
+### Choose a classifier score
+
+Seven of ten parts pass inspection. A five-neighbor classifier calls
+every part good. That gives it 70% accuracy while it misses every fault.
+A one-neighbor classifier gets fewer parts right in total, but catches
+all three faults. Which one you pick depends on the cost of a miss.
+
+Run [the comparison](../examples/choose_score.rt) with
+`./run examples/choose_score.rt` on `main`. Both searches use the same
+readings and the same two folds.
+
+```rust
+let hits = search_classifier(&choices, &readings, &faulty, &folds).unwrap();
+let recall = search_classifier_with::<BalancedAccuracy, _>(
+    &choices, &readings, &faulty, &folds,
+).unwrap();
+```
+
+```text
+accuracy           k=5  0.700
+balanced accuracy  k=1  0.708
+next two parts     [1, 0]
+```
+
+These numbers measure different things. Balanced accuracy gives the two
+classes equal weight within each fold. Five neighbors score 0.500 on
+both folds. One neighbor scores 0.750 and about 0.667. Search averages
+those two scores to get 0.708. Pooling all ten predictions would give
+0.714 because the two folds have different numbers of faults.
+
+The second model, refitted on all ten readings, flags the first new part
+for inspection. For chronological data, use
+[`search_time_classifier_with`](../API.md#classifier-scores) with a `TimePlan`.
+
 ## Forecast with a reporting delay
 
 Run `./run examples/forecast.rt`. The [daily orders example](../examples/forecast.rt)
