@@ -297,6 +297,24 @@ impl MeanImputer {
     }
 }
 
+// Check the supplied indices before reserving any space for a dense matrix.
+fn indices_fit(rows: &[Option<usize>], width: usize) -> bool
+    ensures valid { result ≡ true → specs.InRange rows.now width (length rows.now) }
+    ensures invalid { result ≡ false → specs.BadIndex rows.now width }
+{
+    let mut i = 0usize;
+    while i < rows.len() {
+        match rows[i] {
+            Some(j) => {
+                if j >= width { return false; }
+            }
+            None => {}
+        }
+        i += 1;
+    }
+    true
+}
+
 /// Turns each label into a row with a one in its category's column.
 #[derive(Clone, Debug, Drop)]
 pub struct OneHotEncoder {
@@ -355,10 +373,57 @@ impl OneHotEncoder {
         rows
     }
 
+    /// Count f64 cells without allocating. None means the byte length would exceed isize::MAX.
+    pub fn dense_cells(&self, rows: usize) -> Option<usize>
+        ensures size { (it : _) → result ≡ Some it → it ≡ length self.now.categories * rows }
+        ensures fits {
+            elim result [
+              None ↦ specs.dense_fits (length self.now.categories) rows ≡ false
+            | Some _ ↦ specs.dense_fits (length self.now.categories) rows ≡ true
+            ]
+        }
+    {
+        let Some(cells) = self.categories.len().checked_mul(rows) else { return None; };
+        // Each f64 occupies eight bytes, so 2^60 cells need 2^63 bytes.
+        if cells >= (1usize << 60) { return None; }
+        Some(cells)
+    }
+
+    /// Materialize cached indices in fitted column order. None means a row of zeros.
+    pub fn expand(&self, rows: &[Option<usize>]) -> Result<Matrix, Error>
+        ensures size { (it : _) → result ≡ Ok it → (it.height ≡ length rows.now) × (it.width ≡ length self.now.categories) }
+        ensures cells { (it : _) → result ≡ Ok it → specs.Expanded rows.now (length self.now.categories) it.values }
+        ensures told {
+            elim result [
+              Err error ↦ specs.ExpandRefused rows.now (length self.now.categories) error
+            | Ok _ ↦ specs.Expandable rows.now (length self.now.categories)
+            ]
+        }
+    {
+        let width = self.categories.len();
+        let Some(cells) = self.dense_cells(rows.len()) else {
+            return Err(Error::Shape);
+        };
+        if !indices_fit(rows, width) {
+            return Err(Error::InvalidLabel);
+        }
+        let mut values = vec![0.0; cells];
+        let mut i = 0usize;
+        while i < rows.len() {
+            match rows[i] {
+                Some(j) => values[i * width + j] = 1.0,
+                None => {}
+            }
+            i += 1;
+        }
+        Matrix::new(rows.len(), width, values)
+    }
+
     /// Encode labels that were all seen in `fit`.
     pub fn transform(&self, labels: &[&str]) -> Result<Matrix, Error>
         ensures size { (it : _) → result ≡ Ok it → (it.height ≡ length labels.now) × (it.width ≡ length self.now.categories) }
         ensures cells { (it : _) → result ≡ Ok it → specs.Marked self.now.categories labels.now it.values }
+        ensures sparse { (it : _) → result ≡ Ok it → specs.MatchesIndices self.now.categories labels.now it.values }
         ensures known { (it : _) → result ≡ Ok it → specs.Known self.now.categories labels.now }
         ensures told { elim result [ Err error ↦ specs.EncodeRefused false self.now.categories labels.now error | Ok _ ↦ specs.table_fits self.now.categories labels.now ≡ true ] }
     {
@@ -369,6 +434,7 @@ impl OneHotEncoder {
     pub fn transform_or_zero(&self, labels: &[&str]) -> Result<Matrix, Error>
         ensures size { (it : _) → result ≡ Ok it → (it.height ≡ length labels.now) × (it.width ≡ length self.now.categories) }
         ensures cells { (it : _) → result ≡ Ok it → specs.Marked self.now.categories labels.now it.values }
+        ensures sparse { (it : _) → result ≡ Ok it → specs.MatchesIndices self.now.categories labels.now it.values }
         ensures told { elim result [ Err error ↦ specs.EncodeRefused true self.now.categories labels.now error | Ok _ ↦ specs.table_fits self.now.categories labels.now ≡ true ] }
     {
         self.encode(labels, true)
@@ -377,11 +443,12 @@ impl OneHotEncoder {
     fn encode(&self, labels: &[&str], ignore: bool) -> Result<Matrix, Error>
         ensures size { (it : _) → result ≡ Ok it → (it.height ≡ length labels.now) × (it.width ≡ length self.now.categories) }
         ensures cells { (it : _) → result ≡ Ok it → specs.Marked self.now.categories labels.now it.values }
+        ensures sparse { (it : _) → result ≡ Ok it → specs.MatchesIndices self.now.categories labels.now it.values }
         ensures known { ignore ≡ false → (it : _) → result ≡ Ok it → specs.Known self.now.categories labels.now }
         ensures told { elim result [ Err error ↦ specs.EncodeRefused ignore self.now.categories labels.now error | Ok _ ↦ specs.table_fits self.now.categories labels.now ≡ true ] }
     {
         let width = self.categories.len();
-        let Some(cells) = width.checked_mul(labels.len()) else {
+        let Some(cells) = self.dense_cells(labels.len()) else {
             return Err(Error::Shape);
         };
         let mut values = vec![0.0; cells];

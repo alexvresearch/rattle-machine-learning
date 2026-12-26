@@ -13,7 +13,7 @@ from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.counting.specs use Listed, Text
 from Rattle.tables.specs use finite_fault, fit_fault, infinite_fault, mapped, or_next, tabled, width_fault
 from Rattle.tables.types use Error
-from Rattle.tables.types.Error use Empty, FeatureMismatch, InvalidModel, MissingColumn, NonFinite, Shape, UnknownCategory
+from Rattle.tables.types.Error use Empty, FeatureMismatch, InvalidLabel, InvalidModel, MissingColumn, NonFinite, Shape, UnknownCategory
 from RattleGenerated.Prelude use None, Option, Some
 from RattleOwnership.References use RefValue
 from native.List use get_elem?, get_or, length
@@ -90,6 +90,39 @@ Position names label index =
 abbrev pub Indexed : List Text → List (RefValue Text) → List (Option ℕ) → Type 0
 Indexed names labels rows = (i : ℕ) (label : Text) → i < length rows
     → get_elem? labels i ≡ Some (record { now = label }) → Position names label (get_or rows i None)
+
+-- One exactly at the selected column. An absent index selects no column.
+abbrev pub indicator : Option ℕ → ℕ → Float
+indicator None _ = nought
+indicator (Some p) j = cond (eqb j p) (float 1) nought
+
+abbrev pub Expanded : List (Option ℕ) → ℕ → List Float → Type 0
+Expanded rows width table = (i j : ℕ) → i < length rows → j < width
+    → cell table width i j ≡ indicator (get_or rows i None) j
+
+-- Relate a dense result to any sparse result for the same fitted column and labels.
+abbrev pub MatchesIndices : List Text → List (RefValue Text) → List Float → Type 0
+MatchesIndices names labels table = (rows : List (Option ℕ)) → length rows ≡ length labels
+    → Indexed names labels rows → Expanded rows (length names) table
+
+abbrev pub InRange : List (Option ℕ) → ℕ → ℕ → Type 0
+InRange rows width count = (i p : ℕ) → i < count → get_or rows i None ≡ Some p → p < width
+
+abbrev pub BadIndex : List (Option ℕ) → ℕ → Type 0
+BadIndex rows width =
+    (i p : ℕ) × (i < length rows) × (get_or rows i None ≡ Some p) × (p < width → ⊥)
+
+-- Eight bytes per f64 must fit in the signed 64-bit allocation size.
+abbrev pub dense_fits : ℕ → ℕ → Bool
+dense_fits width rows = ltb (width * rows) (2 ^ 60)
+
+abbrev pub Expandable : List (Option ℕ) → ℕ → Type 0
+Expandable rows width = (dense_fits width (length rows) ≡ true) × InRange rows width (length rows)
+
+abbrev pub ExpandRefused : List (Option ℕ) → ℕ → Error → Type 0
+ExpandRefused rows width error =
+    ((dense_fits width (length rows) ≡ false) × (error ≡ Shape))
+      ⊎ ((dense_fits width (length rows) ≡ true) × (error ≡ InvalidLabel) × BadIndex rows width)
 
 abbrev pub Active : List (Option ℕ) → ℕ → Type 0
 Active rows count = (i : ℕ) → i < count → get_or rows i None ≡ None → ⊥
@@ -180,7 +213,7 @@ abbrev pub encoder_fault : ℕ → Option Error
 encoder_fault labels = cond (eqb labels 0) (Some Empty) None
 
 abbrev pub table_fits : List Text → List (RefValue Text) → Bool
-table_fits names labels = ltb (length names * length labels) (2 ^ 64)
+table_fits names labels = dense_fits (length names) (length labels)
 
 abbrev pub EncodeRefused : Bool → List Text → List (RefValue Text) → Error → Type 0
 EncodeRefused ignore names labels error =

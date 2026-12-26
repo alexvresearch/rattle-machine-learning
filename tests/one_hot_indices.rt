@@ -3,6 +3,7 @@ use learning::{Error, OneHotEncoder};
 fn compare_dense(enc: &OneHotEncoder, labels: &[&str]) {
     let dense = enc.transform_or_zero(labels).unwrap();
     let rows = enc.indices_or_zero(labels);
+    assert_eq!(enc.expand(&rows).unwrap(), dense);
     assert_eq!(dense.cols(), enc.categories().len());
     assert_eq!(rows.len(), labels.len());
     assert_eq!(dense.rows(), rows.len());
@@ -13,7 +14,11 @@ fn compare_dense(enc: &OneHotEncoder, labels: &[&str]) {
         }
     }
     match enc.transform(labels) {
-        Ok(_) => assert_eq!(enc.indices(labels).unwrap(), rows),
+        Ok(strict) => {
+            let active = enc.indices(labels).unwrap();
+            assert_eq!(active, rows);
+            assert_eq!(enc.expand(&active).unwrap(), strict);
+        }
         Err(error) => assert_eq!(enc.indices(labels).unwrap_err(), error),
     }
 }
@@ -31,12 +36,34 @@ fn many_categories() {
     for i in 0..n {
         assert_eq!(rows[i], Some(n - 1 - i));
     }
+    let mut invalid = rows;
+    invalid[n - 1] = Some(n);
+    assert_eq!(enc.expand(&invalid).unwrap_err(), Error::InvalidLabel);
+}
+
+fn dense_size_limit() {
+    let limit = 1usize << 60;
+    let one = OneHotEncoder::fit(&["west"]).unwrap();
+    assert_eq!(one.dense_cells(0), Some(0));
+    assert_eq!(one.dense_cells(limit - 1), Some(limit - 1));
+    assert_eq!(one.dense_cells(limit), None);
+    let two = OneHotEncoder::fit(&["east", "west"]).unwrap();
+    assert_eq!(two.dense_cells(limit / 2 - 1), Some(limit - 2));
+    assert_eq!(two.dense_cells(limit / 2), None);
+    assert_eq!(two.dense_cells(usize::MAX), None);
 }
 
 fn main() {
     let enc = OneHotEncoder::fit(&["west", "east", "east", "north"]).unwrap();
     let rows = enc.indices_or_zero(&["west", "new", "other", "east", "new"]);
     assert_eq!(rows, vec![Some(2usize), None, None, Some(0usize), None]);
+    assert_eq!(enc.expand(&[None, Some(2), Some(0)]).unwrap().data(), &[
+        0.0, 0.0, 0.0,
+        0.0, 0.0, 1.0,
+        1.0, 0.0, 0.0,
+    ]);
+    assert_eq!(enc.expand(&[None, Some(0), Some(3)]).unwrap_err(), Error::InvalidLabel);
+    assert_eq!(enc.expand(&[Some(usize::MAX)]).unwrap_err(), Error::InvalidLabel);
     let known = ["west", "east", "west"];
     assert_eq!(enc.indices(&known).unwrap(), enc.indices_or_zero(&known));
     assert_eq!(enc.indices(&["west", "new"]).unwrap_err(), Error::UnknownCategory);
@@ -44,11 +71,13 @@ fn main() {
     compare_dense(&enc, &["new", "west", "other", "new", "east", "new"]);
     compare_dense(&enc, &["new", "new"]);
     compare_dense(&enc, &[]);
+    compare_dense(&enc, &["north", "north"]);
     assert_eq!(enc.categories().len(), 3);
     assert_eq!(enc.indices(&["north"]).unwrap(), vec![Some(1usize)]);
     assert_eq!(OneHotEncoder::fit(&[]).unwrap_err(), Error::Empty);
     let text = OneHotEncoder::fit(&["", "é", "a", ""]).unwrap();
     compare_dense(&text, &["é", "", "a", "x"]);
+    dense_size_limit();
     many_categories();
     println!("sparse one-hot rows match fitted columns and dense transforms");
 }

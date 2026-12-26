@@ -7,12 +7,13 @@ from Rattle.counting.specs use Alphabetical, Listed, Text
 from Rattle.counting.specs.Names use other-name, same-name, unlisted
 use Rattle.numeric.specs as numbers
 use Rattle.scaling.specs as specs
-from RattleGenerated.Prelude use Some
+from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Float use Float
 from RattleOwnership.References use RefValue
-from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length, replicate, set
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length, replicate, set
 from std.Bool use Bool, cond, false, true
-from std.List use List
+from std.List use List, []
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
 
@@ -25,6 +26,91 @@ all-zero (suc count) (suc k) = all-zero count k
 pub row-before : (a i w j : ℕ) → a < i → j < w → a * w + j < i * w
 row-before a i w j less inside =
     let room : a * w + w ≤ i * w = grind less in omega only (room, inside)
+
+-- Distinct fitted names make equality of labels equivalent to selection by index.
+mark-by-index : (names : List Text) (label name : Text) (j : ℕ) (index : Option ℕ)
+    → Alphabetical names → get_elem? names j ≡ Some name → specs.Position names label index
+    → specs.mark name label ≡ specs.indicator index j
+mark-by-index names label name j None order at placed =
+    ap (λ it. cond it (specs.float 1) numbers.zero) (unlisted names j name label at (placed.1 refl))
+mark-by-index names label name j (Some p) order at placed =
+    let found = placed.0 p refl in
+    ap (λ it. cond it (specs.float 1) numbers.zero)
+      (elim (same_or_not j p) [
+        | inl here ↦
+            let same : name ≡ label = grind only (at, found, here) in
+            ap (text_eq name) (sym same) ∙ same-name name ∙ sym ((eqb-eq-true_iff j p).1 here)
+        | inr apart ↦
+            other-name names j p name label order at found apart ∙ sym ((eqb-eq-false_iff j p).1 apart)
+        ])
+
+pub matches-indices : (names : List Text) (labels : List (RefValue Text)) (table : List Float)
+    → Alphabetical names → specs.Marked names labels table → specs.MatchesIndices names labels table
+matches-indices names labels table order marked rows size indexed i j below inside =
+    let label = get_or labels i (record { now = [] }) in
+    let name = get_or names j [] in
+    let at-i = get_elem?-eq-get_or labels (record { now = [] }) (omega only (below, size)) in
+    let at-j = get_elem?-eq-get_or names [] inside in
+    marked i j label.now name at-i at-j
+      ∙ mark-by-index names label.now name j (get_or rows i None) order at-j (indexed i label.now below at-i)
+
+abbrev pub ExpandedRows : List (Option ℕ) → List Float → (w i : ℕ) → Type 0
+ExpandedRows rows table w i =
+    ((a j : ℕ) → a < i → j < w → specs.cell table w a j ≡ specs.indicator (get_or rows a None) j)
+      × ((k : ℕ) → i * w ≤ k → get_or table k numbers.zero ≡ numbers.zero)
+
+pub expand-some : (rows : List (Option ℕ)) (table : List Float) (w i p : ℕ)
+    → get_or rows i None ≡ Some p → p < w → i * w + p < length table
+    → ExpandedRows rows table w i → ExpandedRows rows (set table (i * w + p) (specs.float 1)) w (i + 1)
+expand-some rows table w i p selected inside room (done, rest) = (all, after)
+  where
+    all : (a j : ℕ) → a < i + 1 → j < w
+        → specs.cell (set table (i * w + p) (specs.float 1)) w a j ≡ specs.indicator (get_or rows a None) j
+    all a j early column =
+        let cases : (a < i) ⊎ (a ≡ i) = omega only early in
+        elim cases [
+          | inl old ↦
+              let left = row-before a i w j old column in
+              get_or-set-ne table (i * w + p) (a * w + j) (specs.float 1) numbers.zero (λ same. omega only (same, left))
+                ∙ done a j old column
+          | inr now ↦
+              let row = ap (λ it. it * w + j) now in
+              let index = ap (λ it. get_or rows it None) now ∙ selected in
+              elim (same_or_not j p) [
+                | inl here ↦
+                    ap (λ it. get_or (set table (i * w + p) (specs.float 1)) it numbers.zero) (row ∙ ap (λ it. i * w + it) here)
+                      ∙ get_or-set_same table (i * w + p) (specs.float 1) numbers.zero room
+                      ∙ sym (ap (λ it. cond it (specs.float 1) numbers.zero) ((eqb-eq-true_iff j p).1 here))
+                      ∙ sym (ap (λ it. specs.indicator it j) index)
+                | inr apart ↦
+                    get_or-set-ne table (i * w + p) (a * w + j) (specs.float 1) numbers.zero (λ same. omega only (same, row, apart))
+                      ∙ rest (a * w + j) (omega only row)
+                      ∙ sym (ap (λ it. cond it (specs.float 1) numbers.zero) ((eqb-eq-false_iff j p).1 apart))
+                      ∙ sym (ap (λ it. specs.indicator it j) index)
+                ]
+          ]
+    after : (k : ℕ) → (i + 1) * w ≤ k → get_or (set table (i * w + p) (specs.float 1)) k numbers.zero ≡ numbers.zero
+    after k above =
+        let next : (i + 1) * w ≡ i * w + w = grind in
+        get_or-set-ne table (i * w + p) k (specs.float 1) numbers.zero (λ same. omega only (same, above, next, inside))
+          ∙ rest k (omega only (above, next))
+
+pub expand-none : (rows : List (Option ℕ)) (table : List Float) (w i : ℕ)
+    → get_or rows i None ≡ None → ExpandedRows rows table w i → ExpandedRows rows table w (i + 1)
+expand-none rows table w i missing (done, rest) = (all, after)
+  where
+    all : (a j : ℕ) → a < i + 1 → j < w → specs.cell table w a j ≡ specs.indicator (get_or rows a None) j
+    all a j early column =
+        let cases : (a < i) ⊎ (a ≡ i) = omega only early in
+        elim cases [
+          | inl old ↦ done a j old column
+          | inr now ↦
+              let row = ap (λ it. it * w + j) now in
+              rest (a * w + j) (omega only row)
+                ∙ sym (ap (λ it. specs.indicator it j) (ap (λ it. get_or rows it None) now ∙ missing))
+          ]
+    after : (k : ℕ) → (i + 1) * w ≤ k → get_or table k numbers.zero ≡ numbers.zero
+    after k above = let next : (i + 1) * w ≡ i * w + w = grind in rest k (omega only (above, next))
 
 -- The table's rows before `i` are marked, and the rest is zero.
 abbrev pub MarkedRows : List Text → List (RefValue Text) → List Float → (w i : ℕ) → Type 0
