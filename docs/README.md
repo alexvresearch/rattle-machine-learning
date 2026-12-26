@@ -204,9 +204,21 @@ describes how fitting and prediction handle overflow.
 
 Fold scores have equal weight. On uneven folds the mean can differ from a
 score computed over the full predicted vector. Check that each training set
-contains both labels for binary logistic regression. The search functions
-take numeric matrices. For mixed inputs compare the scores from each
-recipe's validation method on the same raw table and plan.
+contains both labels for binary logistic regression.
+
+### Search a named table
+
+On `main`, run [the sales example](../examples/mixed_search.rt) with
+`./run examples/mixed_search.rt`. Pass the original table and the candidate
+pipelines to `mixed::search_classifier`. Each fit learns its own category
+vocabulary and numeric statistics. In this example the two training folds
+give mean prices of 3.5 and 1. Using the full table's mean of 2 would
+pick three neighbors instead of one. Only the final fit uses all six sales.
+
+For numeric targets, `mixed::search_regressor` chooses the lowest mean
+squared error. Both calls use a `FoldPlan`. For time windows, compare
+the pipelines with their `backtest_classifier` or `backtest_regressor`
+methods on the same `TimePlan`.
 
 ### Choose a classifier score
 

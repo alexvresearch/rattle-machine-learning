@@ -61,6 +61,14 @@ shortcut `Column::categorical(&[&str])`. Tables support `rows()`, `cols()`,
 | `backtest_classifier(table, y, plan)`, `backtest_regressor(table, y, plan)` | Fit a fresh schema per `TimePlan` window. Return `TimeValidation`. |
 | `predict_classifier(table)`, `predict_regressor(table)` | Apply the fitted schema and predict. Input names, order and types must match training. |
 
+On `main`, pass a slice of `MixedPipeline` candidates of one type, the raw
+table, targets and a `FoldPlan` to `mixed::search_classifier` (maximize mean
+accuracy) or `mixed::search_regressor` (minimize mean squared error).
+Each candidate learns its schema on the training rows of each fold.
+The returned `SearchResult` has scores in input order, the first best index
+and a `FittedMixed` refitted on all rows. An empty slice returns `Error::Empty`.
+The first evaluation error, a nonfinite mean or a failed refit stops the search.
+
 `FittedMixed` exposes `schema()`, `estimator()` and `transform(table)`.
 The `MixedSchema` can also `transform(table)` independently. Its `names()`
 and `vocabularies()` follow input order. Numeric entries are `None` and

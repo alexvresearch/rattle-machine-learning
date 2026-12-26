@@ -89,7 +89,7 @@ from the trait that they implement.
 | [tree_models](tree_models/src/lib.rt) | Each split is the best one among the columns that were tried. Leaves hold the class shares or the mean of their rows. Forests combine their trees as stated. |
 | [Gradient boosting](tree_models/src/boosting.rt) | Every tree fits the residuals from earlier rounds. Training and prediction update the running value in tree order with binary64 arithmetic. Errors identify a failed input check or a nonfinite step after successful earlier rounds. The contract makes no claim about loss reduction, convergence or prediction quality. |
 | [model_selection](model_selection/src/lib.rt) | Each row is tested once over all folds. Stratified folds differ by at most one row per class. Groups stay whole. The largest is placed first, and each goes to the smallest fold so far. Time windows train only on earlier periods. Predictions use training rows from the corresponding split. Classifier scores satisfy the chosen score relation on held-out labels and predictions. Search returns the first best candidate and refits it on all supplied rows. |
-| [pipelines](pipelines/src/lib.rt), [mixed_tables](mixed_tables/src/lib.rt) | Every step learns from the training rows alone, also inside cross-validation and backtests. Every cell of a transformed table is stated. Column names are all different. |
+| [pipelines](pipelines/src/lib.rt), [mixed_tables](mixed_tables/src/lib.rt) | Every step learns from the training rows alone, including cross-validation, fold search and backtests. Every cell of a transformed table is stated. Column names are all different. |
 | [wire](wire/src/lib.rt) and saved models | The exact bytes that are written. A file that loads is a model that saves as the same bytes. |
 
 The contracts name the exact 64-bit floating-point operations and their
@@ -115,6 +115,6 @@ These have runtime tests only:
 
 Example, test and benchmark programs compile with `--unproved`. See
 the [split tests](tests/split.rt), [time and group tests](tests/time.rt),
-[mixed backtests](tests/mixed_time.rt) and the
+[mixed backtests](tests/mixed_time.rt), [named table search](tests/mixed_search.rt) and the
 [worker-count checks](examples/integrations/train.rt).
 

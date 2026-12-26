@@ -14,7 +14,7 @@ and separately fitted models.
 | [Fewer columns](API.md#fewer-columns) | Principal component analysis with variances, ratios and the way back | Dense data only. Not a pipeline step yet. |
 | [Clustering](API.md#clustering) | K-means with farthest-first, explicit or repeated greedy k-means++ starts, inertia and silhouette scoring | Dense Euclidean data only. |
 | [Validation](API.md#selection) | Ordered, shuffled, stratified and grouped folds, forward-only evaluation with expanding or rolling windows | Groups and time are separate constraints. |
-| [Model selection](API.md#time-windows) | Accuracy, [balanced accuracy or custom classifier scores](API.md#classifier-scores), mean squared error for regression and candidate refitting | Automated search uses numeric matrices and same-type candidates. |
+| [Model selection](API.md#time-windows) | Accuracy, [balanced accuracy or custom classifier scores](API.md#classifier-scores), mean squared error for regression and candidate refitting | Search uses same-type candidates. [Named tables](docs/README.md#search-a-named-table) support fold search on `main`. Time-window search takes matrices. |
 | [Persistence](API.md#persistence) | Linear, tree, forest, neighbor and clustering models, fitted numeric and mixed pipelines | Inference snapshots omit training recipes. Neighbor files include training data. |
 | [Integration](docs/README.md#use-all-three-libraries) | Optional CSV input, parallel evaluation and per-tree parallel training | Core fits run sequentially. Use the optional Parallel workflow for multiple workers. |
 
@@ -22,7 +22,7 @@ and separately fitted models.
 
 1. Add sparse feature storage and support high-cardinality one-hot inputs
    without allocating a dense matrix for every training fold.
-2. Extend search to named tables and caller-provided regression scores.
+2. Extend time-window search to named tables and add caller-provided regression scores.
    Support combining group boundaries with chronological windows.
 3. Measure forest fitting and batch prediction on native x86-64 hardware
    and real datasets. Compare parallel fits under matched CPU budgets.

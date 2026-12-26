@@ -1,0 +1,27 @@
+// Choose how many nearby sales to consult when predicting a return.
+use learning::mixed::{search_classifier, Column, MixedPipeline, Table};
+use learning::neighbors::KNeighborsClassifier;
+use learning::selection::FoldPlan;
+
+fn main() {
+    let sales = Table::new(vec![
+        ("zone", Column::categorical(&["A", "A", "B", "A", "B", "B"])),
+        ("price", Column::Numeric(vec![0., 1., 2., f64::NAN, 3., 4.])),
+    ]).unwrap();
+    let returned = [0usize, 0, 1, 1, 0, 1];
+    let folds = FoldPlan::k_fold(6, 2).unwrap();
+    let make = |k| MixedPipeline::new(KNeighborsClassifier::new(k)).impute();
+    let choices = [make(3), make(1)];
+    let found = search_classifier(&choices, &sales, &returned, &folds).unwrap();
+    println!("mean accuracy for k=3 and k=1  {:?}", found.mean_scores);
+    assert_eq!(found.best_index, 1);
+
+    // The winning model now uses all six rows, including both zones.
+    let next = Table::new(vec![
+        ("zone", Column::categorical(&["A", "B"])),
+        ("price", Column::Numeric(vec![f64::NAN, 3.])),
+    ]).unwrap();
+    let predictions = found.model.predict_classifier(&next).unwrap();
+    assert_eq!(predictions, vec![1, 0]);
+    println!("predicted returns  {:?}", predictions);
+}
