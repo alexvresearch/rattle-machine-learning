@@ -1,7 +1,8 @@
 use learning::{Classifier, ClassifierModel, RegressorModel, Matrix, Pipeline, Error};
 use learning::selection::{
-    Accuracy, BalancedAccuracy, ClassifierScore, FoldPlan, TimePlan, cross_validate_classifier, cross_validate_classifier_with,
-    cross_validate_regressor, search_classifier, search_classifier_with, search_regressor,
+    Accuracy, BalancedAccuracy, ClassifierScore, FoldPlan, MacroF1, TimePlan,
+    cross_validate_classifier, cross_validate_classifier_with, cross_validate_regressor,
+    search_classifier, search_classifier_with, search_regressor,
 };
 use learning::mixed::{search_time_classifier, search_time_classifier_with, Column, MixedPipeline, Table};
 use learning::neighbors::KNeighborsClassifier;
@@ -65,6 +66,24 @@ fn imbalanced_folds() {
     assert_eq!(chosen.best_index, 1);
     assert_eq!(chosen.mean_scores, vec![0.5, balanced.mean_score()]);
     assert_eq!(chosen.model.predict(&x).unwrap(), y.to_vec());
+
+    // Both folds give 7/12 for one neighbor. Pooling predictions would give 3/5.
+    let f1 = search_classifier_with::<MacroF1, _>(&candidates, &x, &y, &plan).unwrap();
+    assert_eq!(f1.best_index, 1);
+    assert!((f1.mean_scores[0] - 59.0 / 144.0).abs() < 1e-14);
+    assert!((f1.mean_scores[1] - 7.0 / 12.0).abs() < 1e-14);
+}
+
+fn macro_f1_labels() {
+    let actual = [usize::MAX, usize::MAX, usize::MAX, 11, 19, 19];
+    let predicted = [usize::MAX, usize::MAX, 11, 11, 33, 33];
+    // The four class scores are 4/5, 2/3, 0 and 0.
+    let score = MacroF1::measure(&actual, &predicted).unwrap();
+    assert!((score - 11.0 / 30.0).abs() < 1e-14);
+    assert_eq!(MacroF1::measure(&[19], &[19]), Ok(1.0));
+    assert_eq!(MacroF1::measure(&[], &[]), Err(Error::Empty));
+    assert_eq!(MacroF1::measure(&[], &[19]), Err(Error::LengthMismatch));
+    assert_eq!(MacroF1::measure(&actual, &predicted[..5]), Err(Error::LengthMismatch));
 }
 
 fn missing_labels_and_errors() {
@@ -76,6 +95,9 @@ fn missing_labels_and_errors() {
     let check = cross_validate_classifier_with::<BalancedAccuracy, _>(&nearest, &x, &y, &plan).unwrap();
     assert_eq!(check.predictions, vec![4, 9, 4, 4]);
     assert_eq!(check.scores, vec![0.5, 0.5]);
+    // F1 gives a zero term to label 9 in both folds, predicted only then actual only.
+    let f1 = cross_validate_classifier_with::<MacroF1, _>(&nearest, &x, &y, &plan).unwrap();
+    assert_eq!(f1.scores, vec![1.0 / 3.0, 1.0 / 3.0]);
     assert_eq!(BalancedAccuracy::measure(&[], &[]), Err(Error::Empty));
     assert_eq!(BalancedAccuracy::measure(&y, &[]), Err(Error::LengthMismatch));
     assert_eq!(cross_validate_classifier_with::<BalancedAccuracy, _>(&nearest, &x, &y[..3], &plan).unwrap_err(),
@@ -109,6 +131,9 @@ fn imbalanced_days() {
     assert_eq!(recall.mean_scores, vec![0.5, 2.0 / 3.0]);
     assert_eq!(recall.best_index, 1);
     assert_eq!(recall.model.predict_classifier(&x).unwrap(), y.to_vec());
+    let f1 = search_time_classifier_with::<MacroF1, _>(&choices, &x, &y, &plan).unwrap();
+    assert_eq!(f1.mean_scores, vec![3.0 / 7.0, 0.5]);
+    assert_eq!(f1.best_index, 1);
     let custom = search_time_classifier_with::<MacroRecall, _>(&choices, &x, &y, &plan).unwrap();
     assert_eq!(custom.mean_scores, recall.mean_scores);
     assert_eq!(custom.best_index, recall.best_index);
@@ -117,6 +142,7 @@ fn imbalanced_days() {
 }
 
 fn main() {
+    macro_f1_labels();
     imbalanced_days();
     imbalanced_folds();
     missing_labels_and_errors();

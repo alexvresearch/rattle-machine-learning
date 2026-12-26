@@ -8,6 +8,7 @@ use Rattle.model_selection.specs as specs
 from Rattle.model_selection.types use folds-FoldPlan, scoring-TimeValidation, scoring-Validation, time-Window, time-TimePlan
 use Rattle.numeric.specs as numbers
 use Rattle.scores.specs as measures
+from Rattle.scores.types use ClassScores
 from Rattle.tables.specs use After, InTurn, needs, Next, select_fault
 from Rattle.tables.types use Empty, Error, InvalidSplit, LengthMismatch, Matrix, NonFinite
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
@@ -18,7 +19,7 @@ from native.Bool use eqb
 from native.List use get_elem?, length
 from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌∷◌, ◌++◌
-from std.Logic use ◌⊎◌
+from std.Logic use ◌⊎◌, ◌↔◌
 from std.Path use ◌≡◌
 
 -- Which error was returned, or that there was none.
@@ -58,6 +59,14 @@ Right actual predicted score = numbers.number score ≡ measures.ratio (counts.p
 -- Mean recall over labels present in the held-out rows.
 abbrev pub Balanced : List ℕ → List ℕ → Float → Type 0
 Balanced actual predicted score = measures.Balanced actual predicted (numbers.number score)
+
+-- Exactly one row per actual or predicted label, in ascending label order.
+abbrev pub MacroF1 : List ℕ → List ℕ → Float → Type 0
+MacroF1 actual predicted score =
+    (rows : List ClassScores) × counts.Ascending (measures.labels rows)
+      × ((label : ℕ) → counts.Among label (measures.labels rows) ↔ counts.Among label (actual ++ predicted))
+      × ((i : ℕ) (row : ClassScores) → get_elem? rows i ≡ Some row → measures.Scored actual predicted row.label row)
+      × (numbers.number score ≡ measures.average (λ row. row.f1) rows)
 
 -- The mean absolute error and the faults from pairing and subtracting.
 abbrev pub Absolute : List Float → List Float → Float → Type 0
