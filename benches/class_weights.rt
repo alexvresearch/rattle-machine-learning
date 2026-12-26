@@ -1,0 +1,42 @@
+// A correctness fixture for benches/class_weights.py. Labels 7 and 91
+// each have fewer observations than class 4.
+use learning::{Classifier, ClassifierModel, Matrix};
+use learning::linear::LogisticRegression;
+
+fn report(name: &str, learner: LogisticRegression, x: &Matrix, query: &Matrix) {
+    let binary = learner.fit(x, &[91, 4, 4, 4, 4, 4, 4, 4, 91, 4, 4]).unwrap();
+    assert_eq!(binary.converged(), Some(true));
+    let classes = binary.classes();
+    println!("{name} binary {} {}", classes[0], classes[1]);
+    let labels = binary.predict(query).unwrap();
+    let p = binary.predict_proba(query).unwrap();
+    for i in 0..query.rows() {
+        println!("{} {:.15}", labels[i], p[i]);
+    }
+
+    let ovr = learner.one_vs_rest().fit(x, &[91, 4, 4, 7, 4, 7, 4, 4, 91, 4, 7]).unwrap();
+    for model in ovr.models() {
+        assert_eq!(model.converged(), Some(true));
+    }
+    let classes = ovr.classes();
+    println!("{name} ovr {} {} {}", classes[0], classes[1], classes[2]);
+    let labels = ovr.predict(query).unwrap();
+    let p = ovr.predict_proba(query).unwrap();
+    for i in 0..query.rows() {
+        let row = p.row(i);
+        println!("{} {:.15} {:.15} {:.15}", labels[i], row[0], row[1], row[2]);
+    }
+}
+
+fn main() {
+    let x = Matrix::new(11, 2, vec![
+        2.5, 0.5, -3., 0., -2., -1., 0., 2., -2., 1., 0.5, 3.,
+        -1., 0., -3., 1., 1., 0., -1., -1., 0., 2.5,
+    ]).unwrap();
+    let query = Matrix::new(7, 2, vec![
+        -2., 1., 0., 2., 2., 0., 0.25, 0.5, 1., 2., -1., -1., 0., 0.,
+    ]).unwrap();
+    let make = || LogisticRegression::new(0.5).with_solver(100, 1e-9);
+    report("fixed", make().with_class_weights([0.6, 2.25]), &x, &query);
+    report("balanced", make().with_balanced_class_weights(), &x, &query);
+}

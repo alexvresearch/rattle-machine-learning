@@ -25,7 +25,7 @@ from Rattle.tables.specs.Faults use tabled-broken, tabled-clean, clean-next, all
 from Rattle.tables.types use Error
 from Rattle.tables.types.Error use InvalidParameter, NonFinite, Shape, Singular
 from Rattle.tables.types use Matrix
-from Rattle.linear_models.types use LogisticModel, LogisticRegression, Ridge
+from Rattle.linear_models.types use BinaryTask, LogisticModel, LogisticRegression, Ridge
 from Rattle.linear_models.types use multiclass-OneVsRestLogistic as OvR, multiclass-OneVsRestModel as OvRModel
 from Rattle.numeric.specs.Rows use place-or
 from Rattle.tables.types.Error use InvalidLabel
@@ -595,9 +595,9 @@ loss-loop-i-preserved known =
       inside = omega only (known.loop-i-test.is, known.len-2.ensures.value, known.i.is);
       done = known.total.is
         ∙ ap₂ (add binary64) before.done
-            (known.cost.ensures.value
-              ∙ ap₂ (λ label it. specs.cost (eqb label known.args.positive) it) (sym (read y i known.element-y.value 0 known.element-y.is)) z)
-        ∙ ap (specs.loss known.args.alpha known.args.positive x.width x.values y params) (sym next);
+            (known.weighted_cost.ensures.value
+              ∙ ap₂ (specs.weighted_cost known.args.task) (sym (read y i known.element-y.value 0 known.element-y.is)) z)
+        ∙ ap (specs.loss known.args.alpha known.args.task x.width x.values y params) (sym next);
     }
 
 pub halfway-loop-j-preserved : goal.halfway-loop-j-preserved-goal
@@ -725,14 +725,6 @@ step-loop-j-preserved known =
         ];
     }
 
--- What each row adds to the gradient, from the values that `step` computes.
-residual-from : (high label : ℕ) (z r p q : Float) → p ≡ specs.sigmoid z → q ≡ specs.sigmoid (neg z)
-    → ((label ≡ high) × (r ≡ q)) ⊎ ((¬ (label ≡ high)) × (r ≡ numbers.number (neg p))) → r ≡ specs.residual high label z
-residual-from high label z r p q p-is q-is (inl hit) =
-    hit.1 ∙ q-is ∙ sym (ap (λ it. cond it (specs.sigmoid (neg z)) (numbers.number (neg (specs.sigmoid z)))) (is-same label high hit.0))
-residual-from high label z r p q p-is q-is (inr miss) =
-    miss.1 ∙ ap (λ it. numbers.number (neg it)) p-is ∙ sym (ap (λ it. cond it (specs.sigmoid (neg z)) (numbers.number (neg (specs.sigmoid z)))) (not-same label high miss.0))
-
 score-from : (params values coefficients row : List Float) (width i : ℕ) (first z : Float)
     → get_elem? params 0 ≡ Some first → coefficients ≡ drop 1 params → row ≡ numbers.row_of width values i
     → numbers.number z ≡ numbers.linear (numbers.number first) coefficients row → is_finite z ≡ true
@@ -750,10 +742,10 @@ step-loop-j-2-init known =
     let x = known.args.x.now in
     let y = known.args.y.now in
     let params = known.args.params.now in
-    let high = known.args.positive in
+    let task = known.args.task in
     let before = known.loop-i.invariant in
     let z = known.linear-z.result in
-    let r = known.if-y-positive.residual in
+    let r = known.derivatives-residual.result.0 in
     let value = sub binary64 known.element-value.value r in
     let new-is : known.borrow-deref_mut-2.new ≡ set grad 0 value =
       sym known.deref_mut-2.ensures.after ∙ known.end-value ∙ ap (λ it. set it 0 value) known.deref_mut-2.ensures.before in
@@ -761,14 +753,8 @@ step-loop-j-2-init known =
       known.element-params.is known.index.ensures.value known.row-row.ensures.value known.linear-z.ensures.value
       (sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is) in
     let label = read y i known.element-y.value 0 known.element-y.is in
-    let r-is : r ≡ specs.residual high (get_or y i 0) (specs.score_of params x.width x.values i) =
-      residual-from high known.element-y.value z r known.sigmoid-p.result known.sigmoid-q.result
-          known.sigmoid-p.ensures.value known.sigmoid-q.ensures.value
-          (elim known.if-y-positive.branch [
-            | inl way ↦ inl (way.if-y-positive.is, way.residual-is)
-            | inr way ↦ inr (way.if-y-positive.is, way.residual-is ∙ way.residual.is)
-            ])
-        ∙ ap₂ (specs.residual high) (sym label) z-is in
+    let r-is : r ≡ specs.residual task (get_or y i 0) (specs.score_of params x.width x.values i) =
+      known.derivatives-residual.ensures.residual ∙ ap₂ (specs.residual task) (sym label) z-is in
     let wide = known.requires.wide in
     let size = known.len-size.ensures.value in
     let long = before.grad in
@@ -783,7 +769,7 @@ step-loop-j-2-init known =
         ap₂ numbers.item new-is first
           ∙ get_or-set_same grad 0 value numbers.zero some
           ∙ ap₂ (sub binary64) (held ∙ before.done 0 (omega only (long, some))) r-is
-          ∙ ap (specs.gradient known.args.alpha high x.width x.values y params (suc i)) (sym first);
+          ∙ ap (specs.gradient known.args.alpha task x.width x.values y params (suc i)) (sym first);
       later = λ k past row.
         ap (λ it. numbers.item it k) new-is
           ∙ get_or-set-ne grad 0 k value numbers.zero (λ same. absurd (omega only (same, past)))
@@ -798,11 +784,11 @@ step-loop-j-2-preserved known =
     let x = known.args.x.now in
     let y = known.args.y.now in
     let params = known.args.params.now in
-    let high = known.args.positive in
+    let task = known.args.task in
     let before = known.loop-j-2.invariant in
     let next = known.j.is in
     let z = known.linear-z.result in
-    let r = known.if-y-positive.residual in
+    let r = known.derivatives-residual.result.0 in
     let value = sub binary64 known.element-value-3.value (mul binary64 known.float-3.result r) in
     let new-is : known.borrow-deref_mut-3.new ≡ set grad (j + 1) value =
       sym known.deref_mut-3.ensures.after ∙ known.end-value-2 ∙ ap (λ it. set it (j + 1) value) known.deref_mut-3.ensures.before in
@@ -810,14 +796,8 @@ step-loop-j-2-preserved known =
       known.element-params.is known.index.ensures.value known.row-row.ensures.value known.linear-z.ensures.value
       (sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is) in
     let label = read y i known.element-y.value 0 known.element-y.is in
-    let r-is : r ≡ specs.residual high (get_or y i 0) (specs.score_of params x.width x.values i) =
-      residual-from high known.element-y.value z r known.sigmoid-p.result known.sigmoid-q.result
-          known.sigmoid-p.ensures.value known.sigmoid-q.ensures.value
-          (elim known.if-y-positive.branch [
-            | inl way ↦ inl (way.if-y-positive.is, way.residual-is)
-            | inr way ↦ inr (way.if-y-positive.is, way.residual-is ∙ way.residual.is)
-            ])
-        ∙ ap₂ (specs.residual high) (sym label) z-is in
+    let r-is : r ≡ specs.residual task (get_or y i 0) (specs.score_of params x.width x.values i) =
+      known.derivatives-residual.ensures.residual ∙ ap₂ (specs.residual task) (sym label) z-is in
     let wide = known.requires.wide in
     let size = known.len-size.ensures.value in
     let long = before.long in
@@ -842,10 +822,10 @@ step-loop-j-2-preserved known =
               ∙ get_or-set_same grad (j + 1) value numbers.zero room
               ∙ ap₂ (sub binary64) (held ∙ before.later (j + 1) (omega) (subst (λ it. j + 1 < it) long room))
                   (ap₂ (mul binary64) feature r-is)
-              ∙ ap (λ it. sub binary64 (specs.gradient known.args.alpha high x.width x.values y params i it)
+              ∙ ap (λ it. sub binary64 (specs.gradient known.args.alpha task x.width x.values y params i it)
                     (mul binary64 (numbers.number (numbers.item (numbers.row_of x.width x.values i) j))
-                      (specs.residual high (get_or y i 0) (specs.score_of params x.width x.values i)))) (plus-one j)
-              ∙ ap (specs.gradient known.args.alpha high x.width x.values y params (suc i)) (sym (new ∙ plus-one j))
+                      (specs.residual task (get_or y i 0) (specs.score_of params x.width x.values i)))) (plus-one j)
+              ∙ ap (specs.gradient known.args.alpha task x.width x.values y params (suc i)) (sym (new ∙ plus-one j))
         ];
       later = λ k past row.
         ap (λ it. numbers.item it k) new-is
@@ -871,7 +851,7 @@ step-returns-then-not-is_finite-clause-told known =
         ∙ (grind only (known.triangle-upper.ensures.told, known.in_ok-upper.is)) in
     ap₂ faults.or_next started
       (ap (λ it. faults.or_next it (faults.finite_fault (faults.tabled
-        (specs.gradient known.args.alpha known.args.positive x.width x.values y params (length y)) 0 (length params)))) broken)
+        (specs.gradient known.args.alpha known.args.task x.width x.values y params (length y)) 0 (length params)))) broken)
 
 pub step-absorb-requires-clause-tall : goal.step-absorb-requires-clause-tall-goal
 step-absorb-requires-clause-tall known =
@@ -888,14 +868,14 @@ step-loop-i-preserved known =
     let x = known.args.x.now in
     let y = known.args.y.now in
     let params = known.args.params.now in
-    let high = known.args.positive in
+    let task = known.args.task in
     let alpha = known.args.alpha in
     let before = known.loop-i.invariant in
     let inner = known.loop-j-2.invariant in
     let next = known.i.is ∙ plus-one i in
     let size = known.len-size.result in
     let z = known.linear-z.result in
-    let r = known.if-y-positive.residual in
+    let r = known.derivatives-residual.result.0 in
     let row = known.row-row.result.now in
     let inside : i < length y = omega only (known.loop-i-test.is, known.len.ensures.value) in
     let broad : length row ≡ x.width = ap length known.row-row.ensures.value
@@ -906,23 +886,15 @@ step-loop-i-preserved known =
     let z-is : z ≡ score = score-from params x.values known.index.result.now row x.width i known.element-params.value z
       known.element-params.is known.index.ensures.value known.row-row.ensures.value known.linear-z.ensures.value fine in
     let label = read y i known.element-y.value 0 known.element-y.is in
-    let r-is : r ≡ specs.residual high (get_or y i 0) score =
-      residual-from high known.element-y.value z r known.sigmoid-p.result known.sigmoid-q.result
-          known.sigmoid-p.ensures.value known.sigmoid-q.ensures.value
-          (elim known.if-y-positive.branch [
-            | inl way ↦ inl (way.if-y-positive.is, way.residual-is)
-            | inr way ↦ inr (way.if-y-positive.is, way.residual-is ∙ way.residual.is)
-            ])
-        ∙ ap₂ (specs.residual high) (sym label) z-is in
-    let w = known.sqrt-weight.result in
-    let w-is : w ≡ specs.weight score =
-      known.sqrt-weight.ensures.value ∙ ap (sqrt binary64) (known.max.ensures.value
-        ∙ ap₂ greatest (ap₂ (mul binary64) known.sigmoid-p.ensures.value known.sigmoid-q.ensures.value) known.float-4.ensures.value)
-      ∙ ap specs.weight z-is in
-    let target = add binary64 (mul binary64 known.float-5.result w) (div binary64 r w) in
-    let target-is : target ≡ specs.response high (get_or y i 0) score =
-      ap₂ (add binary64) (ap₂ (mul binary64) (known.float-5.ensures.value ∙ ap numbers.number z-is) w-is) (ap₂ (div binary64) r-is w-is) in
-    let grid = specs.newton_grid alpha high x.width x.values y params in
+    let r-is : r ≡ specs.residual task (get_or y i 0) score =
+      known.derivatives-residual.ensures.residual ∙ ap₂ (specs.residual task) (sym label) z-is in
+    let w = known.derivatives-residual.result.1 in
+    let w-is : w ≡ specs.weight task (get_or y i 0) score =
+      known.derivatives-residual.ensures.root ∙ ap₂ (specs.weight task) (sym label) z-is in
+    let target = add binary64 (mul binary64 known.float-4.result w) (div binary64 r w) in
+    let target-is : target ≡ specs.response task (get_or y i 0) score =
+      ap₂ (add binary64) (ap₂ (mul binary64) (known.float-4.ensures.value ∙ ap numbers.number z-is) w-is) (ap₂ (div binary64) r-is w-is) in
+    let grid = specs.newton_grid alpha task x.width x.values y params in
     let cells = known.borrow-absorb.new.cells in
     let old : specs.Agrees (length row + 1) (grid i) known.loop-i.upper.cells =
       subst (λ it. specs.Agrees it (grid i) known.loop-i.upper.cells) (sym size-is) before.grid in
@@ -937,7 +909,7 @@ step-loop-i-preserved known =
       grad = inner.long;
       inside = omega only (inside, known.i.is);
       done = λ k less. inner.done k (omega only (less, all, known.len-size.ensures.value, known.requires.wide))
-        ∙ ap (λ it. specs.gradient alpha high x.width x.values y params it k) (sym next);
+        ∙ ap (λ it. specs.gradient alpha task x.width x.values y params it k) (sym next);
       clean = λ k less. elim (last-or k i (omega only (less, known.i.is))) [
         | inl past ↦ before.clean k past
         | inr now ↦ ap (λ it. is_finite (specs.score_of params x.width x.values it)) now ∙ ap is_finite (sym z-is) ∙ fine
@@ -955,7 +927,7 @@ step-returns-then-not-is_finite-2-clause-told known =
     let grad = known.loop-i.grad in
     let params = known.args.params.now in
     let whole : known.loop-i.i ≡ length y = omega only (known.loop-i-test.is, known.len.ensures.value, known.loop-i.invariant.inside) in
-    let gradient = specs.gradient known.args.alpha known.args.positive x.width x.values y params in
+    let gradient = specs.gradient known.args.alpha known.args.task x.width x.values y params in
     let is : numbers.item grad j ≡ gradient (length y) j =
       known.loop-i.invariant.done j (known.loop-j-3-test.is) ∙ ap (λ it. gradient it j) whole in
     let held : known.element-value.value ≡ numbers.item grad j =
@@ -979,7 +951,7 @@ step-returns-clause-told known =
     let grad = known.loop-i.grad in
     let params = known.args.params.now in
     let whole : known.loop-i.i ≡ length y = omega only (known.loop-i-test.is, known.len.ensures.value, known.loop-i.invariant.inside) in
-    let gradient = specs.gradient known.args.alpha known.args.positive x.width x.values y params in
+    let gradient = specs.gradient known.args.alpha known.args.task x.width x.values y params in
     let fine = tabled-clean (gradient (length y)) 0 (length params)
       (λ j less. ap (λ it. is_finite (gradient (length y) it)) (let same : 0 + j ≡ j = omega in same)
         ∙ ap (λ it. is_finite (gradient it j)) (sym whole)
@@ -1004,14 +976,14 @@ step-returns-clause-onward known it is =
           let x = known.args.x.now in
           let params = known.args.params.now in
           let whole : known.loop-i.i ≡ length y = omega only (known.loop-i-test.is, known.len.ensures.value, known.loop-i.invariant.inside) in
-          let gradient = specs.gradient known.args.alpha known.args.positive x.width x.values y params in
+          let gradient = specs.gradient known.args.alpha known.args.task x.width x.values y params in
           let (j, less, large) = known.loop-j-3.invariant.large way.if-settled.is in
           let below : j < known.len-size.result = omega only (less, known.loop-j-3.invariant.inside) in
           ( (j, omega only (below, known.len-size.ensures.value)
             , ap (λ it. le (abs it) known.args.tolerance) (sym (known.loop-i.invariant.done j below ∙ ap (λ it. gradient it j) whole)) ∙ large)
-          , subst (λ n. specs.Agrees n (specs.newton_grid known.args.alpha known.args.positive x.width x.values y params (length y)) it.cells) known.len-size.ensures.value
-              (subst (λ upper. specs.Agrees known.len-size.result (specs.newton_grid known.args.alpha known.args.positive x.width x.values y params (length y)) upper.cells) same
-                (subst (λ n. specs.Agrees known.len-size.result (specs.newton_grid known.args.alpha known.args.positive x.width x.values y params n) known.loop-i.upper.cells) whole
+          , subst (λ n. specs.Agrees n (specs.newton_grid known.args.alpha known.args.task x.width x.values y params (length y)) it.cells) known.len-size.ensures.value
+              (subst (λ upper. specs.Agrees known.len-size.result (specs.newton_grid known.args.alpha known.args.task x.width x.values y params (length y)) upper.cells) same
+                (subst (λ n. specs.Agrees known.len-size.result (specs.newton_grid known.args.alpha known.args.task x.width x.values y params n) known.loop-i.upper.cells) whole
                   known.loop-i.invariant.grid)) )
       ]
 
@@ -1053,16 +1025,17 @@ step-loop-j-3-preserved known =
         ];
     }
 
-refuse : (self : LogisticRegression) (x : Matrix) (y : List ℕ) (error : Error) (low high : ℕ)
+refuse : (self : LogisticRegression) (x : Matrix) (y : List ℕ) (error : Error) (low high : ℕ) (task : BinaryTask)
+    → task ≡ specs.training_task self.weights y high
     → specs.logistic_checks self x y ≡ None → specs.TwoLabels y low high → specs.needs (ltb (x.width + 1) (2 ^ 64)) Shape ≡ None
-    → specs.Failed self.alpha self.tolerance high x.width x.values y self.max_iter error
+    → specs.Failed self.alpha self.tolerance task x.width x.values y self.max_iter error
     → specs.logistic_refuses self x y (Some error)
-refuse self x y error low high checks both sized failed =
+refuse self x y error low high task same checks both sized failed =
     subst (λ it. specs.After it (specs.logistic_labelled self x y) (Some error)) (sym checks)
       (inr (low, high, both, subst (λ it. specs.After it (λ fault. elim fault [
           | None ↦ ⊤
-          | Some error ↦ specs.Failed self.alpha self.tolerance high x.width x.values y self.max_iter error
-          ]) (Some error)) (sym sized) failed))
+          | Some error ↦ specs.Failed self.alpha self.tolerance (specs.training_task self.weights y high) x.width x.values y self.max_iter error
+          ]) (Some error)) (sym sized) (subst (λ it. specs.Failed self.alpha self.tolerance it x.width x.values y self.max_iter error) same failed)))
 
 pub impl-Classifier-for-LogisticRegression-fit-returns-in_err-step : goal.impl-Classifier-for-LogisticRegression-fit-returns-in_err-step-goal
 impl-Classifier-for-LogisticRegression-fit-returns-in_err-step known =
@@ -1073,6 +1046,7 @@ impl-Classifier-for-LogisticRegression-fit-returns-in_err-step known =
     let tolerance = self.tolerance in
     let low = known.in-Some.field-0.0 in
     let high = known.in-Some.field-0.1 in
+    let task = known.training_task-task.result in
     let size = known.in-Some-checked_add.field-0 in
     let both = known.two_labels-lo.ensures.both known.in-Some.field-0 known.in-Some.is in
     let wide = known.cols.ensures.value in
@@ -1090,14 +1064,14 @@ impl-Classifier-for-LogisticRegression-fit-returns-in_err-step known =
     let rounds = known.loop-x.rounds in
     let params = known.loop-x.params in
     let most = self.max_iter in
-    let grid = specs.newton_grid alpha high x.width x.values y in
-    let fault = specs.step_fault alpha high x.width x.values y in
+    let grid = specs.newton_grid alpha task x.width x.values y in
+    let fault = specs.step_fault alpha task x.width x.values y in
     let read-params = known.deref-2.ensures.value in
     let error = known.in_err-step.field-0 in
     let bad : fault params ≡ Some error = ap fault (sym read-params) ∙ (grind only (known.step.ensures.told, known.in_err-step.is)) in
-    let failed : specs.Failed alpha tolerance high x.width x.values y most error =
+    let failed : specs.Failed alpha tolerance task x.width x.values y most error =
       (rounds, params, before.few, before.reached, inl bad) in
-    record { fitted = λ it is. absurd (grind only is); told = refuse self x y error low high checks both sized failed; }
+    record { fitted = λ it is. absurd (grind only is); told = refuse self x y error low high task known.training_task-task.ensures.value checks both sized failed; }
 
 pub impl-Classifier-for-LogisticRegression-fit-returns-in_err-first : goal.impl-Classifier-for-LogisticRegression-fit-returns-in_err-first-goal
 impl-Classifier-for-LogisticRegression-fit-returns-in_err-first known =
@@ -1108,6 +1082,7 @@ impl-Classifier-for-LogisticRegression-fit-returns-in_err-first known =
     let tolerance = self.tolerance in
     let low = known.in-Some.field-0.0 in
     let high = known.in-Some.field-0.1 in
+    let task = known.training_task-task.result in
     let size = known.in-Some-checked_add.field-0 in
     let both = known.two_labels-lo.ensures.both known.in-Some.field-0 known.in-Some.is in
     let wide = known.cols.ensures.value in
@@ -1125,15 +1100,15 @@ impl-Classifier-for-LogisticRegression-fit-returns-in_err-first known =
     let rounds = known.loop-x.rounds in
     let params = known.loop-x.params in
     let most = self.max_iter in
-    let grid = specs.newton_grid alpha high x.width x.values y in
-    let fault = specs.step_fault alpha high x.width x.values y in
+    let grid = specs.newton_grid alpha task x.width x.values y in
+    let fault = specs.step_fault alpha task x.width x.values y in
     let read-params = known.deref-2.ensures.value in
     let stepped : known.step.result ≡ Ok (Some known.in-Some-step.field-0) = known.in_ok-step.is ∙ ap (λ it. Ok it) known.in-Some-step.is in
     let ready : fault params ≡ None = ap fault (sym read-params) ∙ (grind only (known.step.ensures.told, known.in_ok-step.is)) in
     let onward = known.step.ensures.onward known.in-Some-step.field-0 stepped in
-    let unsettled : specs.Unsettled alpha tolerance high x.width x.values y params =
-      subst (specs.Unsettled alpha tolerance high x.width x.values y) read-params onward.0 in
-    let rest : specs.Unfinished alpha tolerance high x.width x.values y most params = (ready, unsettled) in
+    let unsettled : specs.Unsettled alpha tolerance task x.width x.values y params =
+      subst (specs.Unsettled alpha tolerance task x.width x.values y) read-params onward.0 in
+    let rest : specs.Unfinished alpha tolerance task x.width x.values y most params = (ready, unsettled) in
     let upper : specs.Agrees size (grid params (length y)) known.in-Some-step.field-0.cells =
         subst (λ n. specs.Agrees n (grid params (length y)) known.in-Some-step.field-0.cells) before.long
           (subst (λ it. specs.Agrees (length it) (grid it (length y)) known.in-Some-step.field-0.cells) read-params onward.1) in
@@ -1146,9 +1121,9 @@ impl-Classifier-for-LogisticRegression-fit-returns-in_err-first known =
       (known.step.ensures.sized made stepped ∙ ap length read-params ∙ before.long) upper stuck in
     let placed = subst (λ n. specs.Stuck n (length y) (grid params (length y)) error) (sym before.long)
       (subst (λ n. specs.Stuck size n (grid params (length y)) error) (known.rows.ensures.value ∙ tall) moved) in
-    let failed : specs.Failed alpha tolerance high x.width x.values y most error =
+    let failed : specs.Failed alpha tolerance task x.width x.values y most error =
       (rounds, params, before.few, before.reached, inr (few, rest, inl placed)) in
-    record { fitted = λ it is. absurd (grind only is); told = refuse self x y error low high checks both sized failed; }
+    record { fitted = λ it is. absurd (grind only is); told = refuse self x y error low high task known.training_task-task.ensures.value checks both sized failed; }
 
 pub impl-Classifier-for-LogisticRegression-fit-returns-then-not-is_finite : goal.impl-Classifier-for-LogisticRegression-fit-returns-then-not-is_finite-goal
 impl-Classifier-for-LogisticRegression-fit-returns-then-not-is_finite known =
@@ -1159,6 +1134,7 @@ impl-Classifier-for-LogisticRegression-fit-returns-then-not-is_finite known =
     let tolerance = self.tolerance in
     let low = known.in-Some.field-0.0 in
     let high = known.in-Some.field-0.1 in
+    let task = known.training_task-task.result in
     let size = known.in-Some-checked_add.field-0 in
     let both = known.two_labels-lo.ensures.both known.in-Some.field-0 known.in-Some.is in
     let wide = known.cols.ensures.value in
@@ -1176,15 +1152,15 @@ impl-Classifier-for-LogisticRegression-fit-returns-then-not-is_finite known =
     let rounds = known.loop-x.rounds in
     let params = known.loop-x.params in
     let most = self.max_iter in
-    let grid = specs.newton_grid alpha high x.width x.values y in
-    let fault = specs.step_fault alpha high x.width x.values y in
+    let grid = specs.newton_grid alpha task x.width x.values y in
+    let fault = specs.step_fault alpha task x.width x.values y in
     let read-params = known.deref-2.ensures.value in
     let stepped : known.step.result ≡ Ok (Some known.in-Some-step.field-0) = known.in_ok-step.is ∙ ap (λ it. Ok it) known.in-Some-step.is in
     let ready : fault params ≡ None = ap fault (sym read-params) ∙ (grind only (known.step.ensures.told, known.in_ok-step.is)) in
     let onward = known.step.ensures.onward known.in-Some-step.field-0 stepped in
-    let unsettled : specs.Unsettled alpha tolerance high x.width x.values y params =
-      subst (specs.Unsettled alpha tolerance high x.width x.values y) read-params onward.0 in
-    let rest : specs.Unfinished alpha tolerance high x.width x.values y most params = (ready, unsettled) in
+    let unsettled : specs.Unsettled alpha tolerance task x.width x.values y params =
+      subst (specs.Unsettled alpha tolerance task x.width x.values y) read-params onward.0 in
+    let rest : specs.Unfinished alpha tolerance task x.width x.values y most params = (ready, unsettled) in
     let upper : specs.Agrees size (grid params (length y)) known.in-Some-step.field-0.cells =
         subst (λ n. specs.Agrees n (grid params (length y)) known.in-Some-step.field-0.cells) before.long
           (subst (λ it. specs.Agrees (length it) (grid it (length y)) known.in-Some-step.field-0.cells) read-params onward.1) in
@@ -1193,7 +1169,7 @@ impl-Classifier-for-LogisticRegression-fit-returns-then-not-is_finite known =
     let after = known.search-candidate.result.0 in
     let solved = solves-moved known.in-Some-step.field-0.size size (grid params (length y)) known.in-Some-step.field-0.cells first (known.step.ensures.sized known.in-Some-step.field-0 stepped ∙ ap length read-params ∙ before.long) upper
       (known.solve-first.ensures.solved first known.in_ok-first.is) in
-    let total = specs.total_loss alpha tolerance high x.width x.values y most in
+    let total = specs.total_loss alpha tolerance task x.width x.values y most in
     let most-is : 2 ^ usize_bits ≡ 2 ^ 64 = sym known.target-width ∙ known.wide_words.address_space in
     let terms : known.saturating_add.result ≡ specs.terms_of (length y) (length params) =
       known.saturating_add.ensures.value ∙ ap₂ (λ a b. min a (b - 1)) (ap₂ (λ (a b : ℕ). a + b) (known.rows-2.ensures.value ∙ tall) (sym before.long)) most-is in
@@ -1203,16 +1179,16 @@ impl-Classifier-for-LogisticRegression-fit-returns-then-not-is_finite known =
             (ap₂ (mul binary64) (ap₂ (mul binary64) known.float.ensures.value known.float-2.ensures.value) (known.count-terms.ensures.value ∙ ap specs.float terms))
             before.objective in
     let searched = subst (λ it. specs.Searched total known.bound.result it first after) known.deref-3.ensures.value known.search-candidate.ensures.searched in
-    let proposed : specs.Proposed alpha tolerance high x.width x.values y most params after =
+    let proposed : specs.Proposed alpha tolerance task x.width x.values y most params after =
       ( rest
       , ( first
         , subst (λ n. specs.Solves n (grid params (length y)) first) (sym before.long) solved
         , subst (λ it. specs.Searched total it params first after) bound searched ) ) in
     let finite : known.is_finite.result ≡ is_finite (total after) =
       known.is_finite.ensures.value ∙ sym (finite-number known.plain.result) ∙ ap is_finite (known.plain.ensures.value ∙ known.search-candidate.ensures.loss) in
-    let failed : specs.Failed alpha tolerance high x.width x.values y most NonFinite =
+    let failed : specs.Failed alpha tolerance task x.width x.values y most NonFinite =
       (rounds, params, before.few, before.reached, inr (few, rest, inr (refl, (after, proposed, sym finite ∙ known.if-not-is_finite.is)))) in
-    record { fitted = λ it is. absurd (grind only is); told = refuse self x y NonFinite low high checks both sized failed; }
+    record { fitted = λ it is. absurd (grind only is); told = refuse self x y NonFinite low high task known.training_task-task.ensures.value checks both sized failed; }
 
 pub impl-Classifier-for-LogisticRegression-fit-loop-x-init : goal.impl-Classifier-for-LogisticRegression-fit-loop-x-init-goal
 impl-Classifier-for-LogisticRegression-fit-loop-x-init known =
@@ -1223,6 +1199,7 @@ impl-Classifier-for-LogisticRegression-fit-loop-x-init known =
     let tolerance = self.tolerance in
     let low = known.in-Some.field-0.0 in
     let high = known.in-Some.field-0.1 in
+    let task = known.training_task-task.result in
     let size = known.in-Some-checked_add.field-0 in
     let both = known.two_labels-lo.ensures.both known.in-Some.field-0 known.in-Some.is in
     let wide = known.cols.ensures.value in
@@ -1241,7 +1218,7 @@ impl-Classifier-for-LogisticRegression-fit-loop-x-init known =
       long = zeros.len;
       few = omega;
       objective = known.loss-objective.ensures.value
-        ∙ ap (specs.total_loss alpha tolerance high x.width x.values y self.max_iter) known.deref.ensures.value;
+        ∙ ap (specs.total_loss alpha tolerance task x.width x.values y self.max_iter) known.deref.ensures.value;
       reached =
         ( zeros.len ∙ sym span-is
         , λ j less. ap (λ it. numbers.item it j) zeros.elements
@@ -1257,6 +1234,7 @@ impl-Classifier-for-LogisticRegression-fit-loop-x-preserved known =
     let tolerance = self.tolerance in
     let low = known.in-Some.field-0.0 in
     let high = known.in-Some.field-0.1 in
+    let task = known.training_task-task.result in
     let size = known.in-Some-checked_add.field-0 in
     let both = known.two_labels-lo.ensures.both known.in-Some.field-0 known.in-Some.is in
     let wide = known.cols.ensures.value in
@@ -1274,15 +1252,15 @@ impl-Classifier-for-LogisticRegression-fit-loop-x-preserved known =
     let rounds = known.loop-x.rounds in
     let params = known.loop-x.params in
     let most = self.max_iter in
-    let grid = specs.newton_grid alpha high x.width x.values y in
-    let fault = specs.step_fault alpha high x.width x.values y in
+    let grid = specs.newton_grid alpha task x.width x.values y in
+    let fault = specs.step_fault alpha task x.width x.values y in
     let read-params = known.deref-2.ensures.value in
     let stepped : known.step.result ≡ Ok (Some known.in-Some-step.field-0) = known.in_ok-step.is ∙ ap (λ it. Ok it) known.in-Some-step.is in
     let ready : fault params ≡ None = ap fault (sym read-params) ∙ (grind only (known.step.ensures.told, known.in_ok-step.is)) in
     let onward = known.step.ensures.onward known.in-Some-step.field-0 stepped in
-    let unsettled : specs.Unsettled alpha tolerance high x.width x.values y params =
-      subst (specs.Unsettled alpha tolerance high x.width x.values y) read-params onward.0 in
-    let rest : specs.Unfinished alpha tolerance high x.width x.values y most params = (ready, unsettled) in
+    let unsettled : specs.Unsettled alpha tolerance task x.width x.values y params =
+      subst (specs.Unsettled alpha tolerance task x.width x.values y) read-params onward.0 in
+    let rest : specs.Unfinished alpha tolerance task x.width x.values y most params = (ready, unsettled) in
     let upper : specs.Agrees size (grid params (length y)) known.in-Some-step.field-0.cells =
         subst (λ n. specs.Agrees n (grid params (length y)) known.in-Some-step.field-0.cells) before.long
           (subst (λ it. specs.Agrees (length it) (grid it (length y)) known.in-Some-step.field-0.cells) read-params onward.1) in
@@ -1291,7 +1269,7 @@ impl-Classifier-for-LogisticRegression-fit-loop-x-preserved known =
     let after = known.search-candidate.result.0 in
     let solved = solves-moved known.in-Some-step.field-0.size size (grid params (length y)) known.in-Some-step.field-0.cells first (known.step.ensures.sized known.in-Some-step.field-0 stepped ∙ ap length read-params ∙ before.long) upper
       (known.solve-first.ensures.solved first known.in_ok-first.is) in
-    let total = specs.total_loss alpha tolerance high x.width x.values y most in
+    let total = specs.total_loss alpha tolerance task x.width x.values y most in
     let most-is : 2 ^ usize_bits ≡ 2 ^ 64 = sym known.target-width ∙ known.wide_words.address_space in
     let terms : known.saturating_add.result ≡ specs.terms_of (length y) (length params) =
       known.saturating_add.ensures.value ∙ ap₂ (λ a b. min a (b - 1)) (ap₂ (λ (a b : ℕ). a + b) (known.rows-2.ensures.value ∙ tall) (sym before.long)) most-is in
@@ -1301,14 +1279,14 @@ impl-Classifier-for-LogisticRegression-fit-loop-x-preserved known =
             (ap₂ (mul binary64) (ap₂ (mul binary64) known.float.ensures.value known.float-2.ensures.value) (known.count-terms.ensures.value ∙ ap specs.float terms))
             before.objective in
     let searched = subst (λ it. specs.Searched total known.bound.result it first after) known.deref-3.ensures.value known.search-candidate.ensures.searched in
-    let proposed : specs.Proposed alpha tolerance high x.width x.values y most params after =
+    let proposed : specs.Proposed alpha tolerance task x.width x.values y most params after =
       ( rest
       , ( first
         , subst (λ n. specs.Solves n (grid params (length y)) first) (sym before.long) solved
         , subst (λ it. specs.Searched total it params first after) bound searched ) ) in
     let finite : known.is_finite.result ≡ is_finite (total after) =
       known.is_finite.ensures.value ∙ sym (finite-number known.plain.result) ∙ ap is_finite (known.plain.ensures.value ∙ known.search-candidate.ensures.loss) in
-    let improved : known.accepted.result ≡ specs.improves alpha tolerance high x.width x.values y most params after =
+    let improved : known.accepted.result ≡ specs.improves alpha tolerance task x.width x.values y most params after =
       known.accepted.ensures.value ∙ ap₂ specs.accepted known.search-candidate.ensures.loss bound in
     let long : length after ≡ size = known.search-candidate.ensures.long ∙ ap length known.deref-3.ensures.value ∙ before.long in
     let next = known.rounds.is ∙ plus-one rounds in
@@ -1316,7 +1294,7 @@ impl-Classifier-for-LogisticRegression-fit-loop-x-preserved known =
       long = long;
       few = omega only (few, known.rounds.is);
       objective = known.search-candidate.ensures.loss;
-      reached = subst (λ n. specs.Reached alpha tolerance high x.width x.values y most n after) (sym next)
+      reached = subst (λ n. specs.Reached alpha tolerance task x.width x.values y most n after) (sym next)
         (long ∙ sym span-is, (params, before.reached, proposed, sym improved ∙ known.if-not-accepted.is));
     }
 
@@ -1329,6 +1307,7 @@ impl-Classifier-for-LogisticRegression-fit-returns known =
     let tolerance = self.tolerance in
     let low = known.in-Some.field-0.0 in
     let high = known.in-Some.field-0.1 in
+    let task = known.training_task-task.result in
     let size = known.in-Some-checked_add.field-0 in
     let both = known.two_labels-lo.ensures.both known.in-Some.field-0 known.in-Some.is in
     let wide = known.cols.ensures.value in
@@ -1346,16 +1325,16 @@ impl-Classifier-for-LogisticRegression-fit-returns known =
     let rounds = known.loop-x.rounds in
     let params = known.loop-x.params in
     let most = self.max_iter in
-    let grid = specs.newton_grid alpha high x.width x.values y in
-    let fault = specs.step_fault alpha high x.width x.values y in
+    let grid = specs.newton_grid alpha task x.width x.values y in
+    let fault = specs.step_fault alpha task x.width x.values y in
     let read-params = known.deref-2.ensures.value in
     let model = known.of.result in
     let converged = known.after-loop-x.converged in
     let split : params ≡ model.intercept ∷ model.coefficients = sym known.deref-4.ensures.value ∙ known.of.ensures.whole in
     let measured : length model.coefficients ≡ x.width =
       let tally : length params ≡ suc (length model.coefficients) = ap length split in omega only (tally, before.long, span-is) in
-    let Settles = specs.Settled alpha tolerance high x.width x.values y in
-    let stopped : specs.Finished alpha tolerance high x.width x.values y most rounds converged params × (converged ≡ true → Settles params) =
+    let Settles = specs.Settled alpha tolerance task x.width x.values y in
+    let stopped : specs.Finished alpha tolerance task x.width x.values y most rounds converged params × (converged ≡ true → Settles params) =
       elim known.after-loop-x.branch [
         | inl way ↦
             let stepped : known.step.result ≡ Ok None = known.in_ok-step.is ∙ ap (λ it. Ok it) way.in-None-step.is in
@@ -1367,18 +1346,18 @@ impl-Classifier-for-LogisticRegression-fit-returns known =
             let stepped : known.step.result ≡ Ok (Some way.in-Some-step.field-0) = known.in_ok-step.is ∙ ap (λ it. Ok it) way.in-Some-step.is in
             let ready : fault params ≡ None = ap fault (sym read-params) ∙ (grind only (known.step.ensures.told, known.in_ok-step.is)) in
             let onward = known.step.ensures.onward way.in-Some-step.field-0 stepped in
-            let unsettled : specs.Unsettled alpha tolerance high x.width x.values y params =
-              subst (specs.Unsettled alpha tolerance high x.width x.values y) read-params onward.0 in
-            let rest : specs.Unfinished alpha tolerance high x.width x.values y most params = (ready, unsettled) in
+            let unsettled : specs.Unsettled alpha tolerance task x.width x.values y params =
+              subst (specs.Unsettled alpha tolerance task x.width x.values y) read-params onward.0 in
+            let rest : specs.Unfinished alpha tolerance task x.width x.values y most params = (ready, unsettled) in
             ( (before.reached, inr (way.converged-is, rest, inl way.if-rounds-max_iter.is))
             , λ never. let no = way.converged-is in absurd (grind only (no, never)) )
             | inr way ↦
             let stepped : known.step.result ≡ Ok (Some way.in-Some-step.field-0) = known.in_ok-step.is ∙ ap (λ it. Ok it) way.in-Some-step.is in
             let ready : fault params ≡ None = ap fault (sym read-params) ∙ (grind only (known.step.ensures.told, known.in_ok-step.is)) in
             let onward = known.step.ensures.onward way.in-Some-step.field-0 stepped in
-            let unsettled : specs.Unsettled alpha tolerance high x.width x.values y params =
-              subst (specs.Unsettled alpha tolerance high x.width x.values y) read-params onward.0 in
-            let rest : specs.Unfinished alpha tolerance high x.width x.values y most params = (ready, unsettled) in
+            let unsettled : specs.Unsettled alpha tolerance task x.width x.values y params =
+              subst (specs.Unsettled alpha tolerance task x.width x.values y) read-params onward.0 in
+            let rest : specs.Unfinished alpha tolerance task x.width x.values y most params = (ready, unsettled) in
             let upper : specs.Agrees size (grid params (length y)) way.in-Some-step.field-0.cells =
                 subst (λ n. specs.Agrees n (grid params (length y)) way.in-Some-step.field-0.cells) before.long
                   (subst (λ it. specs.Agrees (length it) (grid it (length y)) way.in-Some-step.field-0.cells) read-params onward.1) in
@@ -1387,7 +1366,7 @@ impl-Classifier-for-LogisticRegression-fit-returns known =
             let after = way.search-candidate.result.0 in
             let solved = solves-moved way.in-Some-step.field-0.size size (grid params (length y)) way.in-Some-step.field-0.cells first (known.step.ensures.sized way.in-Some-step.field-0 stepped ∙ ap length read-params ∙ before.long) upper
               (way.solve-first.ensures.solved first way.in_ok-first.is) in
-            let total = specs.total_loss alpha tolerance high x.width x.values y most in
+            let total = specs.total_loss alpha tolerance task x.width x.values y most in
             let most-is : 2 ^ usize_bits ≡ 2 ^ 64 = sym known.target-width ∙ known.wide_words.address_space in
             let terms : way.saturating_add.result ≡ specs.terms_of (length y) (length params) =
               way.saturating_add.ensures.value ∙ ap₂ (λ a b. min a (b - 1)) (ap₂ (λ (a b : ℕ). a + b) (way.rows-2.ensures.value ∙ tall) (sym before.long)) most-is in
@@ -1397,14 +1376,14 @@ impl-Classifier-for-LogisticRegression-fit-returns known =
                     (ap₂ (mul binary64) (ap₂ (mul binary64) way.float.ensures.value way.float-2.ensures.value) (way.count-terms.ensures.value ∙ ap specs.float terms))
                     before.objective in
             let searched = subst (λ it. specs.Searched total way.bound.result it first after) way.deref-3.ensures.value way.search-candidate.ensures.searched in
-            let proposed : specs.Proposed alpha tolerance high x.width x.values y most params after =
+            let proposed : specs.Proposed alpha tolerance task x.width x.values y most params after =
               ( rest
               , ( first
                 , subst (λ n. specs.Solves n (grid params (length y)) first) (sym before.long) solved
                 , subst (λ it. specs.Searched total it params first after) bound searched ) ) in
             let finite : way.is_finite.result ≡ is_finite (total after) =
               way.is_finite.ensures.value ∙ sym (finite-number way.plain.result) ∙ ap is_finite (way.plain.ensures.value ∙ way.search-candidate.ensures.loss) in
-            let improved : way.accepted.result ≡ specs.improves alpha tolerance high x.width x.values y most params after =
+            let improved : way.accepted.result ≡ specs.improves alpha tolerance task x.width x.values y most params after =
               way.accepted.ensures.value ∙ ap₂ specs.accepted way.search-candidate.ensures.loss bound in
             ( (before.reached, inr (way.converged-is, rest, inr (few, (after, proposed, sym finite ∙ way.if-not-is_finite.is, sym improved ∙ way.if-not-accepted.is))))
             , λ never. let no = way.converged-is in absurd (grind only (no, never)) )
@@ -1415,12 +1394,15 @@ impl-Classifier-for-LogisticRegression-fit-returns known =
         let same : record { linear = model; classes = low ∷ high ∷ []; training = Some (rounds, converged); } ≡ it = grind only is in
         subst (λ it. specs.logistic_fits self x y it) same
           ( low, high, rounds, converged, measured, refl, both, refl, before.few
-          , subst (specs.Finished alpha tolerance high x.width x.values y most rounds converged) split stopped.0
-          , λ yes. subst Settles split (stopped.1 yes) );
+          , subst (λ it. specs.Finished alpha tolerance it x.width x.values y most rounds converged (model.intercept ∷ model.coefficients))
+              known.training_task-task.ensures.value
+              (subst (specs.Finished alpha tolerance task x.width x.values y most rounds converged) split stopped.0)
+          , λ yes. subst (λ it. specs.Settled alpha tolerance it x.width x.values y (model.intercept ∷ model.coefficients))
+              known.training_task-task.ensures.value (subst Settles split (stopped.1 yes)) );
       told = subst (λ it. specs.After it (specs.logistic_labelled self x y) None) (sym checks)
         (inr (low, high, both, subst (λ it. specs.After it (λ fault. elim fault [
           | None ↦ ⊤
-          | Some error ↦ specs.Failed self.alpha self.tolerance high x.width x.values y self.max_iter error
+          | Some error ↦ specs.Failed self.alpha self.tolerance (specs.training_task self.weights y high) x.width x.values y self.max_iter error
           ]) None) (sym sized) tt));
     }
 

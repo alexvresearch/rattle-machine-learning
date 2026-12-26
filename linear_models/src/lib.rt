@@ -229,25 +229,56 @@ impl Regressor for Ridge {
     }
 }
 
+#[derive(Clone, Copy, Debug, Drop)]
+enum ClassWeights {
+    Fixed(f64, f64),
+    Balanced,
+}
+
 /// Binary logistic regression with an L2 penalty on the slopes.
 #[derive(Clone, Debug, Drop)]
 pub struct LogisticRegression {
     alpha: f64,
     max_iter: usize,
     tolerance: f64,
+    weights: ClassWeights,
 }
 
 impl LogisticRegression {
     /// Minimize summed binary log loss plus alpha/2 times the squared slopes.
     pub fn new(alpha: f64) -> Self
-        ensures set { (result.alpha ≡ alpha) × (result.max_iter ≡ 100) × (result.tolerance ≡ specs.usual_tolerance) }
+        ensures set { (result.alpha ≡ alpha) × (result.max_iter ≡ 100) × (result.tolerance ≡ specs.usual_tolerance) × (result.weights ≡ specs.equal_weights) }
     {
-        Self { alpha, max_iter: 100, tolerance: 1e-8 }
+        Self { alpha, max_iter: 100, tolerance: 1e-8, weights: ClassWeights::Fixed(1., 1.) }
+    }
+
+    /// Weight each binary class by rows / (2 * rows in that class).
+    /// Counts come from this fit, independently in each fold and one-vs-rest task.
+    pub fn with_balanced_class_weights(mut self) -> Self
+        ensures set {
+            (result.alpha ≡ self.alpha) × (result.max_iter ≡ self.max_iter) × (result.tolerance ≡ self.tolerance)
+              × (result.weights ≡ specs.balanced)
+        }
+    {
+        self.weights = ClassWeights::Balanced;
+        self
+    }
+
+    /// Multiply the loss of the smaller and larger labels by these positive,
+    /// finite weights. For one-vs-rest the pair means [rest, member].
+    pub fn with_class_weights(mut self, weights: [f64; 2]) -> Self
+        ensures set {
+            (result.alpha ≡ self.alpha) × (result.max_iter ≡ self.max_iter) × (result.tolerance ≡ self.tolerance)
+              × (result.weights ≡ specs.fixed_weights weights)
+        }
+    {
+        self.weights = ClassWeights::Fixed(weights[0], weights[1]);
+        self
     }
 
     /// Stop when every component of the gradient is within tolerance.
     pub fn with_solver(mut self, max_iter: usize, tolerance: f64) -> Self
-        ensures set { (result.alpha ≡ self.alpha) × (result.max_iter ≡ max_iter) × (result.tolerance ≡ tolerance) }
+        ensures set { (result.alpha ≡ self.alpha) × (result.max_iter ≡ max_iter) × (result.tolerance ≡ tolerance) × (result.weights ≡ self.weights) }
     {
         self.max_iter = max_iter;
         self.tolerance = tolerance;
@@ -381,10 +412,74 @@ fn cost(z: f64, hit: bool) -> Float
     float((-margin).max(0.0)) + float(tail.ln_1p())
 }
 
-fn loss(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64) -> Float
+// The same positive class and multipliers apply to every iteration and trial step.
+#[derive(Clone, Copy, Drop)]
+struct BinaryTask {
+    positive: usize,
+    lower: Float,
+    higher: Float,
+}
+
+fn valid_weights(weights: ClassWeights) -> bool
+    ensures { result ≡ specs.valid_weights weights }
+{
+    match weights {
+        ClassWeights::Balanced => true,
+        ClassWeights::Fixed(lo, hi) => lo.is_finite() && !(lo <= 0.) && hi.is_finite() && !(hi <= 0.),
+    }
+}
+
+fn training_task(weights: ClassWeights, y: &[usize], positive: usize) -> BinaryTask
+    requires binary { (low : ℕ) × specs.TwoLabels y.now low positive }
+    ensures { result ≡ specs.training_task weights y.now positive }
+{
+    match weights {
+        ClassWeights::Fixed(lo, hi) => BinaryTask { positive, lower: float(lo), higher: float(hi) },
+        ClassWeights::Balanced => {
+            let positives = counting::class_counts(y, y, positive).0;
+            let rows = count(y.len());
+            BinaryTask {
+                positive,
+                lower: rows / (float(2.) * count(y.len() - positives)),
+                higher: rows / (float(2.) * count(positives)),
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn multiplier(task: BinaryTask, label: usize) -> Float
+    ensures { result ≡ specs.multiplier task label }
+{
+    if label == task.positive { task.higher } else { task.lower }
+}
+
+#[inline(always)]
+fn weighted_cost(task: BinaryTask, label: usize, z: f64) -> Float
+    ensures { result ≡ specs.weighted_cost task label (numbers.number z) }
+{
+    multiplier(task, label) * cost(z, label == task.positive)
+}
+
+#[inline(always)]
+fn derivatives(task: BinaryTask, label: usize, z: f64) -> (Float, Float)
+    ensures residual { result.0 ≡ specs.residual task label z }
+    ensures root { result.1 ≡ specs.weight task label z }
+{
+    let p = sigmoid(z);
+    let q = sigmoid(-z);
+    let residual = if label == task.positive { q } else { -p };
+    let factor = multiplier(task, label);
+    // Bound the curvature of a saturated probability before applying the
+    // multiplier. Separate roots keep small positive weights from underflowing.
+    let root = (p * q).max(float(f64::EPSILON)).sqrt();
+    (factor * residual, factor.sqrt() * root)
+}
+
+fn loss(x: &Matrix, y: &[usize], task: BinaryTask, params: &[f64], alpha: f64) -> Float
     requires rows { length y.now ≤ x.now.height }
     requires wide { length params.now ≡ x.now.width + 1 }
-    ensures { result ≡ specs.loss alpha positive x.now.width x.now.values y.now params.now (length y.now) }
+    ensures { result ≡ specs.loss alpha task x.now.width x.now.values y.now params.now (length y.now) }
 {
     let mut total = float(0.0);
     let mut j = 1usize;
@@ -396,7 +491,7 @@ fn loss(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64) ->
     let mut i = 0usize;
     while i < y.len() {
         let z = linear(params[0], &params[1..], x.row(i));
-        total = total + cost(z, y[i] == positive);
+        total = total + weighted_cost(task, y[i], z);
         i += 1;
     }
     total
@@ -449,22 +544,22 @@ fn accepted(next: Float, bound: Float) -> bool
 
 /// Halve the way back to the old parameters until the loss is within the
 /// bound, at most 40 times.
-fn search(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64, first: Vec<f64>, bound: Float) -> (Vec<f64>, Float)
+fn search(x: &Matrix, y: &[usize], task: BinaryTask, params: &[f64], alpha: f64, first: Vec<f64>, bound: Float) -> (Vec<f64>, Float)
     requires rows { length y.now ≤ x.now.height }
     requires wide { length params.now ≡ x.now.width + 1 }
     requires paired { length first ≡ length params.now }
     ensures long { length result.0 ≡ length params.now }
-    ensures loss { result.1 ≡ specs.total_loss alpha alpha positive x.now.width x.now.values y.now 0 result.0 }
+    ensures loss { result.1 ≡ specs.total_loss alpha alpha task x.now.width x.now.values y.now 0 result.0 }
     ensures searched {
-        specs.Searched (specs.total_loss alpha alpha positive x.now.width x.now.values y.now 0) bound params.now first result.0
+        specs.Searched (specs.total_loss alpha alpha task x.now.width x.now.values y.now 0) bound params.now first result.0
     }
 {
     let mut candidate = first;
-    let mut next = loss(x, y, positive, &candidate, alpha);
+    let mut next = loss(x, y, task, &candidate, alpha);
     let mut tries = 0usize;
     while tries < 40 && !accepted(next, bound) {
         halfway(&mut candidate, params);
-        next = loss(x, y, positive, &candidate, alpha);
+        next = loss(x, y, task, &candidate, alpha);
         tries += 1;
     }
     (candidate, next)
@@ -472,24 +567,24 @@ fn search(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64, 
 
 /// One Newton step is a penalized weighted least-squares fit. `None` means
 /// that every component of the gradient is already within tolerance.
-fn step(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64, tolerance: f64) -> Result<Option<Triangle>, Error>
+fn step(x: &Matrix, y: &[usize], task: BinaryTask, params: &[f64], alpha: f64, tolerance: f64) -> Result<Option<Triangle>, Error>
     requires rows { length y.now ≤ x.now.height }
     requires wide { length params.now ≡ x.now.width + 1 }
     ensures sized { (it : _) → result ≡ Ok (Some it) → it.size ≡ length params.now }
     ensures settled {
         result ≡ Ok None → length y.now ≡ x.now.height
-        → specs.Settled alpha tolerance positive x.now.width x.now.values y.now params.now
+        → specs.Settled alpha tolerance task x.now.width x.now.values y.now params.now
     }
     ensures told {
         elim result [
-          | Err error ↦ specs.step_fault alpha positive x.now.width x.now.values y.now params.now ≡ Some error
-          | Ok _ ↦ specs.step_fault alpha positive x.now.width x.now.values y.now params.now ≡ None
+          | Err error ↦ specs.step_fault alpha task x.now.width x.now.values y.now params.now ≡ Some error
+          | Ok _ ↦ specs.step_fault alpha task x.now.width x.now.values y.now params.now ≡ None
           ]
     }
     ensures onward {
         (it : _) → result ≡ Ok (Some it)
-        → specs.Unsettled alpha tolerance positive x.now.width x.now.values y.now params.now
-          × specs.Agrees (length params.now) (specs.newton_grid alpha positive x.now.width x.now.values y.now params.now (length y.now)) it.cells
+        → specs.Unsettled alpha tolerance task x.now.width x.now.values y.now params.now
+          × specs.Agrees (length params.now) (specs.newton_grid alpha task x.now.width x.now.values y.now params.now (length y.now)) it.cells
     }
 {
     let size = params.len();
@@ -508,17 +603,13 @@ fn step(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64, to
         if !z.is_finite() {
             return Err(Error::NonFinite);
         }
-        let p = sigmoid(z);
-        let q = sigmoid(-z);
-        let residual = if y[i] == positive { q } else { -p };
+        let (residual, weight) = derivatives(task, y[i], z);
         grad[0] = grad[0] - residual;
         let mut j = 0usize;
         while j < row.len() {
             grad[j + 1] = grad[j + 1] - float(row[j]) * residual;
             j += 1;
         }
-        // Bound the working response when a predicted probability saturates.
-        let weight = (p * q).max(float(f64::EPSILON)).sqrt();
         absorb(&mut upper, &mut buffer, row, weight, float(z) * weight + residual / weight);
         i += 1;
     }
@@ -537,10 +628,11 @@ fn step(x: &Matrix, y: &[usize], positive: usize, params: &[f64], alpha: f64, to
     Ok(if settled { None } else { Some(upper) })
 }
 
-fn settings_fine(alpha: f64, max_iter: usize, tolerance: f64) -> bool
-    ensures { result ≡ specs.settings_fine alpha max_iter tolerance }
+fn settings_fine(alpha: f64, max_iter: usize, tolerance: f64, weights: ClassWeights) -> bool
+    ensures { result ≡ specs.settings_fine alpha max_iter tolerance weights }
 {
     alpha.is_finite() && !(alpha < 0.0) && max_iter != 0 && tolerance.is_finite() && !(tolerance <= 0.0)
+        && valid_weights(weights)
 }
 
 impl Classifier for LogisticRegression {
@@ -550,7 +642,7 @@ impl Classifier for LogisticRegression {
 
     fn fit(&self, x: &Matrix, y: &[usize]) -> Result<LogisticModel, Error> {
         x.check_fit(y.len())?;
-        if !settings_fine(self.alpha, self.max_iter, self.tolerance) {
+        if !settings_fine(self.alpha, self.max_iter, self.tolerance, self.weights) {
             return Err(Error::InvalidParameter);
         }
         let Some((lo, hi)) = two_labels(y) else {
@@ -559,12 +651,13 @@ impl Classifier for LogisticRegression {
         let Some(size) = x.cols().checked_add(1) else {
             return Err(Error::Shape);
         };
+        let task = training_task(self.weights, y, hi);
         let mut params = vec![0.0; size];
-        let mut objective = loss(x, y, hi, &params, self.alpha);
+        let mut objective = loss(x, y, task, &params, self.alpha);
         let mut rounds = 0usize;
         let mut converged = false;
         loop {
-            let Some(upper) = step(x, y, hi, &params, self.alpha, self.tolerance)? else {
+            let Some(upper) = step(x, y, task, &params, self.alpha, self.tolerance)? else {
                 converged = true;
                 break;
             };
@@ -576,7 +669,7 @@ impl Classifier for LogisticRegression {
             // optimum. Leave room for rounding, then check the gradient again.
             let terms = count(x.rows().saturating_add(size));
             let bound = objective + float(2.0) * float(f64::EPSILON) * terms * objective;
-            let (candidate, next) = search(x, y, hi, &params, self.alpha, first, bound);
+            let (candidate, next) = search(x, y, task, &params, self.alpha, first, bound);
             if !plain(next).is_finite() {
                 return Err(Error::NonFinite);
             }

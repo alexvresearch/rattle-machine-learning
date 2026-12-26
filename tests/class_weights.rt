@@ -1,0 +1,137 @@
+use learning::{Classifier, ClassifierModel, Error, Matrix};
+use learning::linear::LogisticRegression;
+use learning::persistence::Snapshot;
+use learning::selection::{cross_validate_classifier, FoldPlan};
+
+fn close(a: f64, b: f64) {
+    assert!((a - b).abs() < 1e-10, "{a} != {b}");
+}
+
+fn fixed_weights() {
+    let x = Matrix::new(4, 1, vec![-1., 2., 3., 0.]).unwrap();
+    let y = [7usize, 91, 91, 7];
+    let ordinary = LogisticRegression::new(0.75).fit(&x, &y).unwrap();
+    let equal = LogisticRegression::new(0.75).with_class_weights([1., 1.]).fit(&x, &y).unwrap();
+    assert_eq!(ordinary.to_bytes(), equal.to_bytes());
+    assert_eq!(ordinary.iterations(), equal.iterations());
+    assert_eq!(ordinary.converged(), equal.converged());
+
+    // Integer weights are equivalent to repeating rows, preserving the total penalty.
+    let weighted = LogisticRegression::new(0.75).with_class_weights([3., 1.])
+        .with_solver(100, 1e-12).fit(&x, &y).unwrap();
+    let repeated = x.select(&[0, 0, 0, 1, 2, 3, 3, 3]).unwrap();
+    let repeated_y = [7usize, 7, 7, 91, 91, 7, 7, 7];
+    let expanded = LogisticRegression::new(0.75).with_solver(100, 1e-12)
+        .fit(&repeated, &repeated_y).unwrap();
+    assert_eq!(weighted.classes(), [7, 91]);
+    assert_eq!(weighted.converged(), Some(true));
+    close(weighted.intercept(), expanded.intercept());
+    close(weighted.coefficients()[0], expanded.coefficients()[0]);
+    assert_eq!(weighted.predict(&x).unwrap(), expanded.predict(&x).unwrap());
+    for (left, right) in weighted.predict_proba(&x).unwrap().iter()
+        .zip(expanded.predict_proba(&x).unwrap().iter()) {
+        close(*left, *right);
+    }
+    for bad in [0., -1., f64::NAN, f64::INFINITY] {
+        for pair in [[bad, 1.], [1., bad]] {
+            let learner = LogisticRegression::new(1.).with_class_weights(pair);
+            assert_eq!(learner.fit(&x, &y).unwrap_err(), Error::InvalidParameter);
+            assert_eq!(learner.fit(&x, &[4]).unwrap_err(), Error::LengthMismatch);
+            assert_eq!(learner.fit(&x, &[4; 4]).unwrap_err(), Error::InvalidParameter);
+            assert_eq!(learner.one_vs_rest().fit(&x, &[8, 5, 3, 7]).unwrap_err(), Error::InvalidParameter);
+        }
+    }
+}
+
+fn weighted_newton() {
+    let x = Matrix::new(4, 1, vec![0.; 4]).unwrap();
+    let y = [4usize, 4, 4, 91];
+    // At zero the weighted gradient is (3 - 9)/2 = -3, the curvature
+    // (3 + 9)/4 = 3. The full step increases unweighted loss but lowers
+    // the weighted objective, so the line search should accept it.
+    let make = || LogisticRegression::new(10.).with_class_weights([1., 9.]);
+    let first = make().with_solver(1, 1e-14).fit(&x, &y).unwrap();
+    close(first.intercept(), 1.);
+    assert_eq!(first.iterations(), Some(1));
+    assert_eq!(first.converged(), Some(false));
+    let fit = make().with_solver(100, 1e-12).fit(&x, &y).unwrap();
+    close(fit.intercept(), 3.0f64.ln());
+    close(fit.coefficients()[0], 0.);
+    close(fit.predict_proba(&x).unwrap()[0], 0.75);
+
+    let large = LogisticRegression::new(1.).with_class_weights([f64::MAX, 1.]);
+    assert_eq!(large.fit(&x, &y).unwrap_err(), Error::NonFinite);
+    let tiny = LogisticRegression::new(1.).with_class_weights([f64::from_bits(1), 1.])
+        .with_solver(1, 1e-12).fit(&x, &y).unwrap();
+    close(tiny.intercept(), 2.);
+}
+
+fn balanced_binary() {
+    let x = Matrix::new(5, 1, vec![0.; 5]).unwrap();
+    let y = [91usize, 4, 4, 4, 4];
+    let balanced = LogisticRegression::new(0.75).with_balanced_class_weights();
+    let equal = balanced.fit(&x, &y).unwrap();
+    let replaced = LogisticRegression::new(0.75).with_class_weights([0., f64::NAN])
+        .with_balanced_class_weights().fit(&x, &y).unwrap();
+    assert_eq!(replaced.to_bytes(), equal.to_bytes());
+    assert_eq!(equal.iterations(), Some(0));
+    assert_eq!(equal.converged(), Some(true));
+    close(equal.intercept(), 0.);
+    close(equal.predict_proba(&x).unwrap()[0], 0.5);
+    let fixed = LogisticRegression::new(0.75).with_class_weights([0.625, 2.5]);
+    assert_eq!(equal.to_bytes(), fixed.fit(&x, &y).unwrap().to_bytes());
+    let switched = balanced.with_class_weights([1., 1.]);
+    close(switched.fit(&x, &y).unwrap().predict_proba(&x).unwrap()[0], 0.2);
+    let one = LogisticRegression::new(1.).with_balanced_class_weights();
+    assert_eq!(one.fit(&x, &[7; 5]).unwrap_err(), Error::InvalidLabel);
+    assert_eq!(one.fit(&x, &[4, 4, 9, 7, 8]).unwrap_err(), Error::InvalidLabel);
+}
+
+fn fold_local() {
+    // Globally balanced, but each four-row training set has a different majority.
+    let x = Matrix::new(8, 1, vec![0.; 8]).unwrap();
+    let y = [4usize, 4, 4, 91, 4, 91, 91, 91];
+    let folds = FoldPlan::k_fold(8, 2).unwrap();
+    let base = LogisticRegression::new(1.);
+    let plain = cross_validate_classifier(&base, &x, &y, &folds).unwrap();
+    assert_eq!(plain.predictions, vec![91, 91, 91, 91, 4, 4, 4, 4]);
+    let weighted = cross_validate_classifier(&base.with_balanced_class_weights(), &x, &y, &folds).unwrap();
+    assert_eq!(weighted.predictions, vec![4; 8]);
+
+    // A single global set of weights would privilege another class in one fold.
+    let y = [4usize, 4, 7, 91, 4, 7, 91, 91];
+    let ovr = LogisticRegression::new(1.).with_balanced_class_weights().one_vs_rest();
+    let scores = cross_validate_classifier(&ovr, &x, &y, &folds).unwrap();
+    assert_eq!(scores.predictions, vec![4; 8]);
+}
+
+fn per_task() {
+    let x = Matrix::new(8, 1, vec![2., -3., -1., 1., 0., -1., -2., 0.]).unwrap();
+    let y = [91usize, 4, 4, 7, 4, 7, 4, 4];
+    let make = || LogisticRegression::new(0.5).with_solver(100, 1e-10);
+    let automatic = make().with_balanced_class_weights().one_vs_rest().fit(&x, &y).unwrap();
+    let explicit = make().with_class_weights([1., 3.]).one_vs_rest().fit(&x, &y).unwrap();
+    let ordinary = make().one_vs_rest().fit(&x, &y).unwrap();
+    let equal = make().with_class_weights([1., 1.]).one_vs_rest().fit(&x, &y).unwrap();
+    assert_eq!(ordinary.predict_proba(&x).unwrap(), equal.predict_proba(&x).unwrap());
+    assert_eq!(automatic.classes(), &[4usize, 7, 91]);
+    for (c, &label) in automatic.classes().iter().enumerate() {
+        let target: Vec<usize> = y.iter().map(|&v| if v == label { 1 } else { 0 }).collect();
+        let count = [5., 2., 1.][c];
+        let weights = [4. / (8. - count), 4. / count];
+        let expected = make().with_class_weights(weights).fit(&x, &target).unwrap();
+        assert_eq!(automatic.models()[c].to_bytes(), expected.to_bytes());
+        assert_eq!(automatic.models()[c].converged(), Some(true));
+        let separate = make().with_class_weights([1., 3.]).fit(&x, &target).unwrap();
+        assert_eq!(explicit.models()[c].to_bytes(), separate.to_bytes());
+    }
+}
+
+fn main() {
+    fixed_weights();
+    weighted_newton();
+    balanced_binary();
+    fold_local();
+    per_task();
+    println!("logistic class weights ok");
+}
