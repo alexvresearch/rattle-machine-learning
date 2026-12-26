@@ -12,7 +12,7 @@
 | Learn a series of threshold decisions | `DecisionTreeClassifier`, `DecisionTreeRegressor` | [Tree examples in the test suite](../tests/tree.rt) |
 | Fit a sequence of corrections (main) | `GradientBoostingRegressor` | [Estimate shipping charges](../examples/boosting.rt) |
 | Train a forest on named numeric and categorical columns | `MixedPipeline`, `RandomForestClassifier` | [Group machines and save a model](../examples/forest.rt) |
-| Predict a future observation | `TimePlan`, `backtest_regressor` | [Forecast daily orders](../examples/forecast.rt) |
+| Compare forecasts on named columns (main) | `TimePlan`, `mixed::search_time_regressor` | [Forecast daily orders](../examples/forecast.rt) |
 | Cluster unlabelled observations | `KMeans` | [Cluster and score six points](../examples/clusters.rt) |
 | Replace many related columns with a few | `Pca` | [Keep two of four columns](../examples/reduce.rt) |
 | Distinguish two models with the same accuracy | `confusion_matrix`, `classification_report`, `roc_auc_score` | [Scoring examples](../tests/metrics.rt) |
@@ -228,9 +228,9 @@ give mean prices of 3.5 and 1. Using the full table's mean of 2 would
 pick three neighbors instead of one. Only the final fit uses all six sales.
 
 For numeric targets, `mixed::search_regressor` chooses the lowest mean
-squared error. Both calls use a `FoldPlan`. For time windows, compare
-the pipelines with their `backtest_classifier` or `backtest_regressor`
-methods on the same `TimePlan`.
+squared error. Both calls use a `FoldPlan`. With a `TimePlan`, use
+`mixed::search_time_classifier` or `mixed::search_time_regressor` as in
+the [daily orders example](#forecast-with-a-reporting-delay).
 
 ### Choose a classifier score
 
@@ -265,10 +265,14 @@ those two scores to get 0.708. Pooling all ten predictions would give
 The second model, refitted on all ten readings, flags the first new part
 for inspection. For chronological data, use
 [`search_time_classifier_with`](../API.md#classifier-scores) with a `TimePlan`.
+Import it from `learning::selection` for a matrix or `learning::mixed` for
+a named table. In the [daily inspection test](../tests/validation.rt),
+three neighbors miss the one fault each day. Balanced accuracy chooses
+one neighbor, which catches the fault and flags two good parts too.
 
 ## Forecast with a reporting delay
 
-Run `./run examples/forecast.rt`. The [daily orders example](../examples/forecast.rt)
+On `main`, run `./run examples/forecast.rt`. The [daily orders example](../examples/forecast.rt)
 uses seven days of observations. Both sites on day 6 must be scored together.
 The labels arrive one day late, and each fit uses three days of history.
 
@@ -285,12 +289,28 @@ place of `Some(3)` to include all eligible history. Choose a gap large
 enough for the target to be available. Each feature must also be available
 at prediction time.
 
-Call `backtest_regressor` or `backtest_classifier`. Pair each prediction
-with its original row via `indices`. Here the indices are `[5, 6, 7]`.
-The score gives the two days equal weight. For a numeric pipeline, use
-`search_time_regressor` or `search_time_classifier` to compare candidates
-on the same windows. Both refit the winner on all supplied rows. Keep
-the final evaluation period separate.
+Day 4 is missing its opening hours. The first window fills them with
+7.5 hours, the mean of days 2 and 3. The second uses 8 hours, the mean
+of days 3 and 5. Neither training window includes the new `hill` site.
+Use `ignore_unknown()` to give it zeros in the location columns. The
+default policy would stop the search with `Error::UnknownCategory`.
+
+```rust
+let recipe = |alpha| MixedPipeline::new(Ridge::new(alpha)).impute().standardize().ignore_unknown();
+let choices = [recipe(0.25), recipe(4.0)];
+let found = learning::mixed::search_time_regressor(&choices, &x, &orders, &plan).unwrap();
+```
+
+Each day has equal weight even though day 6 has two sites. The penalties
+0.25 and 4 give mean daily squared errors of 69.88 and 39.74. To inspect
+the winning recipe's held-out predictions, call
+`choices[found.best_index].backtest_regressor(&x, &orders, &plan)`.
+Pair each prediction with its original row via `indices`, here `[5, 6, 7]`.
+
+Use `found.model` for future orders. Search refits the winner on every
+supplied row, so the final schema knows `hill`. With labels through day 7
+and a one-day gap, the forecast for eight hours at `hill` on day 9 is
+55.2 orders. Keep a later period separate to assess forecast quality.
 
 ## Save a model
 

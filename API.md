@@ -89,13 +89,25 @@ shortcut `Column::categorical(&[&str])`. Tables support `rows()`, `cols()`,
 | `backtest_classifier(table, y, plan)`, `backtest_regressor(table, y, plan)` | Fit a fresh schema per `TimePlan` window. Return `TimeValidation`. |
 | `predict_classifier(table)`, `predict_regressor(table)` | Apply the fitted schema and predict. Input names, order and types must match training. |
 
-On `main`, pass a slice of `MixedPipeline` candidates of one type, the raw
-table, targets and a `FoldPlan` to `mixed::search_classifier` (maximize mean
-accuracy) or `mixed::search_regressor` (minimize mean squared error).
-Each candidate learns its schema on the training rows of each fold.
-The returned `SearchResult` has scores in input order, the first best index
-and a `FittedMixed` refitted on all rows. An empty slice returns `Error::Empty`.
-The first evaluation error, a nonfinite mean or a failed refit stops the search.
+On `main`, the search functions in `learning::mixed` take a slice of
+`MixedPipeline` candidates of one type, the raw table, targets and a plan.
+
+| Call | Plan | Objective |
+| --- | --- | --- |
+| `search_classifier(candidates, table, y, plan)` | `FoldPlan` | Highest mean accuracy |
+| `search_regressor(candidates, table, y, plan)` | `FoldPlan` | Lowest mean squared error |
+| `search_time_classifier(candidates, table, y, plan)` | `TimePlan` | Highest mean accuracy |
+| `search_time_classifier_with::<S, _>(candidates, table, y, plan)` | `TimePlan` | Highest mean [classifier score](#classifier-scores) |
+| `search_time_regressor(candidates, table, y, plan)` | `TimePlan` | Lowest mean squared error |
+
+Each candidate learns a fresh schema on the training rows of each split.
+Each fold or [time window](#time-windows) has equal weight. A category
+seen only in a gap or outside the training window is unknown at prediction
+time. Use `ignore_unknown()` on that candidate to allow it.
+The returned `SearchResult` has `mean_scores` in input order, the first
+best index and a `FittedMixed` model refitted on all supplied rows.
+An empty slice returns `Error::Empty`. The first evaluation error, a
+nonfinite mean or a failed refit stops the search.
 
 `FittedMixed` exposes `schema()`, `estimator()` and `transform(table)`.
 The `MixedSchema` can also `transform(table)` independently. Its `names()`
@@ -365,7 +377,9 @@ Inspect `rows()`, `len()` and `fold(i)` as for a fold plan.
 `TimeValidation` contains `scores`, `indices` and `predictions`. Pair
 `indices[i]` with `predictions[i]`. Only validation rows appear.
 `mean_score()` gives each window equal weight. Search functions
-return `SearchResult`. See the [forecast example](examples/forecast.rt).
+return `SearchResult`. On `main`, import the search functions from
+[`learning::mixed`](#mixed-columns) to use a named table with the same
+plan. See the [forecast example](examples/forecast.rt).
 
 ## Metrics
 

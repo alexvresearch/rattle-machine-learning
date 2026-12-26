@@ -1,12 +1,12 @@
 use learning::linear::Ridge;
-use learning::mixed::{Column, MixedPipeline, Table};
+use learning::mixed::{search_time_regressor, Column, MixedPipeline, Table};
 use learning::selection::TimePlan;
 
 fn main() {
     // Forecast daily orders. Day 6 has two locations and must stay together.
     let days = [1, 2, 3, 4, 5, 6, 6, 7];
     let x = Table::new(vec![
-        ("open_hours", Column::Numeric(vec![6.0, 8.0, 7.0, 6.0, 9.0, 7.0, 5.0, 8.0])),
+        ("open_hours", Column::Numeric(vec![6.0, 8.0, 7.0, f64::NAN, 9.0, 7.0, 5.0, 8.0])),
         ("location", Column::categorical(&[
             "park", "park", "port", "park", "port", "park", "hill", "hill",
         ])),
@@ -18,11 +18,30 @@ fn main() {
     let first = plan.fold(0).unwrap();
     assert_eq!(first.train(), &[1, 2, 3]);
     assert_eq!(first.test(), &[5, 6]);
-    let recipe = MixedPipeline::new(Ridge::new(1.0)).standardize().ignore_unknown();
-    let out = recipe.backtest_regressor(&x, &orders, &plan).unwrap();
+
+    // The first hill location appears on day 6. Both training windows
+    // learn only park and port, and fill missing hours from their own rows.
+    let penalties = [0.25, 4.0];
+    let recipe = |alpha| MixedPipeline::new(Ridge::new(alpha)).impute().standardize().ignore_unknown();
+    let choices = [recipe(penalties[0]), recipe(penalties[1])];
+    let found = search_time_regressor(&choices, &x, &orders, &plan).unwrap();
+    for (&alpha, &score) in penalties.iter().zip(&found.mean_scores) {
+        println!("penalty {} mean daily squared error {:.2}", alpha, score);
+    }
+
+    // Inspect the winning recipe's forecasts before its all-row refit.
+    let out = choices[found.best_index].backtest_regressor(&x, &orders, &plan).unwrap();
+    assert_eq!(out.mean_score(), found.mean_scores[found.best_index]);
     assert_eq!(out.indices, vec![5, 6, 7]);
     for (&row, &prediction) in out.indices.iter().zip(&out.predictions) {
         println!("day {} actual {} forecast {:.1}", days[row], orders[row], prediction);
     }
-    println!("mean daily squared error {:.2}", out.mean_score());
+
+    // All orders through day 7 are available for a forecast on day 9.
+    let next = Table::new(vec![
+        ("open_hours", Column::Numeric(vec![8.0])),
+        ("location", Column::categorical(&["hill"])),
+    ]).unwrap();
+    let forecasts = found.model.predict_regressor(&next).unwrap();
+    println!("day 9 hill forecast {:.1}", forecasts[0]);
 }

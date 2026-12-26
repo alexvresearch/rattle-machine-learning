@@ -12,8 +12,9 @@
   `Error::Shape` if the byte length would exceed `isize::MAX`.
 
 - [Search named tables](docs/README.md#search-a-named-table) for a classifier
-  or regressor. Relearn the schema in each fold and refit the first winner
-  on all supplied rows.
+  or regressor. Relearn the schema in each fold or
+  [time window](docs/README.md#forecast-with-a-reporting-delay) and refit the
+  first winner on all supplied rows.
 
 - Choose [balanced accuracy or a custom score](docs/README.md#choose-a-classifier-score)
   for classifier validation and search across folds or time windows.
