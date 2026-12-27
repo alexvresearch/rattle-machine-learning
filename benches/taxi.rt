@@ -1,0 +1,41 @@
+use learning::{Matrix, Regressor, RegressorModel, StandardScaler};
+use learning::linear::Ridge;
+use std::fs;
+use std::time::Instant;
+
+const WEEK: usize = 7 * 24;
+const CUTOFF: usize = 46 * 24;
+
+fn features(counts: &[f64], start: usize, end: usize) -> Matrix {
+    let mut values = Vec::with_capacity((end - start) * 10);
+    for hour in start..end {
+        for lag in [1usize, 2, 3, 23, 24, 25, 48, 167, WEEK] {
+            values.push(counts[hour - lag]);
+        }
+        // Hour zero is Monday, January 1, 2024 at midnight in New York.
+        values.push(if hour / 24 % 7 >= 5 { 1.0 } else { 0.0 });
+    }
+    Matrix::new(end - start, 10, values).unwrap()
+}
+
+fn forecast(counts: &[f64]) -> Vec<f64> {
+    let train = features(counts, WEEK, CUTOFF);
+    let scaler = StandardScaler::fit(&train).unwrap();
+    let scaled = scaler.transform(&train).unwrap();
+    let model = Ridge::new(10.0).fit(&scaled, &counts[WEEK..CUTOFF]).unwrap();
+    let test = features(counts, CUTOFF, counts.len());
+    model.predict(&scaler.transform(&test).unwrap()).unwrap()
+}
+
+fn main() {
+    let data = fs::read_to_string("hourly.txt").unwrap();
+    let counts: Vec<f64> = data.lines().map(|line| line.parse::<usize>().unwrap() as f64).collect();
+    assert_eq!(counts.len(), 60 * 24);
+    let warm = forecast(&counts);
+    assert!(warm.iter().all(|x| x.is_finite()));
+    let start = Instant::now();
+    let result = forecast(&counts);
+    let elapsed = start.elapsed().as_nanos();
+    println!("{elapsed}");
+    for value in result { println!("{value:.17}"); }
+}

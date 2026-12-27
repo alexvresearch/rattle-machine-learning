@@ -19,8 +19,11 @@ def rattle(binary):
     return int(output[0]), output[1:]
 
 
-def pair(binary, order):
-    import workload
+def pair(binary, order, taxi):
+    if taxi:
+        import taxi as workload
+    else:
+        import workload
 
     workload.setup()
     if order == "peer":
@@ -44,9 +47,11 @@ def pair(binary, order):
     return {"first": order, "rattle_ns": ns, "peer_ns": ref, "check": checked}
 
 
-def isolated(binary, order):
+def isolated(binary, order, taxi):
     # Fresh fixtures and interpreter state, including when the peer runs first.
     command = [sys.executable, "-B", Path(__file__).resolve(), binary, "--pair", order]
+    if taxi:
+        command.append("--taxi")
     with tempfile.TemporaryDirectory() as folder:
         output = subprocess.check_output(command, cwd=folder, text=True, timeout=300)
     return json.loads(output)
@@ -56,11 +61,11 @@ def summarize(samples):
     return {"min": min(samples), "median": statistics.median(samples), "max": max(samples)}
 
 
-def measure(binary, smoke):
-    result = isolated(binary, "preflight")
+def measure(binary, smoke, taxi):
+    result = isolated(binary, "preflight", taxi)
     if smoke:
         return result
-    samples = [isolated(binary, "rattle" if i % 2 == 0 else "peer") for i in range(7)]
+    samples = [isolated(binary, "rattle" if i % 2 == 0 else "peer", taxi) for i in range(7)]
     result["samples"] = samples
     result["summary_ns"] = {
         side: summarize([s[side + "_ns"] for s in samples]) for side in ("rattle", "peer")
@@ -76,10 +81,14 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("--smoke", action="store_true", help="run only the correctness check")
     parser.add_argument("--pair", choices=["preflight", "rattle", "peer"], help=argparse.SUPPRESS)
+    parser.add_argument("--taxi", action="store_true", help="use the NYC green taxi demand backtest")
     args = parser.parse_args()
     for variable in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "BLIS_NUM_THREADS",
                      "OMP_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
         os.environ[variable] = "1"
     binary = args.binary.resolve(strict=True)
-    report = pair(binary, args.pair) if args.pair else measure(binary, args.smoke)
+    if args.pair:
+        report = pair(binary, args.pair, args.taxi)
+    else:
+        report = measure(binary, args.smoke, args.taxi)
     print(json.dumps(report, indent=2, allow_nan=False))
