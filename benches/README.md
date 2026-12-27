@@ -1,6 +1,8 @@
 # Training and prediction benchmarks
 
-[Before and after the latest change to validation and scaling](workload-optimization.md)
+[Latest comparison · Ridge regression with the updated QR solver](workload-tuning.md)
+
+[Earlier changes to validation and scaling](workload-optimization.md)
 
 [NYC green taxi pickups one hour ahead](taxi.md) · [Hourly office demand on a two-week holdout](workload.md)
 

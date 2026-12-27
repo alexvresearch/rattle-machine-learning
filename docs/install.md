@@ -57,11 +57,17 @@ Use a [working Rattle Bazel toolchain](https://github.com/anthropics/rattle/blob
 The tested compiler revision is [3237c14](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56).
 Keep your application, this checkout and a checkout of the
 [linear algebra library](https://github.com/alexvresearch/rattle-linear-algebra)
-in sibling directories. This version is tested with linear algebra 0.2.1.
+in sibling directories. To match the default build of the development
+version, use the commit pinned in [toolchain.sh](../toolchain.sh).
 
 ```sh
-git clone --branch v0.2.1 https://github.com/alexvresearch/rattle-linear-algebra.git
+git clone https://github.com/alexvresearch/rattle-linear-algebra.git
+git -C rattle-linear-algebra checkout --detach 1e594681bcc3403b2f99b8396d303d40179c842b
 ```
+
+For the Machine Learning v0.6.0 release, use the Linear Algebra v0.2.1
+tag instead. Running `./run` without `LINEAR_ALGEBRA_SOURCE` selects
+the pinned dependency automatically.
 
 In your application's `MODULE.bazel`, declare both modules.
 

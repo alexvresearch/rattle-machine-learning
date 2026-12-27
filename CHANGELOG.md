@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Build the development version with the [updated QR solver](https://github.com/alexvresearch/rattle-linear-algebra/commit/1e594681bcc3403b2f99b8396d303d40179c842b).
+  Ridge training keeps the same order of rotations. See the
+  [office and taxi forecasts](benches/workload-tuning.md) for measurements.
+
 - Standardization now advances a column index instead of computing a
   remainder at each cell. Matrix validation combines finite checks across
   the entire input, so a missing value near the start no longer ends
