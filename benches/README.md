@@ -1,6 +1,8 @@
 # Training and prediction benchmarks
 
-[Latest comparison · Ridge regression with the updated QR solver](workload-tuning.md)
+[Latest comparison · Reusing validation across Ridge fits](workload-finiteness.md)
+
+[Previous comparison · Ridge regression with the updated QR solver](workload-tuning.md)
 
 [Earlier changes to validation and scaling](workload-optimization.md)
 

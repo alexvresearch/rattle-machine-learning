@@ -1,6 +1,8 @@
 # Forecasting office demand
 
-[Latest comparison · Ridge regression with the updated QR solver](workload-tuning.md)
+[Latest comparison · Reusing validation across Ridge fits](workload-finiteness.md)
+
+[Previous comparison · Ridge regression with the updated QR solver](workload-tuning.md)
 
 Changing validation and scaling cut median fit-and-predict time by **3.3%** in this run.
 The [workload](workload.md) and reference use the same inputs, timing boundaries

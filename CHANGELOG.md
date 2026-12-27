@@ -8,10 +8,12 @@
   Ridge training keeps the same order of rotations. See the
   [office and taxi forecasts](benches/workload-tuning.md) for measurements.
 
+- Store one flag per matrix so repeated validation takes constant time.
+  Selection keeps the flag for finite inputs and checks the selected cells
+  when the source has missing values. See the
+  [office and taxi results](benches/workload-finiteness.md).
 - Standardization now advances a column index instead of computing a
-  remainder at each cell. Matrix validation combines finite checks across
-  the entire input, so a missing value near the start no longer ends
-  the scan early.
+  remainder at each cell.
 
 - Keep groups intact in [chronological windows](API.md#time-windows)
   with `TimePlan::with_groups`. Reject a schedule that splits a group

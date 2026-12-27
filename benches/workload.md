@@ -1,6 +1,8 @@
 # Hourly office demand on a two-week holdout
 
-[Latest comparison · Ridge regression with the updated QR solver](workload-tuning.md)
+[Latest comparison · Reusing validation across Ridge fits](workload-finiteness.md)
+
+[Previous comparison · Ridge regression with the updated QR solver](workload-tuning.md)
 
 [Earlier results for validation and scaling](workload-optimization.md)
 The measurements below describe the [earlier implementation](https://github.com/alexvresearch/rattle-machine-learning/tree/0ba8aa5c80b80b2bd8cc8c6cbdb659700eeabe0e).

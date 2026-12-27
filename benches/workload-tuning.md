@@ -1,5 +1,7 @@
 # Ridge regression with the updated QR solver
 
+[Latest comparison · Reusing validation across Ridge fits](workload-finiteness.md)
+
 Ridge training uses streaming QR. The [solver change](https://github.com/alexvresearch/rattle-linear-algebra/commit/1e594681bcc3403b2f99b8396d303d40179c842b)
 passes the first updated entry straight to the next Givens rotation.
 That saves a read from the scratch row. Rotation order, zero handling

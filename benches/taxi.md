@@ -1,5 +1,7 @@
 # NYC green taxi pickups one hour ahead
 
+[Taxi results with cached matrix validation](workload-finiteness.md#taxi-backtest)
+
 [Taxi results with the QR update](workload-tuning.md#taxi-backtest)
 
 [The scaling and validation comparison](workload-optimization.md#taxi-backtest) also reruns this backtest.

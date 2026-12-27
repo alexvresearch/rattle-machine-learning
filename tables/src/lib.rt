@@ -37,13 +37,30 @@ pub struct Matrix {
     height: usize,
     width: usize,
     values: Vec<f64>,
+    // Values are immutable. Cache the result for repeated fits and transforms.
+    finite: bool,
+    ghost checked: { specs.finite_fault values ≡ specs.finite_when finite },
     ghost shape: { height * width ≡ length values },
     ghost wide: { 0 < width },
+}
+
+fn all_finite(values: &[f64]) -> bool
+    ensures checked { specs.finite_fault values.now ≡ specs.finite_when result }
+    ensures tame { result ≡ true → specs.infinite_fault values.now ≡ None }
+{
+    let mut i = 0usize;
+    let mut finite = true;
+    while i < values.len() {
+        finite = finite & values[i].is_finite();
+        i += 1;
+    }
+    finite
 }
 
 impl Matrix {
     pub fn new(rows: usize, cols: usize, data: Vec<f64>) -> Result<Self, Error>
         ensures kept { (it : _) → result ≡ Ok it → (it.height ≡ rows) × (it.width ≡ cols) × (it.values ≡ «data») }
+        ensures cached { (it : _) → result ≡ Ok it → it.finite ≡ specs.all_finite «data» }
         ensures told { elim result [ Err error ↦ specs.new_fault rows cols «data» ≡ Some error | Ok _ ↦ specs.new_fault rows cols «data» ≡ None ] }
     {
         if cols == 0 {
@@ -55,14 +72,18 @@ impl Matrix {
         if cells != data.len() {
             return Err(Error::Shape);
         }
-        let mut i = 0usize;
-        while i < data.len() {
-            if data[i].is_infinite() {
-                return Err(Error::NonFinite);
+        let finite = all_finite(&data);
+        // Missing cells are allowed, so distinguish NaNs from infinities on failure.
+        if !finite {
+            let mut i = 0usize;
+            while i < data.len() {
+                if data[i].is_infinite() {
+                    return Err(Error::NonFinite);
+                }
+                i += 1;
             }
-            i += 1;
         }
-        Ok(Self { height: rows, width: cols, values: data })
+        Ok(Self { height: rows, width: cols, values: data, finite })
     }
 
     pub fn rows(&self) -> usize
@@ -106,7 +127,9 @@ impl Matrix {
             i += 1;
         }
         let values = counting::gather(&self.values, self.width, indices);
-        Ok(Self { height: indices.len(), width: self.width, values })
+        // A selection can omit all the missing cells of the original table.
+        let finite = self.finite || all_finite(&values);
+        Ok(Self { height: indices.len(), width: self.width, values, finite })
     }
 
     /// Refuse a table with a missing cell.
@@ -115,16 +138,7 @@ impl Matrix {
         ensures refused { (error : _) → result ≡ Err error → (i : ℕ) × (cell : _) × (get_elem? self.now.values i ≡ Some cell) × (is_finite cell ≡ false) }
         ensures told { elim result [ Err error ↦ specs.finite_fault self.now.values ≡ Some error | Ok _ ↦ specs.finite_fault self.now.values ≡ None ] }
     {
-        let values = self.data();
-        let mut i = 0usize;
-        // Combine flags without a data-dependent branch so contiguous
-        // cells can be checked in parallel by the vectorizer.
-        let mut finite = true;
-        while i < values.len() {
-            finite = finite & values[i].is_finite();
-            i += 1;
-        }
-        if !finite { return Err(Error::NonFinite); }
+        if !self.finite { return Err(Error::NonFinite); }
         Ok(())
     }
 

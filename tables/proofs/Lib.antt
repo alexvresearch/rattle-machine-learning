@@ -4,10 +4,11 @@ use Rattle.tables.crate.needs {𝓁} as goal
 use Rattle.tables.specs as specs
 use native.Nat as Nat
 from RattleIeee.Float use Float, fin, inf, nan
-from RattleGenerated.Prelude use Some
+from RattleGenerated.Prelude use None, Some
+from Rattle.tables.specs.Faults use finite-kept
 from Rattle.tables.types.Error use NonFinite
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
-from std.Bool use false
+from std.Bool use false, true
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
@@ -55,6 +56,27 @@ pub impl-Matrix-select-gather-values-requires-clause-inside : goal.impl-Matrix-s
 impl-Matrix-select-gather-values-requires-clause-inside known = λ row among.
     subst (λ it. (row + 1) * known.args.self.now.width ≤ length it) (sym known.deref.ensures.value) (select-fits known row among)
 
+-- A slice of a finite table adds no missing cells to the other rows.
+row-clean : (xs : List Float) (start width : ℕ) (rest : List Float)
+    → specs.finite_fault xs ≡ None → specs.finite_fault rest ≡ None
+    → specs.finite_fault (take width (drop start xs) ++ rest) ≡ None
+row-clean [] (suc i) zero rest clean fine = fine
+row-clean [] (suc i) (suc w) rest clean fine = fine
+row-clean (fin _ _ _ ∷ xs) (suc i) w rest clean fine = row-clean xs i w rest clean fine
+row-clean (inf _ ∷ xs) (suc i) w rest clean fine = absurd (grind only clean)
+row-clean (nan _ _ _ ∷ xs) (suc i) w rest clean fine = absurd (grind only clean)
+row-clean xs zero zero rest clean fine = fine
+row-clean [] zero (suc w) rest clean fine = fine
+row-clean (fin _ _ _ ∷ xs) zero (suc w) rest clean fine = row-clean xs 0 w rest clean fine
+row-clean (inf _ ∷ xs) zero (suc w) rest clean fine = absurd (grind only clean)
+row-clean (nan _ _ _ ∷ xs) zero (suc w) rest clean fine = absurd (grind only clean)
+
+gathered-clean : (xs : List Float) (width : ℕ) (rows : List ℕ)
+    → specs.finite_fault xs ≡ None → specs.finite_fault (gathered xs width rows) ≡ None
+gathered-clean xs width [] clean = refl
+gathered-clean xs width (row ∷ rows) clean =
+    row-clean xs (row * width) width (gathered xs width rows) clean (gathered-clean xs width rows clean)
+
 pub impl-Matrix-select-invariant_of-result : goal.impl-Matrix-select-invariant_of-result-goal
 impl-Matrix-select-invariant_of-result known =
     let fits = impl-Matrix-select-gather-values-requires-clause-inside known.at-gather-values-requires-clause-inside in
@@ -63,14 +85,27 @@ impl-Matrix-select-invariant_of-result known =
         ∙ gathered-length known.deref.result.now known.args.self.now.width known.args.indices.now fits
         ∙ ap length (sym known.gather-values.ensures.value);
       wide = known.ranges.self-invariant.wide;
+      checked = grind (gathered-clean known.args.self.now.values known.args.self.now.width known.args.indices.now);
     }
 
+pub all_finite-returns-clause-tame : goal.all_finite-returns-clause-tame-goal
+all_finite-returns-clause-tame known clean =
+    let values = known.args.values.now in
+    let over : drop known.loop-i.i values ≡ [] =
+      drop_of_length-le values (omega only (known.loop-i-test.is, known.len.ensures.value)) in
+    finite-kept values (grind only (known.loop-i.invariant.clean, clean, over))
+
+good-cell : (xs : List Float) → specs.finite_fault xs ≡ None →
+    (i : ℕ) (x : Float) → get_elem? xs i ≡ Some x → is_finite x ≡ true
+good-cell [] clean i x at = absurd (grind only at)
+good-cell (inf _ ∷ xs) clean i x at = absurd (grind only clean)
+good-cell (nan _ _ _ ∷ xs) clean i x at = absurd (grind only clean)
+good-cell (fin s m e ∷ xs) clean zero x at = grind only at
+good-cell (fin s m e ∷ xs) clean (suc i) x at = good-cell xs clean i x at
+
 pub impl-Matrix-validate-returns-clause-finite : goal.impl-Matrix-validate-returns-clause-finite-goal
-impl-Matrix-validate-returns-clause-finite known _ i cell at =
-    let test = known.loop-i-test.is in
-    let long = known.len.ensures.value in
-    let same = ap length known.data-values.ensures.value in
-    known.loop-i.invariant.finite grind i cell (let inside = at_bound known.args.self.now.values i at in omega only (inside, test, long, same)) at
+impl-Matrix-validate-returns-clause-finite known _ =
+    good-cell known.args.self.now.values grind
 
 bad-cell : (xs : List Float) → specs.finite_fault xs ≡ Some NonFinite →
     (i : ℕ) × (x : Float) × (get_elem? xs i ≡ Some x) × (is_finite x ≡ false)
