@@ -1,0 +1,53 @@
+use learning::{Matrix, Regressor, RegressorModel, StandardScaler};
+use learning::linear::Ridge;
+use std::time::Instant;
+
+fn offices(first_day: usize, days: usize) -> (Matrix, Vec<f64>) {
+    let rows = days * 24 * 32;
+    let mut values = Vec::with_capacity(rows * 8);
+    let mut load = Vec::with_capacity(rows);
+    for day in first_day..first_day + days {
+        for hour in 0..24 {
+            let phase = (hour + 9) % 24;
+            let rise = if phase < 12 { phase } else { 24 - phase };
+            let temp = 4 + day / 6 + (day * 37 % 11) + rise;
+            let heat = if temp < 17 { 17 - temp } else { 0 };
+            let cool = if temp > 22 { temp - 22 } else { 0 };
+            for site in 0..32 {
+                let area = 900 + site * 7919 % 6400;
+                let open = 7 + site % 3;
+                let active = if day % 7 < 5 && hour >= open && hour < open + 10 { 1 } else { 0 };
+                let people = active * (area / (10 + site % 7));
+                let servers = 2 + site * 13 % 23;
+                for x in [area, servers, active, people, heat, cool, area * heat, area * cool] {
+                    values.push(x as f64);
+                }
+                let index = (day * 24 + hour) * 32 + site;
+                let noise = (index * 7919 + index * index * 13) % 8001;
+                let watts = 5 * area + 450 * servers + people * (85 + cool)
+                    + area * heat + 2 * area * cool + noise;
+                load.push(watts as f64 / 1000.0);
+            }
+        }
+    }
+    (Matrix::new(rows, 8, values).unwrap(), load)
+}
+
+fn forecast(train: &Matrix, load: &[f64], test: &Matrix) -> Vec<f64> {
+    let scaler = StandardScaler::fit(train).unwrap();
+    let scaled = scaler.transform(train).unwrap();
+    let model = Ridge::new(10.0).fit(&scaled, load).unwrap();
+    model.predict(&scaler.transform(test).unwrap()).unwrap()
+}
+
+fn main() {
+    let (train, load) = offices(0, 84);
+    let (test, _) = offices(84, 14);
+    let warm = forecast(&train, &load, &test);
+    assert!(warm.iter().all(|x| x.is_finite()));
+    let start = Instant::now();
+    let result = forecast(&train, &load, &test);
+    let elapsed = start.elapsed().as_nanos();
+    println!("{elapsed}");
+    for value in result { println!("{value:.17}"); }
+}

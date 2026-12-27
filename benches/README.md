@@ -1,5 +1,7 @@
 # Training and prediction benchmarks
 
+[Hourly office demand on a two-week holdout](workload.md)
+
 ## Fit and predict on 4,096 rows
 
 [Raw reports](comparison.json) · [Tested revision 23e15ae](https://github.com/alexvresearch/rattle-machine-learning/tree/23e15aea1b002d61ca2e4dae693205ed1b8e13db) · [Basic models](protocol.md) · [Workflows](workflows.md) · [Starting centers](seeding.md)
