@@ -14,7 +14,8 @@ from RattleIeee.Float use binary64
 from Rattle.model_selection.crate.proofs.Scored use both-made, Done, done-next, fitting, Past, past-next
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total
-from Rattle.core.specs.Traits.Cmp use Equal, IsAtMost, IsTotalOrder, Less, nat_cmp
+from Rattle.core.specs.Sequences.Search use Finds
+from Rattle.core.specs.Traits.Cmp use Equal, IsAtMost, IsSorted, IsTotalOrder, Less, nat_cmp
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, same_or_not
 from Rattle.core.specs.Traits.Clone use all_equal, IsEquality, same as same-number
@@ -44,7 +45,7 @@ from Rattle.model_selection.crate.proofs.Blocks use block-at, is, one-fold, one-
 from Rattle.model_selection.crate.proofs.Lists use
     back-below, counting-long, Each, each-snoc, front-below, once-below, once-long, read, rising-few, rising-fits, rising-le, rising-one, rising-snoc,
     seconds-perm, seconds-snoc, shuffled, snoc-at, snoc-long, split-once, take-all, take-next
-from RattleGenerated.Prelude use None, Ok, Option, Result, Some
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
 from RattleLanguage.Options use is_some
 from Rattle.model_selection.types use Ordered
 from Rattle.numeric.specs.Rows use early-same, place-last
@@ -1522,6 +1523,81 @@ time-impl-TimePlan-new-returns-clause-planned generics known it is =
         → stop - value ≡ specs.oldest most stop
     oldest-is None value stop chosen small = omega only (chosen, small)
     oldest-is (Some most) value stop chosen small = omega only chosen
+
+-- A successful binary search witnesses a group before the cut. On failure
+-- the insertion point rules out the group on either side.
+
+abbrev hit : Result ℕ ℕ → Bool
+hit result = elim result [ Ok _ ↦ true | Err _ ↦ false ]
+
+search-prior : (prior : List ℕ) (id : ℕ) (result : Result ℕ ℕ)
+    → Finds (λ x. nat_cmp x id) prior result → (hit result ≡ true) ↔ counts.Among id prior
+search-prior prior id (Ok i) found =
+    let same : found.0.0 ≡ id = grind only found.0.2 in
+    (λ _. (i, found.0.1 ∙ ap (λ x. Some x) same), λ _. refl)
+search-prior prior id (Err i) found =
+    (λ bad. absurd (grind only bad), λ among.
+      let sides : (among.0 < i) ⊎ (i ≤ among.0) = omega in
+      elim sides [
+        | inl left ↦ absurd (grind only (found.0 among.0 id left among.1))
+        | inr right ↦ absurd (grind only (found.1 among.0 id right among.1))
+        ])
+
+prior-hit : (prefix sorted-ids prior : List ℕ) (id : ℕ) (result : Result ℕ ℕ)
+    → prior ≡ sorted-ids → counts.Ascending sorted-ids → (counts.Among id sorted-ids ↔ counts.Among id prefix)
+    → (IsSorted nat_cmp prior → Finds (λ x. nat_cmp x id) prior result)
+    → (hit result ≡ true) ↔ counts.Among id prefix
+prior-hit prefix sorted-ids prior id result view ascending members finds =
+    let up = subst counts.Ascending (sym view) ascending in
+    let same = subst (λ it. counts.Among id it ↔ counts.Among id prefix) (sym view) members in
+    let sorted : IsSorted nat_cmp prior = λ i j x y before one two.
+          let less = up i j x y before one two in grind only less in
+    let ok = search-prior prior id result (finds sorted) in
+    (λ yes. same.0 (ok.0 yes), λ seen. ok.1 (same.1 seen))
+
+pub time-check_cut-returns-then-is_ok-clause-exact : goal.time-check_cut-returns-then-is_ok-clause-exact-goal
+time-check_cut-returns-then-is_ok-clause-exact known =
+    let id = known.element-groups.value in
+    let found = prior-hit known.index.result.now known.distinct-prior.result known.deref.result.now id
+      known.binary_search.result known.deref.ensures.value known.distinct-prior.ensures.ascending
+      (known.distinct-prior.ensures.same id) known.binary_search.ensures.finds in
+    let present = found.0 (sym known.is_ok.ensures.value ∙ known.if-is_ok.is) in
+    (refl, λ clear. clear known.loop-row.row id known.loop-row.invariant.inside.0 known.element-groups.is
+      (subst (counts.Among id) known.index.ensures.value present))
+
+pub time-check_cut-loop-row-preserved : goal.time-check_cut-loop-row-preserved-goal
+time-check_cut-loop-row-preserved known =
+    let id = known.element-groups.value in
+    let found = prior-hit known.index.result.now known.distinct-prior.result known.deref.result.now id
+      known.binary_search.result known.deref.ensures.value known.distinct-prior.ensures.ascending
+      (known.distinct-prior.ensures.same id) known.binary_search.ensures.finds in
+    let next = known.row.is in
+    record {
+      inside = grind default_tactic;
+      clear = λ i label beyond below at seen.
+        let cases : (i < known.loop-row.row) ⊎ (i ≡ known.loop-row.row) = omega only (below, next) in
+        elim cases [
+          | inl old ↦ known.loop-row.invariant.clear i label beyond old at seen
+          | inr here ↦
+              let equal : label ≡ id = grind only (here, at, known.element-groups.is) in
+              let earlier = subst (λ x. counts.Among x known.index.result.now) equal
+                (subst (counts.Among label) (sym known.index.ensures.value) seen) in
+              let yes = found.1 earlier in
+              let no : hit known.binary_search.result ≡ false = sym known.is_ok.ensures.value ∙ known.if-is_ok.is in
+              grind only (yes, no)
+          ];
+    }
+
+pub time-check_cut-returns-clause-exact : goal.time-check_cut-returns-clause-exact-goal
+time-check_cut-returns-clause-exact known i id beyond at =
+    let inside = at_bound known.args.groups.now i at in
+    known.loop-row.invariant.clear i id beyond (omega only (inside, known.loop-row-test.is, known.len.ensures.value)) at
+
+pub time-impl-TimePlan-with_groups-returns-clause-checked : goal.time-impl-TimePlan-with_groups-returns-clause-checked-goal
+time-impl-TimePlan-with_groups-returns-clause-checked known =
+    (sym known.len.ensures.value ∙ known.if-len-rows.is, λ i w at.
+      let inside = at_bound known.args.self.windows i at in
+      known.loop-i.invariant.clear i w (omega only (inside, known.loop-i-test.is, known.len-2.ensures.value)) at)
 
 -- ---- Means
 

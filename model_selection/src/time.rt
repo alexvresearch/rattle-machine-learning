@@ -61,6 +61,25 @@ fn beginnings<T: Ord>(timestamps: &[T]) -> Result<Vec<usize>, Error>
     Ok(starts)
 }
 
+/// No group may appear both before this cut and at or after it.
+fn check_cut(groups: &[usize], cut: usize) -> Result<(), Error>
+    requires inside { cut ≤ length groups.now }
+    ensures exact {
+        elim result [
+          | Err error ↦ (error ≡ InvalidSplit) × (specs.Uncut groups.now cut → ⊥)
+          | Ok _ ↦ specs.Uncut groups.now cut
+          ]
+    }
+{
+    let prior = counting::distinct(&groups[..cut]);
+    let mut row = cut;
+    while row < groups.len() {
+        if prior.binary_search(&groups[row]).is_ok() { return Err(Error::InvalidSplit); }
+        row += 1;
+    }
+    Ok(())
+}
+
 impl TimePlan {
     /// Supply nondecreasing timestamps. Horizon, gap and maximum training
     /// length count distinct timestamps, even when bucket sizes differ.
@@ -107,6 +126,30 @@ impl TimePlan {
             test += horizon;
         }
         Ok(TimePlan { rows: timestamps.len(), windows })
+    }
+
+    /// Accept this schedule only if every train, gap and test boundary
+    /// keeps each group intact. IDs may repeat at nonadjacent timestamps.
+    pub fn with_groups(self, groups: &[usize]) -> Result<Self, Error>
+        ensures same { (it : _) → result ≡ Ok it → it ≡ self }
+        ensures checked {
+            elim result [
+              | Err error ↦ (error ≡ InvalidSplit) × (specs.GroupedTime self.rows self.windows groups.now → ⊥)
+              | Ok _ ↦ specs.GroupedTime self.rows self.windows groups.now
+              ]
+        }
+    {
+        if groups.len() != self.rows { return Err(Error::InvalidSplit); }
+        let mut i = 0usize;
+        while i < self.windows.len() {
+            let window = &self.windows[i];
+            check_cut(groups, window.train.start)?;
+            check_cut(groups, window.train.end)?;
+            check_cut(groups, window.test.start)?;
+            check_cut(groups, window.test.end)?;
+            i += 1;
+        }
+        Ok(self)
     }
 
     pub fn len(&self) -> usize

@@ -13,7 +13,7 @@ and separately fitted models.
 | [Classification and regression](API.md#estimators) | Ridge, binary and [one-vs-rest logistic regression](docs/README.md#fit-one-logistic-model-per-class), exact neighbors, decision trees, seeded random forests and [squared-error boosting](API.md#gradient-boosting) | Logistic regression supports [class weights and balanced accuracy](docs/README.md#when-one-class-is-rare). Multinomial regression is unavailable. |
 | [Fewer columns](API.md#fewer-columns) | Principal component analysis with variances, ratios and the way back | Dense data only. Not a pipeline step yet. |
 | [Clustering](API.md#clustering) | K-means with farthest-first, explicit or repeated greedy k-means++ starts, inertia and silhouette scoring | Dense Euclidean data only. |
-| [Validation](API.md#selection) | Ordered, shuffled, stratified and grouped folds, forward-only evaluation with expanding or rolling windows | Groups and time are separate constraints. |
+| [Validation](API.md#selection) | Ordered, shuffled, stratified and grouped folds, forward-only evaluation with expanding or rolling windows | On `main`, [check group boundaries](API.md#time-windows) on a fixed schedule. A split group rejects the plan. |
 | [Model selection](API.md#time-windows) | Accuracy and mean squared error by default. On `main`, choose [classifier scores including macro F1](API.md#classifier-scores) or [regression losses](API.md#regression-losses) and search [named tables](docs/README.md#search-a-named-table) across folds or time windows. Refit the winner on all rows. | Search uses same-type candidates. |
 | [Persistence](API.md#persistence) | Linear, tree, forest, neighbor and clustering models, fitted numeric and mixed pipelines | Inference snapshots omit training recipes. Neighbor files include training data. |
 | [Integration](docs/README.md#use-all-three-libraries) | Optional CSV input, parallel evaluation and per-tree parallel training | Core fits run sequentially. Use the optional Parallel workflow for multiple workers. |
@@ -22,7 +22,8 @@ and separately fitted models.
 
 1. Carry sparse one-hot rows through mixed pipelines and estimator fits
    without allocating a dense matrix for every training fold.
-2. Support combining group boundaries with chronological windows.
+2. Find compatible chronological windows automatically when a requested
+   boundary splits a group.
 3. Measure forest fitting and batch prediction on native x86-64 hardware
    and real datasets. Compare parallel fits under matched CPU budgets.
    The [serial comparison](benches/forests.md) uses synthetic data and

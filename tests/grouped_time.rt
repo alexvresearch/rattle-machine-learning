@@ -1,0 +1,63 @@
+use learning::selection::TimePlan;
+use learning::Error;
+
+fn main() {
+    let times = [0, 1, 2, 3, 4, 5, 6];
+    let plan = TimePlan::new(&times, 2, 1, 1, Some(3)).unwrap();
+    // The first test entity also occurs in training, before the gap.
+    let ids = [0, 9, 1, 2, 3, 9, 4];
+    assert_eq!(plan.clone().with_groups(&ids).unwrap_err(), Error::InvalidSplit);
+    for wrong in [0usize, 6, 8] {
+        let ids: Vec<_> = (0..wrong).collect();
+        assert_eq!(plan.clone().with_groups(&ids).unwrap_err(), Error::InvalidSplit);
+    }
+    check_pairs();
+}
+
+fn crosses_boundary(plan: &TimePlan, a: usize, b: usize) -> bool {
+    for i in 0..plan.len() {
+        let split = plan.fold(i).unwrap();
+        for rows in [split.train(), split.test()] {
+            if a < rows[0] && rows[0] <= b { return true; }
+            let last = rows[rows.len() - 1];
+            if a <= last && last < b { return true; }
+        }
+    }
+    false
+}
+
+fn check_pair(plan: &TimePlan, a: usize, b: usize) {
+    let mut ids: Vec<usize> = (0..plan.rows()).collect();
+    ids[a] = usize::MAX;
+    ids[b] = usize::MAX;
+    let checked = plan.clone().with_groups(&ids);
+    if crosses_boundary(plan, a, b) {
+        assert_eq!(checked.unwrap_err(), Error::InvalidSplit);
+    } else {
+        let kept = checked.unwrap();
+        assert_eq!(kept.rows(), plan.rows());
+        assert_eq!(kept.len(), plan.len());
+        for i in 0..plan.len() {
+            let expected = plan.fold(i).unwrap();
+            let actual = kept.fold(i).unwrap();
+            assert_eq!(actual.train(), expected.train());
+            assert_eq!(actual.test(), expected.test());
+        }
+    }
+}
+
+fn check_pairs() {
+    let times = [1, 1, 2, 3, 4, 5, 5, 6, 7, 8];
+    for cap in [None, Some(2)] {
+        for gap in [0usize, 1] {
+            let plan = TimePlan::new(&times, 2, 2, gap, cap).unwrap();
+            // Use the public row lists to check every possible pair of
+            // observations from the same entity, even across tied times.
+            for a in 0..times.len() {
+                for b in a + 1..times.len() {
+                    check_pair(&plan, a, b);
+                }
+            }
+        }
+    }
+}

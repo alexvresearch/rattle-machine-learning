@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Keep groups intact in [chronological windows](API.md#time-windows)
+  with `TimePlan::with_groups`. Reject a schedule that splits a group
+  at a training, gap or test boundary.
+
 - Get [sparse one-hot rows](API.md#sparse-one-hot-rows) from a fitted
   `OneHotEncoder`. Use `indices` to reject unseen labels or
   `indices_or_zero` to preserve each one as an empty row. Check the size with

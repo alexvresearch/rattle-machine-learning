@@ -403,6 +403,15 @@ the most recent timestamps before each test window. `None` uses expanding
 history and `Some(n)` caps it at the last `n > 0` eligible timestamps.
 Inspect `rows()`, `len()` and `fold(i)` as for a fold plan.
 
+On `main`, call [`plan.with_groups(&ids)`](examples/grouped_time.rt) with
+one `usize` ID per input row. It returns the same `TimePlan` if each ID
+stays on one side of every training and test endpoint in every window.
+This includes both edges of the gap and the start of rolling history.
+IDs can repeat on nonadjacent rows. A wrong length or a split group
+returns `Error::InvalidSplit`. The check never moves timestamps or drops
+rows. A whole test group can enter training in a later window once its
+labels are available.
+
 | Call in `learning::selection` | Behavior |
 | --- | --- |
 | `backtest_classifier(estimator, x, y, plan)` | Fit on the past and score accuracy per window. |

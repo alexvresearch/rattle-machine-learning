@@ -347,6 +347,26 @@ supplied row, so the final schema knows `hill`. With labels through day 7
 and a one-day gap, the forecast for eight hours at `hill` on day 9 is
 55.2 orders. Keep a later period separate to assess forecast quality.
 
+### Keep production lots together
+
+On `main`, run [the yield example](../examples/grouped_time.rt) with
+`./run examples/grouped_time.rt`. Two readings from the same lot can
+share a defect. To measure performance on new lots, check the schedule
+before fitting.
+
+```rust
+let days = [1, 2, 2, 3, 4, 5, 6, 7, 8];
+let lots = [7, 8, 7, 9, 10, 11, 12, 13, 13];
+let plan = TimePlan::new(&days, 2, 2, 1, None).unwrap().with_groups(&lots).unwrap();
+```
+
+The first fit uses days 1–3, skips day 4 and predicts days 5–6.
+Both readings from lot 7 stay in training. Lot 13 stays together in
+the next forecast on days 7–8. If the day 5 reading belongs to lot 9,
+the first fit would see the same lot on day 3. The check then returns
+`Error::InvalidSplit`. It also rejects a lot spanning days 4 and 5
+because that would split it across the gap and test window.
+
 ## Save a model
 
 Import `learning::persistence::Snapshot`. Write `model.to_bytes()` to a
