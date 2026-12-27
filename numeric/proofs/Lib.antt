@@ -14,10 +14,10 @@ from RattleIeee.Compare use le, lt
 from RattleIeee.Float use Float, binary64, canonicalize, is_nan
 from native.List use
     drop, drop-take, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, length, take
-from native.Nat use div-add-mod, div-eq_of_lt-le, mod-lt, mod-eq_of_lt
+from native.Nat use div-add-mod, div-eq_of_lt-le
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌, ◌++◌, append_assoc
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr
 from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
 
 pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, append_assoc)
@@ -188,37 +188,29 @@ fill-loop-i-preserved known =
       (partly-next (specs.filled columns) (λ out value. out ≡ value) table known.loop-i.out i known.if-is_nan.value
         before (at_bound table i known.element-table.is) gives)
 
--- Advancing the column and wrapping at the width computes the next remainder.
-next-column : (n k j after more : ℕ) → j ≡ n % k → j < k → more ≡ n + 1
-    → ((j + 1 < k) × (after ≡ j + 1)) ⊎ ((j + 1 ≡ k) × (after ≡ 0)) → after ≡ more % k
-next-column n k j after more old small up cases =
-    let q = n / k in
-    let whole = div-add-mod n k in
-    let whole-2 = div-add-mod more k in
+-- A column's flat offset has the same remainder as its row-relative index.
+row-offset : (i k j : ℕ) → 0 ≡ i % k → j < k → j ≡ (i + j) % k
+row-offset i k j aligned small =
+    let q = i / k in
+    let whole = div-add-mod i k in
     let one : q * k ≡ k * q = grind in
     let two : (q + 1) * k ≡ k * q + k = grind in
-    let three : (q + 1 + 1) * k ≡ k * q + k + k = grind in
-    elim cases [
-      | inl room ↦
-          let same : more / k ≡ q = div-eq_of_lt-le {k = q} k {m = more}
-            (omega only (one, old, whole, up)) (omega only (two, old, whole, up, room)) in
-          let part = ap (λ it. k * it) same in
-          omega only (whole-2, part, whole, old, up, room)
-      | inr full ↦
-          let same : more / k ≡ q + 1 = div-eq_of_lt-le {k = q + 1} k {m = more}
-            (omega only (two, old, whole, up, full)) (omega only (three, old, whole, up, full, small)) in
-          let part = ap (λ it. k * it) same in
-          let turn : k * (q + 1) ≡ k * q + k = grind in
-          omega only (whole-2, part, whole, turn, old, up, full)
-      ]
+    let same : (i + j) / k ≡ q = div-eq_of_lt-le {k = q} k {m = i + j}
+      (omega only (one, whole, aligned)) (omega only (two, whole, aligned, small)) in
+    let part = ap (λ it. k * it) same in
+    let sum = div-add-mod (i + j) k in
+    omega only (sum, part, whole, aligned)
 
-pub standardize-loop-i-preserved : goal.standardize-loop-i-preserved-goal
-standardize-loop-i-preserved known =
+pub standardize-loop-j-preserved : goal.standardize-loop-j-preserved-goal
+standardize-loop-j-preserved known =
     let table = known.args.table.now in
     let means = known.args.means.now in
     let scales = known.args.scales.now in
-    let i = known.loop-i.i in
-    let column = known.loop-i.invariant.column in
+    let start = known.loop-i.i in
+    let j = known.loop-j.j in
+    let i = start + j in
+    let aligned = known.loop-i.invariant.aligned (grind default_tactic) in
+    let column = row-offset start (length means) j aligned (at_bound means j known.element-means.is) in
     let cell = read table i known.element-table.value known.element-table.is in
     let mean = read means (i % length means) known.element-means.value
       (ap (λ it. get_elem? means it) (sym column) ∙ known.element-means.is) in
@@ -231,19 +223,12 @@ standardize-loop-i-preserved known =
           ∙ ap (λ it. div binary64 (sub binary64 known.new.result known.new-2.result) it) known.new-3.ensures.value
           ∙ ap (λ it. div binary64 (sub binary64 it known.new-2.result) (specs.number known.element-scales.value)) known.new.ensures.value
           ∙ ap (λ it. div binary64 (sub binary64 (specs.number known.element-table.value) it) (specs.number known.element-scales.value)) known.new-2.ensures.value) in
-    let next : known.if-j-len.value ≡ known.i.result % length means =
-      next-column i (length means) known.loop-i.j known.if-j-len.value known.i.result
-        column known.loop-i.invariant.inside known.i.is
-        (elim known.if-j-len.branch [
-          | inl way ↦ inr (grind, way.value-is)
-          | inr way ↦ inl (grind, way.value-is)
-          ]) in
+    let next : start + known.j.result ≡ i + 1 = omega only known.j.is in
     record {
-      prefix = rw (known.push.ensures.value, known.i.is)
-        (partly-next (specs.standard means scales) (λ out value. specs.number out ≡ value) table known.loop-i.out i known.plain.result
-        known.loop-i.invariant.prefix (at_bound table i known.element-table.is) gives);
-      column = next;
-      inside = let bound = mod-lt known.i.result known.requires.wide in omega only (next, bound);
+      prefix = rw (known.push.ensures.value, next)
+        (partly-next (specs.standard means scales) (λ out value. specs.number out ≡ value) table known.loop-j.out i known.plain.result
+        known.loop-j.invariant.prefix (at_bound table i known.element-table.is) gives);
+      inside = grind default_tactic;
     }
 
 pub restore-loop-i-preserved : goal.restore-loop-i-preserved-goal

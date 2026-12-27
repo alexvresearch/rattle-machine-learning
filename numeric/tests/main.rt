@@ -44,6 +44,17 @@ fn main() {
     assert_eq!(standardize(&data, &[0.0], &[1.0]), data.to_vec());
     assert!(standardize(&[], &means, &scales).is_empty());
 
+    // Check every stopping point, including an input shorter than one row.
+    for end in 0..data.len() + 1 {
+        assert_eq!(standardize(&data[..end], &means, &scales), output[..end].to_vec());
+    }
+    let unusual = standardize(&[nan, 1.0, -0.0, 5e-324, -1.0], &[0.0, 0.0, 0.0], &[1.0, 0.0, 2.0]);
+    assert!(unusual[0].is_nan());
+    assert_eq!(unusual[1], f64::INFINITY);
+    assert_eq!(unusual[2].to_bits(), (-0.0f64).to_bits());
+    assert_eq!(unusual[3], 5e-324);
+    assert_eq!(unusual[4], f64::NEG_INFINITY);
+
     let nodes = [
         Node::Split { feature: 1, threshold: 0.5, left: 1 },
         Node::Leaf('a'),

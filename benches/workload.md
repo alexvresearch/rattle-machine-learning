@@ -1,6 +1,8 @@
 # Hourly office demand on a two-week holdout
 
-[Latest comparison · Reusing validation across Ridge fits](workload-finiteness.md)
+[Latest comparison · Standardizing Ridge inputs one row at a time](workload-rows.md)
+
+[Previous comparison · Reusing validation across Ridge fits](workload-finiteness.md)
 
 [Previous comparison · Ridge regression with the updated QR solver](workload-tuning.md)
 

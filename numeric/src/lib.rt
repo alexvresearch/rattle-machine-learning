@@ -167,12 +167,16 @@ pub fn standardize(table: &[f64], means: &[f64], scales: &[f64]) -> Vec<f64>
 {
     let mut out = Vec::with_capacity(table.len());
     let mut i = 0usize;
-    let mut j = 0usize;
     while i < table.len() {
-        let shifted = MaybeNan::new(table[i]) - MaybeNan::new(means[j]);
-        out.push(plain(shifted / MaybeNan::new(scales[j])));
-        j = if j + 1 == means.len() { 0 } else { j + 1 };
-        i += 1;
+        // Wrap once per row. A flat input can end partway through its last row.
+        let n = if table.len() - i < means.len() { table.len() - i } else { means.len() };
+        let mut j = 0usize;
+        while j < n {
+            let shifted = MaybeNan::new(table[i + j]) - MaybeNan::new(means[j]);
+            out.push(plain(shifted / MaybeNan::new(scales[j])));
+            j += 1;
+        }
+        i += n;
     }
     out
 }

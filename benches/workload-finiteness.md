@@ -1,5 +1,7 @@
 # Reusing validation across Ridge fits
 
+[Latest comparison · Standardizing Ridge inputs one row at a time](workload-rows.md)
+
 An immutable matrix now records whether every cell is finite. Validation
 reads that flag each time a pipeline stage needs a complete matrix.
 Selecting rows from a finite matrix preserves the flag. If the original

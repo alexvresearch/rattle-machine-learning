@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Standardize each row with one pass over its means and scales.
+  See the [office and taxi forecasts](benches/workload-rows.md).
+
 - Build the development version with the [updated QR solver](https://github.com/alexvresearch/rattle-linear-algebra/commit/1e594681bcc3403b2f99b8396d303d40179c842b).
   Ridge training keeps the same order of rotations. See the
   [office and taxi forecasts](benches/workload-tuning.md) for measurements.
