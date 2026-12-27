@@ -117,12 +117,14 @@ impl Matrix {
     {
         let values = self.data();
         let mut i = 0usize;
+        // Combine flags without a data-dependent branch so contiguous
+        // cells can be checked in parallel by the vectorizer.
+        let mut finite = true;
         while i < values.len() {
-            if !values[i].is_finite() {
-                return Err(Error::NonFinite);
-            }
+            finite = finite & values[i].is_finite();
             i += 1;
         }
+        if !finite { return Err(Error::NonFinite); }
         Ok(())
     }
 

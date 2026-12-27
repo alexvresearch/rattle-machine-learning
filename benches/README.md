@@ -1,5 +1,7 @@
 # Training and prediction benchmarks
 
+[Before and after the latest change to validation and scaling](workload-optimization.md)
+
 [NYC green taxi pickups one hour ahead](taxi.md) · [Hourly office demand on a two-week holdout](workload.md)
 
 ## Fit and predict on 4,096 rows

@@ -1,5 +1,7 @@
 # NYC green taxi pickups one hour ahead
 
+[The scaling and validation comparison](workload-optimization.md#taxi-backtest) also reruns this backtest.
+
 How many green taxi pickups will NYC record in the next hour, given counts
 through the last completed hour? This backtest uses 1,440 hourly totals
 from January and February 2024 in New York local time. Recorded trips

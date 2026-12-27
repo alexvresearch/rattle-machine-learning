@@ -1,5 +1,8 @@
 # Hourly office demand on a two-week holdout
 
+[Updated measurements and replay instructions](workload-optimization.md) cover the current code.
+The measurements below describe the [earlier implementation](https://github.com/alexvresearch/rattle-machine-learning/tree/0ba8aa5c80b80b2bd8cc8c6cbdb659700eeabe0e).
+
 Estimate electrical demand in kilowatts for 32 offices from the same fleet.
 Each implementation generates the same synthetic hourly records in day,
 hour and site order. Days 1–84 supply 64,512 training rows. The following

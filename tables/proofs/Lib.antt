@@ -3,7 +3,11 @@ mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.tables.crate.needs {𝓁} as goal
 use Rattle.tables.specs as specs
 use native.Nat as Nat
-from RattleIeee.Float use Float
+from RattleIeee.Float use Float, fin, inf, nan
+from RattleGenerated.Prelude use Some
+from Rattle.tables.types.Error use NonFinite
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from std.Bool use false
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
@@ -66,7 +70,19 @@ impl-Matrix-validate-returns-clause-finite known _ i cell at =
     let test = known.loop-i-test.is in
     let long = known.len.ensures.value in
     let same = ap length known.data-values.ensures.value in
-    known.loop-i.invariant.finite i cell (let inside = at_bound known.args.self.now.values i at in omega only (inside, test, long, same)) at
+    known.loop-i.invariant.finite grind i cell (let inside = at_bound known.args.self.now.values i at in omega only (inside, test, long, same)) at
+
+bad-cell : (xs : List Float) → specs.finite_fault xs ≡ Some NonFinite →
+    (i : ℕ) × (x : Float) × (get_elem? xs i ≡ Some x) × (is_finite x ≡ false)
+bad-cell [] error = absurd (grind only error)
+bad-cell (inf s ∷ xs) error = (0, inf s, refl, refl)
+bad-cell (nan s m e ∷ xs) error = (0, nan s m e, refl, refl)
+bad-cell (fin s m e ∷ xs) error =
+    let bad = bad-cell xs error in (suc bad.0, bad.1, bad.2, bad.3)
+
+pub impl-Matrix-validate-returns-then-not-finite-clause-refused : goal.impl-Matrix-validate-returns-then-not-finite-clause-refused-goal
+impl-Matrix-validate-returns-then-not-finite-clause-refused known _ _ =
+    bad-cell known.args.self.now.values grind
 
 pub impl-Matrix-hstack-loop-i-preserved : goal.impl-Matrix-hstack-loop-i-preserved-goal
 impl-Matrix-hstack-loop-i-preserved known =
