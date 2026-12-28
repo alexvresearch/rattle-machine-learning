@@ -80,7 +80,46 @@ fn check_cut(groups: &[usize], cut: usize) -> Result<(), Error>
     Ok(())
 }
 
+fn check_boundary<T: Ord>(timestamps: &[T], groups: &[usize], cut: usize) -> Result<(), Error>
+    requires inside { (0 < cut) × (cut < length timestamps.now) × (cut ≤ length groups.now) }
+    ensures exact {
+        elim result [
+          | Err error ↦ (error ≡ InvalidSplit) × (specs.Boundary T-PartialEq.eq timestamps.now groups.now cut → ⊥)
+          | Ok _ ↦ specs.Boundary T-PartialEq.eq timestamps.now groups.now cut
+          ]
+    }
+{
+    if timestamps[cut] == timestamps[cut - 1] { return Err(Error::InvalidSplit); }
+    check_cut(groups, cut)
+}
+
 impl TimePlan {
+    /// Latest start of a final holdout in the inclusive row range.
+    /// Keep both sides nonempty, with timestamps and groups intact.
+    pub fn grouped_holdout<T: Ord>(
+        timestamps: &[T], groups: &[usize], earliest: usize, latest: usize,
+    ) -> Result<usize, Error>
+        ensures exact {
+            elim result [
+              | Err error ↦ (error ≡ InvalidSplit) × ((i : ℕ) →
+                  specs.Holdout T-PartialEq.eq T-PartialOrd.partial_cmp timestamps.now groups.now earliest latest i → ⊥)
+              | Ok cut ↦ specs.Holdout T-PartialEq.eq T-PartialOrd.partial_cmp timestamps.now groups.now earliest latest cut
+                  × ((i : ℕ) → cut < i → i ≤ latest → specs.Boundary T-PartialEq.eq timestamps.now groups.now i → ⊥)
+              ]
+        }
+    {
+        if groups.len() != timestamps.len() || earliest == 0 || earliest > latest || latest >= timestamps.len() {
+            return Err(Error::InvalidSplit);
+        }
+        beginnings(timestamps)?;
+        let mut cut = latest;
+        while cut >= earliest {
+            if let Ok(()) = check_boundary(timestamps, groups, cut) { return Ok(cut); }
+            cut -= 1;
+        }
+        Err(Error::InvalidSplit)
+    }
+
     /// Supply nondecreasing timestamps. Horizon, gap and maximum training
     /// length count distinct timestamps, even when bucket sizes differ.
     /// Use None for an expanding training window.

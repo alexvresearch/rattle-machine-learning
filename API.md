@@ -412,6 +412,20 @@ returns `Error::InvalidSplit`. The check never moves timestamps or drops
 rows. A whole test group can enter training in a later window once its
 labels are available.
 
+On `main`, reserve a final holdout before search with
+[`TimePlan::grouped_holdout(&times, &ids, earliest, latest)`](examples/grouped_time.rt).
+It returns the largest **row index** `cut` in the inclusive range such that
+no timestamp or ID occurs on both sides. Supply nondecreasing timestamps,
+one `usize` ID per row and `0 < earliest <= latest < times.len()`.
+Invalid inputs and ranges with no legal cut return `Error::InvalidSplit`.
+The search checks candidate timestamp boundaries backwards, rebuilding
+the set of earlier IDs at each one. Keep the range narrow on large tables.
+
+Use only rows `[..cut]` for validation, model selection and refitting.
+Reserve `[cut..]` for final scoring. Check the development windows
+separately with `with_groups`. A legal holdout does not guarantee that
+the requested inner windows fit.
+
 | Call in `learning::selection` | Behavior |
 | --- | --- |
 | `backtest_classifier(estimator, x, y, plan)` | Fit on the past and score accuracy per window. |

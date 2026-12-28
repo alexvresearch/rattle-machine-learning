@@ -367,6 +367,15 @@ the first fit would see the same lot on day 3. The check then returns
 `Error::InvalidSplit`. It also rejects a lot spanning days 4 and 5
 because that would split it across the gap and test window.
 
+The example also reserves three more days for a final check. Lot 14
+appears on days 9 and 11. With allowed row indices 9 through 11,
+[`TimePlan::grouped_holdout`](../API.md#time-windows) moves the start
+back to row 9, keeping the intervening lot with it. Search sees only
+the nine earlier rows. Once results through day 8 are available, the
+refitted model predicts 88 for each held-out row. Its mean absolute
+error is 2 percentage points. The inner windows enforce the one-day
+gap. The final holdout has no built-in gap.
+
 ## Save a model
 
 Import `learning::persistence::Snapshot`. Write `model.to_bytes()` to a

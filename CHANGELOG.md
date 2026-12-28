@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Reserve a [chronological holdout](API.md#time-windows) with
+  `TimePlan::grouped_holdout`. It finds the latest allowed row that keeps
+  tied timestamps and repeated groups together.
+
 - Standardize each row with one pass over its means and scales.
   See the [office and taxi forecasts](benches/workload-rows.md).
 
