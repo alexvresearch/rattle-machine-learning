@@ -1,0 +1,25 @@
+use learning::cluster::{KMeans, KMeansModel};
+use learning::neighbors::{KNeighborsRegressor, KNeighborsRegressorModel, NearestNeighbors};
+use learning::persistence::Snapshot;
+use learning::{Matrix, Regressor};
+
+fn main() {
+    // Four previous deliveries, with route lengths in km and durations in minutes.
+    let routes = Matrix::new(4, 1, vec![2., 4., 12., 14.]).unwrap();
+    let centers = routes.select(&[0, 3]).unwrap();
+    let clusters = KMeans::new(2).fit_from(&routes, &centers).unwrap().to_bytes();
+    let index = NearestNeighbors::fit(&routes, 2).unwrap().to_bytes();
+    let travel = KNeighborsRegressor::new(2).fit(&routes, &[10., 16., 32., 38.]).unwrap().to_bytes();
+
+    // Score a new batch from snapshots. The neighbor files contain the original routes.
+    let next = Matrix::new(2, 1, vec![3., 13.]).unwrap();
+    let groups = KMeansModel::predict_from_bytes(&clusters, &next).unwrap();
+    let similar = NearestNeighbors::kneighbors_from_bytes(&index, &next).unwrap();
+    let minutes = KNeighborsRegressorModel::predict_from_bytes(&travel, &next).unwrap();
+    assert_eq!(groups, vec![0, 1]);
+    assert_eq!(minutes, vec![13., 35.]);
+    for i in 0..2 {
+        println!("Group {}, nearest rows {} and {}, estimated minutes {}",
+            groups[i], similar[i][0].index, similar[i][1].index, minutes[i]);
+    }
+}

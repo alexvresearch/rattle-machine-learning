@@ -1,0 +1,57 @@
+use learning::cluster::{KMeans, KMeansModel};
+use learning::persistence::Snapshot;
+use learning::neighbors::{KNeighborsRegressor, KNeighborsRegressorModel, NearestNeighbors, Weights};
+use learning::{Error, Matrix, Regressor, RegressorModel};
+
+fn main() {
+    let train = Matrix::new(4, 1, vec![0., 2., 8., 10.]).unwrap();
+    let model = KMeans::new(2).fit_from(&train, &train.select(&[0, 3]).unwrap()).unwrap();
+    let query = Matrix::new(3, 1, vec![9., 5., 1.]).unwrap();
+    assert_eq!(KMeansModel::predict_from_bytes(&model.to_bytes(), &query).unwrap(), vec![1, 0, 0]);
+
+    let search = NearestNeighbors::fit(&train, 2).unwrap();
+    let centers = model.to_bytes();
+    let index = search.to_bytes();
+    let hits = NearestNeighbors::kneighbors_from_bytes(&index, &query).unwrap();
+    assert_eq!(hits, search.kneighbors(&query).unwrap());
+    assert_eq!(hits[1][0].index, 1);
+    assert_eq!(hits[1][1].index, 2);
+
+    let empty = Matrix::new(0, 1, vec![]).unwrap();
+    let wrong = Matrix::new(1, 2, vec![1., 2.]).unwrap();
+    let missing = Matrix::new(1, 1, vec![f64::NAN]).unwrap();
+    assert!(KMeansModel::predict_from_bytes(&centers, &empty).unwrap().is_empty());
+    assert!(NearestNeighbors::kneighbors_from_bytes(&index, &empty).unwrap().is_empty());
+    assert_eq!(KMeansModel::predict_from_bytes(&centers, &wrong).unwrap_err(), Error::FeatureMismatch);
+    assert_eq!(NearestNeighbors::kneighbors_from_bytes(&index, &wrong).unwrap_err(), Error::FeatureMismatch);
+    assert_eq!(KMeansModel::predict_from_bytes(&centers, &missing).unwrap_err(), Error::NonFinite);
+    assert_eq!(NearestNeighbors::kneighbors_from_bytes(&index, &missing).unwrap_err(), Error::NonFinite);
+    assert_eq!(KMeansModel::predict_from_bytes(&index, &wrong).unwrap_err(), Error::InvalidModel);
+    assert_eq!(NearestNeighbors::kneighbors_from_bytes(&centers, &wrong).unwrap_err(), Error::InvalidModel);
+    for end in 0..centers.len() {
+        assert_eq!(KMeansModel::predict_from_bytes(&centers[..end], &query).unwrap_err(), Error::InvalidModel);
+    }
+    for end in 0..index.len() {
+        assert_eq!(NearestNeighbors::kneighbors_from_bytes(&index[..end], &query).unwrap_err(), Error::InvalidModel);
+    }
+
+    let x = Matrix::new(4, 1, vec![0., 0., 2., 6.]).unwrap();
+    let q = Matrix::new(3, 1, vec![0., 4., 0.]).unwrap();
+    for weights in [Weights::Uniform, Weights::Distance] {
+        let reg = KNeighborsRegressor::new(3).with_weights(weights).fit(&x, &[1., 3., 5., 9.]).unwrap();
+        let bytes = reg.to_bytes();
+        let values = KNeighborsRegressorModel::predict_from_bytes(&bytes, &q).unwrap();
+        assert_eq!(values, reg.predict(&q).unwrap());
+        assert_eq!(values[0], match weights { Weights::Uniform => 3., Weights::Distance => 2. });
+        assert!(KNeighborsRegressorModel::predict_from_bytes(&bytes, &empty).unwrap().is_empty());
+        assert_eq!(KNeighborsRegressorModel::predict_from_bytes(&bytes, &wrong).unwrap_err(), Error::FeatureMismatch);
+        assert_eq!(KNeighborsRegressorModel::predict_from_bytes(&bytes, &missing).unwrap_err(), Error::NonFinite);
+        for end in 0..bytes.len() {
+            assert_eq!(KNeighborsRegressorModel::predict_from_bytes(&bytes[..end], &q).unwrap_err(), Error::InvalidModel);
+        }
+        let mut invalid = bytes;
+        invalid[5..13].fill(255);
+        assert_eq!(KNeighborsRegressorModel::predict_from_bytes(&invalid, &wrong).unwrap_err(), Error::InvalidModel);
+    }
+    assert_eq!(KNeighborsRegressorModel::predict_from_bytes(&index, &query).unwrap_err(), Error::InvalidModel);
+}

@@ -427,6 +427,15 @@ the order forecast and `LogisticModel::predict_proba_from_bytes` for
 the probability of class 1. These helpers accept [bare linear models](../API.md#score-a-batch-from-linear-model-bytes).
 Use the pipeline loader when the model also needs a fitted transform.
 
+On `main`, run `./run examples/distance_reload.rt` to
+[estimate delivery times](../examples/distance_reload.rt) from saved
+clusters and historical routes. The example assigns two new routes
+to clusters, shows which earlier routes are closest and estimates
+travel times from the two nearest deliveries. Each
+[batch helper](../API.md#query-saved-clusters-and-neighbors) decodes its
+own snapshot. A search file supplies row indices and distances, while
+a regression file includes the durations needed to estimate minutes.
+
 **Neighbor snapshots include the training rows.** Supervised neighbor
 models also retain their targets. Mixed models store category strings.
 Apply the same access controls to these files as to the underlying data.

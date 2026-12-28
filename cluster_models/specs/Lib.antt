@@ -3,7 +3,7 @@ from Rattle.core.specs.Numbers.F64 use rounded, to_bits
 from Rattle.core.specs.Numbers.F64.Plain use greatest, least
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from Rattle.counting.specs use gathered
-from Rattle.tables.specs use finite_fault, first_fault, needs, new_fault, or_next, select_fault, width_fault
+from Rattle.tables.specs use all_finite, finite_fault, first_fault, needs, new_fault, or_next, select_fault, width_fault
 from Rattle.tables.types use Error, Matrix
 from Rattle.tables.types.Error use Empty, InvalidLabel, InvalidModel, InvalidParameter, NonFinite
 from Rattle.core.specs.Numbers.Elementary.Models.Log use ln64
@@ -437,9 +437,9 @@ left_if (Some _) left = None
 abbrev pub after_centers : (k width : ℕ) → List Float × List ℕ → Option (List ℕ)
 after_centers k width (cells, left) = left_if (new_fault k width cells) left
 
--- The bytes that are left after a model, if there is one.
-abbrev pub read_model : List ℕ → Option (List ℕ)
-read_model bytes =
+-- Decode the prediction state and the training summary along with the remaining bytes.
+abbrev pub decoded : List ℕ → wire.Parsed KMeansModel
+decoded bytes =
     wire.and_then (wire.next_exact (82 ∷ 75 ∷ 77 ∷ 49 ∷ []) bytes) (λ start.
       wire.and_then (wire.next_size start) (λ k.
         wire.and_then (wire.next_size k.1) (λ width.
@@ -450,8 +450,18 @@ read_model bytes =
                   cond (sizes_fit k.0 width.0 rows.0 iterations.0 inertia.0 (length settled.1))
                     (wire.and_then (wire.next_many wire.next_number (k.0 * width.0) settled.1) (λ centers.
                       wire.and_then (after_centers k.0 width.0 centers) (λ left.
-                        wire.and_then (wire.next_many (next_below k.0) rows.0 left) (λ labels. Some labels.1))))
+                        wire.and_then (wire.next_many (next_below k.0) rows.0 left) (λ labels.
+                          Some (record {
+                            centers = record { height = k.0; width = width.0; values = centers.0; finite = all_finite centers.0 };
+                            labels = labels.0;
+                            inertia = inertia.0;
+                            iterations = iterations.0;
+                            converged = settled.0;
+                          }, labels.1)))))
                     None)))))))
+
+abbrev pub read_model : List ℕ → Option (List ℕ)
+read_model bytes = wire.and_then (decoded bytes) (λ it. Some it.1)
 
 abbrev pub whole : Option (List ℕ) → Option Error
 whole None = Some InvalidModel
@@ -459,3 +469,10 @@ whole (Some left) = needs (eqb (length left) 0) InvalidModel
 
 abbrev pub bytes_fault : List ℕ → Option Error
 bytes_fault bytes = whole (read_model bytes)
+
+abbrev pub saved_prediction_fault : List ℕ → Matrix → Option Error
+saved_prediction_fault bytes x =
+    or_next (bytes_fault bytes) (elim (decoded bytes) [
+      | None ↦ Some InvalidModel
+      | Some it ↦ predict_fault it.0 x
+      ])

@@ -1,15 +1,15 @@
 //! Neighbor prediction needs the original feature rows, including their
 //! order for ties. Treat these snapshots as copies of the training data.
 
-use crate::{KNeighborsClassifierModel, KNeighborsRegressorModel, NearestNeighbors, Weights};
-use tables::{Error, Matrix};
+use crate::{KNeighborsClassifierModel, KNeighborsRegressorModel, NearestNeighbors, Neighbor, Weights};
+use tables::{Error, Matrix, RegressorModel};
 use wire::{floats, put_size, Reader, Snapshot};
 
 ghost { use Rattle.wire.specs as wire_specs };
 ghost { from Prim.Native.Nat use ℕ };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
-ghost { from native.List use length };
-ghost { from std.List use ◌++◌ };
+ghost { from native.List use get_elem?, length };
+ghost { from std.List use [], ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
 const SEARCH: u8 = b'S';
@@ -59,6 +59,7 @@ fn decode<'a>(kind: u8, bytes: &'a [u8]) -> Result<(NearestNeighbors, Weights, R
 
 impl Snapshot for NearestNeighbors {
     ghost saves = { λ self bytes. bytes ≡ specs.saved 83 self specs.uniform };
+    ghost loads = { λ bytes self. specs.read_search 83 bytes ≡ Some ((self, specs.uniform), []) };
     ghost refuses = { λ bytes fault. specs.search_bytes_fault bytes ≡ fault };
     ghost takes = { λ self width. width ≡ self.train.width };
 
@@ -108,6 +109,7 @@ impl Snapshot for KNeighborsRegressorModel {
     ghost saves = {
         λ self bytes. bytes ≡ specs.saved 82 self.search self.weights ++ wire_specs.packed self.targets
     };
+    ghost loads = { λ bytes self. specs.read_regressor bytes ≡ Some (self, []) };
     ghost refuses = { λ bytes fault. specs.regressor_bytes_fault bytes ≡ fault };
     ghost takes = { λ self width. width ≡ self.search.train.width };
 
@@ -124,5 +126,52 @@ impl Snapshot for KNeighborsRegressorModel {
         let targets = r.vector(search.train.rows())?;
         if !r.left.is_empty() { return Err(Error::InvalidModel); }
         Ok(KNeighborsRegressorModel { search, weights, targets })
+    }
+}
+
+impl NearestNeighbors {
+    /// Query a saved search index. Ties favor earlier training rows.
+    pub fn kneighbors_from_bytes(bytes: &[u8], x: &Matrix) -> Result<Vec<Vec<Neighbor>>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures nearest {
+            (it : _) → result ≡ Ok it → elim (specs.read_search 83 bytes.now) [
+              | None ↦ ⊥
+              | Some parsed ↦ (i : ℕ) (hits : _) → get_elem? it i ≡ Some hits →
+                  specs.Nearest parsed.0.0.k parsed.0.0.train.height
+                    (specs.away (specs.row_of x.now.width x.now.values i)
+                      parsed.0.0.train.width parsed.0.0.train.values) hits
+              ]
+        }
+        ensures told {
+            elim result [
+              | Err error ↦ specs.saved_query_fault bytes.now x.now ≡ Some error
+              | Ok _ ↦ specs.saved_query_fault bytes.now x.now ≡ None
+              ]
+        }
+    {
+        let search = Self::from_bytes(bytes)?;
+        search.kneighbors(x)
+    }
+}
+
+impl KNeighborsRegressorModel {
+    /// Predict one batch using the saved rows, targets and weighting policy.
+    pub fn predict_from_bytes(bytes: &[u8], x: &Matrix) -> Result<Vec<f64>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures predicted {
+            (it : _) → result ≡ Ok it → elim (specs.read_regressor bytes.now) [
+              | None ↦ ⊥
+              | Some parsed ↦ specs.Regression parsed.0 x.now it
+              ]
+        }
+        ensures told {
+            elim result [
+              | Err error ↦ specs.saved_regression_fault bytes.now x.now ≡ Some error
+              | Ok _ ↦ specs.saved_regression_fault bytes.now x.now ≡ None
+              ]
+        }
+    {
+        let model = Self::from_bytes(bytes)?;
+        model.predict(x)
     }
 }

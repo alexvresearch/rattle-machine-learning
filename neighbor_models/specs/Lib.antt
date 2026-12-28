@@ -274,6 +274,34 @@ abbrev pub classifier_bytes_fault : List ℕ → Option Error
 classifier_bytes_fault bytes =
     whole (wire.and_then (read_search 67 bytes) (λ it. wire.next_many wire.next_size it.0.0.train.height it.1))
 
+-- Retain the fitted row order, weights and target of every row.
+abbrev pub read_regressor : List ℕ → wire.Parsed KNeighborsRegressorModel
+read_regressor bytes =
+    wire.and_then (read_search 82 bytes) (λ it.
+      wire.and_then (wire.next_many wire.next_number it.0.0.train.height it.1) (λ ys.
+        Some (record { search = it.0.0; weights = it.0.1; targets = ys.0 }, ys.1)))
+
 abbrev pub regressor_bytes_fault : List ℕ → Option Error
 regressor_bytes_fault bytes =
     whole (wire.and_then (read_search 82 bytes) (λ it. wire.next_many wire.next_number it.0.0.train.height it.1))
+
+abbrev pub saved_query_fault : List ℕ → Matrix → Option Error
+saved_query_fault bytes x =
+    or_next (search_bytes_fault bytes) (elim (read_search 83 bytes) [
+      | None ↦ Some InvalidModel
+      | Some it ↦ query_fault it.0.0 x
+      ])
+
+abbrev pub saved_regression_fault : List ℕ → Matrix → Option Error
+saved_regression_fault bytes x =
+    or_next (regressor_bytes_fault bytes) (elim (read_regressor bytes) [
+      | None ↦ Some InvalidModel
+      | Some it ↦ query_fault it.0.search x
+      ])
+
+abbrev pub Regression : KNeighborsRegressorModel → Matrix → List Float → Type 0
+Regression self x values =
+    (i : ℕ) → i < x.height → (hits : List Neighbor)
+      × Nearest self.search.k self.search.train.height
+          (away (row_of x.width x.values i) self.search.train.width self.search.train.values) hits
+      × (number (numeric.item values i) ≡ number (blended self.weights self.targets hits (length hits)).0)

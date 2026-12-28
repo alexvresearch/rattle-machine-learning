@@ -4,10 +4,14 @@ use crate::KMeansModel;
 use tables::{Error, Matrix};
 use wire::{floats, put_size, sizes, Reader, Snapshot};
 
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use length };
+ghost { from std.List use [] };
 ghost { from std.Path use ◌≡◌ };
 
 impl Snapshot for KMeansModel {
     ghost saves = { λ self bytes. bytes ≡ specs.saved self };
+    ghost loads = { λ bytes self. specs.decoded bytes ≡ Some (self, []) };
     ghost takes = { λ self width. width ≡ self.centers.width };
     ghost refuses = { λ bytes fault. specs.bytes_fault bytes ≡ fault };
 
@@ -56,5 +60,28 @@ impl Snapshot for KMeansModel {
         }
         if !r.left.is_empty() { return Err(Error::InvalidModel); }
         Ok(KMeansModel { centers, labels, inertia, iterations, converged })
+    }
+}
+
+impl KMeansModel {
+    /// Assign each query row to a saved center. A tie favors the first center.
+    pub fn predict_from_bytes(bytes: &[u8], x: &Matrix) -> Result<Vec<usize>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures exact {
+            (it : _) → result ≡ Ok it → elim (specs.decoded bytes.now) [
+              | None ↦ ⊥
+              | Some parsed ↦ it ≡ specs.homes x.now.width x.now.values x.now.height
+                  parsed.0.centers.height parsed.0.centers.values
+              ]
+        }
+        ensures told {
+            elim result [
+              | Err error ↦ specs.saved_prediction_fault bytes.now x.now ≡ Some error
+              | Ok _ ↦ specs.saved_prediction_fault bytes.now x.now ≡ None
+              ]
+        }
+    {
+        let model = Self::from_bytes(bytes)?;
+        model.predict(x)
     }
 }

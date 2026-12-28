@@ -554,6 +554,25 @@ count returns `FeatureMismatch`. Nonfinite inputs or linear scores
 return `NonFinite`. A matching zero-row batch returns an empty vector.
 For repeated batches, use `from_bytes` once and keep the loaded model.
 
+### Query saved clusters and neighbors
+
+On `main`, use the [delivery example](examples/distance_reload.rt) to
+score a single batch without fitting again. Supply snapshot bytes and
+a matrix of query rows with the original feature order and units.
+
+| Call | Snapshot | Result per query row |
+| --- | --- | --- |
+| `cluster::KMeansModel::predict_from_bytes(&bytes, &x)` | `RKM1` | Zero-based nearest center ID. The first center wins a tie. |
+| `neighbors::NearestNeighbors::kneighbors_from_bytes(&bytes, &x)` | `RNS1` | The saved number of nearest rows with indices and distances. Earlier training rows win ties. |
+| `neighbors::KNeighborsRegressorModel::predict_from_bytes(&bytes, &x)` | `RNR1` | The neighbor estimate using the saved training targets and weighting policy. |
+
+The model is decoded before checking feature width or values. Malformed
+or wrong-type files give `InvalidModel`, a wrong width gives
+`FeatureMismatch` and nonfinite query values give `NonFinite`. Valid
+zero-row batches return empty vectors. For repeated batches, call
+`from_bytes` once and reuse the model. **Neighbor files contain the
+training rows.** Regression files also contain the original targets.
+
 ## Errors
 
 Fallible operations return `Result<_, learning::Error>`. Matrix and data

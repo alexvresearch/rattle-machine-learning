@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- [Query saved clusters and neighbors](API.md#query-saved-clusters-and-neighbors)
+  for one batch. Assign centers, find nearest rows or predict regression
+  targets using existing `RKM1`, `RNS1` and `RNR1` files.
+
 - [Score a batch from saved linear models](API.md#score-a-batch-from-linear-model-bytes)
   with `RidgeModel::predict_from_bytes` or
   `LogisticModel::predict_proba_from_bytes`. Both read existing bare
