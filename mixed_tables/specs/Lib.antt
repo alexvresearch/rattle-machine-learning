@@ -1,3 +1,4 @@
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌^◌
 from Rattle.core.specs.Text.Str use is_utf8
 use Rattle.counting.specs as texts
@@ -7,7 +8,7 @@ use Rattle.scaling.specs as scaling
 use Rattle.wire.specs as wire
 from Rattle.pipelines.types use steps-Steps
 from Rattle.tables.specs use After, finite_fault, infinite_fault, needs, Next, or_next, outside_fault
-from Rattle.tables.types use Empty, Error, FeatureMismatch, InvalidModel, InvalidParameter, LengthMismatch, Matrix, Shape, UnknownCategory
+from Rattle.tables.types use NonFinite, Empty, Error, FeatureMismatch, InvalidModel, InvalidParameter, LengthMismatch, Matrix, Shape, UnknownCategory
 from Rattle.mixed_tables.types use fitting-FittedMixed as FittedMixed, fitting-MixedPipeline, schema-MixedSchema, table-Column, table-Table, Numeric, Categorical
 from RattleGenerated.Prelude use None, Option, Some, ⊤
 from RattleIeee.Float use Float
@@ -472,3 +473,21 @@ Loads loads bytes it =
     (columns : List Named-column) × (own : List ℕ)
       × (next_own bytes ≡ Some ((pipelines.learnt it.schema.steps, it.schema.ignore_unknown, columns), own))
       × (firsts columns ≡ it.schema.names) × (seconds columns ≡ it.schema.vocabularies) × loads own it.estimator
+
+-- A field contributes at most one cell at its absolute dense position.
+abbrev pub Sparse : table-Column → Option (List texts.Text) → ℕ → Bool → ℕ → Option (ℕ × Float) → Type 0
+Sparse (Numeric values) None row ignore offset entry =
+    (v : Float) → get_elem? values row ≡ Some v → (is_finite v ≡ true) × (entry ≡ Some (offset, v))
+Sparse (Categorical values) (Some labels) row ignore offset None =
+    (ignore ≡ true) × ((word : texts.Text) → get_elem? values row ≡ Some word → texts.Listed word labels → ⊥)
+Sparse (Categorical values) (Some labels) row ignore offset (Some pair) =
+    (j : ℕ) × (get_elem? labels j ≡ get_elem? values row) × (j < length labels) × (pair ≡ (offset + j, scaling.float 1))
+Sparse _ _ _ _ _ _ = ⊥
+
+abbrev pub SparseFault : table-Column → Option (List texts.Text) → ℕ → Bool → Error → Type 0
+SparseFault (Numeric values) None row ignore error =
+    (error ≡ NonFinite) × ((v : Float) → get_elem? values row ≡ Some v → is_finite v ≡ false)
+SparseFault (Categorical values) (Some labels) row ignore error =
+    (error ≡ UnknownCategory) × (ignore ≡ false)
+    × ((word : texts.Text) → get_elem? values row ≡ Some word → texts.Listed word labels → ⊥)
+SparseFault _ _ _ _ error = error ≡ FeatureMismatch

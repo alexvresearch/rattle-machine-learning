@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- [Export sparse mixed rows](API.md#sparse-mixed-rows) with
+  `MixedSchema::fit_unscaled` and `sparse_row`. Keep numeric values
+  and one-hot feature indices in dense feature order.
+
 - Collect [out-of-bag regression predictions](API.md#out-of-bag-regression)
   with `RandomForestRegressor::fit_tree_oob`. Reuse each fitted tree to
   assemble the final forest.

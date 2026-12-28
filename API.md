@@ -133,6 +133,38 @@ one feature and each category contributes one indicator. `width()` gives the
 encoded width. Inspect `imputer()`, `scaler()` and `ignores_unknown()` for
 the stored policy and statistics. See [an end-to-end example](examples/forest.rt).
 
+### Sparse mixed rows
+
+On `main`, call `MixedSchema::fit_unscaled(&train, ignore_unknown)` on
+each fold's training table. This learns the same sorted categories and
+feature order as the plain mixed pipeline. Empty training data returns
+`Error::Empty`. Fitting reads the category columns and leaves numeric
+validation to export.
+
+`schema.sparse_row(&batch, i)` returns
+`Result<Vec<Option<(usize, f64)>>, Error>`. Each input field has one slot,
+in order. The indices are absolute, strictly increasing across present
+slots and below `schema.width()`.
+
+| Input | Export |
+| --- | --- |
+| Numeric | Its index and raw value, including zero. A missing number returns `Error::NonFinite`. |
+| Known label | Its fitted feature index and `1.0`. |
+| Unseen label | `Error::UnknownCategory` when strict, or `None` when `ignore_unknown` is true. Later fields keep their indices. |
+
+An incompatible name, order or kind returns `Error::FeatureMismatch`.
+A schema with imputation or scaling returns `Error::InvalidParameter`.
+Use `transform` for those schemas. An out-of-range row returns
+`Error::InvalidSplit`. For an empty scoring table use `check_input`
+before starting the row loop.
+
+The [scoring example](examples/sparse_mixed.rt) skips absent entries and
+numeric zeros to build compressed sparse row arrays. Schema fitting stores
+vocabularies and temporary labels for one column at a time. Row export
+allocates one slot per input field and uses binary search for each label.
+Neither step allocates a rows-by-expanded-width buffer. Existing
+`MixedPipeline` estimator fits still use dense matrices.
+
 ## Estimators
 
 `Classifier` and `Regressor` expose `fit(&x, &y)`. Import `ClassifierModel`

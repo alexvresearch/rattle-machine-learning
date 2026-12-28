@@ -89,6 +89,7 @@ fn main() {
 | Train and reload a forest on mixed columns | [forest.rt](examples/forest.rt) | [Saving a model](docs/README.md#save-a-model) |
 | Compare forecasts with a reporting delay (main) | [forecast.rt](examples/forecast.rt) | [Time windows](docs/README.md#forecast-with-a-reporting-delay) |
 | Estimate out-of-bag predictions and count votes per row (main) | [out_of_bag.rt](examples/out_of_bag.rt) | [Out-of-bag regression](API.md#out-of-bag-regression) |
+| Score mixed rows with sparse indicators (main) | [sparse_mixed.rt](examples/sparse_mixed.rt) | [Feature indices](API.md#sparse-mixed-rows) |
 | Replace four columns with two | [reduce.rt](examples/reduce.rt) | [Fewer columns](API.md#fewer-columns) |
 | Compare K-means starts on data with outliers | [cluster_starts.rt](examples/cluster_starts.rt) | [Starting centers](docs/README.md#choose-k-means-starting-centers) |
 

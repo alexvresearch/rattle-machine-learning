@@ -2745,3 +2745,127 @@ table-impl-Table-check_target_absent-returns-clause-exact known seen =
     let at = ap (λ it. get_elem? it seen.0) known.names-names.ensures.value ∙ seen.1 in
     let bound = at_bound known.names-names.result.now seen.0 at in
     known.loop-i.invariant.absent seen.0 (omega only (bound, known.loop-i-test.is, known.len.ensures.value)) at
+
+pub schema-sparse_field-overflow_add-result-in-Some : goal.schema-sparse_field-overflow_add-result-in-Some-goal
+schema-sparse_field-overflow_add-result-in-Some known =
+    let j = known.in-Some-find_text.field-0 in
+    let at = known.find_text.ensures.place j known.in-Some-find_text.is in
+    let less = at_bound known.deref.result.now j at in
+    let size = ap length known.deref.ensures.value ∙ sym known.len.ensures.value in
+    let next = known.next.is in
+    let room = known.next.range in
+    omega only (less, size, next, room)
+
+pub schema-sparse_field-returns-clause-bounds : goal.schema-sparse_field-returns-clause-bounds-goal
+schema-sparse_field-returns-clause-bounds known it pair is present =
+    elim known.after-match.branch [
+      | inl way ↦
+          let index : pair.0 ≡ known.args.offset = grind only (way.value-is, is, present) in
+          let next : it.1 ≡ known.args.offset + 1 = grind only (way.value-is, is) in
+          (omega only index, omega only (index, next))
+      | inr groups ↦ elim groups [
+        | inl way ↦ elim way.match-find_text.branch [
+          | inl found ↦
+              let j = found.in-Some-find_text.field-0 in
+              let at = way.find_text.ensures.place j found.in-Some-find_text.is in
+              let less = at_bound way.deref.result.now j at in
+              let size = ap length way.deref.ensures.value ∙ sym way.len.ensures.value in
+              let index : pair.0 ≡ known.args.offset + j = grind only (way.value-is, found.value-is, is, present) in
+              let next : it.1 ≡ way.next.result = grind only (way.value-is, found.value-is, is) in
+              let end = way.next.is in
+              (omega only index, omega only (index, less, size, next, end))
+          | inr missing ↦ absurd (grind only (way.value-is, missing.value-is, is, present))
+          ]
+        | inr bad ↦ absurd (grind only (bad.value-is, is))
+        ]
+      ]
+
+pub schema-sparse_field-returns-clause-entry : goal.schema-sparse_field-returns-clause-entry-goal
+schema-sparse_field-returns-clause-entry known it is =
+    elim known.after-match.branch [
+      | inl way ↦
+          let value = way.element-value.value in
+          let at = ap (λ vs. get_elem? vs known.args.row) (sym way.deref-value.ensures.value) ∙ way.element-value.is in
+          let entry : it.0 ≡ Some (known.args.offset, value) = grind only (is, way.value-is) in
+          rw (way.in-Numeric.is, way.in-None.is, entry)
+            (λ v here. let same = some-same (sym at ∙ here) in
+              (ap is_finite (sym same) ∙ sym way.is_finite.ensures.value ∙ way.if-not-is_finite.is, ap (λ n. Some (known.args.offset, n)) same))
+      | inr groups ↦ elim groups [
+        | inl way ↦
+            let word = ap (λ vs. get_elem? vs known.args.row) (sym way.deref-in-Some.ensures.value)
+              ∙ way.element-value.is ∙ ap Some (sym way.as_str.ensures.value) in
+            elim way.match-find_text.branch [
+              | inl found ↦
+                  let j = found.in-Some-find_text.field-0 in
+                  let at = ap (λ vs. get_elem? vs j) (sym way.deref.ensures.value)
+                    ∙ way.find_text.ensures.place j found.in-Some-find_text.is in
+                  let entry : it.0 ≡ Some (known.args.offset + j, scaling.float 1) =
+                    grind only (is, way.value-is, found.value-is) in
+                  rw (way.in-Categorical.is, way.in-Some-2.is, entry)
+                    (j, at ∙ sym word, at_bound way.in-Some-2.field-0 j at, refl)
+              | inr missing ↦
+                  let entry : it.0 ≡ None = grind only (is, way.value-is, missing.value-is) in
+                  rw (way.in-Categorical.is, way.in-Some-2.is, entry)
+                    (missing.if-not-ignore.is, λ name here listed.
+                      way.find_text.ensures.missing missing.in-None-find_text.is
+                        (listed.0, ap (λ vs. get_elem? vs listed.0) way.deref.ensures.value ∙ listed.1 ∙ sym here ∙ word))
+              ]
+        | inr bad ↦ absurd (grind only (bad.value-is, is))
+        ]
+      ]
+
+pub schema-impl-MixedSchema-2-sparse_row-sparse_field-field-requires-clause-room :
+    goal.schema-impl-MixedSchema-2-sparse_row-sparse_field-field-requires-clause-room-goal
+schema-impl-MixedSchema-2-sparse_row-sparse_field-field-requires-clause-room known =
+    let at = ap (λ it. get_elem? it known.loop-c.c) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
+    let room = (spread-next known.args.self.now.vocabularies known.loop-c.c known.element-value-2.value at).1 in
+    let total = known.ranges.self-invariant.total in
+    let offset = known.loop-c.invariant.offset in
+    omega only (room, total, offset)
+
+pub schema-impl-MixedSchema-2-sparse_row-loop-c-preserved :
+    goal.schema-impl-MixedSchema-2-sparse_row-loop-c-preserved-goal
+schema-impl-MixedSchema-2-sparse_row-loop-c-preserved known =
+    let c = known.loop-c.c in
+    let before = known.loop-c.invariant in
+    let next = known.c.is in
+    let words = known.args.self.now.vocabularies in
+    let a = known.element-value.value in
+    let b = known.element-value-2.value in
+    let at-a = ap (λ it. get_elem? it c) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let at-b = ap (λ it. get_elem? it c) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
+    let field = known.in_ok-field.field-0 in
+    let made = known.in_ok-field.is in
+    let facts = known.sparse_field-field.ensures in
+    let end = facts.advance field made in
+    let room = spread-next words c b at-b in
+    let entries = known.loop-c.entries in
+    let pushed = known.push.ensures.value in
+    let size = ap length pushed ∙ snoc-long entries _ ∙ ap (λ it. it + 1) before.long ∙ sym next in
+    record {
+      inside = omega only (at_bound known.args.x.now.columns c at-a, next);
+      long = size;
+      offset = end ∙ ap (λ it. it + specs.block b) before.offset ∙ sym room.0 ∙ ap (specs.offset words) (sym (next-is _ c next));
+      cells = λ d column word entry col vocab found.
+        let less = at_bound known.borrow-push.new d found in
+        let split : (d < c) ⊎ (d ≡ c) = omega only (less, size, next) in
+        let there = ap (λ it. get_elem? it d) (sym pushed) ∙ found in
+        elim split [
+          | inl old ↦
+              let long = before.long in
+              before.cells d column word entry col vocab
+                (sym (early-same entries [ field.0 ] d (omega only (long, old))) ∙ there)
+          | inr here ↦
+              let new : field.0 ≡ entry = some-same (sym (place-last entries field.0 d (here ∙ sym before.long)) ∙ there) in
+              let same-a : a ≡ column = grind only (at-a, col, here) in
+              let same-b : b ≡ word = grind only (at-b, vocab, here) in
+              let offset = before.offset ∙ ap (specs.offset words) (sym here) in
+              let fits = facts.entry field made in
+              ( rw (same-a, same-b, offset, new) at fits
+              , λ pair yes.
+                  let inside = (facts.bounds field pair made (new ∙ yes)).1 in
+                  let total = known.ranges.self-invariant.total in
+                  let start = before.offset in
+                  omega only (inside, total, start, room.1, end) )
+          ];
+    }

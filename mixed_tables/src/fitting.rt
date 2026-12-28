@@ -8,6 +8,8 @@ use std::marker::PhantomData;
 use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
 
 ghost { use Rattle.model_selection.specs.Scoring as meaning };
+ghost { from Rattle.tables.types use Empty };
+ghost { from std.Logic use ◌⊎◌ };
 ghost { from Prim.Native.Nat use ℕ };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some, ⊤ };
 ghost { from native.List use get_elem? };
@@ -366,5 +368,25 @@ impl<M: RegressorModel> FittedMixed<M> {
         ensures told { elim result [ Err error ↦ specs.Unpredicted M-RegressorModel.refuses self.now.schema self.now.estimator x.now (Some error) | Ok _ ↦ specs.Unpredicted M-RegressorModel.refuses self.now.schema self.now.estimator x.now None ] }
     {
         self.estimator.predict(&self.schema.transform(x)?)
+    }
+}
+
+impl MixedSchema {
+    /// Learn training vocabularies without expanding any rows. Numeric values
+    /// pass through unchanged and must be finite when exported.
+    pub fn fit_unscaled(x: &Table, ignore_unknown: bool) -> Result<Self, Error>
+        ensures learned {
+            (it : _) → result ≡ Ok it → (it.names ≡ x.now.names) × (it.ignore_unknown ≡ ignore_unknown)
+              × (it.steps.imputer ≡ None) × (it.steps.scaler ≡ None) × specs.Vocabularies x.now.columns it.vocabularies
+        }
+        ensures refused {
+            (error : _) → result ≡ Err error →
+              ((specs.height x.now.columns ≡ 0) × (error ≡ Empty))
+              ⊎ ((words : _) × specs.Vocabularies x.now.columns words × specs.Unsound x.now.names words (None, None) (Some error))
+        }
+    {
+        if x.rows() == 0 { return Err(Error::Empty); }
+        let words = learn(&x.columns)?;
+        MixedSchema::from_parts(x.names.clone(), words, Steps::none(), ignore_unknown)
     }
 }
