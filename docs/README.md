@@ -472,3 +472,35 @@ and otherwise fetches them with Git.
 The model file lives in the disposable example container. The example
 illustrates the workflow on 12 synthetic rows. Its scores do not measure
 accuracy on real parts.
+
+### Forecast orders in a new process
+
+```sh
+sh examples/integrations/run.sh forecast
+```
+
+The [forecast program](../examples/integrations/forecast/main.rt) uses
+scheduled hours to predict order counts. The runner pins separate
+[DataFrame](https://github.com/alexvresearch/rattle-dataframe/tree/b24ac41580ed9272b56ddbc02e6c6eb18f4808e9)
+and [Parallel](https://github.com/alexvresearch/rattle-parallel/tree/c122ac372e23176e9cbf4382ac66cf694b437bba)
+commits for this example.
+
+1. **Reserve the last lot.** In `hours.csv`, IDs 10 and 12 share lot 14.
+   Cutting after row 10 or 11 would let the model see that lot during
+   training. `TimePlan::grouped_evaluation` cuts after row 9 and keeps
+   whole lots and tied days together in two validation windows. Each
+   window forecasts two rows after a one-row gap.
+2. **Match counts by ID.** The rows of `counts.csv` arrive out of order.
+   `RecordBatch::reindex` requests targets only for the nine development
+   IDs in feature order. Ridge search picks penalty zero (candidate index
+   1), refits on all nine rows and saves `orders.rml`.
+3. **Check the handoff.** A second process starts in a directory containing
+   only the snapshot, `upcoming.csv` and `counts.csv`. It predicts from
+   the saved bytes and upcoming hours before looking up actual counts.
+   Both processes check predictions of 30, 14 and 38 for this fixture.
+
+Each `score` line lists the worker count, ID, prediction and actual count.
+Only absolute errors above half an order appear, so IDs 10 and 12 appear
+in input order and ID 11 drops out. The example checks this with one, two
+and four workers. It also checks that `par_zip` rejects a short batch of
+actuals, which would otherwise hide the error for ID 12.

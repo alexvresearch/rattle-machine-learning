@@ -118,8 +118,8 @@ the linear algebra library and the crates in this repository. Run `./run prove` 
 be proved. If it has its own model types, each `predict` must return one value
 per row.
 
-Only the [CSV workflow](README.md#use-all-three-libraries) needs DataFrame and
-Parallel. Its [runner](../examples/integrations/run.sh) uses the pinned commits from
+Only the [CSV workflows](README.md#use-all-three-libraries) need DataFrame and
+Parallel. Their [runner](../examples/integrations/run.sh) uses the pinned commits from
 sibling checkouts or fetches them with Git.
 
 The [benchmark comparisons](../benches/protocol.md) use Python. For

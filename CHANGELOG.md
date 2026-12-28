@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- [Forecast orders in a new process](docs/README.md#forecast-orders-in-a-new-process)
+  from a saved ridge model. The example aligns counts by ID and checks
+  the same error report with one, two and four workers.
+
 - [Query saved clusters and neighbors](API.md#query-saved-clusters-and-neighbors)
   for one batch. Assign centers, find nearest rows or predict regression
   targets using existing `RKM1`, `RNS1` and `RNR1` files.

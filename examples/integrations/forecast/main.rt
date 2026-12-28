@@ -1,0 +1,109 @@
+//! Validate a time split and reuse the saved model in a new process.
+use dataframe::{Column, RecordBatch, csv};
+use learning::linear::{Ridge, RidgeModel};
+use learning::persistence::Snapshot;
+use learning::selection::{TimePlan, search_time_regressor};
+use learning::{Matrix, RegressorModel};
+use parallel::Pool;
+use std::fs;
+
+// Counts arrive out of order. Ask for just the IDs needed by this phase.
+fn aligned(ids: &[i64]) -> Vec<f64> {
+    let data = fs::read_to_string("counts.csv").unwrap();
+    let labels = csv::parse(&data).unwrap();
+    let mut key = Vec::new();
+    let mut orders = Vec::new();
+    for row in labels.rows.rows() {
+        key.push(Some(row[0].parse::<i64>().unwrap()));
+        orders.push(Some(row[1].parse::<f64>().unwrap()));
+    }
+    let values = RecordBatch::new(vec![
+        ("id".into(), Column::Int64(key)),
+        ("orders".into(), Column::Float64(orders)),
+    ]).unwrap();
+    let keys = ids.iter().map(|id| Some(*id)).collect();
+    let request = RecordBatch::new(vec![("id".into(), Column::Int64(keys))]).unwrap();
+    let out = values.reindex(&request, &["id"]).unwrap();
+    out.float64("orders").unwrap().iter().map(|n| (*n).unwrap()).collect()
+}
+
+// The first nine rows follow orders = 4 * hours + 2. Check both processes
+// against that relation without consulting the three held-out counts.
+fn check_forecasts(values: &[f64]) {
+    assert_eq!(values.len(), 3);
+    assert!((values[0] - 30.0).abs() < 1e-8);
+    assert!((values[1] - 14.0).abs() < 1e-8);
+    assert!((values[2] - 38.0).abs() < 1e-8);
+}
+
+fn train() {
+    // Lots and calendar ties must stay together in the validation windows.
+    let data = fs::read_to_string("hours.csv").unwrap();
+    let records = csv::parse(&data).unwrap();
+    let mut ids = Vec::new();
+    let mut days = Vec::new();
+    let mut lots = Vec::new();
+    let mut hours = Vec::new();
+    for row in records.rows.rows() {
+        ids.push(row[0].parse::<i64>().unwrap());
+        days.push(row[1].parse::<i64>().unwrap());
+        lots.push(row[2].parse::<usize>().unwrap());
+        hours.push(row[3].parse::<f64>().unwrap());
+    }
+    // Lot 14 spans IDs 10 and 12. Cuts after 10 or 11 would split it.
+    let (plan, split) = TimePlan::grouped_evaluation(&days, &lots, 2, 2, 1, None, 9, 11).unwrap();
+    let cut = plan.rows();
+    assert_eq!(cut, 9);
+    let input = Matrix::new(ids.len(), 1, hours).unwrap();
+    let train = input.select(split.train()).unwrap();
+    let y = aligned(&ids[..cut]);
+    let choices = [Ridge::new(16.0), Ridge::new(0.0), Ridge::new(1.0)];
+    let best = search_time_regressor(&choices, &train, &y, &plan).unwrap();
+    assert_eq!(best.best_index, 1);
+    fs::write("orders.rml", best.model.to_bytes()).unwrap();
+    let predictions = best.model.predict(&input.select(split.test()).unwrap()).unwrap();
+    check_forecasts(&predictions);
+    println!("fit|{}|{}|{:?}", cut, best.best_index, predictions);
+}
+
+fn score() {
+    let model = fs::read("orders.rml").unwrap();
+    let text = fs::read_to_string("upcoming.csv").unwrap();
+    let input = csv::parse(&text).unwrap();
+    let mut ids = Vec::new();
+    let mut hours = Vec::new();
+    for row in input.rows.rows() {
+        ids.push(row[0].parse::<i64>().unwrap());
+        hours.push(row[1].parse::<f64>().unwrap());
+    }
+    let data = Matrix::new(ids.len(), 1, hours).unwrap();
+    let forecasts = RidgeModel::predict_from_bytes(&model, &data).unwrap();
+    check_forecasts(&forecasts);
+    // Only now look up actual counts, in the order of upcoming.csv.
+    let actual = aligned(&ids);
+    assert_eq!(actual, vec![35.0, 14.0, 40.0]);
+    for workers in [1usize, 2, 4] {
+        let pool = Pool::with_min_len(workers, 1);
+        // A positional zip would silently drop the last error on a short batch.
+        assert!(pool.par_zip(&forecasts, &actual[..2]).is_err());
+        let errors = pool.par_zip(&forecasts, &actual).unwrap()
+            .filter(|row| (*row.1 - *row.2).abs() > 0.5)
+            .map(|row| (row.0, *row.1, *row.2))
+            .collect();
+        assert_eq!(errors.len(), 2);
+        assert_eq!(ids[errors[0].0], 10);
+        assert_eq!(ids[errors[1].0], 12);
+        for (index, predicted, observed) in errors {
+            println!("score|{}|{}|{:.8}|{:.8}", workers, ids[index], predicted, observed);
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<_> = std::env::args().collect();
+    match args[1].as_str() {
+        "train" => train(),
+        "score" => score(),
+        _ => panic!("expected train or score"),
+    }
+}

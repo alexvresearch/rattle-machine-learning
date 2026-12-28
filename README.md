@@ -93,7 +93,9 @@ fn main() {
 
 Run `./run examples/forest.rt` or choose another file from [examples/](examples/). The [CSV workflow](examples/integrations/train.rt)
 uses Rattle DataFrame to read the data and Rattle Parallel to fit trees
-concurrently. Try it with `./run workflow`.
+concurrently. Try it with `./run workflow`. To train a forecast and score
+a separate CSV in a new process, run
+[`sh examples/integrations/run.sh forecast`](docs/README.md#forecast-orders-in-a-new-process).
 
 ## Compare with scikit-learn
 

@@ -4,6 +4,22 @@ set -eu
 . "$(dirname "$0")/../../toolchain.sh"
 cd "$(dirname "$0")/../.."
 . ./crates.sh
+case "${1-train}" in
+    train)
+        frame=aafc03bde613f8493f01a4a024314c98a634fe70
+        parallel=278191467d9c008f739502002d8f487b140d3ad3
+        entry=examples/integrations/train.rt
+        set -- examples/integrations/parts.csv
+        ;;
+    forecast)
+        frame=b24ac41580ed9272b56ddbc02e6c6eb18f4808e9
+        parallel=c122ac372e23176e9cbf4382ac66cf694b437bba
+        entry=examples/integrations/forecast/main.rt
+        fixtures=examples/integrations/forecast
+        set -- "$fixtures/hours.csv" "$fixtures/counts.csv" "$fixtures/upcoming.csv"
+        ;;
+    *) echo "Usage: sh examples/integrations/run.sh [train|forecast]" >&2; exit 2 ;;
+esac
 mkdir -p .work/links
 fetch_packages
 
@@ -22,12 +38,12 @@ snapshot() {
     git -C "$checkout" archive --prefix="$project/" "$revision" "$@" > ".work/links/$project.tar"
 }
 
-snapshot rattle-dataframe aafc03bde613f8493f01a4a024314c98a634fe70 \
+snapshot rattle-dataframe "$frame" \
     crates.sh src lz4/src zstd/src dataframe_calendar/src dataframe_codecs/src \
     dataframe_floats/src dataframe_frame/src dataframe_texts/src
-snapshot rattle-parallel 278191467d9c008f739502002d8f487b140d3ad3 \
+snapshot rattle-parallel "$parallel" \
     src layout/src mapping/src inplace/src owning/src searching/src sorting/src streams/src
-COPYFILE_DISABLE=1 tar -cf - crates.sh src $sources examples/integrations/train.rt examples/integrations/parts.csv \
+COPYFILE_DISABLE=1 tar -cf - crates.sh src $sources "$entry" "$@" \
     .work/links/rattle-dataframe.tar .work/links/rattle-parallel.tar "$package" |
     with_rattle sh -ec '
         tar --no-same-owner --warning=no-unknown-keyword -xf -
@@ -35,6 +51,7 @@ COPYFILE_DISABLE=1 tar -cf - crates.sh src $sources examples/integrations/train.
         tar -xf .work/links/rattle-dataframe.tar
         tar -xf .work/links/rattle-parallel.tar
         tar -xf "$1"
+        entry=$2
         compiler=$RATTLE_HOME/rattle/compiler
         lib=$PWD/rattle-parallel
         set -- build --unproved --crate-name app --output "$PWD/app" \
@@ -55,6 +72,16 @@ COPYFILE_DISABLE=1 tar -cf - crates.sh src $sources examples/integrations/train.
             "parallel=$lib/src/lib.rt,core,os,std,pool,layout,mapping,inplace,owning,searching,sorting,streams" \
             $(cd rattle-dataframe && . ./crates.sh && links) \
             $(links) \
-            "app=$PWD/examples/integrations/train.rt,core,os,std,learning,parallel,dataframe"
-        exec timeout -k 3s 120s "$PWD/app"
-    ' sh "$package"
+            "app=$PWD/$entry,core,os,std,learning,parallel,dataframe"
+        case "$entry" in
+            */train.rt) exec timeout -k 3s 120s "$PWD/app" ;;
+        esac
+        program="$PWD/app"
+        cd examples/integrations/forecast
+        timeout -k 3s 120s "$program" train
+        test -s orders.rml
+        mkdir scoring
+        cp orders.rml upcoming.csv counts.csv scoring/
+        cd scoring
+        exec timeout -k 3s 120s "$program" score
+    ' sh "$package" "$entry"
