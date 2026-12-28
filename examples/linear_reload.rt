@@ -1,0 +1,20 @@
+use learning::linear::{LogisticModel, LogisticRegression, Ridge, RidgeModel};
+use learning::persistence::Snapshot;
+use learning::{Classifier, Matrix, Regressor};
+
+fn main() {
+    // Fit on hours open, then pass only the two model files to the scorer.
+    let hours = Matrix::new(4, 1, vec![4., 5., 7., 8.]).unwrap();
+    let orders = Ridge::new(0.).fit(&hours, &[18., 22., 30., 34.]).unwrap().to_bytes();
+    let busy = LogisticRegression::new(1.).fit(&hours, &[0, 0, 1, 1]).unwrap().to_bytes();
+
+    let next = Matrix::new(2, 1, vec![5., 9.]).unwrap();
+    let forecast = RidgeModel::predict_from_bytes(&orders, &next).unwrap();
+    let chance = LogisticModel::predict_proba_from_bytes(&busy, &next).unwrap();
+    assert!((forecast[0] - 22.0).abs() < 1e-9);
+    assert!((forecast[1] - 38.0).abs() < 1e-9);
+    assert!(chance[0] < 0.5 && chance[1] > 0.5);
+    for i in 0..2 {
+        println!("Expected orders {:.1}, probability of a busy day {:.3}", forecast[i], chance[i]);
+    }
+}

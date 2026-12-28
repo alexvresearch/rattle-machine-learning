@@ -15,7 +15,7 @@ and separately fitted models.
 | [Clustering](API.md#clustering) | K-means with farthest-first, explicit or repeated greedy k-means++ starts, inertia and silhouette scoring | Dense Euclidean data only. |
 | [Validation](API.md#selection) | Ordered, shuffled, stratified and grouped folds, forward-only evaluation with expanding or rolling windows | On `main`, [plan a grouped outer holdout and inner windows together](API.md#time-windows). A split group still rejects a fixed schedule. |
 | [Model selection](API.md#time-windows) | Accuracy and mean squared error by default. On `main`, choose [classifier scores including macro F1](API.md#classifier-scores) or [regression losses](API.md#regression-losses) and search [named tables](docs/README.md#search-a-named-table) across folds or time windows. Refit the winner on all rows. | Search uses same-type candidates. |
-| [Persistence](API.md#persistence) | Linear, tree, forest, neighbor and clustering models, fitted numeric and mixed pipelines | Inference snapshots omit training recipes. Neighbor files include training data. |
+| [Persistence](API.md#persistence) | Linear, tree, forest, neighbor and clustering models, fitted numeric and mixed pipelines. On `main`, [score a batch from bare linear model bytes](API.md#score-a-batch-from-linear-model-bytes). | Inference snapshots omit training recipes. Neighbor files include training data. |
 | [Integration](docs/README.md#use-all-three-libraries) | Optional CSV input, parallel evaluation and per-tree parallel training | Core fits run sequentially. Use the optional Parallel workflow for multiple workers. |
 
 ## Next

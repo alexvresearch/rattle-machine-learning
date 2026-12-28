@@ -419,6 +419,14 @@ file and load its bytes with the fitted type's `from_bytes`. The
 can start with raw columns. A numeric matrix has no names or units.
 Store that information with your file.
 
+On `main`, run [the linear reload example](../examples/linear_reload.rt)
+with `./run examples/linear_reload.rt`. It fits a ridge model for daily
+orders and a binary classifier for busy days, then scores fresh opening
+hours from their saved bytes. Use `RidgeModel::predict_from_bytes` for
+the order forecast and `LogisticModel::predict_proba_from_bytes` for
+the probability of class 1. These helpers accept [bare linear models](../API.md#score-a-batch-from-linear-model-bytes).
+Use the pipeline loader when the model also needs a fitted transform.
+
 **Neighbor snapshots include the training rows.** Supervised neighbor
 models also retain their targets. Mixed models store category strings.
 Apply the same access controls to these files as to the underlying data.

@@ -1,0 +1,66 @@
+use learning::linear::{LogisticModel, LogisticRegression, Ridge, RidgeModel};
+use learning::persistence::Snapshot;
+use learning::{Classifier, Error, Matrix, Regressor, RegressorModel};
+
+fn main() {
+    // Legacy bare RML1. Intercept 1, slope 2.
+    let bytes = [82u8, 77, 76, 49, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+                 0, 0, 0, 0, 0, 0, 240, 63, 0, 0, 0, 0, 0, 0, 0, 64];
+    let x = Matrix::new(3, 1, vec![4.0, -2.0, 0.0]).unwrap();
+    assert_eq!(RidgeModel::predict_from_bytes(&bytes, &x).unwrap(), vec![9.0, -3.0, 1.0]);
+
+    let ridge = Ridge::new(0.5).fit(&x, &[9., -3., 1.]).unwrap();
+    let saved = ridge.to_bytes();
+    let loaded = RidgeModel::from_bytes(&saved).unwrap();
+    assert_eq!(loaded.coefficients(), ridge.coefficients());
+    assert_eq!(loaded.intercept(), ridge.intercept());
+    assert_eq!(loaded.to_bytes(), saved);
+    let batch = x.select(&[2, 1, 1, 0]).unwrap();
+    assert_eq!(RidgeModel::predict_from_bytes(&saved, &batch).unwrap(), ridge.predict(&batch).unwrap());
+
+    let binary = LogisticRegression::new(1.).fit(&x, &[81, 3, 3]).unwrap();
+    let classifier = binary.to_bytes();
+    let restored = LogisticModel::from_bytes(&classifier).unwrap();
+    assert_eq!(restored.classes(), [3, 81]);
+    assert_eq!(restored.coefficients(), binary.coefficients());
+    assert_eq!(restored.intercept(), binary.intercept());
+    assert_eq!(restored.converged(), None);
+    assert_eq!(restored.to_bytes(), classifier);
+    assert_eq!(LogisticModel::predict_proba_from_bytes(&classifier, &batch).unwrap(), binary.predict_proba(&batch).unwrap());
+    let empty = Matrix::new(0, 1, vec![]).unwrap();
+    assert!(RidgeModel::predict_from_bytes(&saved, &empty).unwrap().is_empty());
+    assert!(LogisticModel::predict_proba_from_bytes(&classifier, &empty).unwrap().is_empty());
+
+    for end in 0..saved.len() {
+        assert_eq!(RidgeModel::predict_from_bytes(&saved[..end], &x).unwrap_err(), Error::InvalidModel);
+    }
+    for end in 0..classifier.len() {
+        assert_eq!(LogisticModel::predict_proba_from_bytes(&classifier[..end], &x).unwrap_err(), Error::InvalidModel);
+    }
+    let wrong = Matrix::new(1, 2, vec![1., 2.]).unwrap();
+    let missing = Matrix::new(1, 1, vec![f64::NAN]).unwrap();
+    assert_eq!(RidgeModel::predict_from_bytes(&saved, &wrong).unwrap_err(), Error::FeatureMismatch);
+    assert_eq!(LogisticModel::predict_proba_from_bytes(&classifier, &wrong).unwrap_err(), Error::FeatureMismatch);
+    assert_eq!(RidgeModel::predict_from_bytes(&saved, &missing).unwrap_err(), Error::NonFinite);
+    assert_eq!(LogisticModel::predict_proba_from_bytes(&classifier, &missing).unwrap_err(), Error::NonFinite);
+    // Malformed files take precedence over bad input rows.
+    assert_eq!(RidgeModel::predict_from_bytes(&classifier, &wrong).unwrap_err(), Error::InvalidModel);
+    assert_eq!(LogisticModel::predict_proba_from_bytes(&saved, &missing).unwrap_err(), Error::InvalidModel);
+    let mut invalid = saved.clone();
+    invalid[8..16].fill(255);
+    assert_eq!(RidgeModel::predict_from_bytes(&invalid, &x).unwrap_err(), Error::InvalidModel);
+    let mut invalid = classifier.clone();
+    invalid[8..16].fill(255);
+    assert_eq!(LogisticModel::predict_proba_from_bytes(&invalid, &x).unwrap_err(), Error::InvalidModel);
+    let mut invalid = classifier.clone();
+    invalid[24..32].fill(0);
+    assert_eq!(LogisticModel::predict_proba_from_bytes(&invalid, &x).unwrap_err(), Error::InvalidModel);
+    let mut invalid = saved.clone();
+    invalid[16..24].fill(255);
+    assert_eq!(RidgeModel::predict_from_bytes(&invalid, &x).unwrap_err(), Error::InvalidModel);
+    let mut extra = saved.clone();
+    extra.push(0);
+    assert_eq!(RidgeModel::predict_from_bytes(&extra, &x).unwrap_err(), Error::InvalidModel);
+    let huge = RidgeModel::from_parts(vec![f64::MAX], 0.0).unwrap().to_bytes();
+    assert_eq!(RidgeModel::predict_from_bytes(&huge, &x).unwrap_err(), Error::NonFinite);
+}

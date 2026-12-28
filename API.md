@@ -535,6 +535,25 @@ files that require preprocessing. Use the typed `FittedPipeline` loader for
 new `RMP1` files. All readers check type, format version, shapes, lengths
 and finite parameters. See [mixed model file I/O](examples/forest.rt).
 
+### Score a batch from linear model bytes
+
+On `main`, use the [linear reload example](examples/linear_reload.rt)
+when you have one batch and a bare `RML1` file. Import the model types
+from `learning::linear`. Both calls return `Result<Vec<f64>, Error>`
+with one value per input row in order.
+
+| Call | Output |
+| --- | --- |
+| `RidgeModel::predict_from_bytes(&bytes, &x)` | Linear predictions using the stored intercept and coefficients. |
+| `LogisticModel::predict_proba_from_bytes(&bytes, &x)` | Probability of the larger stored class ID. |
+
+Each call decodes the whole model before checking the matrix.
+Wrong model types, invalid lengths, nonfinite parameters, trailing bytes
+and files requiring transforms return `InvalidModel`. A wrong feature
+count returns `FeatureMismatch`. Nonfinite inputs or linear scores
+return `NonFinite`. A matching zero-row batch returns an empty vector.
+For repeated batches, use `from_bytes` once and keep the loaded model.
+
 ## Errors
 
 Fallible operations return `Result<_, learning::Error>`. Matrix and data

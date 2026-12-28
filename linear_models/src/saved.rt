@@ -1,14 +1,15 @@
 //! The byte form of a linear predictor without transforms.
 
 use crate::{LogisticModel, RidgeModel};
-use tables::Error;
+use tables::{Error, Matrix};
 use wire::{floats, put_size, Reader, Snapshot};
 
 ghost { use Rattle.wire.specs as wire_specs };
-ghost { from Prim.Native.Nat use ℕ };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
 ghost { from Rattle.core.specs.Numbers.F64 use to_bits };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
-ghost { from native.List use length };
+ghost { from native.List use get_or, length };
 ghost { from std.List use [], ◌∷◌, ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
@@ -62,6 +63,7 @@ fn finish(r: &mut Reader, width: usize) -> Result<(f64, Vec<f64>), Error>
 impl Snapshot for RidgeModel {
     ghost saves = { λ self bytes. bytes ≡ specs.saved_ridge self.coefficients self.intercept };
     ghost refuses = { λ bytes fault. specs.ridge_bytes_fault bytes ≡ fault };
+    ghost loads = { λ bytes self. specs.read_ridge bytes ≡ Some (self.intercept, self.coefficients) };
     ghost takes = { λ self width. width ≡ length self.coefficients };
 
     fn input_width(&self) -> usize { self.coefficients.len() }
@@ -84,7 +86,10 @@ impl Snapshot for LogisticModel {
     ghost saves = { λ self bytes. bytes ≡ specs.saved_logistic self.linear.coefficients self.linear.intercept self.classes };
     ghost refuses = { λ bytes fault. specs.logistic_bytes_fault bytes ≡ fault };
     // The bytes don't say how the training went.
-    ghost loads = { λ _ self. self.training ≡ None };
+    ghost loads = {
+        λ bytes self. (self.training ≡ None)
+          × (specs.read_logistic bytes ≡ Some (self.classes, (self.linear.intercept, self.linear.coefficients)))
+    };
     ghost takes = { λ self width. width ≡ length self.linear.coefficients };
 
     fn input_width(&self) -> usize { self.linear.coefficients.len() }
@@ -104,5 +109,52 @@ impl Snapshot for LogisticModel {
         let second = r.size()?;
         let (intercept, coefficients) = finish(&mut r, width)?;
         LogisticModel::from_parts(coefficients, intercept, [first, second])
+    }
+}
+
+impl RidgeModel {
+    /// Decode a bare RML1 ridge model and score one batch without fitting.
+    pub fn predict_from_bytes(bytes: &[u8], x: &Matrix) -> Result<Vec<f64>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures scores {
+            (it : _) → result ≡ Ok it → elim (specs.read_ridge bytes.now) [
+              | None ↦ ⊥
+              | Some params ↦ (i : ℕ) → i < x.now.height →
+                  get_or it i numbers.zero ≡ specs.score params.0 params.1 x.now.values x.now.width i
+              ]
+        }
+        ensures told {
+            elim result [
+              | Err error ↦ specs.saved_scores_fault bytes.now x.now ≡ Some error
+              | Ok _ ↦ specs.saved_scores_fault bytes.now x.now ≡ None
+              ]
+        }
+    {
+        let model = Self::from_bytes(bytes)?;
+        model.scores(x)
+    }
+}
+
+impl LogisticModel {
+    /// Decode a bare RML1 classifier and return the larger class's probability.
+    pub fn predict_proba_from_bytes(bytes: &[u8], x: &Matrix) -> Result<Vec<f64>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures probabilities {
+            (it : _) → result ≡ Ok it → elim (specs.read_logistic bytes.now) [
+              | None ↦ ⊥
+              | Some decoded ↦ (i : ℕ) → i < x.now.height →
+                  numbers.number (get_or it i numbers.zero)
+                    ≡ specs.sigmoid (specs.score decoded.1.0 decoded.1.1 x.now.values x.now.width i)
+              ]
+        }
+        ensures told {
+            elim result [
+              | Err error ↦ specs.saved_probabilities_fault bytes.now x.now ≡ Some error
+              | Ok _ ↦ specs.saved_probabilities_fault bytes.now x.now ≡ None
+              ]
+        }
+    {
+        let model = Self::from_bytes(bytes)?;
+        model.predict_proba(x)
     }
 }

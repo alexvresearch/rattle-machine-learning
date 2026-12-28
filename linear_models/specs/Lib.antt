@@ -164,10 +164,13 @@ abbrev pub classes_fault : List Float → Float → List ℕ → Option Error
 classes_fault coefficients intercept classes =
     or_next (needs (ltb (get_or classes 0 0) (get_or classes 1 0)) InvalidModel) (parts_fault coefficients intercept)
 
+abbrev pub linear_fault : Float → List Float → Matrix → Option Error
+linear_fault intercept coefficients x =
+    or_next (width_fault (length coefficients) x)
+      (finite_fault (tabled (score intercept coefficients x.values x.width) 0 x.height))
+
 abbrev pub scores_fault : RidgeModel → Matrix → Option Error
-scores_fault model x =
-    or_next (width_fault (length model.coefficients) x)
-      (finite_fault (tabled (score model.intercept model.coefficients x.values x.width) 0 x.height))
+scores_fault model x = linear_fault model.intercept model.coefficients x
 
 abbrev pub penalty_fine : Float → Bool
 penalty_fine alpha = is_finite alpha && not (lt alpha nought)
@@ -429,6 +432,21 @@ weigh_logistic (Some it) = classes_fault it.1.1 it.1.0 it.0
 
 abbrev pub logistic_bytes_fault : List ℕ → Option Error
 logistic_bytes_fault bytes = weigh_logistic (read_logistic bytes)
+
+-- Parse and validate the entire model before checking any input rows.
+abbrev pub saved_scores_fault : List ℕ → Matrix → Option Error
+saved_scores_fault bytes x =
+    or_next (ridge_bytes_fault bytes) (elim (read_ridge bytes) [
+      | None ↦ Some InvalidModel
+      | Some params ↦ linear_fault params.0 params.1 x
+      ])
+
+abbrev pub saved_probabilities_fault : List ℕ → Matrix → Option Error
+saved_probabilities_fault bytes x =
+    or_next (logistic_bytes_fault bytes) (elim (read_logistic bytes) [
+      | None ↦ Some InvalidModel
+      | Some decoded ↦ linear_fault decoded.1.0 decoded.1.1 x
+      ])
 
 -- ---- One versus rest
 

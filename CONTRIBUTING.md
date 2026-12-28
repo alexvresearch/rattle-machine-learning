@@ -90,6 +90,7 @@ from the trait that they implement.
 | [Gradient boosting](tree_models/src/boosting.rt) | Every tree fits the residuals from earlier rounds. Training and prediction update the running value in tree order with binary64 arithmetic. Errors identify a failed input check or a nonfinite step after successful earlier rounds. The contract makes no claim about loss reduction, convergence or prediction quality. |
 | [model_selection](model_selection/src/lib.rt) | Each row is tested once over all folds. Stratified folds differ by at most one row per class. Groups stay whole. The largest is placed first, and each goes to the smallest fold so far. Time windows train only on earlier periods. `with_groups` accepts exactly the matching-length ID columns that keep every group intact at all training and test endpoints. `grouped_holdout` finds the latest allowed row that starts a timestamp without cutting any group. It rejects invalid inputs and infeasible ranges. `grouped` finds the longest permitted prefix with a group-safe schedule and an intact final boundary, or rejects every candidate. Its windows follow the same horizon, gap and history rules as `new`. `grouped_evaluation` requires a nonempty holdout. Its two index lists cover the exact prefix and suffix in order, and every development index precedes every holdout index. Predictions use training rows from the corresponding split. Classifier scores and regression losses satisfy the chosen relation on held-out targets and predictions. Search returns the first best candidate and refits it on all supplied rows. |
 | [pipelines](pipelines/src/lib.rt), [mixed_tables](mixed_tables/src/lib.rt) | Each fold or time window learns numeric statistics and category vocabularies from its training rows alone. Search scores each such fit on the held-out rows and refits the winning schema and estimator on all rows. Every cell of a transformed table is stated. Column names are all different. `check_target_absent` rejects exactly a listed name. `check_input` accepts exactly the training names in order with matching numeric and categorical kinds. |
+| [Bare linear snapshots](linear_models/src/saved.rt) | Successful loads match the parsed intercept and ordered coefficients. A binary classifier also has exactly the parsed class IDs and no solver history. The batch helpers give the linear score or its sigmoid for each row. Snapshot errors precede matrix and scoring errors. |
 | [wire](wire/src/lib.rt) and saved models | The exact bytes that are written. A file that loads is a model that saves as the same bytes. |
 
 The contracts name the exact 64-bit floating-point operations and their
@@ -108,7 +109,7 @@ These have runtime tests only:
 - How good a clustering is. The contracts say which rows k-means starts from
   and that it keeps the first start with the lowest inertia, not that no
   better clustering exists.
-- That a file from a fitted model loads again. The contracts say which bytes
+- That a file from a fitted model [loads again](tests/linear_reload.rt). The contracts say which bytes
   load, and that a loaded model saves as the same bytes.
 - That a fit, a transform or a load finishes. Only the `#![total]` crates are
   proved to.

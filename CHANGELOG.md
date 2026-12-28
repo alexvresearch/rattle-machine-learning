@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- [Score a batch from saved linear models](API.md#score-a-batch-from-linear-model-bytes)
+  with `RidgeModel::predict_from_bytes` or
+  `LogisticModel::predict_proba_from_bytes`. Both read existing bare
+  `RML1` snapshots.
+
 - Reserve a [grouped outer holdout](API.md#time-windows) while planning
   validation windows with `TimePlan::grouped_evaluation`. It returns
   separate development and final test indices for search and scoring.
