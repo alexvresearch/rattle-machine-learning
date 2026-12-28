@@ -1,0 +1,179 @@
+//! Multinomial naive Bayes for nonnegative counts.
+use crate::{Float, LogisticModel, OneVsRestModel, all_finite, count, float};
+use numeric::plain;
+use tables::{Classifier, ClassifierModel, Error, Matrix};
+
+ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.tables.specs as faults };
+ghost { use Rattle.counting.specs as counts };
+ghost { from Rattle.tables.types use InvalidParameter, FeatureMismatch, NonFinite };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use get_elem?, length };
+ghost { from std.Bool use true, false };
+ghost { from std.Logic use ◌⊎◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// Add alpha to each feature count in each class.
+#[derive(Clone, Debug, Drop)]
+pub struct MultinomialNB {
+    alpha: f64,
+}
+
+impl MultinomialNB {
+    pub fn new(alpha: f64) -> Self
+        ensures { result.alpha ≡ alpha }
+    { Self { alpha } }
+}
+
+/// One linear log score per class. Only the margins are used.
+#[derive(Clone, Debug, Drop)]
+pub struct MultinomialNBModel {
+    scorer: OneVsRestModel,
+}
+
+fn check_counts(values: &[f64]) -> Result<(), Error>
+    ensures checked { (it : _) → result ≡ Ok it → specs.Nonnegative values.now }
+    ensures refused { (error : _) → result ≡ Err error → (error ≡ InvalidParameter) × (specs.Nonnegative values.now → ⊥) }
+{
+    let mut i = 0usize;
+    while i < values.len() {
+        if values[i] < 0.0 { return Err(Error::InvalidParameter); }
+        i += 1;
+    }
+    Ok(())
+}
+
+fn accumulate(sum: Float, label: usize, actual: usize, value: f64) -> Float
+    ensures { result ≡ specs.observed sum label actual value }
+{
+    if label == actual { sum + float(value) } else { sum }
+}
+
+/// Sum one class's observations of feature j in training row order.
+fn feature(x: &Matrix, y: &[usize], label: usize, j: usize, alpha: f64) -> Float
+    requires paired { length y.now ≡ x.now.height }
+    requires inside { j < x.now.width }
+    ensures { result ≡ specs.feature x.now y.now label j alpha x.now.height }
+{
+    let mut sum = float(alpha);
+    let mut i = 0usize;
+    while i < x.rows() {
+        sum = accumulate(sum, label, y[i], x.row(i)[j]);
+        i += 1;
+    }
+    sum
+}
+
+fn histogram(x: &Matrix, y: &[usize], label: usize, alpha: f64) -> (Vec<Float>, Float)
+    requires paired { length y.now ≡ x.now.height }
+    ensures long { length result.0 ≡ x.now.width }
+    ensures bins { result.0 ≡ specs.bins x.now y.now label alpha x.now.width }
+    ensures mass { result.1 ≡ specs.mass x.now y.now label alpha x.now.width }
+{
+    let mut bins = Vec::with_capacity(x.cols());
+    let mut mass = float(0.0);
+    let mut j = 0usize;
+    while j < x.cols() {
+        let value = feature(x, y, label, j, alpha);
+        bins.push(value);
+        mass = mass + value;
+        j += 1;
+    }
+    (bins, mass)
+}
+
+/// Subtract logs so a small probability need not be representable as a ratio.
+fn log_ratio(top: Float, bottom: Float) -> f64
+    ensures { specs.LogRatio top bottom result }
+{
+    plain(float(plain(top).ln()) - float(plain(bottom).ln()))
+}
+
+fn weights(bins: &[Float], mass: Float) -> Vec<f64>
+    ensures long { length result ≡ length bins.now }
+    ensures exact { specs.LogWeights bins.now mass result }
+{
+    let mut out = Vec::with_capacity(bins.len());
+    let mut j = 0usize;
+    while j < bins.len() {
+        out.push(log_ratio(bins[j], mass));
+        j += 1;
+    }
+    out
+}
+
+fn component(x: &Matrix, y: &[usize], label: usize, alpha: f64) -> Result<LogisticModel, Error>
+    requires paired { length y.now ≡ x.now.height }
+    ensures fitted { (it : _) → result ≡ Ok it → specs.Component x.now y.now label alpha it }
+    ensures refused { (error : _) → result ≡ Err error → (error ≡ NonFinite) × specs.BadComponent x.now y.now label alpha }
+{
+    let (bins, mass) = histogram(x, y, label, alpha);
+    let coefficients = weights(&bins, mass);
+    let support = counting::class_counts(y, y, label).0;
+    let prior = log_ratio(count(support), count(y.len()));
+    match LogisticModel::from_parts(coefficients, prior, [0, 1]) {
+        Ok(model) => Ok(model),
+        Err(_) => Err(Error::NonFinite),
+    }
+}
+
+impl Classifier for MultinomialNB {
+    type Model = MultinomialNBModel;
+    ghost fits = { λ self x y model. specs.BayesFit self.alpha x y model.scorer };
+    ghost refuses = { λ self x y fault. specs.BayesFault self.alpha x y fault };
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<MultinomialNBModel, Error> {
+        x.check_fit(y.len())?;
+        if !self.alpha.is_finite() || self.alpha <= 0.0 { return Err(Error::InvalidParameter); }
+        check_counts(x.data())?;
+        let classes = counting::distinct(y);
+        if classes.len() < 2 { return Err(Error::InvalidLabel); }
+        let mut models = Vec::with_capacity(classes.len());
+        let mut i = 0usize;
+        while i < classes.len() {
+            models.push(component(x, y, classes[i], self.alpha)?);
+            i += 1;
+        }
+        let scorer = OneVsRestModel::from_parts(classes, models)?;
+        Ok(MultinomialNBModel { scorer })
+    }
+}
+
+impl MultinomialNBModel {
+    pub fn classes(&self) -> &[usize]
+        ensures { result.now ≡ self.now.scorer.classes }
+    { self.scorer.classes() }
+
+    /// Log prior plus the count-weighted feature log probabilities for one row.
+    pub fn joint_log_scores(&self, row: &[f64]) -> Result<Vec<f64>, Error>
+        ensures scores {
+            (it : _) → result ≡ Ok it → (length row.now ≡ self.now.scorer.width)
+              × (faults.finite_fault row.now ≡ None) × specs.Nonnegative row.now
+              × (length it ≡ length self.now.scorer.classes) × (it ≡ specs.row_scores self.now.scorer row.now)
+        }
+        ensures refused {
+            (error : _) → result ≡ Err error →
+              ((error ≡ FeatureMismatch) × (length row.now ≡ self.now.scorer.width → ⊥))
+              ⊎ (faults.finite_fault row.now ≡ Some error)
+              ⊎ ((error ≡ InvalidParameter) × (specs.Nonnegative row.now → ⊥))
+              ⊎ (specs.row_fault self.now.scorer row.now ≡ Some error)
+        }
+    {
+        if row.len() != self.scorer.models()[0].coefficients().len() { return Err(Error::FeatureMismatch); }
+        if !all_finite(row) { return Err(Error::NonFinite); }
+        check_counts(row)?;
+        self.scorer.scores(row)
+    }
+}
+
+impl ClassifierModel for MultinomialNBModel {
+    ghost predicts = { λ self x labels. specs.Nonnegative x.values × specs.multiclass_predicts self.scorer x labels };
+    ghost refuses = { λ self x fault. specs.BayesQuery self.scorer x fault };
+
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
+        x.check_width(self.scorer.models()[0].coefficients().len())?;
+        check_counts(x.data())?;
+        self.scorer.predict(x)
+    }
+}

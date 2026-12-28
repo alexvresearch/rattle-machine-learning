@@ -256,6 +256,33 @@ nonnegative penalty. Each ridge or binary logistic fit exposes
   Inconsistent parts return `Error::InvalidModel`. Keep the class list
   alongside the individual [binary snapshots](#persistence).
 
+### Multinomial naive Bayes
+
+On `main`, use `learning::linear::MultinomialNB::new(alpha)` for counts
+such as occurrences of words in a document. Keep the same feature
+order at training and scoring time. Fit with the `Classifier` trait
+and predict with `ClassifierModel`. See the [ticket routing example](examples/naive_bayes.rt).
+
+- Choose a positive finite `alpha`. Use `1.0` for Laplace smoothing.
+  For each class, add `alpha` once per feature and sum that class's
+  observed counts. Divide each smoothed count by the sum of all the
+  smoothed counts for that class.
+- The prior is the fraction of training rows with that label. An
+  all-zero query uses only these priors. An all-zero training class
+  has equal feature probabilities.
+- `classes()` lists the observed IDs in increasing order.
+  `joint_log_scores(&row)` returns one natural log score per class in
+  that order. The score is the log prior plus the sum of each feature
+  count times its log probability. Scores omit the class-independent
+  multinomial coefficient. `predict` chooses the highest score and
+  breaks exact ties in favor of the lowest ID.
+
+Finite nonnegative fractional counts are accepted. Negative counts
+and invalid smoothing return `Error::InvalidParameter`. Supply at least
+two observed labels or fitting returns `Error::InvalidLabel`.
+Nonfinite inputs, parameters or scores return `Error::NonFinite`.
+The model takes dense rows and has no snapshot format.
+
 ### Decision trees
 
 [learning::tree](tree_models/src/lib.rt) exports `DecisionTreeClassifier::new(max_depth)`

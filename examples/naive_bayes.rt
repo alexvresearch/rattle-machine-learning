@@ -1,0 +1,23 @@
+//! Route support tickets using token counts in a fixed vocabulary.
+use learning::linear::MultinomialNB;
+use learning::{Classifier, ClassifierModel, Matrix};
+
+fn main() {
+    // Columns count occurrences of invoice, refund, password and login.
+    let training = Matrix::new(4, 4, vec![
+        2., 1., 0., 0.,
+        0., 0., 2., 1.,
+        1., 2., 0., 0.,
+        0., 0., 1., 2.,
+    ]).unwrap();
+    let billing = 12usize;
+    let account = 37usize;
+    let model = MultinomialNB::new(1.).fit(&training, &[billing, account, billing, account]).unwrap();
+    let tickets = Matrix::new(2, 4, vec![0., 1., 2., 1.,  1., 1., 0., 0.]).unwrap();
+    let routes = model.predict(&tickets).unwrap();
+    assert_eq!(routes, vec![account, billing]);
+    for i in 0..tickets.rows() {
+        let scores = model.joint_log_scores(tickets.row(i)).unwrap();
+        println!("queue {} with joint log scores {:?} for {:?}", routes[i], scores, model.classes());
+    }
+}

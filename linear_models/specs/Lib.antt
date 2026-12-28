@@ -586,3 +586,75 @@ proba_fault self x =
       (or_next (needs (ltb (x.height * length self.classes) (2 ^ 64)) Shape)
         (or_next (first_fault (batch_fault self x) 0 x.height)
           (Rattle.tables.specs.new_fault x.height (length self.classes) (probabilities self x x.height))))
+
+-- Multinomial naive Bayes uses the linear class margins as joint log scores.
+abbrev pub Nonnegative : List Float → Type 0
+Nonnegative values = (i : ℕ) (v : Float) → get_elem? values i ≡ Some v → lt v nought ≡ false
+
+abbrev pub observed : Float → ℕ → ℕ → Float → Float
+observed total label actual value = cond (eqb label actual) (add binary64 total (number value)) total
+
+abbrev pub feature : Matrix → List ℕ → ℕ → ℕ → Float → ℕ → Float
+feature x y label j alpha zero = number alpha
+feature x y label j alpha (suc i) = observed (feature x y label j alpha i) label (get_or y i 0) (item (row_of x.width x.values i) j)
+
+abbrev pub bins : Matrix → List ℕ → ℕ → Float → ℕ → List Float
+bins x y label alpha zero = []
+bins x y label alpha (suc j) = bins x y label alpha j ++ [ feature x y label j alpha x.height ]
+
+abbrev pub mass : Matrix → List ℕ → ℕ → Float → ℕ → Float
+mass x y label alpha zero = nought
+mass x y label alpha (suc j) = add binary64 (mass x y label alpha j) (feature x y label j alpha x.height)
+
+abbrev pub LogRatio : Float → Float → Float → Type 0
+LogRatio top bottom value =
+    (a : Float) × (b : Float) × (number a ≡ top) × (number b ≡ bottom)
+      × (number value ≡ sub binary64 (number (core.log_model.ln64 a)) (number (core.log_model.ln64 b)))
+
+abbrev pub LogWeights : List Float → Float → List Float → Type 0
+LogWeights counts total weights =
+    (j : ℕ) (weight : Float) → get_elem? weights j ≡ Some weight → LogRatio (item counts j) total weight
+
+abbrev pub Parameters : Matrix → List ℕ → ℕ → Float → List Float → Float → Type 0
+Parameters x y label alpha weights prior =
+    (length weights ≡ x.width) × LogWeights (bins x y label alpha x.width) (mass x y label alpha x.width) weights
+      × LogRatio (float (counting.count label y)) (float (length y)) prior
+
+abbrev pub Component : Matrix → List ℕ → ℕ → Float → LogisticModel → Type 0
+Component x y label alpha model =
+    Parameters x y label alpha model.linear.coefficients model.linear.intercept
+      × (model.classes ≡ 0 ∷ 1 ∷ []) × (model.training ≡ None)
+      × (classes_fault model.linear.coefficients model.linear.intercept model.classes ≡ None)
+
+abbrev pub BadComponent : Matrix → List ℕ → ℕ → Float → Type 0
+BadComponent x y label alpha =
+    (weights : List Float) × (prior : Float) × Parameters x y label alpha weights prior
+      × (error : Error) × (classes_fault weights prior (0 ∷ 1 ∷ []) ≡ Some error)
+
+abbrev pub Components : Matrix → List ℕ → Float → List ℕ → List LogisticModel → Type 0
+Components x y alpha classes models = (i : ℕ) (model : LogisticModel) → get_elem? models i ≡ Some model
+    → Component x y (get_or classes i 0) alpha model
+
+abbrev pub Eligible : Float → Matrix → List ℕ → Type 0
+Eligible alpha x y =
+    (fit_fault (length y) x ≡ None) × (is_finite alpha ≡ true) × (le alpha nought ≡ false) × Nonnegative x.values
+
+abbrev pub BayesFit : Float → Matrix → List ℕ → OvRModel → Type 0
+BayesFit alpha x y model =
+    Eligible alpha x y × Classes model.classes y × (1 < length model.classes)
+      × (length model.models ≡ length model.classes) × Components x y alpha model.classes model.models
+
+abbrev pub BayesFault : Float → Matrix → List ℕ → Option Error → Type 0
+BayesFault alpha x y None = Eligible alpha x y
+BayesFault alpha x y (Some error) =
+    (fit_fault (length y) x ≡ Some error)
+      ⊎ ((error ≡ InvalidParameter) × (Eligible alpha x y → ⊥))
+      ⊎ ((classes : List ℕ) × Classes classes y × (error ≡ InvalidLabel) × (length classes < 2))
+      ⊎ ((label : ℕ) × counting.Among label y × (error ≡ NonFinite) × BadComponent x y label alpha)
+      ⊎ ((classes : List ℕ) × (models : List LogisticModel) × Classes classes y × (length models ≡ length classes)
+          × Components x y alpha classes models × (error ≡ InvalidModel) × (Compatible classes models → ⊥))
+
+abbrev pub BayesQuery : OvRModel → Matrix → Option Error → Type 0
+BayesQuery model x None = Nonnegative x.values × (multiclass_fault model x ≡ None)
+BayesQuery model x (Some error) = (width_fault model.width x ≡ Some error)
+    ⊎ ((error ≡ InvalidParameter) × (Nonnegative x.values → ⊥)) ⊎ (multiclass_fault model x ≡ Some error)

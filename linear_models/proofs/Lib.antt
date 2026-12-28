@@ -1945,3 +1945,108 @@ multiclass-impl-OneVsRestModel-2-predict_proba-returns-clause-told known =
     let is : specs.proba_fault self x ≡ faults.new_fault known.rows-3.result known.len-width.result known.loop-i.out =
       grind (clean, small, whole, known.rows-3.ensures.value, known.len-width.ensures.value, known.check_width.ensures.told, known.in_ok-check_width.is) in
     subst (λ it. elim known.new.result [ Err error ↦ it ≡ Some error | Ok _ ↦ it ≡ None ]) (sym is) known.new.ensures.told
+
+-- Sum class counts in row order, then sum the smoothed bins in column order.
+pub bayes-feature-loop-i-preserved : goal.bayes-feature-loop-i-preserved-goal
+bayes-feature-loop-i-preserved known =
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let i = known.loop-i.i in
+    let j = known.args.j in
+    let label = known.args.label in
+    let actual = read y i known.element-y.value 0 known.element-y.is in
+    let value = read known.row.result.now j known.element-value.value numbers.zero known.element-value.is in
+    let next : known.i.result ≡ suc i = omega only known.i.is in
+    ( omega only (known.loop-i-test.is, known.rows.ensures.value, next)
+    , known.accumulate-sum.ensures.value
+        ∙ ap (λ it. specs.observed it label known.element-y.value known.element-value.value) known.loop-i.invariant.1
+        ∙ ap₂ (specs.observed (specs.feature x y label j known.args.alpha i) label)
+            (sym actual) (sym value ∙ ap (λ row. numbers.item row j) known.row.ensures.value)
+        ∙ ap (specs.feature x y label j known.args.alpha) (sym next) )
+
+pub bayes-weights-loop-j-preserved : goal.bayes-weights-loop-j-preserved-goal
+bayes-weights-loop-j-preserved known =
+    let j = known.loop-j.j in
+    let bins = known.args.bins.now in
+    let before = known.loop-j.invariant in
+    let pushed = known.push.ensures.value in
+    let value = read bins j known.element-bins.value numbers.zero known.element-bins.is in
+    ( omega only (known.loop-j-test.is, known.len-2.ensures.value, known.j.is)
+    , ap length pushed ∙ length-append known.loop-j.out [ known.log_ratio.result ] ∙ ap (◌+ 1) before.1 ∙ sym known.j.is
+    , λ k weight at. elim (place-or known.loop-j.out known.log_ratio.result k weight
+        (ap (λ it. get_elem? it k) (sym pushed) ∙ at)) [
+        | inl old ↦ before.2 k weight old
+        | inr new ↦ rw (new.0 ∙ before.1, new.1, value) known.log_ratio.ensures.value
+        ] )
+
+pub bayes-impl-Classifier-for-MultinomialNB-fit-loop-i-preserved :
+    goal.bayes-impl-Classifier-for-MultinomialNB-fit-loop-i-preserved-goal
+bayes-impl-Classifier-for-MultinomialNB-fit-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let classes = known.distinct-classes.result in
+    let before = known.loop-i.invariant in
+    let model = known.in_ok-component.field-0 in
+    let element = ap (λ it. get_elem? it i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let label = read classes i known.element-value.value 0 element in
+    let pushed = known.push.ensures.value in
+    ( omega only (known.loop-i-test.is, known.len-4.ensures.value, known.i.is)
+    , ap length pushed ∙ length-append known.loop-i.models [ model ] ∙ ap (◌+ 1) before.1 ∙ sym known.i.is
+    , λ k member at. elim (place-or known.loop-i.models model k member
+        (ap (λ it. get_elem? it k) (sym pushed) ∙ at)) [
+        | inl old ↦ before.2 k member old
+        | inr new ↦ rw (new.0 ∙ before.1, new.1, label) (known.component.ensures.fitted model known.in_ok-component.is)
+        ] )
+
+pub bayes-component-returns-clause-refused : goal.bayes-component-returns-clause-refused-goal
+bayes-component-returns-clause-refused known error is =
+    elim known.match-from_parts.branch [
+      | inl way ↦ absurd (grind only (way.value-is, is))
+      | inr way ↦
+          let hist = known.histogram-bins.ensures in
+          let weights = known.weights-coefficients.ensures in
+          let top = known.count.ensures.value ∙ ap specs.float known.class_counts-support.ensures.support in
+          let bottom = known.count-2.ensures.value ∙ ap specs.float known.len.ensures.value in
+          ( grind only (way.value-is, is)
+          , (known.weights-coefficients.result, known.log_ratio-prior.result
+          , ( weights.long ∙ ap length known.deref.ensures.value ∙ hist.long
+            , rw (known.deref.ensures.value, hist.bins, hist.mass) at weights.exact
+            , rw (top, bottom) at known.log_ratio-prior.ensures.value )
+          , way.in-Err.field-0, grind only (known.from_parts.ensures.told, way.in-Err.is) ) )
+      ]
+
+pub bayes-impl-Classifier-for-MultinomialNB-fit-returns-in_err-component :
+    goal.bayes-impl-Classifier-for-MultinomialNB-fit-returns-in_err-component-goal
+bayes-impl-Classifier-for-MultinomialNB-fit-returns-in_err-component known =
+    let label = known.element-value.value in
+    let at = ap (λ it. get_elem? it known.loop-i.i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let among = (known.distinct-classes.ensures.same label).0 (known.loop-i.i, at) in
+    let bad = known.component.ensures.refused known.in_err-component.field-0 known.in_err-component.is in
+    record {
+      fitted = λ it is. absurd (grind only is);
+      told = inr (inr (inr (inl (label, among, bad.0, bad.1))));
+    }
+
+pub bayes-impl-Classifier-for-MultinomialNB-fit-returns :
+    goal.bayes-impl-Classifier-for-MultinomialNB-fit-returns-goal
+bayes-impl-Classifier-for-MultinomialNB-fit-returns known =
+    let alpha = known.args.self.now.alpha in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let valid : specs.Eligible alpha x y =
+        ( grind only (known.len.ensures.value, known.check_fit.ensures.told, known.in_ok-check_fit.is)
+        , sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is, known.if-alpha-le0.is
+        , subst specs.Nonnegative known.data.ensures.value
+            (known.check_counts.ensures.checked known.in_ok-check_counts.field-0 known.in_ok-check_counts.is) ) in
+    let scored = known.in_ok-scorer.field-0 in
+    let kept = known.from_parts-scorer.ensures.kept scored known.in_ok-scorer.is in
+    let before = known.loop-i.invariant in
+    record {
+      fitted = λ it is.
+        let same : it.scorer ≡ scored = grind only is in
+        rw (same, kept.0, kept.1)
+          ( valid, (known.distinct-classes.ensures.ascending, known.distinct-classes.ensures.same)
+          , omega only (known.if-len-lt2.is, known.len-2.ensures.value)
+          , omega only (before.0, before.1, known.loop-i-test.is, known.len-4.ensures.value)
+          , before.2 );
+      told = valid;
+    }

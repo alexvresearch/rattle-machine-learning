@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Fit [multinomial naive Bayes](API.md#multinomial-naive-bayes)
+  on count data and inspect joint log scores in class order.
+
 - [Score sparse mixed rows](API.md#sparse-linear-scoring) with ridge
   or binary logistic coefficients. Save the model and its unscaled
   schema together using the existing mixed snapshot format.
