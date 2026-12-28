@@ -434,7 +434,7 @@ each timestamp and group intact, even for IDs repeated far apart.
 
 Pass exactly the first `plan.rows()` rows of features and targets to
 backtesting or search. The remainder can be empty. To require a separate
-holdout, reserve it first and run the planner on the development rows.
+holdout and plan the inner windows together, use `grouped_evaluation` below.
 A zero shift gives the same schedule or error as `new` followed by
 `with_groups`. A length mismatch, unsorted timestamps anywhere in the
 input, invalid window settings or no feasible prefix returns
@@ -454,6 +454,24 @@ Use only rows `[..cut]` for validation, model selection and refitting.
 Reserve `[cut..]` for final scoring. Check the development windows
 separately with `with_groups`. A legal holdout does not guarantee that
 the requested inner windows fit.
+
+On `main`, [`TimePlan::grouped_evaluation(&times, &ids, k, horizon, gap, max_train, earliest, latest)`](examples/grouped_time.rt)
+returns `(plan, outer)` for the latest cut that satisfies **both** the
+holdout and inner window constraints. The inclusive bounds are row
+indices with `0 < earliest <= latest < times.len()`. The horizon, gap and
+training cap apply to inner windows only. Invalid inputs and ranges
+without a compatible schedule return `Error::InvalidSplit`.
+
+- `outer.train()` contains rows `0..plan.rows()` in order. Select these
+  rows from your matrix or table and pass only `&y[..plan.rows()]` to
+  search. Search refits the winner on this entire development set.
+- `outer.test()` contains every remaining row in order. Select these
+  rows for prediction and compare with `&y[plan.rows()..]` after refitting.
+  There is always at least one outer test row.
+
+The [mixed classification test](tests/grouped_evaluation.rt) checks that
+changing only the outer labels leaves the selected candidate, validation
+scores and saved model bytes unchanged.
 
 | Call in `learning::selection` | Behavior |
 | --- | --- |

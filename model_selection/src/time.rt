@@ -139,10 +139,67 @@ impl TimePlan {
               ]
         }
     {
+        let plan = Self::grouped_until(timestamps, groups, k, horizon, gap, max_train, max_shift, timestamps.len())?;
+        Ok(plan)
+    }
+
+    /// Pick a nonempty outer test set and inner windows together. The first
+    /// test row must lie in earliest..=latest. Search and refit on train only.
+    pub fn grouped_evaluation<T: Ord>(
+        timestamps: &[T], groups: &[usize], k: usize, horizon: usize, gap: usize,
+        max_train: Option<usize>, earliest: usize, latest: usize,
+    ) -> Result<(Self, Split), Error>
+        ensures exact {
+            elim result [
+              | Err error ↦ (error ≡ InvalidSplit) × ((i : ℕ) (windows : _) →
+                  specs.Evaluation T-PartialEq.eq T-PartialOrd.partial_cmp timestamps.now groups.now
+                    k horizon gap max_train earliest latest i windows → ⊥)
+              | Ok pair ↦ specs.Evaluation T-PartialEq.eq T-PartialOrd.partial_cmp timestamps.now groups.now
+                    k horizon gap max_train earliest latest pair.0.rows pair.0.windows
+                  × ((i : ℕ) (windows : _) → pair.0.rows < i → i ≤ latest →
+                      specs.Prefix T-PartialEq.eq T-PartialOrd.partial_cmp timestamps.now groups.now
+                        k horizon gap max_train i windows → ⊥)
+              ]
+        }
+        ensures rows {
+            (pair : _) → result ≡ Ok pair →
+              (pair.1.train ≡ specs.ranged 0 pair.0.rows) × (pair.1.test ≡ specs.ranged pair.0.rows (length timestamps.now))
+              × (length pair.1.train ≡ pair.0.rows) × (0 < length pair.1.test)
+        }
+        ensures separate {
+            (pair : _) → result ≡ Ok pair → (i j a b : ℕ)
+              → get_elem? pair.1.train i ≡ Some a → get_elem? pair.1.test j ≡ Some b → a < b
+        }
+    {
+        if earliest == 0 || earliest > latest || latest >= timestamps.len() { return Err(Error::InvalidSplit); }
+        let limit = timestamps.len() - earliest;
+        let plan = Self::grouped_until(timestamps, groups, k, horizon, gap, max_train, limit, latest)?;
+        let outer = Split { train: numbers(0, plan.rows), test: numbers(plan.rows, timestamps.len()) };
+        Ok((plan, outer))
+    }
+
+    fn grouped_until<T: Ord>(
+        timestamps: &[T], groups: &[usize], k: usize, horizon: usize, gap: usize,
+        max_train: Option<usize>, max_shift: usize, latest: usize,
+    ) -> Result<Self, Error>
+        requires inside { latest ≤ length timestamps.now }
+        ensures exact {
+            elim result [
+              | Err error ↦ (error ≡ InvalidSplit) × ((i : ℕ) (windows : _) → i ≤ latest →
+                  specs.Shifted T-PartialEq.eq T-PartialOrd.partial_cmp timestamps.now groups.now
+                    k horizon gap max_train max_shift i windows → ⊥)
+              | Ok plan ↦ (plan.rows ≤ latest) × specs.Shifted T-PartialEq.eq T-PartialOrd.partial_cmp timestamps.now groups.now
+                    k horizon gap max_train max_shift plan.rows plan.windows
+                  × ((i : ℕ) (windows : _) → plan.rows < i → i ≤ latest →
+                      specs.Prefix T-PartialEq.eq T-PartialOrd.partial_cmp timestamps.now groups.now
+                        k horizon gap max_train i windows → ⊥)
+              ]
+        }
+    {
         if groups.len() != timestamps.len() || timestamps.is_empty() { return Err(Error::InvalidSplit); }
         // Reject disorder even in rows that might be left out of the plan.
         beginnings(timestamps)?;
-        let mut stop = timestamps.len();
+        let mut stop = latest;
         while stop > 0 && timestamps.len() - stop <= max_shift {
             if let Ok(plan) = Self::grouped_prefix(timestamps, groups, k, horizon, gap, max_train, stop) {
                 return Ok(plan);

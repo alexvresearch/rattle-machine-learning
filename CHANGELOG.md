@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Reserve a [grouped outer holdout](API.md#time-windows) while planning
+  validation windows with `TimePlan::grouped_evaluation`. It returns
+  separate development and final test indices for search and scoring.
+
 - Shift [chronological windows](API.md#time-windows) together with
   `TimePlan::grouped`. Choose a row limit for how far the last window
   may move back to keep timestamps and groups intact.

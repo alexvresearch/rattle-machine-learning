@@ -386,18 +386,24 @@ the first fit would see the same lot on day 3. The check then returns
 `Error::InvalidSplit`. It also rejects a lot spanning days 4 and 5
 because that would split it across the gap and test window.
 
-The example also reserves three more days for a final check. Lot 14
-appears on days 9 and 11. With allowed row indices 9 through 11,
-[`TimePlan::grouped_holdout`](../API.md#time-windows) moves the start
-back to row 9, keeping the intervening lot with it.
+The example adds days 9–11 to evaluate the selected model on new lots.
+Lot 14 appears on days 9 and 11. Start the holdout between row indices
+9 and 11, and require two usable inner windows before it.
 
-The example also tries all twelve rows with
-`TimePlan::grouped(&days, &lots, 2, 2, 1, None, 3)`. Ending the final
-window on day 11 would put lot 14 in two different windows. Ending on
-day 10 or 9 would leave part of that lot outside the plan. The latest
-valid end is day 8. The returned plan has nine rows because day 2 has
-two readings. The example prints each window’s training and test indices
-and compares them with the fixed schedule above.
+```rust
+let days = [1, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+let lots = [7, 8, 7, 9, 10, 11, 12, 13, 13, 14, 15, 14];
+let (checked, outer) = TimePlan::grouped_evaluation(&days, &lots, 2, 2, 1, None, 9, 11).unwrap();
+let cut = checked.rows();
+assert_eq!(outer.test(), &[9, 10, 11]);
+```
+
+Starting on day 10 or 11 would divide lot 14. With the cut on day 9,
+`outer.train()` gives the first nine rows, including both readings on
+day 2. The example uses these indices to select the development matrix,
+then passes the first nine yields and the inner plan to search.
+[Checking the outer cut alone](../API.md#time-windows) can give a later
+answer when an inner window splits a different group.
 
 Search sees only the nine earlier rows. Once results through day 8 are
 available, the refitted model predicts 88 for each held-out row. Its mean absolute

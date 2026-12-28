@@ -41,6 +41,7 @@ fn reference(times: &[usize], ids: &[usize], horizon: usize, gap: usize, cap: Op
     }
     edges.push(times.len());
     let mut expected = None;
+    let mut reserved = None;
     for end in 2 * horizon + gap + 1..edges.len() {
         if times.len() - edges[end] > limit { continue; }
         let mut valid = true;
@@ -51,7 +52,24 @@ fn reference(times: &[usize], ids: &[usize], horizon: usize, gap: usize, cap: Op
                 if !whole(ids, edges[edge]) { valid = false; }
             }
         }
-        if valid { expected = Some(end); }
+        if valid {
+            expected = Some(end);
+            if edges[end] < times.len() { reserved = Some(edges[end]); }
+        }
+    }
+    if limit > 0 {
+        let n = times.len();
+        let result = TimePlan::grouped_evaluation(times, ids, 2, horizon, gap, cap, n - limit, n - 1);
+        if let Some(cut) = reserved {
+            let (plan, outer) = result.unwrap();
+            assert_eq!(plan.rows(), cut);
+            let train: Vec<_> = (0..cut).collect();
+            let test: Vec<_> = (cut..n).collect();
+            assert_eq!(outer.train(), train.as_slice());
+            assert_eq!(outer.test(), test.as_slice());
+        } else {
+            assert_eq!(result.unwrap_err(), Error::InvalidSplit);
+        }
     }
     let result = TimePlan::grouped(times, ids, 2, horizon, gap, cap, limit);
     let Some(end) = expected else {
