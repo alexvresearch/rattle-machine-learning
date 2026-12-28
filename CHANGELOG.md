@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Fit [Gaussian naive Bayes](API.md#gaussian-naive-bayes) to continuous
+  measurements with a minimum variance for each class and feature.
+
 - Fit [multinomial naive Bayes](API.md#multinomial-naive-bayes)
   on count data and inspect joint log scores in class order.
 

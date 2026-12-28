@@ -1,0 +1,55 @@
+use learning::linear::GaussianNB;
+use learning::{Classifier, ClassifierModel, Error, Matrix};
+
+// Independent normal density in probability space.
+fn pdf(x: f64, mean: f64, variance: f64) -> f64 {
+    let d = x - mean;
+    (-d * d / (2. * variance)).exp() / (6.283185307179586 * variance).sqrt()
+}
+
+fn main() {
+    let train = Matrix::new(2, 1, vec![-2., 2.]).unwrap();
+    let model = GaussianNB::new(0.5).fit(&train, &[80, 9]).unwrap();
+    let test = Matrix::new(3, 1, vec![-1., 1., 0.]).unwrap();
+    assert_eq!(model.predict(&test).unwrap(), vec![80, 9, 9]);
+    assert_eq!(model.predict(&Matrix::new(0, 1, vec![]).unwrap()).unwrap(), vec![]);
+
+    // Class 8 has population variance 1 in x, while class 41 has 8/3.
+    // Its second feature is constant, and class 8's variance is 1e-20.
+    let x = Matrix::new(5, 2, vec![
+        4., 1., -1., 1e-10, 2., 1., 1., -1e-10, 6., 1.,
+    ]).unwrap();
+    let y = [41usize, 8, 41, 8, 41];
+    let config = GaussianNB::new(0.25);
+    let fitted = config.fit(&x, &y).unwrap();
+    assert_eq!(fitted.classes(), &[8, 41]);
+    let queries = Matrix::new(3, 2, vec![-1., 0.1, 4., 1., 2., -0.5]).unwrap();
+    for i in 0..queries.rows() {
+        let row = queries.row(i);
+        let scores = fitted.joint_log_scores(row).unwrap();
+        let a = 0.4 * pdf(row[0], 0., 1.) * pdf(row[1], 0., 0.25);
+        let b = 0.6 * pdf(row[0], 4., 8. / 3.) * pdf(row[1], 1., 0.25);
+        assert!((scores[0] - a.ln()).abs() < 1e-12);
+        assert!((scores[1] - b.ln()).abs() < 1e-12);
+    }
+    assert_eq!(fitted.predict(&queries).unwrap(), vec![8, 41, 8]);
+
+    let same = Matrix::new(4, 1, vec![3.; 4]).unwrap();
+    let prior = config.fit(&same, &[usize::MAX, 4, usize::MAX, usize::MAX]).unwrap();
+    assert_eq!(prior.predict(&same).unwrap(), vec![usize::MAX; 4]);
+    for floor in [0., -1., f64::NAN, f64::INFINITY] {
+        assert_eq!(GaussianNB::new(floor).fit(&x, &y).unwrap_err(), Error::InvalidParameter);
+    }
+    assert_eq!(config.fit(&x, &[7; 5]).unwrap_err(), Error::InvalidLabel);
+    assert_eq!(config.fit(&x, &[]).unwrap_err(), Error::LengthMismatch);
+    let invalid = Matrix::new(2, 1, vec![0., f64::NAN]).unwrap();
+    assert_eq!(config.fit(&invalid, &[1, 2]).unwrap_err(), Error::NonFinite);
+    assert_eq!(model.predict(&invalid).unwrap_err(), Error::NonFinite);
+    assert_eq!(model.joint_log_scores(&[f64::INFINITY]).unwrap_err(), Error::NonFinite);
+    assert_eq!(model.joint_log_scores(&[]).unwrap_err(), Error::FeatureMismatch);
+    assert_eq!(fitted.predict(&train).unwrap_err(), Error::FeatureMismatch);
+    let huge = Matrix::new(3, 1, vec![f64::MAX, -f64::MAX, 0.]).unwrap();
+    assert_eq!(config.fit(&huge, &[1, 1, 2]).unwrap_err(), Error::NonFinite);
+    assert_eq!(model.joint_log_scores(&[f64::MAX]).unwrap_err(), Error::NonFinite);
+    assert_eq!(model.predict(&huge).unwrap_err(), Error::NonFinite);
+}

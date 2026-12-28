@@ -11,9 +11,10 @@ from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite
 pub from Rattle.tables.specs use After, needs
 from Rattle.tables.specs use finite_fault, fit_fault, or_next, tabled, width_fault
 from Rattle.tables.types use Error, Matrix
-from Rattle.tables.types.Error use InvalidLabel, InvalidModel, InvalidParameter, NoConvergence, NonFinite, Shape, Singular
+from Rattle.tables.types.Error use FeatureMismatch, InvalidLabel, InvalidModel, InvalidParameter, NoConvergence, NonFinite, Shape, Singular
 from Rattle.linear_models.types use Balanced, BinaryTask, ClassWeights, Fixed, LogisticModel, LogisticRegression, Ridge, RidgeModel
 from Rattle.linear_models.types use multiclass-OneVsRestLogistic as OvR, multiclass-OneVsRestModel as OvRModel
+from Rattle.linear_models.types use gaussian-Group as Group, gaussian-GaussianNBModel as Gaussian
 use Rattle.counting.specs as counting
 use Rattle.numeric.specs as numbers
 from Rattle.tables.specs use first_fault, InTurn
@@ -658,3 +659,100 @@ abbrev pub BayesQuery : OvRModel → Matrix → Option Error → Type 0
 BayesQuery model x None = Nonnegative x.values × (multiclass_fault model x ≡ None)
 BayesQuery model x (Some error) = (width_fault model.width x ≡ Some error)
     ⊎ ((error ≡ InvalidParameter) × (Nonnegative x.values → ⊥)) ⊎ (multiclass_fault model x ≡ Some error)
+
+-- A class's population mean and centered variance in feature j.
+abbrev pub gaussian_residual : Float → ℕ → ℕ → Float → Float → Float
+gaussian_residual sum label actual value mean =
+    let delta = sub binary64 (number value) mean in
+    cond (eqb label actual) (add binary64 sum (mul binary64 delta delta)) sum
+
+abbrev pub squares_for : Matrix → List ℕ → ℕ → ℕ → Float → ℕ → Float
+squares_for x y label j mean zero = nought
+squares_for x y label j mean (suc i) =
+    gaussian_residual (squares_for x y label j mean i) label (get_or y i 0) (item (row_of x.width x.values i) j) mean
+
+abbrev pub variance : Matrix → List ℕ → ℕ → ℕ → Float → Float → Float
+variance x y label j mean n = div binary64 (squares_for x y label j mean x.height) n
+
+abbrev pub center : Matrix → List ℕ → ℕ → ℕ → Float → Float
+center x y label j n = div binary64 (feature x y label j nought x.height) n
+
+abbrev pub Moment : Matrix → List ℕ → ℕ → ℕ → Float → Float → (Float × Float) → Type 0
+Moment x y label j n floor pair =
+    (number pair.0 ≡ center x y label j n) × (is_finite pair.0 ≡ true)
+      × (v : Float) × (number v ≡ variance x y label j (center x y label j n) n)
+      × (is_finite v ≡ true) × (pair.1 ≡ cond (lt v floor) floor v)
+
+abbrev pub Unstable : Matrix → List ℕ → ℕ → ℕ → Float → Type 0
+Unstable x y label j n =
+    (a : Float) × (v : Float) × (number a ≡ center x y label j n)
+      × (number v ≡ variance x y label j (center x y label j n) n)
+      × ((is_finite a ≡ false) ⊎ (is_finite v ≡ false))
+
+abbrev pub Moments : Matrix → List ℕ → ℕ → Float → Float → List (Float × Float) → Type 0
+Moments x y label n floor moments =
+    (j : ℕ) (pair : Float × Float) → get_elem? moments j ≡ Some pair → Moment x y label j n floor pair
+
+abbrev pub GaussianGroup : Matrix → List ℕ → ℕ → Float → Group → Type 0
+GaussianGroup x y label floor group =
+    let n = float (counting.count label y) in
+    (length group.moments ≡ x.width) × LogRatio n (float (length y)) group.prior × (is_finite group.prior ≡ true)
+      × Moments x y label n floor group.moments
+
+abbrev pub BadGroup : Matrix → List ℕ → ℕ → Type 0
+BadGroup x y label =
+    let n = float (counting.count label y) in
+    ((v : Float) × LogRatio n (float (length y)) v × (is_finite v ≡ false))
+      ⊎ ((j : ℕ) × (j < x.width) × Unstable x y label j n)
+
+abbrev pub Groups : Matrix → List ℕ → Float → List ℕ → List Group → Type 0
+Groups x y floor classes groups =
+    (i : ℕ) (group : Group) → get_elem? groups i ≡ Some group → GaussianGroup x y (get_or classes i 0) floor group
+
+abbrev pub GaussianInputs : Float → Matrix → List ℕ → Type 0
+GaussianInputs floor x y = (fit_fault (length y) x ≡ None) × (is_finite floor ≡ true) × (le floor nought ≡ false)
+
+abbrev pub GaussianFit : Float → Matrix → List ℕ → Gaussian → Type 0
+GaussianFit floor x y model =
+    GaussianInputs floor x y × Classes model.classes y × (model.width ≡ x.width) × Groups x y floor model.classes model.groups
+
+abbrev pub GaussianFault : Float → Matrix → List ℕ → Option Error → Type 0
+GaussianFault floor x y None = GaussianInputs floor x y
+GaussianFault floor x y (Some error) =
+    (fit_fault (length y) x ≡ Some error)
+      ⊎ ((error ≡ InvalidParameter) × (GaussianInputs floor x y → ⊥))
+      ⊎ ((classes : List ℕ) × Classes classes y × (error ≡ InvalidLabel) × (length classes < 2))
+      ⊎ ((label : ℕ) × counting.Among label y × (error ≡ NonFinite) × BadGroup x y label)
+
+-- The rounded constant is log(2π). Standardize before squaring.
+abbrev pub density : Float → Float → (Float × Float) → Float
+density score value pair =
+    let z = div binary64 (sub binary64 (number value) (number pair.0)) (sqrt binary64 (number pair.1)) in
+    let normalizer = add binary64 (of_bits binary64 4610955881644080820) (number (core.log_model.ln64 pair.1)) in
+    sub binary64 score (mul binary64 half (add binary64 normalizer (mul binary64 z z)))
+
+abbrev pub joint : Group → List Float → ℕ → Float
+joint group row zero = number group.prior
+joint group row (suc j) = density (joint group row j) (item row j) (get_or group.moments j (nought, nought))
+
+abbrev pub GaussianScores : Gaussian → List Float → List Float → Type 0
+GaussianScores model row scores =
+    (i : ℕ) (group : Group) (score : Float) → get_elem? model.groups i ≡ Some group → get_elem? scores i ≡ Some score
+      → (is_finite score ≡ true) × (number score ≡ joint group row (length row))
+
+abbrev pub BadQuery : Gaussian → List Float → Error → Type 0
+BadQuery model row error =
+    ((error ≡ FeatureMismatch) × (length row ≡ model.width → ⊥)) ⊎ (finite_fault row ≡ Some error)
+      ⊎ ((error ≡ NonFinite) × (i : ℕ) × (group : Group) × (get_elem? model.groups i ≡ Some group)
+          × (value : Float) × (number value ≡ joint group row (length row)) × (is_finite value ≡ false))
+
+abbrev pub GaussianChoice : Gaussian → Matrix → ℕ → ℕ → Type 0
+GaussianChoice model x i label =
+    (scores : List Float) × GaussianScores model (row_of x.width x.values i) scores × (length scores ≡ length model.classes)
+      × (best : ℕ) × (best < length model.classes) × numbers.First numbers.smaller (item scores) (length model.classes) best
+      × (get_elem? model.classes best ≡ Some label)
+
+abbrev pub GaussianQuery : Gaussian → Matrix → Option Error → Type 0
+GaussianQuery model x None = width_fault model.width x ≡ None
+GaussianQuery model x (Some error) = (width_fault model.width x ≡ Some error)
+    ⊎ ((i : ℕ) × (i < x.height) × BadQuery model (row_of x.width x.values i) error)

@@ -2050,3 +2050,152 @@ bayes-impl-Classifier-for-MultinomialNB-fit-returns known =
           , before.2 );
       told = valid;
     }
+
+-- Centered second moments, accumulated in original row order.
+pub gaussian-variance-loop-i-preserved : goal.gaussian-variance-loop-i-preserved-goal
+gaussian-variance-loop-i-preserved known =
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let i = known.loop-i.i in
+    let j = known.args.j in
+    let label = known.args.label in
+    let mean = known.args.mean in
+    let actual = read y i known.element-y.value 0 known.element-y.is in
+    let value = read known.row.result.now j known.element-value.value numbers.zero known.element-value.is in
+    let next : known.i.result ≡ suc i = omega only known.i.is in
+    ( omega only (known.loop-i-test.is, known.rows.ensures.value, next)
+    , known.observe-sum.ensures.value
+        ∙ ap (λ it. specs.gaussian_residual it label known.element-y.value known.element-value.value mean) known.loop-i.invariant.1
+        ∙ ap₂ (λ a v. specs.gaussian_residual (specs.squares_for x y label j mean i) label a v mean)
+            (sym actual) (sym value ∙ ap (λ row. numbers.item row j) known.row.ensures.value)
+        ∙ ap (specs.squares_for x y label j mean) (sym next) )
+
+pub gaussian-group-loop-j-preserved : goal.gaussian-group-loop-j-preserved-goal
+gaussian-group-loop-j-preserved known =
+    let before = known.loop-j.invariant in
+    let pushed = known.push.ensures.value in
+    let pair = known.in_ok-moment.field-0 in
+    ( omega only (known.loop-j-test.is, known.cols-2.ensures.value, known.j.is)
+    , ap length pushed ∙ length-append known.loop-j.moments [ pair ] ∙ ap (◌+ 1) before.1 ∙ sym known.j.is
+    , λ k item at. elim (place-or known.loop-j.moments pair k item
+        (ap (λ it. get_elem? it k) (sym pushed) ∙ at)) [
+        | inl old ↦ before.2 k item old
+        | inr new ↦ rw (new.0 ∙ before.1, new.1) (known.moment.ensures.fitted pair known.in_ok-moment.is)
+        ] )
+
+pub gaussian-impl-Classifier-for-GaussianNB-fit-loop-i-preserved :
+    goal.gaussian-impl-Classifier-for-GaussianNB-fit-loop-i-preserved-goal
+gaussian-impl-Classifier-for-GaussianNB-fit-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let classes = known.distinct-classes.result in
+    let before = known.loop-i.invariant in
+    let model = known.in_ok-group.field-0 in
+    let element = ap (λ it. get_elem? it i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let label = read classes i known.element-value.value 0 element in
+    let pushed = known.push.ensures.value in
+    ( omega only (known.loop-i-test.is, known.len-4.ensures.value, known.i.is)
+    , ap length pushed ∙ length-append known.loop-i.groups [ model ] ∙ ap (◌+ 1) before.1 ∙ sym known.i.is
+    , λ k member at. elim (place-or known.loop-i.groups model k member
+        (ap (λ it. get_elem? it k) (sym pushed) ∙ at)) [
+        | inl old ↦ before.2 k member old
+        | inr new ↦ rw (new.0 ∙ before.1, new.1, label) (known.group.ensures.fitted model known.in_ok-group.is)
+        ] )
+
+pub gaussian-impl-Classifier-for-GaussianNB-fit-returns-in_err-group :
+    goal.gaussian-impl-Classifier-for-GaussianNB-fit-returns-in_err-group-goal
+gaussian-impl-Classifier-for-GaussianNB-fit-returns-in_err-group known =
+    let label = known.element-value.value in
+    let at = ap (λ it. get_elem? it known.loop-i.i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let among = (known.distinct-classes.ensures.same label).0 (known.loop-i.i, at) in
+    let bad = known.group.ensures.refused known.in_err-group.field-0 known.in_err-group.is in
+    record {
+      fitted = λ it is. absurd (grind only is);
+      told = inr (inr (inr (label, among, bad.0, bad.1)));
+    }
+
+pub gaussian-impl-Classifier-for-GaussianNB-fit-invariant_of-result :
+    goal.gaussian-impl-Classifier-for-GaussianNB-fit-invariant_of-result-goal
+gaussian-impl-Classifier-for-GaussianNB-fit-invariant_of-result known =
+    let before = known.loop-i.invariant in
+    record {
+      several = omega only (known.if-len-lt2.is, known.len-2.ensures.value);
+      paired = omega only (before.1, before.0, known.loop-i-test.is, known.len-4.ensures.value);
+      same = λ i model at. (before.2 i model at).0 ∙ sym known.cols.ensures.value;
+      sorted = known.distinct-classes.ensures.ascending;
+    }
+
+pub gaussian-joint-loop-j-preserved : goal.gaussian-joint-loop-j-preserved-goal
+gaussian-joint-loop-j-preserved known =
+    let j = known.loop-j.j in
+    let row = known.args.row.now in
+    let group = known.args.group.now in
+    let value = read row j known.element-row.value numbers.zero known.element-row.is in
+    let entry = ap (λ it. get_elem? it j) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let pair = read group.moments j known.element-value.value (numbers.zero, numbers.zero) entry in
+    let next : known.j.result ≡ suc j = omega only known.j.is in
+    ( omega only (known.loop-j-test.is, known.len.ensures.value, next)
+    , known.density-score.ensures.value
+        ∙ ap (λ it. specs.density it known.element-row.value known.element-value.value) known.loop-j.invariant.1
+        ∙ ap₂ (specs.density (specs.joint group row j)) (sym value) (sym pair)
+        ∙ ap (specs.joint group row) (sym next) )
+
+pub gaussian-impl-GaussianNBModel-joint_log_scores-loop-i-preserved :
+    goal.gaussian-impl-GaussianNBModel-joint_log_scores-loop-i-preserved-goal
+gaussian-impl-GaussianNBModel-joint_log_scores-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let before = known.loop-i.invariant in
+    let pushed = known.push.ensures.value in
+    let score = known.joint-score.result in
+    let entry = ap (λ it. get_elem? it i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    ( omega only (known.loop-i-test.is, known.len-3.ensures.value, known.i.is)
+    , ap length pushed ∙ length-append known.loop-i.scores [ score ] ∙ ap (◌+ 1) before.1 ∙ sym known.i.is
+    , λ k group value col at. elim (place-or known.loop-i.scores score k value
+        (ap (λ it. get_elem? it k) (sym pushed) ∙ at)) [
+        | inl old ↦ before.2 k group value col old
+        | inr new ↦
+            let here = new.0 ∙ before.1 in
+            let same : group ≡ known.element-value.value = grind only (here, entry, col) in
+            rw (same, new.1)
+              (sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is, known.joint-score.ensures.value)
+        ] )
+
+pub gaussian-impl-ClassifierModel-for-GaussianNBModel-predict-loop-i-preserved :
+    goal.gaussian-impl-ClassifierModel-for-GaussianNBModel-predict-loop-i-preserved-goal
+gaussian-impl-ClassifierModel-for-GaussianNBModel-predict-loop-i-preserved known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let scores = known.in_ok-scores.field-0 in
+    let i = known.loop-i.i in
+    let before = known.loop-i.invariant in
+    let best = known.largest.result in
+    let label = known.element-value.value in
+    let facts = known.joint_log_scores-scores.ensures in
+    let size = facts.long scores known.in_ok-scores.is in
+    let long = ap length known.deref-2.ensures.value ∙ size in
+    let exact = subst (λ row. specs.GaussianScores self row scores) known.row.ensures.value
+      (facts.exact scores known.in_ok-scores.is) in
+    let chosen : specs.GaussianChoice self x i label =
+      ( scores, exact, size, best, subst (λ it. best < it) long known.largest.ensures.inside
+      , rw (sym long, sym known.deref-2.ensures.value) known.largest.ensures.first
+      , ap (λ it. get_elem? it best) (sym known.deref.ensures.value) ∙ known.element-value.is ) in
+    record {
+      inside = omega only (known.loop-i-test.is, known.rows-2.ensures.value, known.i.is);
+      long = ap length known.push.ensures.value ∙ length-append known.loop-i.out [ label ] ∙ ap (◌+ 1) before.long ∙ sym known.i.is;
+      done = λ j less.
+        subst (λ it. specs.GaussianChoice self x j (get_or it j 0)) (sym known.push.ensures.value)
+          (grow 0 (specs.GaussianChoice self x) known.loop-i.out i label before.long before.done chosen j (omega only (less, known.i.is)));
+    }
+
+pub gaussian-GaussianNBModel-impl-Clone-clone-invariant_of-result :
+    goal.gaussian-GaussianNBModel-impl-Clone-clone-invariant_of-result-goal
+gaussian-GaussianNBModel-impl-Clone-clone-invariant_of-result known =
+    let classes : known.clone.result ≡ known.args.self.now.classes = all_equal same-number _ _ known.clone.ensures.value in
+    let groups : known.clone-2.result ≡ known.args.self.now.groups =
+      all_equal (clone-equality contracts.gaussian-Group-impl-Clone-members.exact refl) _ _ known.clone-2.ensures.value in
+    let before = known.ranges.self-invariant in
+    record {
+      several = rw classes before.several;
+      paired = rw (groups, classes) before.paired;
+      same = rw (groups, known.clone-3.ensures.value) before.same;
+      sorted = rw classes before.sorted;
+    }

@@ -1,0 +1,184 @@
+//! Gaussian naive Bayes for dense, continuous measurements.
+use crate::{Float, all_finite, bayes, count, float};
+use numeric::{largest, plain};
+use tables::{Classifier, ClassifierModel, Error, Matrix};
+
+ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.tables.specs as faults };
+ghost { use Rattle.counting.specs as counts };
+ghost { from Rattle.tables.types use FeatureMismatch, NonFinite };
+ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use get_elem?, length, get_or };
+ghost { from std.Bool use false, true };
+ghost { from std.Logic use ◌⊎◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// The floor is an absolute lower bound on each population variance.
+#[derive(Clone, Debug, Drop)]
+pub struct GaussianNB {
+    floor: f64,
+}
+
+impl GaussianNB {
+    pub fn new(variance_floor: f64) -> Self
+        ensures { result.floor ≡ variance_floor }
+    { Self { floor: variance_floor } }
+}
+
+#[derive(Clone, Debug, Drop)]
+struct Group {
+    prior: f64,
+    moments: Vec<(f64, f64)>,
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct GaussianNBModel {
+    classes: Vec<usize>,
+    groups: Vec<Group>,
+    width: usize,
+    ghost several: { 1 < length classes },
+    ghost paired: { length groups ≡ length classes },
+    ghost same: { (c : ℕ) (group : _) → get_elem? groups c ≡ Some group → length group.moments ≡ width },
+    ghost sorted: { counts.Ascending classes },
+}
+
+fn observe(sum: Float, label: usize, actual: usize, value: f64, mean: Float) -> Float
+    ensures { result ≡ specs.gaussian_residual sum label actual value mean }
+{
+    if label != actual { return sum; }
+    let delta = float(value) - mean;
+    sum + delta * delta
+}
+
+/// A centered second pass avoids subtracting two large raw moments.
+fn variance(x: &Matrix, y: &[usize], label: usize, j: usize, mean: Float, n: Float) -> Float
+    requires paired { length y.now ≡ x.now.height }
+    requires inside { j < x.now.width }
+    ensures { result ≡ specs.variance x.now y.now label j mean n }
+{
+    let mut sum = float(0.0);
+    let mut i = 0usize;
+    while i < x.rows() {
+        sum = observe(sum, label, y[i], x.row(i)[j], mean);
+        i += 1;
+    }
+    sum / n
+}
+
+fn moment(x: &Matrix, y: &[usize], label: usize, j: usize, n: Float, floor: f64) -> Result<(f64, f64), Error>
+    requires paired { length y.now ≡ x.now.height }
+    requires inside { j < x.now.width }
+    ensures fitted { (it : _) → result ≡ Ok it → specs.Moment x.now y.now label j n floor it }
+    ensures refused { (error : _) → result ≡ Err error → (error ≡ NonFinite) × specs.Unstable x.now y.now label j n }
+{
+    let mean = bayes::feature(x, y, label, j, 0.0) / n;
+    let spread = plain(variance(x, y, label, j, mean, n));
+    let center = plain(mean);
+    if !center.is_finite() || !spread.is_finite() { return Err(Error::NonFinite); }
+    Ok((center, if spread < floor { floor } else { spread }))
+}
+
+fn group(x: &Matrix, y: &[usize], label: usize, floor: f64) -> Result<Group, Error>
+    requires paired { length y.now ≡ x.now.height }
+    ensures fitted { (it : _) → result ≡ Ok it → specs.GaussianGroup x.now y.now label floor it }
+    ensures refused { (error : _) → result ≡ Err error → (error ≡ NonFinite) × specs.BadGroup x.now y.now label }
+{
+    let n = count(counting::class_counts(y, y, label).0);
+    let prior = bayes::log_ratio(n, count(y.len()));
+    if !prior.is_finite() { return Err(Error::NonFinite); }
+    let mut moments = Vec::with_capacity(x.cols());
+    let mut j = 0usize;
+    while j < x.cols() {
+        moments.push(moment(x, y, label, j, n, floor)?);
+        j += 1;
+    }
+    Ok(Group { prior, moments })
+}
+
+impl Classifier for GaussianNB {
+    type Model = GaussianNBModel;
+    ghost fits = { λ self x y model. specs.GaussianFit self.floor x y model };
+    ghost refuses = { λ self x y fault. specs.GaussianFault self.floor x y fault };
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<GaussianNBModel, Error> {
+        x.check_fit(y.len())?;
+        if !self.floor.is_finite() || self.floor <= 0.0 { return Err(Error::InvalidParameter); }
+        let classes = counting::distinct(y);
+        if classes.len() < 2 { return Err(Error::InvalidLabel); }
+        let mut groups = Vec::with_capacity(classes.len());
+        let mut i = 0usize;
+        while i < classes.len() {
+            groups.push(group(x, y, classes[i], self.floor)?);
+            i += 1;
+        }
+        Ok(GaussianNBModel { classes, groups, width: x.cols() })
+    }
+}
+
+fn density(score: Float, value: f64, moment: (f64, f64)) -> Float
+    ensures { result ≡ specs.density score value moment }
+{
+    let z = (float(value) - float(moment.0)) / float(moment.1).sqrt();
+    let log_tau = float(1.8378770664093453);
+    score - float(0.5) * (log_tau + float(moment.1.ln()) + z * z)
+}
+
+fn joint(group: &Group, row: &[f64]) -> f64
+    requires paired { length row.now ≡ length group.now.moments }
+    ensures { numbers.number result ≡ specs.joint group.now row.now (length row.now) }
+{
+    let mut score = float(group.prior);
+    let mut j = 0usize;
+    while j < row.len() {
+        score = density(score, row[j], group.moments[j]);
+        j += 1;
+    }
+    plain(score)
+}
+
+impl GaussianNBModel {
+    pub fn classes(&self) -> &[usize]
+        ensures { result.now ≡ self.now.classes }
+    { &self.classes }
+
+    /// Log prior plus the sum of Gaussian log densities, in class order.
+    pub fn joint_log_scores(&self, row: &[f64]) -> Result<Vec<f64>, Error>
+        ensures exact { (it : _) → result ≡ Ok it → specs.GaussianScores self.now row.now it }
+        ensures long { (it : _) → result ≡ Ok it → length it ≡ length self.now.classes }
+        ensures refused { (error : _) → result ≡ Err error → specs.BadQuery self.now row.now error }
+    {
+        if row.len() != self.width { return Err(Error::FeatureMismatch); }
+        if !all_finite(row) { return Err(Error::NonFinite); }
+        let mut scores = Vec::with_capacity(self.groups.len());
+        let mut i = 0usize;
+        while i < self.groups.len() {
+            let score = joint(&self.groups[i], row);
+            if !score.is_finite() { return Err(Error::NonFinite); }
+            scores.push(score);
+            i += 1;
+        }
+        Ok(scores)
+    }
+}
+
+impl ClassifierModel for GaussianNBModel {
+    ghost predicts = {
+        λ self x labels.
+        (i : ℕ) → i < x.height → specs.GaussianChoice self x i (get_or labels i 0)
+    };
+    ghost refuses = { specs.GaussianQuery };
+
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
+        x.check_width(self.width)?;
+        let mut out = Vec::with_capacity(x.rows());
+        let mut i = 0usize;
+        while i < x.rows() {
+            let scores = self.joint_log_scores(x.row(i))?;
+            out.push(self.classes[largest(&scores)]);
+            i += 1;
+        }
+        Ok(out)
+    }
+}

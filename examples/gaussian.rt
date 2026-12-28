@@ -1,0 +1,19 @@
+//! Classify parts by two measurements in millimeters.
+use learning::linear::GaussianNB;
+use learning::{Classifier, ClassifierModel, Matrix};
+
+fn main() {
+    let parts = Matrix::new(4, 2, vec![
+        10., 3.,  15., 4.,  11., 3.,  14., 4.,
+    ]).unwrap();
+    // The second reading is constant within each class. Use a 0.1 mm
+    // minimum standard deviation, squared for the variance parameter.
+    let model = GaussianNB::new(0.01).fit(&parts, &[120, 305, 120, 305]).unwrap();
+    let batch = Matrix::new(2, 2, vec![14.3, 4.1, 10.1, 3.0]).unwrap();
+    let predicted = model.predict(&batch).unwrap();
+    assert_eq!(predicted, vec![305, 120]);
+    for i in 0..batch.rows() {
+        let scores = model.joint_log_scores(batch.row(i)).unwrap();
+        println!("part {} with log scores {:?} for {:?}", predicted[i], scores, model.classes());
+    }
+}

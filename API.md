@@ -283,6 +283,34 @@ two observed labels or fitting returns `Error::InvalidLabel`.
 Nonfinite inputs, parameters or scores return `Error::NonFinite`.
 The model takes dense rows and has no snapshot format.
 
+### Gaussian naive Bayes
+
+On `main`, use `learning::linear::GaussianNB::new(variance_floor)` for
+continuous measurements. Fit with `Classifier` and predict with
+`ClassifierModel`. The [parts example](examples/gaussian.rt) uses
+a minimum standard deviation of 0.1 mm, so it passes a variance floor
+of 0.01 mm².
+
+Each class gets the fraction of training rows with its label as its prior.
+For each feature in that class, fitting computes the mean and then the sum
+of squared deviations from the mean divided by the **class row count**.
+The stored variance is the larger of this population variance and the
+specified floor. The floor is absolute, in squared feature units. A constant
+feature or a class with just one observation uses the floor.
+
+`classes()` lists the observed IDs in increasing order.
+`joint_log_scores(&row)` returns one score in that order per class.
+Each score starts with the natural log of the prior and adds the Gaussian
+log density of each measurement using that class's mean and variance.
+`predict` picks the largest score. Exact ties go to the lowest ID.
+
+- A zero, negative or nonfinite floor returns `Error::InvalidParameter`.
+- Fewer than two labels in a nonempty training set returns `Error::InvalidLabel`.
+- A wrong row width returns `Error::FeatureMismatch`. Nonfinite inputs,
+  overflow in the fitted moments and nonfinite scores return `Error::NonFinite`.
+
+The model uses dense inputs and has no snapshot format.
+
 ### Decision trees
 
 [learning::tree](tree_models/src/lib.rt) exports `DecisionTreeClassifier::new(max_depth)`
