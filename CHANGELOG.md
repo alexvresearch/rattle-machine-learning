@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Collect [out-of-bag regression predictions](API.md#out-of-bag-regression)
+  with `RandomForestRegressor::fit_tree_oob`. Reuse each fitted tree to
+  assemble the final forest.
+
 - [Forecast orders in a new process](docs/README.md#forecast-orders-in-a-new-process)
   from a saved ridge model. The example aligns counts by ID and checks
   the same error report with one, two and four workers.

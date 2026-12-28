@@ -5576,3 +5576,86 @@ boosting-impl-RegressorModel-for-GradientBoostingModel-predict-returns known =
       predicted = λ it is. subst (specs.boost_predicts model x) (let same : values ≡ it = grind only is in same) predicted;
       told = after-clean {rest = specs.prediction_status model x} _ None clean (values, predicted);
     }
+
+-- Before clearing the sampled positions, every row has a tree answer.
+pub forest-omitted-loop-i-preserved : goal.forest-omitted-loop-i-preserved-goal
+forest-omitted-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let pushed = known.push.ensures.value in
+    let values = known.loop-i.votes in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let height = known.rows-2.ensures.value in
+    let nodes = known.args.tree.now.tree.nodes in
+    let rows = numbers.row_of known.args.x.now.width known.args.x.now.values in
+    ( omega only (next, test, height)
+    , ap length pushed ∙ snoc-long values _ ∙ ap (λ it. it + 1) before.1 ∙ sym next
+    , λ i less.
+        ( (λ absent. elim (last-or i known.loop-i.i (subst (λ it. i < it) next less)) [
+          | inl old ↦
+              let long = before.1 in
+              let yes = (before.2 i old).0 absent in
+              ( yes.0, ap (λ it. get_or it i None) pushed ∙ get-early values _ i None (omega only (old, long)) ∙ yes.1, yes.2 )
+          | inr here ↦
+              ( known.value.result
+              , ap (λ it. get_or it i None) pushed ∙ get-last values _ i None (here ∙ sym before.1)
+              , subst (λ row. specs.Reached nodes row known.value.result)
+                  (known.row.ensures.value ∙ ap rows (sym here)) known.value.ensures.value )
+          ])
+        , λ k under at. absurd (omega only under) ) )
+
+-- Duplicates clear the same position. Every other position is unchanged.
+pub forest-omitted-loop-j-preserved : goal.forest-omitted-loop-j-preserved-goal
+forest-omitted-loop-j-preserved known =
+    let before = known.loop-j.invariant in
+    let j = known.loop-j.j in
+    let next = known.j.is in
+    let rows = known.args.rows.now in
+    let votes = known.loop-j.votes in
+    let r = known.element-rows.value in
+    let at = known.element-rows.is in
+    let put : known.borrow-deref_mut.new ≡ set votes r None =
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it r None) known.deref_mut.ensures.before in
+    let inside = subst (λ it. r < length it) known.deref_mut.ensures.before
+      (at_bound known.deref_mut.result.old r known.element-value.is) in
+    ( omega only (at_bound rows j at, next)
+    , ap length put ∙ length-set votes r None ∙ before.1
+    , λ i less. elim (same_or_not r i) [
+      | inl same ↦
+          ( (λ absent. absurd (absent j (omega only next) (at ∙ ap Some same)))
+          , λ k under seen. ap (λ it. get_or it i None) put ∙ ap (λ it. get_or (set votes r None) it None) (sym same)
+              ∙ get_or-set_same votes r None None inside )
+      | inr apart ↦
+          let unchanged = ap (λ it. get_or it i None) put ∙ get_or-set-ne votes r i None None apart in
+          let old = before.2 i less in
+          ( (λ absent.
+              let yes = old.0 (λ k under. absent k (omega only (under, next))) in
+              (yes.0, unchanged ∙ yes.1, yes.2))
+          , λ k under seen. unchanged ∙ elim (last-or k j (subst (λ it. k < it) next under)) [
+              | inl prior ↦ old.1 k prior seen
+              | inr here ↦
+                  let clash : Some r ≡ Some i = sym at ∙ ap (get_elem? rows) (sym here) ∙ seen in
+                  absurd (apart (grind only clash))
+              ] )
+      ] )
+
+-- Use a single sample witness for both the fitted tree and the omissions.
+pub forest-impl-RandomForestRegressor-fit_tree_oob-returns-clause-votes :
+    goal.forest-impl-RandomForestRegressor-fit_tree_oob-returns-clause-votes-goal
+forest-impl-RandomForestRegressor-fit_tree_oob-returns-clause-votes known it is =
+    let x = known.args.x.now in
+    let sample = known.in_ok-sample.field-0 in
+    let there = known.in_ok-sample.is in
+    let facts = known.sample-sample.ensures in
+    let set = known.with_min_samples_leaf.ensures.value in
+    let tree : known.fit_sample-tree.result ≡ it.0.tree = grind only is in
+    let votes : known.omitted-votes.result ≡ it.1 = grind only is in
+    let rows : known.deref.result.now ≡ sample.rows =
+      known.deref.ensures.value ∙ all_equal same-number _ _ known.clone-rows.ensures.value in
+    ( ap length (sym votes) ∙ known.omitted-votes.ensures.long
+    , sample.rows, sample.max_features, sample.draws.field-0
+    , (facts.set sample there).0, facts.drawn sample there
+    , subst (λ width. specs.Tries (λ n. n ≡ width) known.args.self.now.options.features sample.max_features)
+        known.cols.ensures.value (facts.tried sample there)
+    , rw (set.0, known.new.ensures.value.0, set.1, tree) at known.fit_sample-tree.ensures.grown
+    , rw (rows, tree, votes) at known.omitted-votes.ensures.votes )

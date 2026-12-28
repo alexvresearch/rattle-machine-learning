@@ -1098,3 +1098,12 @@ read_forest read kind bytes =
 abbrev pub forest_refuses : {M : Type 0} → (List M → Type 0) → Option (List M) → Option Error → Type 0
 forest_refuses Good None fault = fault ≡ Some InvalidModel
 forest_refuses Good (Some trees) fault = Unless (Good trees) InvalidModel fault
+
+-- After clearing the first n draws, every sampled row is absent. Every
+-- other row has the value of the leaf it reaches in this same tree.
+abbrev pub Oob : Matrix → List (Node Float) → List ℕ → ℕ → ℕ → List (Option Float) → Type 0
+Oob x nodes rows n height votes =
+    (i : ℕ) → i < height →
+      (((k : ℕ) → k < n → get_elem? rows k ≡ Some i → ⊥)
+        → (v : Float) × (get_or votes i None ≡ Some v) × Reached nodes (numbers.row_of x.width x.values i) v)
+      × ((k : ℕ) → k < n → get_elem? rows k ≡ Some i → get_or votes i None ≡ None)

@@ -242,6 +242,28 @@ Assembly checks options, indices, feature widths and class alignment, then
 combines trees in index order. It cannot verify that the data were identical.
 Individual `fit_tree` calls do not share the batch rank cache.
 
+#### Out-of-bag regression
+
+On `main`, `RandomForestRegressor::fit_tree_oob(x, y, i)` returns
+`Result<(IndexedTree<RegressionTree>, Vec<Option<f64>>), Error>`.
+The job goes to `assemble` like a regular `fit_tree` result. The vector
+has one entry per training row in input order. Each sampled row gets
+`None`, even if the bootstrap sample includes it several times. Every
+omitted row gets `Some(value)` from the leaf it reaches in that tree.
+With `with_bootstrap(false)`, all entries are `None`.
+
+The method validates the same inputs as `fit_tree`, including a finite
+target per training row and an index below `n_trees()`. It retains the
+draws while fitting, predicts the training batch and clears the sampled
+positions. Allow extra memory proportional to the row count per active
+tree. Snapshots omit both draws and votes.
+
+The [example](examples/out_of_bag.rt) averages available votes in tree
+index order and keeps a count for each row. Zero votes leave the estimate
+missing. When measuring error, report coverage and score only covered
+rows. Use a separate evaluation split for decisions that require unseen
+groups or future periods.
+
 ### Gradient boosting
 
 [learning::boosting](tree_models/src/boosting.rt) is available on `main`

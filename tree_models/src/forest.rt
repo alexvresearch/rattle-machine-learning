@@ -489,6 +489,38 @@ impl RandomForestRegressor {
         Ok(IndexedTree { options: self.options, index, tree })
     }
 
+    /// Fit one indexed member and predict training rows omitted by its draws.
+    /// A sampled row has no vote, even when drawn several times.
+    pub fn fit_tree_oob(&self, x: &Matrix, y: &[f64], index: usize)
+        -> Result<(IndexedTree<RegressionTree>, Vec<Option<f64>>), Error>
+        ensures placed { (it : _) → result ≡ Ok it → (it.0.options ≡ self.now.options) × (it.0.index ≡ index) × (index < self.now.options.n) }
+        ensures votes {
+            (it : _) → result ≡ Ok it → (length it.1 ≡ x.now.height)
+              × (rows : List ℕ) × (tried : ℕ) × (state : ℕ) × (0 < self.now.options.leaf)
+              × specs.Drawn self.now.options.bootstrap x.now.height (specs.tree_state self.now.options.seed index) rows state
+              × specs.Tries (λ n. n ≡ x.now.width) self.now.options.features tried
+              × specs.MeanTree x.now.width x.now.values self.now.options.depth self.now.options.leaf tried y.now rows state it.0.tree.tree
+              × specs.Oob x.now it.0.tree.tree.nodes rows (length rows) x.now.height it.1
+        }
+        ensures told {
+            elim result [
+              | Err error ↦ faults.or_next (faults.fit_fault (length y.now) x.now)
+                  (faults.or_next (faults.finite_fault y.now) (specs.member_fault self.now.options x.now.width index)) ≡ Some error
+              | Ok _ ↦ faults.or_next (faults.fit_fault (length y.now) x.now)
+                  (faults.or_next (faults.finite_fault y.now) (specs.member_fault self.now.options x.now.width index)) ≡ None
+              ]
+        }
+    {
+        x.check_fit(y.len())?;
+        if !finite(y) { return Err(Error::NonFinite); }
+        let sample = self.options.sample(x, index, x.cols())?;
+        let rows = sample.rows.clone();
+        let tree = DecisionTreeRegressor::new(self.options.depth)
+            .with_min_samples_leaf(self.options.leaf).fit_sample(x, y, sample, &mut Orders::single());
+        let votes = omitted(&tree, x, &rows);
+        Ok((IndexedTree { options: self.options, index, tree }, votes))
+    }
+
     /// Assemble one matching job per tree index, in any completion order.
     pub fn assemble(&self, jobs: Vec<Result<IndexedTree<RegressionTree>, Error>>)
         -> Result<RegressionForest, Error>
@@ -607,4 +639,25 @@ impl RegressorModel for RegressionForest {
         }
         Ok(values)
     }
+}
+
+/// First predict each row, then clear every sampled position in linear time.
+fn omitted(tree: &RegressionTree, x: &Matrix, rows: &[usize]) -> Vec<Option<f64>>
+    requires wide { x.now.width ≡ length tree.now.tree.importances }
+    requires inside { specs.Below x.now.height rows.now }
+    ensures long { length result ≡ x.now.height }
+    ensures votes { specs.Oob x.now tree.now.tree.nodes rows.now (length rows.now) x.now.height result }
+{
+    let mut votes = Vec::with_capacity(x.rows());
+    let mut i = 0usize;
+    while i < x.rows() {
+        votes.push(Some(tree.value(x.row(i))));
+        i += 1;
+    }
+    let mut j = 0usize;
+    while j < rows.len() {
+        votes[rows[j]] = None;
+        j += 1;
+    }
+    votes
 }

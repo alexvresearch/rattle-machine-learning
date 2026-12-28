@@ -1,0 +1,56 @@
+use learning::forest::RandomForestRegressor;
+use learning::persistence::Snapshot;
+use learning::{Error, Matrix, Regressor, RegressorModel};
+
+fn main() {
+    let one = Matrix::new(1, 1, vec![2.0]).unwrap();
+    let (_, votes) = RandomForestRegressor::new(1).fit_tree_oob(&one, &[5.0], 0).unwrap();
+    assert_eq!(votes, vec![None]);
+
+    // Independently generated SplitMix64 draws for seed 42, reduced modulo 8.
+    // A depth-zero leaf returns the draw mean, including repeated rows.
+    let draws = [
+        [4usize, 5, 2, 0, 1, 7, 4, 6],
+        [3, 7, 4, 6, 5, 1, 7, 7],
+        [1, 0, 3, 0, 6, 2, 5, 3],
+        [1, 2, 5, 4, 0, 0, 2, 7],
+    ];
+    let y = [0., 1., 2., 3., 4., 5., 6., 7.];
+    let x = Matrix::new(8, 1, y.to_vec()).unwrap();
+    for depth in [0usize, 3] {
+        let config = RandomForestRegressor::new(4).with_seed(42).with_max_depth(depth);
+        let serial = config.fit(&x, &y).unwrap();
+        let mut jobs = Vec::new();
+        let mut counts = vec![0usize; 8];
+        let mut sums = vec![0.; 8];
+        for t in (0..4).rev() {
+            let (job, votes) = config.fit_tree_oob(&x, &y, t).unwrap();
+            let expected = serial.trees()[t].predict(&x).unwrap();
+            let mut mean = 0.;
+            for &row in &draws[t] { mean += y[row] / 8.; }
+            assert_eq!(votes.len(), 8);
+            for i in 0..8 {
+                let mut sampled = false;
+                for &row in &draws[t] { if i == row { sampled = true; } }
+                if sampled {
+                    assert_eq!(votes[i], None);
+                } else {
+                    let value = votes[i].unwrap();
+                    assert_eq!(value, expected[i]);
+                    if depth == 0 { assert!((value - mean).abs() < 1e-12); }
+                    counts[i] += 1;
+                    sums[i] += value;
+                }
+            }
+            jobs.push(Ok(job));
+        }
+        assert_eq!(counts, vec![1, 0, 1, 2, 1, 0, 1, 1]);
+        if depth == 0 { assert!((sums[3] / 2. - 3.125).abs() < 1e-12); }
+        assert_eq!(config.assemble(jobs).unwrap().to_bytes(), serial.to_bytes());
+    }
+    let full = RandomForestRegressor::new(1).with_bootstrap(false);
+    assert_eq!(full.fit_tree_oob(&x, &y, 0).unwrap().1, vec![None; 8]);
+    assert_eq!(full.fit_tree_oob(&x, &y, 1).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(full.fit_tree_oob(&x, &[], 0).unwrap_err(), Error::LengthMismatch);
+    assert_eq!(full.fit_tree_oob(&one, &[f64::INFINITY], 0).unwrap_err(), Error::NonFinite);
+}

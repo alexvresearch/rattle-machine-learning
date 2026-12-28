@@ -1,0 +1,32 @@
+//! Estimate training-row predictions using only trees that missed that row.
+use learning::forest::RandomForestRegressor;
+use learning::{Matrix, RegressorModel};
+
+fn main() {
+    let x = Matrix::new(8, 1, vec![1., 2., 3., 4., 5., 6., 7., 8.]).unwrap();
+    let y = [6., 10., 9., 13., 15., 14., 16., 17.];
+    let config = RandomForestRegressor::new(4).with_seed(42);
+    let mut jobs = Vec::new();
+    let mut counts = vec![0usize; x.rows()];
+    let mut estimates = vec![None; x.rows()];
+    for t in 0..config.n_trees() {
+        let (job, votes) = config.fit_tree_oob(&x, &y, t).unwrap();
+        jobs.push(Ok(job));
+        for i in 0..x.rows() {
+            if let Some(value) = votes[i] {
+                counts[i] += 1;
+                let old = estimates[i].unwrap_or(value);
+                estimates[i] = Some(old + (value - old) / counts[i] as f64);
+            }
+        }
+    }
+    assert_eq!(counts, vec![1, 0, 1, 2, 1, 0, 1, 1]);
+    assert_eq!(estimates[1], None);
+    assert_eq!(estimates[5], None);
+    println!("out-of-bag counts {:?}, estimates {:?}", counts, estimates);
+
+    // The indexed jobs also supply the final predictor without a second fit.
+    let model = config.assemble(jobs).unwrap();
+    let batch = Matrix::new(2, 1, vec![1.5, 5.5]).unwrap();
+    println!("full forest {:?}", model.predict(&batch).unwrap());
+}
