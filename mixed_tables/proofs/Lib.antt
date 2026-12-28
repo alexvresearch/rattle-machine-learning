@@ -8,7 +8,7 @@ use Rattle.std.contracts {𝓁} as text-copies
 use Rattle.mixed_tables.specs as specs
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.core.specs.Traits.Clone use all_equal, IsEquality
 pub mod Layout
@@ -53,10 +53,11 @@ use Rattle.scaling.specs as scaling
 use Rattle.wire.specs as wire
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
 from RattleLanguage.Options use is_some
-from native.List use drop, drop_of_length-le, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, set, take
+from native.List use get_elem?-eq-get_or, drop, drop_of_length-le, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, set, take
 from std.Bool use Bool, beq, cond, false, true, ◌&&◌
 from native.Bool use ltb
-from RattleIeee.Float use Float
+from RattleIeee.Float use Float, binary64
+from RattleIeee.Arithmetic use add, mul
 from std.List use append-nil, append_assoc, List, [], ◌∷◌, ◌++◌, Permᴰ
 from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
 from std.Option use none, some
@@ -2869,3 +2870,50 @@ schema-impl-MixedSchema-2-sparse_row-loop-c-preserved known =
                   omega only (inside, total, start, room.1, end) )
           ];
     }
+
+-- Accumulate only present fields, preserving the fitted coefficient order.
+pub sparse-add_field-returns : goal.sparse-add_field-returns-goal
+sparse-add_field-returns known =
+    let total = known.args.total in
+    let weights = known.args.weights.now in
+    elim known.match-field.branch [
+      | inl way ↦
+          let j = way.in-Some.field-0.0 in
+          let at = way.element-weights.is in
+          let cell = some-same (sym at ∙ get_elem?-eq-get_or weights numbers.zero (at_bound weights j at)) in
+          way.value-is
+            ∙ ap (add binary64 total) (ap₂ (mul binary64) way.new.ensures.value
+                (way.new-in-Some.ensures.value ∙ ap numbers.number cell))
+            ∙ ap (specs.add_field total weights) (sym way.in-Some.is)
+      | inr way ↦ way.value-is ∙ ap (specs.add_field total weights) (sym way.in-None.is)
+      ]
+
+pub sparse-dot-loop-c-preserved : goal.sparse-dot-loop-c-preserved-goal
+sparse-dot-loop-c-preserved known =
+    let c = known.loop-c.c in
+    let entries = known.args.entries.now in
+    let at = known.element-entries.is in
+    let inside = at_bound entries c at in
+    let step = known.c.is in
+    let entry = some-same (sym at ∙ get_elem?-eq-get_or entries None inside) in
+    let value = specs.sparse_sum known.args.intercept known.args.weights.now entries in
+    ( omega only (inside, step)
+    , known.add_field-sum.ensures.value
+        ∙ ap₂ (λ total field. specs.add_field total known.args.weights.now field) known.loop-c.invariant.1 entry
+        ∙ ap value (sym (next-is _ c step)) )
+
+pub sparse-score-dot-value-requires-clause-bound : goal.sparse-score-dot-value-requires-clause-bound-goal
+sparse-score-dot-value-requires-clause-bound known c pair at =
+    let entries = known.in_ok-entries.field-0 in
+    let made = known.in_ok-entries.is in
+    let facts = known.sparse_row-entries.ensures in
+    let fields = (facts.checked entries made).5 in
+    let found = ap (λ it. get_elem? it c) (sym known.deref.ensures.value) ∙ at in
+    let under = at_bound entries c found in
+    let column = has_some known.args.x.now.columns c (omega only (fields, under)) in
+    let names = (facts.checked entries made).0 in
+    let paired = sym known.ranges.x-invariant.named ∙ ap length names ∙ known.ranges.schema-invariant.named in
+    let labels = has_some known.args.schema.now.vocabularies c (omega only (fields, under, paired)) in
+    let inside = (facts.cells entries made c column.0 labels.0 (Some pair) column.1 labels.1 found).1 pair refl in
+    let width = (known.check_linear.ensures.checked known.in_ok-check_linear.field-0 known.in_ok-check_linear.is).2 ∙ known.len.ensures.value in
+    omega only (inside, width)

@@ -1,0 +1,28 @@
+//! Deploy an external sparse ridge fit with its original training vocabulary.
+use learning::linear::RidgeModel;
+use learning::mixed::{Column, FittedMixed, MixedSchema, Table};
+use learning::persistence::Snapshot;
+
+fn main() {
+    let train = Table::new(vec![
+        ("site", Column::categorical(&["west", "east", "east"])),
+        ("hours", Column::Numeric(vec![2., 3., 1.])),
+    ]).unwrap();
+    let schema = MixedSchema::fit_unscaled(&train, true).unwrap();
+    // Supply coefficients from the same schema's sparse rows, in fitted order
+    // east, west, hours. The intercept is separate.
+    let fitted = schema.bind_ridge(vec![-1., 1., 2.], 10.).unwrap();
+    let bytes = fitted.to_bytes();
+
+    let deployed = FittedMixed::<RidgeModel>::from_bytes(&bytes).unwrap();
+    let upcoming = Table::new(vec![
+        ("site", Column::categorical(&["north", "west"])),
+        ("hours", Column::Numeric(vec![4., 5.])),
+    ]).unwrap();
+    // North was absent during training. Its site contribution is zero.
+    assert_eq!(deployed.predict_sparse_regressor(&upcoming, 0).unwrap(), 18.);
+    assert_eq!(deployed.predict_sparse_regressor(&upcoming, 1).unwrap(), 21.);
+    for i in 0..upcoming.rows() {
+        println!("row {} forecast {}", i, deployed.predict_sparse_regressor(&upcoming, i).unwrap());
+    }
+}

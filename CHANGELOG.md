@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- [Score sparse mixed rows](API.md#sparse-linear-scoring) with ridge
+  or binary logistic coefficients. Save the model and its unscaled
+  schema together using the existing mixed snapshot format.
+
 - [Export sparse mixed rows](API.md#sparse-mixed-rows) with
   `MixedSchema::fit_unscaled` and `sparse_row`. Keep numeric values
   and one-hot feature indices in dense feature order.

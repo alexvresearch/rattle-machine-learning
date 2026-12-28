@@ -14,7 +14,7 @@ cluster_models counting,draws,numeric,tables,wire
 tree_models counting,draws,numeric,tables,wire
 model_selection counting,holdout,numeric,scores,tables
 pipelines linear_models,scaling,tables,wire
-mixed_tables counting,model_selection,pipelines,scaling,scores,tables,wire'
+mixed_tables counting,linear_models,model_selection,numeric,pipelines,scaling,scores,tables,wire'
 
 names=$(echo "$crates" | cut -d' ' -f1)
 sources=$(for name in $names; do echo "$name/src"; done)

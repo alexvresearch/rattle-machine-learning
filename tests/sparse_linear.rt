@@ -1,0 +1,68 @@
+use learning::Error;
+use learning::linear::{LogisticModel, Ridge, RidgeModel};
+use learning::mixed::{Column, FittedMixed, MixedPipeline, MixedSchema, Table};
+use learning::persistence::Snapshot;
+
+fn main() {
+    let train = Table::new(vec![
+        ("site", Column::categorical(&["west", "east", "west"])),
+        ("hours", Column::Numeric(vec![3., 5., 1.])),
+        ("shift", Column::categorical(&["day", "night", "day"])),
+    ]).unwrap();
+    let test = Table::new(vec![
+        ("site", Column::categorical(&["east", "north", "west", "new"])),
+        ("hours", Column::Numeric(vec![0., 2., 1., 0.])),
+        ("shift", Column::categorical(&["night", "day", "late", "late"])),
+    ]).unwrap();
+    let schema = MixedSchema::fit_unscaled(&train, true).unwrap();
+    // East, west, hours, day, night. Keep the intercept for a fully unknown row.
+    let coefficients = vec![-2., 3., -1., 5., 4.];
+    let reg = schema.clone().bind_ridge(coefficients.clone(), -2.).unwrap();
+    let cls = schema.clone().bind_logistic(coefficients.clone(), -2., [3, 7]).unwrap();
+    let dense = reg.predict_regressor(&test).unwrap();
+    let labels = cls.predict_classifier(&test).unwrap();
+    assert_eq!(dense, vec![0., 1., 0., -2.]);
+    assert_eq!(labels, vec![3, 7, 3, 3]);
+    let saved = FittedMixed::<RidgeModel>::from_bytes(&reg.to_bytes()).unwrap();
+    let restored = FittedMixed::<LogisticModel>::from_bytes(&cls.to_bytes()).unwrap();
+    for i in 0..test.rows() {
+        assert_eq!(reg.predict_sparse_regressor(&test, i).unwrap(), dense[i]);
+        assert_eq!(saved.predict_sparse_regressor(&test, i).unwrap(), dense[i]);
+        assert_eq!(cls.predict_sparse_classifier(&test, i).unwrap(), labels[i]);
+        assert_eq!(restored.predict_sparse_classifier(&test, i).unwrap(), labels[i]);
+    }
+    let strict = MixedSchema::fit_unscaled(&train, false).unwrap().bind_ridge(coefficients.clone(), -2.).unwrap();
+    assert_eq!(strict.predict_sparse_regressor(&test, 0).unwrap(), 0.);
+    assert_eq!(strict.predict_sparse_regressor(&test, 1).unwrap_err(), Error::UnknownCategory);
+    assert_eq!(reg.predict_sparse_regressor(&test, 4).unwrap_err(), Error::InvalidSplit);
+    let reversed = Table::new(vec![
+        ("shift", Column::categorical(&["day"])),
+        ("hours", Column::Numeric(vec![0.])),
+        ("site", Column::categorical(&["west"])),
+    ]).unwrap();
+    assert_eq!(cls.predict_sparse_classifier(&reversed, 0).unwrap_err(), Error::FeatureMismatch);
+    assert_eq!(reg.predict_regressor(&reversed).unwrap_err(), Error::FeatureMismatch);
+    assert_eq!(schema.clone().bind_ridge(vec![0.; 3], 0.).unwrap_err(), Error::InvalidModel);
+    assert_eq!(schema.clone().bind_logistic(vec![0.; 6], 0., [2, 3]).unwrap_err(), Error::InvalidModel);
+    for classes in [[4usize, 2], [3, 3]] {
+        assert_eq!(schema.clone().bind_logistic(coefficients.clone(), 0., classes).unwrap_err(), Error::InvalidModel);
+    }
+    let mut bad = coefficients.clone();
+    bad[1] = f64::NAN;
+    assert_eq!(schema.clone().bind_ridge(bad, 0.).unwrap_err(), Error::InvalidModel);
+    assert_eq!(schema.bind_logistic(coefficients, f64::INFINITY, [1, 8]).unwrap_err(), Error::InvalidModel);
+    let numbers = Table::new(vec![("x", Column::Numeric(vec![f64::MAX, f64::NAN]))]).unwrap();
+    let big = MixedSchema::fit_unscaled(&numbers, false).unwrap().bind_ridge(vec![2.], 0.).unwrap();
+    for i in 0..2 {
+        assert_eq!(big.predict_sparse_regressor(&numbers, i).unwrap_err(), Error::NonFinite);
+    }
+    let recipe = MixedPipeline::new(Ridge::new(1.));
+    let fit = recipe.fit_regressor(&train, &[2., 4., 9.]).unwrap();
+    let expected = fit.predict_regressor(&train).unwrap();
+    for i in 0..train.rows() {
+        assert_eq!(fit.predict_sparse_regressor(&train, i).unwrap(), expected[i]);
+    }
+    let scaled = recipe.standardize().fit_regressor(&train, &[2., 4., 9.]).unwrap();
+    assert_eq!(scaled.predict_sparse_regressor(&train, 0).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(scaled.schema().clone().bind_ridge(vec![0.; 5], 0.).unwrap_err(), Error::InvalidParameter);
+}

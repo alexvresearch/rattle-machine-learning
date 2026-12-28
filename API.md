@@ -165,6 +165,38 @@ allocates one slot per input field and uses binary search for each label.
 Neither step allocates a rows-by-expanded-width buffer. Existing
 `MixedPipeline` estimator fits still use dense matrices.
 
+### Sparse linear scoring
+
+On `main`, bind fitted coefficients to the **same unscaled schema** that
+produced the training rows. The [regression example](examples/sparse_linear.rt)
+saves the resulting model and scores a new table after reload.
+
+| Call | Result |
+| --- | --- |
+| `schema.bind_ridge(coefficients, intercept)` | `Result<FittedMixed<RidgeModel>, Error>` |
+| `schema.bind_logistic(coefficients, intercept, classes)` | `Result<FittedMixed<LogisticModel>, Error>` |
+| `model.predict_sparse_regressor(&batch, row)` | One regression prediction as `Result<f64, Error>` |
+| `model.predict_sparse_classifier(&batch, row)` | One binary label as `Result<usize, Error>` |
+
+Both constructors consume the schema and a `Vec<f64>` with one coefficient
+per **expanded** feature in fitted order. Equal lengths cannot detect
+permuted coefficients. Pass the intercept separately. Wrong widths,
+nonfinite parameters and unordered or equal class IDs return
+`Error::InvalidModel`. Use `[lower, higher]` for the two class IDs.
+
+Scoring starts at the intercept and adds the product of each present
+field and its coefficient in input order. A positive score selects
+the higher class. A tie selects the lower class. A nonfinite score
+returns `Error::NonFinite`. [Sparse row checks](#sparse-mixed-rows)
+apply, including the schema's policy for unseen labels. Binding or
+scoring with an imputer or scaler returns `Error::InvalidParameter`.
+
+Use the existing `RMC1` mixed snapshot format to keep the vocabulary,
+policy and model together. The sparse prediction methods also work
+with unscaled mixed ridge and logistic fits made by `MixedPipeline`.
+Each call allocates one slot per input field. These methods do not
+fit coefficients or allocate an expanded feature matrix.
+
 ## Estimators
 
 `Classifier` and `Regressor` expose `fit(&x, &y)`. Import `ClassifierModel`

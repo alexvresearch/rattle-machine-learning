@@ -1,5 +1,6 @@
+from RattleIeee.Arithmetic use add, mul
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌, ◌+◌, ◌*◌, ◌<◌, ◌^◌
 from Rattle.core.specs.Text.Str use is_utf8
 use Rattle.counting.specs as texts
 use Rattle.numeric.specs as numbers
@@ -8,10 +9,10 @@ use Rattle.scaling.specs as scaling
 use Rattle.wire.specs as wire
 from Rattle.pipelines.types use steps-Steps
 from Rattle.tables.specs use After, finite_fault, infinite_fault, needs, Next, or_next, outside_fault
-from Rattle.tables.types use NonFinite, Empty, Error, FeatureMismatch, InvalidModel, InvalidParameter, LengthMismatch, Matrix, Shape, UnknownCategory
+from Rattle.tables.types use InvalidSplit, NonFinite, Empty, Error, FeatureMismatch, InvalidModel, InvalidParameter, LengthMismatch, Matrix, Shape, UnknownCategory
 from Rattle.mixed_tables.types use fitting-FittedMixed as FittedMixed, fitting-MixedPipeline, schema-MixedSchema, table-Column, table-Table, Numeric, Categorical
 from RattleGenerated.Prelude use None, Option, Some, ⊤
-from RattleIeee.Float use Float
+from RattleIeee.Float use Float, binary64
 from RattleOwnership.References use RefValue
 from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, get_or, length, take
@@ -491,3 +492,44 @@ SparseFault (Categorical values) (Some labels) row ignore error =
     (error ≡ UnknownCategory) × (ignore ≡ false)
     × ((word : texts.Text) → get_elem? values row ≡ Some word → texts.Listed word labels → ⊥)
 SparseFault _ _ _ _ error = error ≡ FeatureMismatch
+
+
+abbrev pub LinearSchema : schema-MixedSchema → ℕ → Type 0
+LinearSchema schema width = (schema.steps.imputer ≡ None) × (schema.steps.scaler ≡ None) × (schema.width ≡ width)
+
+abbrev pub LinearFault : schema-MixedSchema → ℕ → Error → Type 0
+LinearFault schema width error =
+    ((error ≡ InvalidParameter) × (schema.steps.imputer ≡ None → schema.steps.scaler ≡ None → ⊥))
+      ⊎ ((error ≡ InvalidModel) × (schema.width ≡ width → ⊥))
+
+abbrev pub Entries : Type 0
+Entries = List (Option (ℕ × Float))
+
+abbrev pub add_field : Float → List Float → Option (ℕ × Float) → Float
+add_field total weights None = total
+add_field total weights (Some pair) =
+    add binary64 total (mul binary64 (numbers.number pair.1) (numbers.number (numbers.item weights pair.0)))
+
+abbrev pub sparse_sum : Float → List Float → Entries → ℕ → Float
+sparse_sum intercept weights entries zero = numbers.number intercept
+sparse_sum intercept weights entries (suc i) =
+    add_field (sparse_sum intercept weights entries i) weights (get_or entries i None)
+
+abbrev pub SparseScore : schema-MixedSchema → table-Table → ℕ → List Float → Float → Float → Type 0
+SparseScore schema x row weights intercept value =
+    (schema.width ≡ length weights) × (x.names ≡ schema.names) × (same_kinds x.columns schema.vocabularies ≡ true)
+      × (schema.steps.imputer ≡ None) × (schema.steps.scaler ≡ None) × (row < height x.columns)
+      × (entries : Entries) × (length entries ≡ length x.columns)
+      × ((c : ℕ) (column : table-Column) (word : Option (List texts.Text)) (entry : Option (ℕ × Float))
+        → get_elem? x.columns c ≡ Some column → get_elem? schema.vocabularies c ≡ Some word → get_elem? entries c ≡ Some entry
+        → Sparse column word row schema.ignore_unknown (offset schema.vocabularies c) entry)
+      × (numbers.number value ≡ sparse_sum intercept weights entries (length entries))
+
+abbrev pub ScoreFault : schema-MixedSchema → table-Table → ℕ → List Float → Float → Error → Type 0
+ScoreFault schema x row weights intercept error =
+    LinearFault schema (length weights) error
+    ⊎ ((error ≡ FeatureMismatch) × (x.names ≡ schema.names → same_kinds x.columns schema.vocabularies ≡ true → ⊥))
+    ⊎ ((error ≡ InvalidSplit) × (height x.columns ≤ row))
+    ⊎ ((c : ℕ) × (column : table-Column) × (word : Option (List texts.Text)) × (get_elem? x.columns c ≡ Some column)
+      × (get_elem? schema.vocabularies c ≡ Some word) × SparseFault column word row schema.ignore_unknown error)
+    ⊎ ((error ≡ NonFinite) × (v : Float) × (is_finite v ≡ false) × SparseScore schema x row weights intercept v)

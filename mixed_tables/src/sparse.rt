@@ -1,0 +1,137 @@
+//! Bind a fitted linear predictor to its unscaled feature vocabulary.
+use crate::{FittedMixed, MixedSchema, Table};
+use linear_models::{LogisticModel, RidgeModel};
+use std::num::MaybeNan;
+use tables::Error;
+
+ghost { use Rattle.linear_models.specs as linear };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Rattle.tables.types use InvalidModel, InvalidParameter };
+ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use length, get_elem? };
+ghost { from std.Bool use false, true };
+ghost { from std.Logic use ◌⊎◌ };
+ghost { from std.Path use ◌≡◌ };
+
+impl MixedSchema {
+    fn check_linear(&self, width: usize) -> Result<(), Error>
+        ensures checked { (it : _) → result ≡ Ok it → specs.LinearSchema self.now width }
+        ensures refused { (error : _) → result ≡ Err error → specs.LinearFault self.now width error }
+    {
+        if self.imputer().is_some() || self.scaler().is_some() { return Err(Error::InvalidParameter); }
+        if width != self.width() { return Err(Error::InvalidModel); }
+        Ok(())
+    }
+
+    /// Attach external regression coefficients in fitted feature order.
+    pub fn bind_ridge(self, coefficients: Vec<f64>, intercept: f64) -> Result<FittedMixed<RidgeModel>, Error>
+        ensures kept {
+            (it : _) → result ≡ Ok it → (it.schema ≡ self) × specs.LinearSchema self (length coefficients)
+              × (it.estimator.coefficients ≡ coefficients) × (it.estimator.intercept ≡ intercept)
+              × (linear.parts_fault coefficients intercept ≡ None)
+        }
+        ensures refused {
+            (error : _) → result ≡ Err error → specs.LinearFault self (length coefficients) error
+              ⊎ (linear.parts_fault coefficients intercept ≡ Some error)
+        }
+    {
+        self.check_linear(coefficients.len())?;
+        let estimator = RidgeModel::from_parts(coefficients, intercept)?;
+        Ok(FittedMixed { estimator, schema: self })
+    }
+
+    /// A positive score selects the larger of two increasing class IDs.
+    pub fn bind_logistic(self, coefficients: Vec<f64>, intercept: f64, classes: [usize; 2])
+        -> Result<FittedMixed<LogisticModel>, Error>
+        ensures kept {
+            (it : _) → result ≡ Ok it → (it.schema ≡ self) × specs.LinearSchema self (length coefficients)
+              × (it.estimator.linear.coefficients ≡ coefficients) × (it.estimator.linear.intercept ≡ intercept)
+              × (it.estimator.classes ≡ classes) × (it.estimator.training ≡ None)
+              × (linear.classes_fault coefficients intercept classes ≡ None)
+        }
+        ensures refused {
+            (error : _) → result ≡ Err error → specs.LinearFault self (length coefficients) error
+              ⊎ (linear.classes_fault coefficients intercept classes ≡ Some error)
+        }
+    {
+        self.check_linear(coefficients.len())?;
+        let estimator = LogisticModel::from_parts(coefficients, intercept, classes)?;
+        Ok(FittedMixed { estimator, schema: self })
+    }
+}
+
+fn add_field(total: MaybeNan<f64>, weights: &[f64], field: Option<(usize, f64)>) -> MaybeNan<f64>
+    requires bound { (pair : _) → field ≡ Some pair → pair.0 < length weights.now }
+    ensures { result ≡ specs.add_field total weights.now field }
+{
+    match field {
+        Some((j, value)) => total + MaybeNan::new(value) * MaybeNan::new(weights[j]),
+        None => total,
+    }
+}
+
+fn dot(entries: &[Option<(usize, f64)>], weights: &[f64], intercept: f64) -> f64
+    requires bound { (c : ℕ) (pair : _) → get_elem? entries.now c ≡ Some (Some pair) → pair.0 < length weights.now }
+    ensures { numbers.number result ≡ specs.sparse_sum intercept weights.now entries.now (length entries.now) }
+{
+    let mut sum = MaybeNan::new(intercept);
+    let mut c = 0usize;
+    while c < entries.len() {
+        sum = add_field(sum, weights, entries[c]);
+        c += 1;
+    }
+    numeric::plain(sum)
+}
+
+fn score(schema: &MixedSchema, x: &Table, row: usize, weights: &[f64], intercept: f64) -> Result<f64, Error>
+    ensures value {
+        (it : _) → result ≡ Ok it → (is_finite it ≡ true)
+          × specs.SparseScore schema.now x.now row weights.now intercept it
+    }
+    ensures refused {
+        (error : _) → result ≡ Err error → specs.ScoreFault schema.now x.now row weights.now intercept error
+    }
+{
+    schema.check_linear(weights.len())?;
+    let entries = schema.sparse_row(x, row)?;
+    let value = dot(&entries, weights, intercept);
+    if !value.is_finite() { return Err(Error::NonFinite); }
+    Ok(value)
+}
+
+impl FittedMixed<RidgeModel> {
+    /// Score one row without constructing the dense feature matrix.
+    pub fn predict_sparse_regressor(&self, x: &Table, row: usize) -> Result<f64, Error>
+        ensures value {
+            (it : _) → result ≡ Ok it → (is_finite it ≡ true)
+              × specs.SparseScore self.now.schema x.now row self.now.estimator.coefficients self.now.estimator.intercept it
+        }
+        ensures refused {
+            (error : _) → result ≡ Err error → specs.ScoreFault self.now.schema x.now row
+              self.now.estimator.coefficients self.now.estimator.intercept error
+        }
+    {
+        score(&self.schema, x, row, self.estimator.coefficients(), self.estimator.intercept())
+    }
+}
+
+impl FittedMixed<LogisticModel> {
+    /// Score one row with the dense logistic model's class order and tie rule.
+    pub fn predict_sparse_classifier(&self, x: &Table, row: usize) -> Result<usize, Error>
+        ensures value {
+            (it : _) → result ≡ Ok it → (v : _) × (is_finite v ≡ true)
+              × specs.SparseScore self.now.schema x.now row self.now.estimator.linear.coefficients self.now.estimator.linear.intercept v
+              × (it ≡ linear.label self.now.estimator.classes v)
+        }
+        ensures refused {
+            (error : _) → result ≡ Err error → specs.ScoreFault self.now.schema x.now row
+              self.now.estimator.linear.coefficients self.now.estimator.linear.intercept error
+        }
+    {
+        let value = score(&self.schema, x, row, self.estimator.coefficients(), self.estimator.intercept())?;
+        let classes = self.estimator.classes();
+        Ok(if value > 0.0 { classes[1] } else { classes[0] })
+    }
+}
