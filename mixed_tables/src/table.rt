@@ -5,7 +5,8 @@ use tables::{Error, Matrix};
 
 ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌ };
 ghost { from Rattle.mixed_tables.types use Categorical };
-ghost { from Rattle.tables.types use NonFinite };
+ghost { from Rattle.tables.types use NonFinite, InvalidParameter };
+ghost { use Rattle.counting.specs as texts };
 ghost { from Rattle.tables.specs use infinite_fault, outside_fault };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from std.Bool use false, true };
@@ -145,6 +146,24 @@ impl Table {
     pub fn names(&self) -> &[String]
         ensures { result.now ≡ self.now.names }
     { &self.names }
+
+    /// Reject a training table that still contains the named response.
+    pub fn check_target_absent(&self, target: &str) -> Result<(), Error>
+        ensures exact {
+            elim result [
+              | Err error ↦ (error ≡ InvalidParameter) × texts.Listed target.now self.now.names
+              | Ok _ ↦ texts.Listed target.now self.now.names → ⊥
+              ]
+        }
+    {
+        let names = self.names();
+        let mut i = 0usize;
+        while i < names.len() {
+            if names[i].as_str() == target { return Err(Error::InvalidParameter); }
+            i += 1;
+        }
+        Ok(())
+    }
 
     pub fn rows(&self) -> usize
         ensures { result ≡ specs.height self.now.columns }

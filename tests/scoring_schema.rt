@@ -1,0 +1,45 @@
+use learning::Error;
+use learning::mixed::{Column, MixedPipeline, Table};
+use learning::neighbors::KNeighborsClassifier;
+
+fn main() {
+    let train = Table::new(vec![
+        ("site", Column::categorical(&["A", "B"])),
+        ("mass", Column::Numeric(vec![1.0, 2.0])),
+    ]).unwrap();
+    train.check_target_absent("returned").unwrap();
+    for name in ["site", "mass"] {
+        assert_eq!(train.check_target_absent(name).unwrap_err(), Error::InvalidParameter);
+    }
+    let fit = MixedPipeline::new(KNeighborsClassifier::new(1)).fit_classifier(&train, &[2, 7]).unwrap();
+    let reversed = Table::new(vec![
+        ("mass", Column::Numeric(vec![])),
+        ("site", Column::categorical(&[])),
+    ]).unwrap();
+    assert_eq!(fit.schema().check_input(&reversed).unwrap_err(), Error::FeatureMismatch);
+    let schema = fit.schema();
+    schema.check_input(&train.select(&[]).unwrap()).unwrap();
+    for changed in [
+        Table::new(vec![("site", Column::categorical(&["A"]))]).unwrap(),
+        Table::new(vec![("Site", Column::categorical(&["A"])), ("mass", Column::Numeric(vec![1.0]))]).unwrap(),
+        Table::new(vec![("site", Column::categorical(&["A"])), ("mass", Column::categorical(&["1"]))]).unwrap(),
+        Table::new(vec![("site", Column::Numeric(vec![0.0])), ("mass", Column::Numeric(vec![1.0]))]).unwrap(),
+        Table::new(vec![
+            ("site", Column::categorical(&["A"])), ("mass", Column::Numeric(vec![1.0])),
+            ("returned", Column::Numeric(vec![2.0])),
+        ]).unwrap(),
+    ] {
+        assert_eq!(schema.check_input(&changed).unwrap_err(), Error::FeatureMismatch);
+        assert_eq!(fit.predict_classifier(&changed).unwrap_err(), Error::FeatureMismatch);
+    }
+
+    // The input layout can be checked before any row data arrives.
+    let unseen = Table::new(vec![
+        ("site", Column::categorical(&["C"])),
+        ("mass", Column::Numeric(vec![2.0])),
+    ]).unwrap();
+    schema.check_input(&unseen).unwrap();
+    assert_eq!(fit.predict_classifier(&unseen).unwrap_err(), Error::UnknownCategory);
+    schema.check_input(&train).unwrap();
+    assert_eq!(fit.predict_classifier(&train).unwrap(), vec![2, 7]);
+}

@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Check that a [named training table](API.md#mixed-columns) excludes the
+  target with `Table::check_target_absent`. Use `MixedSchema::check_input`
+  to validate column names, order and types before encoding a scoring batch.
+
 - Reserve a [chronological holdout](API.md#time-windows) with
   `TimePlan::grouped_holdout`. It finds the latest allowed row that keeps
   tied timestamps and repeated groups together.

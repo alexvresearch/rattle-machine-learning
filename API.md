@@ -79,6 +79,19 @@ Use `Column::Numeric(Vec<f64>)`, `Column::Categorical(Vec<String>)` or the
 shortcut `Column::categorical(&[&str])`. Tables support `rows()`, `cols()`,
 `names()` and `select(indices)`.
 
+On `main`, two optional checks help separate the target from the features
+and validate a [scoring batch](tests/scoring_schema.rt) before encoding.
+
+| Check | Result |
+| --- | --- |
+| `table.check_target_absent(target)` | Return `Error::InvalidParameter` if any column has exactly this name. Pass the original target name as `&str` before fitting or search. This check cannot detect renamed or derived copies of the target. |
+| `model.schema().check_input(&batch)` | Return `Error::FeatureMismatch` for a missing, extra, renamed, reordered or differently typed column. Accept a matching layout even with zero rows. |
+
+Both return `Ok(())` on success. Neither check reads cell values.
+`transform` and prediction still check the layout and apply the fitted
+policies for missing numbers and unseen categories. The same checks
+work with [reloaded models](tests/mixed_snapshot.rt).
+
 | Call | Behavior |
 | --- | --- |
 | `MixedPipeline::new(estimator)` | Set up one-hot encoding for string columns. Numeric columns pass through by default. |

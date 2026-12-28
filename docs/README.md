@@ -72,6 +72,25 @@ Expansion reuses the indices without looking up the labels again.
 The example appends the site columns to a temperature column. The unseen
 site keeps its temperature of 22 and gets zeros in all three site columns.
 
+### Check the columns before scoring
+
+On `main`, run [the snapshot test](../tests/mixed_snapshot.rt) with
+`./run tests/mixed_snapshot.rt`. Before fitting, it calls
+`train.check_target_absent("class")` to catch a response column left in
+the feature table. The comparison is case-sensitive.
+
+The restored model expects a categorical `site` followed by numeric
+`mass`. Call `loaded.schema().check_input(&batch)` before encoding.
+A table with these two columns and zero rows is enough to check the
+layout. Reversing the columns returns `Error::FeatureMismatch`, even
+though the input width is still two. Existing prediction calls check
+the same layout automatically.
+
+An unseen site still has the right column type. The
+[scoring test](../tests/scoring_schema.rt) shows it passing this check
+and then failing prediction with `Error::UnknownCategory` under the
+default policy.
+
 ## Choose K-means starting centers
 
 `KMeans::new(4).fit(&x)` runs greedy k-means++ once with seed 0.

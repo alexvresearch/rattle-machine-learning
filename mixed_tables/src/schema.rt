@@ -11,6 +11,7 @@ ghost { use Rattle.counting.specs as texts };
 ghost { use Rattle.scaling.specs as scaling };
 ghost { use Rattle.pipelines.specs as pipelines };
 ghost { from Rattle.tables.specs use infinite_fault };
+ghost { from Rattle.tables.types use FeatureMismatch };
 ghost { from Rattle.numeric.specs use zero };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
@@ -256,6 +257,20 @@ impl MixedSchema {
         Matrix::new(rows, self.width, values)
     }
 
+    /// Check the input names, order and column kinds without reading any cells.
+    /// Unknown categories and missing numeric values are handled by transform.
+    pub fn check_input(&self, x: &Table) -> Result<(), Error>
+        ensures names { (it : _) → result ≡ Ok it → x.now.names ≡ self.now.names }
+        ensures kinds { (it : _) → result ≡ Ok it → specs.same_kinds x.now.columns self.now.vocabularies ≡ true }
+        ensures told {
+            (error : _) → result ≡ Err error → (error ≡ FeatureMismatch)
+              × (x.now.names ≡ self.now.names → specs.same_kinds x.now.columns self.now.vocabularies ≡ true → ⊥)
+        }
+    {
+        if self.names != x.names || !self.fits(x) { return Err(Error::FeatureMismatch); }
+        Ok(())
+    }
+
     /// Apply the stored training schema without learning from new rows.
     pub fn transform(&self, x: &Table) -> Result<Matrix, Error>
         ensures size { (it : _) → result ≡ Ok it → (it.height ≡ specs.height x.now.columns) × (it.width ≡ self.now.width) }
@@ -266,7 +281,7 @@ impl MixedSchema {
         ensures names { (it : _) → result ≡ Ok it → x.now.names ≡ self.now.names }
         ensures told { elim result [ Err error ↦ specs.Untransformed self.now x.now (Some error) | Ok _ ↦ specs.Untransformed self.now x.now None ] }
     {
-        if self.names != x.names || !self.fits(x) { return Err(Error::FeatureMismatch); }
+        self.check_input(x)?;
         let Some(raw) = x.numeric()? else { return self.encode(x, None); };
         match &self.steps.apply(&raw)? {
             Some(values) => {
