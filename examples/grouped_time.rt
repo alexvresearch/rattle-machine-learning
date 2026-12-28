@@ -11,6 +11,10 @@ fn main() {
     // Lot 14 spans days 9 through 11. Reserve all three days before search.
     let cut = TimePlan::grouped_holdout(&days, &lots, 9, 11).unwrap();
     assert_eq!(cut, 9);
+    // The last two-day window would also divide lot 14. Move both windows
+    // back by at most three rows, keeping the one-day gap.
+    let checked = TimePlan::grouped(&days, &lots, 2, 2, 1, None, 3).unwrap();
+    assert_eq!(checked.rows(), cut);
     let lots = &lots[..cut];
     let plan = TimePlan::new(&days[..cut], 2, 2, 1, None).unwrap();
 
@@ -19,7 +23,13 @@ fn main() {
     repeated[5] = 9;
     assert_eq!(plan.clone().with_groups(&repeated).unwrap_err(), Error::InvalidSplit);
 
-    let checked = plan.with_groups(lots).unwrap();
+    let fixed = plan.with_groups(lots).unwrap();
+    for i in 0..checked.len() {
+        let split = checked.fold(i).unwrap();
+        assert_eq!(split.train(), fixed.fold(i).unwrap().train());
+        assert_eq!(split.test(), fixed.fold(i).unwrap().test());
+        println!("Window {} trains on {:?} and tests {:?}", i, split.train(), split.test());
+    }
     let readings = [18.0, 19.0, 20.0, 21.0, 22.0, 23.0, 24.0, 25.0, 26.0, 27.0, 28.0, 29.0];
     let temperature = Matrix::new(cut, 1, readings[..cut].to_vec()).unwrap();
     let yield_pct = [80.0, 81.0, 82.0, 83.0, 84.0, 85.0, 86.0, 87.0, 88.0, 89.0, 90.0, 91.0];

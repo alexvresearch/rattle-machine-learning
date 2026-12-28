@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Shift [chronological windows](API.md#time-windows) together with
+  `TimePlan::grouped`. Choose a row limit for how far the last window
+  may move back to keep timestamps and groups intact.
+
 - Check that a [named training table](API.md#mixed-columns) excludes the
   target with `Table::check_target_absent`. Use `MixedSchema::check_input`
   to validate column names, order and types before encoding a scoring batch.

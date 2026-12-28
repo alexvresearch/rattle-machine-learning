@@ -43,15 +43,15 @@ from Rattle.tables.specs use After, InTurn, needs
 from Rattle.tables.types use Error, InvalidSplit
 from Rattle.model_selection.crate.proofs.Blocks use block-at, is, one-fold, one-place, positions-at, put-other, put-same, weighs, weighs-perm
 from Rattle.model_selection.crate.proofs.Lists use
-    back-below, counting-long, Each, each-snoc, front-below, once-below, once-long, read, rising-few, rising-fits, rising-le, rising-one, rising-snoc,
+    back-below, counting-long, Each, each-snoc, front-below, once-below, once-long, read, rising-few, rising-fits, rising-later, rising-le, rising-one, rising-snoc,
     seconds-perm, seconds-snoc, shuffled, snoc-at, snoc-long, split-once, take-all, take-next
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
 from RattleLanguage.Options use is_some
-from Rattle.model_selection.types use Ordered
+from Rattle.model_selection.types use Ordered, time-Window
 from Rattle.numeric.specs.Rows use early-same, place-last
 from native.Bool use eqb, leb
 from Rattle.std.specs.Collections.BinaryHeap use Takes
-from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length, length-set, Perm-length-eq, set, take
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length, length-set, length-take_of_le, Perm-length-eq, set, take
 from native.Nat use suc-mul, mul-le-mul_right
 from std.Bool use Bool, false, not, true
 from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc, mem-cons_self, Perm
@@ -2354,3 +2354,71 @@ search-search_windows-returns-clause-told generics known =
       (length race.scores) race.best race.scores race.top race.maximize known.element-candidates.value None last.side last.clean
       (omega only (test, one, two)) (omega only (test, one, two, few)) last.leads last.ranked known.element-candidates.is
       (says-ok (generics.E-Refit.refuses known.element-candidates.value known.args.x.now known.args.y.now) known.refit-model.result known.in_ok-model.field-0 known.in_ok-model.is known.refit-model.ensures.told)
+
+-- Sorted lists of the same timestamp boundaries agree at every position.
+same-positions : (a b : List ℕ) → length a ≡ length b →
+    ((i x y : ℕ) → get_elem? a i ≡ Some x → get_elem? b i ≡ Some y → x ≡ y) → a ≡ b
+same-positions [] [] size all = refl
+same-positions [] (y ∷ b) size all = absurd (omega only size)
+same-positions (x ∷ a) [] size all = absurd (omega only size)
+same-positions (x ∷ a) (y ∷ b) size all =
+    ap₂ (λ h t. h ∷ t) (all 0 x y refl refl)
+      (same-positions a b (omega only size) (λ i p q. all (suc i) p q))
+
+same-starts : {T : Type 0} (eq : T → T → Bool) (stamps : List T) (a b : List ℕ)
+    → specs.Rising a → specs.Starts eq stamps a → specs.Rising b → specs.Starts eq stamps b → a ≡ b
+same-starts eq stamps a b up-a is-a up-b is-b =
+    let ab = starts-long eq stamps a b up-a is-a up-b is-b in
+    let ba = starts-long eq stamps b a up-b is-b up-a is-a in
+    same-positions a b (omega only (ab, ba)) λ i x y first second.
+      let found = rising-later a b up-a up-b (λ v seen.
+            let below = is-a.0 seen.0 v seen.1 in (is-b.1 v below).1 ((is-a.1 v below).0 seen)) i x first in
+      let back = rising-later b a up-b up-a (λ v seen.
+            let below = is-b.0 seen.0 v seen.1 in (is-a.1 v below).1 ((is-b.1 v below).0 seen)) i y second in
+      let lower = rising-le a i back.0 x y up-a back.1 first back.2 in
+      let upper = rising-le b i found.0 y x up-b found.1 second found.2 in
+      omega only (lower, upper)
+
+-- A group crossing in the computed schedule rules out every schedule
+-- with the same prefix, count, horizon, gap and training cap.
+same-cuts : {T : Type 0} (eq : T → T → Bool) (stamps : List T) (groups : List ℕ)
+    (count horizon gap : ℕ) (most : Option ℕ) (a b : List time-Window) (rows : ℕ)
+    → length a ≡ count → length b ≡ count
+    → specs.Planned eq stamps count horizon gap most a → specs.Planned eq stamps count horizon gap most b
+    → specs.GroupedTime rows a groups → specs.GroupedTime rows b groups
+same-cuts eq stamps groups count horizon gap most a b rows size-a size-b one two valid =
+    let (first, up-a, is-a, schedule-a) = one in
+    let (second, up-b, is-b, schedule-b) = two in
+    let same = same-starts eq stamps first second up-a is-a up-b is-b in
+    (valid.0, λ i w at.
+      let bound = at_bound b i at in
+      let other = has_some a i (omega only (bound, size-a, size-b)) in
+      let edges = schedule-a i other.0 other.1
+            ∙ ap (λ starts. specs.window (length stamps) starts count horizon gap most i) same
+            ∙ sym (schedule-b i w at) in
+      let kept = valid.1 i other.0 other.1 in
+      ( subst (specs.Uncut groups) (ap (λ it. it.0.0) edges) kept.0
+      , subst (specs.Uncut groups) (ap (λ it. it.0.1) edges) kept.1
+      , subst (specs.Uncut groups) (ap (λ it. it.1.0) edges) kept.2
+      , subst (specs.Uncut groups) (ap (λ it. it.1.1) edges) kept.3 ))
+
+pub time-impl-TimePlan-grouped_prefix-returns-in_err-checked-clause-exact :
+    goal.time-impl-TimePlan-grouped_prefix-returns-in_err-checked-clause-exact-goal
+time-impl-TimePlan-grouped_prefix-returns-in_err-checked-clause-exact generics known =
+    let plan = known.in_ok-plan.field-0 in
+    let done = known.in_ok-plan.is in
+    let stop = known.args.stop in
+    let stamps = take stop known.args.timestamps.now in
+    let ids = take stop known.args.groups.now in
+    let rows = known.new-plan.ensures.rows plan done ∙ ap length known.index.ensures.value
+          ∙ length-take_of_le stop known.args.timestamps.now known.requires.inside.1 in
+    let planned = subst (λ xs. specs.Planned generics.T-PartialEq.eq xs known.args.k known.args.horizon
+          known.args.gap known.args.max_train plan.windows) known.index.ensures.value (known.new-plan.ensures.planned plan done) in
+    let bad : (known.in_err-checked.field-0 ≡ InvalidSplit) × (specs.GroupedTime plan.rows plan.windows known.index-2.result.now → ⊥) =
+          grind default_tactic in
+    (bad.0, λ windows prefix.
+      let (edge, enough, count, fixed, grouped) = prefix in
+      let valid = same-cuts generics.T-PartialEq.eq stamps ids known.args.k known.args.horizon known.args.gap
+            known.args.max_train windows plan.windows stop count (known.new-plan.ensures.count plan done) fixed planned grouped in
+      bad.1 (subst (λ xs. specs.GroupedTime plan.rows plan.windows xs) (sym known.index-2.ensures.value)
+        (subst (λ n. specs.GroupedTime n plan.windows ids) (sym rows) valid)))

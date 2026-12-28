@@ -27,6 +27,18 @@ fn main() {
         manual.extend(fit.predict_regressor(&table.select(test).unwrap()).unwrap());
     }
     assert_eq!(out.predictions, manual);
+
+    // A recurring ID crosses both new test timestamps. The allowed shift
+    // recovers the same prefix. Neither the new site nor the tail enters a fit.
+    let days = [1, 2, 3, 4, 5, 5, 6, 7, 8];
+    let ids = [0, 1, 2, 3, 4, 4, 5, 6, 6];
+    let shifted = TimePlan::grouped(&days, &ids, 2, 1, 1, Some(3), 2).unwrap();
+    assert_eq!(shifted.rows(), table.rows());
+    let again = estimator.backtest_regressor(&table, &y, &shifted).unwrap();
+    assert_eq!(again.indices, out.indices);
+    assert_eq!(again.predictions, manual);
+    let strict = MixedPipeline::new(Ridge::new(1.0)).impute().standardize();
+    assert_eq!(strict.backtest_regressor(&table, &y, &shifted).unwrap_err(), Error::UnknownCategory);
     assert!(estimator.backtest_regressor(&table, &y[..6], &plan).is_err());
     let clf = MixedPipeline::new(DecisionTreeClassifier::new(3)).impute().ignore_unknown();
     let out = clf.backtest_classifier(&table, &[2, 9, 2, 2, 2, 9, 9], &plan).unwrap();

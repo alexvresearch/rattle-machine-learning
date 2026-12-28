@@ -287,3 +287,21 @@ abbrev pub Holdout : {T : Type 0} → (T → T → Bool) → (T → T → Option
 Holdout eq compare stamps groups earliest latest i =
     (length groups ≡ length stamps) × (0 < earliest) × (earliest ≤ i) × (i ≤ latest) × (latest < length stamps)
       × InTime compare stamps × Boundary eq stamps groups i
+
+-- A fixed schedule on the prefix ending at stop. The outer edge must
+-- also keep whole timestamp buckets and IDs, including in the unused tail.
+abbrev pub Prefix : {T : Type 0} → (T → T → Bool) → (T → T → Option Ordering) → List T → List ℕ
+    → ℕ → ℕ → ℕ → Option ℕ → ℕ → List time-Window → Type 0
+Prefix eq compare stamps groups count horizon gap most stop windows =
+    (stop < length stamps → Boundary eq stamps groups stop)
+    × Fits eq compare (take stop stamps) count horizon gap most
+    × (length windows ≡ count)
+    × Planned eq (take stop stamps) count horizon gap most windows
+    × GroupedTime stop windows (take stop groups)
+
+abbrev pub Shifted : {T : Type 0} → (T → T → Bool) → (T → T → Option Ordering) → List T → List ℕ
+    → ℕ → ℕ → ℕ → Option ℕ → ℕ → ℕ → List time-Window → Type 0
+Shifted eq compare stamps groups count horizon gap most limit stop windows =
+    (length groups ≡ length stamps) × InTime compare stamps
+    × (0 < stop) × (stop ≤ length stamps) × (length stamps - stop ≤ limit)
+    × Prefix eq compare stamps groups count horizon gap most stop windows

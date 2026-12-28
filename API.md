@@ -425,6 +425,22 @@ returns `Error::InvalidSplit`. The check never moves timestamps or drops
 rows. A whole test group can enter training in a later window once its
 labels are available.
 
+On `main`, [`TimePlan::grouped(&times, &ids, k, horizon, gap, max_train, max_shift)`](examples/grouped_time.rt)
+tries the fixed schedule first. If it splits a group, the planner moves
+all windows together to the latest feasible prefix. `max_shift` limits
+how many **rows** may be left at the end. The horizon, gap and training
+cap still count distinct timestamps. The prefix boundary must also keep
+each timestamp and group intact, even for IDs repeated far apart.
+
+Pass exactly the first `plan.rows()` rows of features and targets to
+backtesting or search. The remainder can be empty. To require a separate
+holdout, reserve it first and run the planner on the development rows.
+A zero shift gives the same schedule or error as `new` followed by
+`with_groups`. A length mismatch, unsorted timestamps anywhere in the
+input, invalid window settings or no feasible prefix returns
+`Error::InvalidSplit`. Use a narrow shift limit on large tables because
+each candidate prefix can require a new plan and group checks.
+
 On `main`, reserve a final holdout before search with
 [`TimePlan::grouped_holdout(&times, &ids, earliest, latest)`](examples/grouped_time.rt).
 It returns the largest **row index** `cut` in the inclusive range such that

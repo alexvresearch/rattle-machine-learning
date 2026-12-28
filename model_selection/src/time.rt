@@ -120,6 +120,59 @@ impl TimePlan {
         Err(Error::InvalidSplit)
     }
 
+    /// Shift all windows together by shortening the input by at most max_shift rows.
+    /// Pass only the first plan.rows() rows to backtesting or search.
+    pub fn grouped<T: Ord>(
+        timestamps: &[T], groups: &[usize], k: usize, horizon: usize, gap: usize,
+        max_train: Option<usize>, max_shift: usize,
+    ) -> Result<Self, Error>
+        ensures exact {
+            elim result [
+              | Err error ↦ (error ≡ InvalidSplit) × ((i : ℕ) (windows : _) →
+                  specs.Shifted T-PartialEq.eq T-PartialOrd.partial_cmp timestamps.now groups.now
+                    k horizon gap max_train max_shift i windows → ⊥)
+              | Ok plan ↦ specs.Shifted T-PartialEq.eq T-PartialOrd.partial_cmp timestamps.now groups.now
+                    k horizon gap max_train max_shift plan.rows plan.windows
+                  × ((i : ℕ) (windows : _) → plan.rows < i → i ≤ length timestamps.now →
+                      specs.Prefix T-PartialEq.eq T-PartialOrd.partial_cmp timestamps.now groups.now
+                        k horizon gap max_train i windows → ⊥)
+              ]
+        }
+    {
+        if groups.len() != timestamps.len() || timestamps.is_empty() { return Err(Error::InvalidSplit); }
+        // Reject disorder even in rows that might be left out of the plan.
+        beginnings(timestamps)?;
+        let mut stop = timestamps.len();
+        while stop > 0 && timestamps.len() - stop <= max_shift {
+            if let Ok(plan) = Self::grouped_prefix(timestamps, groups, k, horizon, gap, max_train, stop) {
+                return Ok(plan);
+            }
+            stop -= 1;
+        }
+        Err(Error::InvalidSplit)
+    }
+
+    fn grouped_prefix<T: Ord>(
+        timestamps: &[T], groups: &[usize], k: usize, horizon: usize, gap: usize,
+        max_train: Option<usize>, stop: usize,
+    ) -> Result<Self, Error>
+        requires inside { (0 < stop) × (stop ≤ length timestamps.now) × (length groups.now ≡ length timestamps.now) }
+        ensures exact {
+            elim result [
+              | Err error ↦ (error ≡ InvalidSplit) × ((windows : _) →
+                  specs.Prefix T-PartialEq.eq T-PartialOrd.partial_cmp timestamps.now groups.now
+                    k horizon gap max_train stop windows → ⊥)
+              | Ok plan ↦ (plan.rows ≡ stop) × specs.Prefix T-PartialEq.eq T-PartialOrd.partial_cmp timestamps.now groups.now
+                    k horizon gap max_train stop plan.windows
+              ]
+        }
+    {
+        if stop < timestamps.len() { check_boundary(timestamps, groups, stop)?; }
+        let plan = Self::new(&timestamps[..stop], k, horizon, gap, max_train)?;
+        let checked = plan.with_groups(&groups[..stop])?;
+        Ok(checked)
+    }
+
     /// Supply nondecreasing timestamps. Horizon, gap and maximum training
     /// length count distinct timestamps, even when bucket sizes differ.
     /// Use None for an expanding training window.

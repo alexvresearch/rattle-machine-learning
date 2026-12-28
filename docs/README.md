@@ -389,9 +389,18 @@ because that would split it across the gap and test window.
 The example also reserves three more days for a final check. Lot 14
 appears on days 9 and 11. With allowed row indices 9 through 11,
 [`TimePlan::grouped_holdout`](../API.md#time-windows) moves the start
-back to row 9, keeping the intervening lot with it. Search sees only
-the nine earlier rows. Once results through day 8 are available, the
-refitted model predicts 88 for each held-out row. Its mean absolute
+back to row 9, keeping the intervening lot with it.
+
+The example also tries all twelve rows with
+`TimePlan::grouped(&days, &lots, 2, 2, 1, None, 3)`. Ending the final
+window on day 11 would put lot 14 in two different windows. Ending on
+day 10 or 9 would leave part of that lot outside the plan. The latest
+valid end is day 8. The returned plan has nine rows because day 2 has
+two readings. The example prints each window’s training and test indices
+and compares them with the fixed schedule above.
+
+Search sees only the nine earlier rows. Once results through day 8 are
+available, the refitted model predicts 88 for each held-out row. Its mean absolute
 error is 2 percentage points. The inner windows enforce the one-day
 gap. The final holdout has no built-in gap.
 

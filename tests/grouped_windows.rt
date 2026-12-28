@@ -1,0 +1,93 @@
+use learning::selection::TimePlan;
+use learning::Error;
+
+fn main() {
+    let days = [1, 2, 3, 4, 5, 5, 6, 7];
+    let ids = [0, 1, 2, 3, 4, 5, 6, 6];
+    let fixed = TimePlan::new(&days, 2, 1, 1, Some(2)).unwrap();
+    assert_eq!(fixed.with_groups(&ids).unwrap_err(), Error::InvalidSplit);
+    let plan = TimePlan::grouped(&days, &ids, 2, 1, 1, Some(2), 2).unwrap();
+    assert_eq!(plan.rows(), 6);
+    assert_eq!(plan.fold(0).unwrap().train(), &[0, 1]);
+    assert_eq!(plan.fold(1).unwrap().test(), &[4, 5]);
+    assert_eq!(TimePlan::grouped(&days, &ids, 2, 1, 1, Some(2), 1).unwrap_err(), Error::InvalidSplit);
+    assert_eq!(TimePlan::grouped(&days, &ids[..7], 2, 1, 1, None, 2).unwrap_err(), Error::InvalidSplit);
+    assert_eq!(TimePlan::grouped(&days, &ids, 1, 1, 1, None, 2).unwrap_err(), Error::InvalidSplit);
+    assert_eq!(TimePlan::grouped(&days, &ids, 2, 0, 1, None, 2).unwrap_err(), Error::InvalidSplit);
+    assert_eq!(TimePlan::grouped(&days, &ids, 2, 1, 1, Some(0), 2).unwrap_err(), Error::InvalidSplit);
+    assert_eq!(TimePlan::grouped(&days, &ids, 2, usize::MAX, 0, None, 2).unwrap_err(), Error::InvalidSplit);
+    assert_eq!(TimePlan::grouped(&days, &ids, 2, 1, usize::MAX, None, 2).unwrap_err(), Error::InvalidSplit);
+    assert_eq!(TimePlan::grouped(&days[..0], &[], 2, 1, 0, None, 0).unwrap_err(), Error::InvalidSplit);
+    let unordered = [1, 2, 3, 4, 5, 5, 7, 6];
+    assert_eq!(TimePlan::grouped(&unordered, &ids, 2, 1, 1, None, 2).unwrap_err(), Error::InvalidSplit);
+    assert_eq!(TimePlan::grouped(&days, &ids, 2, 1, 1, None, usize::MAX).unwrap().rows(), 6);
+    exhaustive();
+}
+
+// Independent enumeration of prefixes, using an all-pairs check at each edge.
+fn whole(ids: &[usize], edge: usize) -> bool {
+    for a in 0..edge {
+        for b in edge..ids.len() {
+            if ids[a] == ids[b] { return false; }
+        }
+    }
+    true
+}
+
+fn reference(times: &[usize], ids: &[usize], horizon: usize, gap: usize, cap: Option<usize>, limit: usize) {
+    let mut edges = vec![0usize];
+    for i in 1..times.len() {
+        if times[i] != times[i - 1] { edges.push(i); }
+    }
+    edges.push(times.len());
+    let mut expected = None;
+    for end in 2 * horizon + gap + 1..edges.len() {
+        if times.len() - edges[end] > limit { continue; }
+        let mut valid = true;
+        for test in [end - 2 * horizon, end - horizon] {
+            let stop = test - gap;
+            let start = stop.saturating_sub(cap.unwrap_or(stop));
+            for edge in [start, stop, test, test + horizon] {
+                if !whole(ids, edges[edge]) { valid = false; }
+            }
+        }
+        if valid { expected = Some(end); }
+    }
+    let result = TimePlan::grouped(times, ids, 2, horizon, gap, cap, limit);
+    let Some(end) = expected else {
+        assert_eq!(result.unwrap_err(), Error::InvalidSplit);
+        return;
+    };
+    let plan = result.unwrap();
+    assert_eq!(plan.rows(), edges[end]);
+    assert_eq!(plan.len(), 2);
+    for i in 0..2 {
+        let test = end - (2 - i) * horizon;
+        let stop = test - gap;
+        let start = stop.saturating_sub(cap.unwrap_or(stop));
+        let train: Vec<_> = (edges[start]..edges[stop]).collect();
+        let held: Vec<_> = (edges[test]..edges[test + horizon]).collect();
+        let fold = plan.fold(i).unwrap();
+        assert_eq!(fold.train(), train.as_slice());
+        assert_eq!(fold.test(), held.as_slice());
+    }
+}
+
+fn exhaustive() {
+    // Every timestamp tie pattern and every possible pair of rows sharing an ID.
+    for mask in 0usize..32 {
+        let mut times = [0usize; 6];
+        for i in 1..6 { times[i] = times[i - 1] + ((mask >> (i - 1)) & 1); }
+        for a in 0..6 {
+            for b in a..6 {
+                let mut ids = [0usize, 1, 2, 3, 4, 5];
+                ids[a] = ids[b];
+                for limit in 0..4 {
+                    for (horizon, gap, cap) in [(1, 0, None), (1, 1, Some(2)), (2, 0, Some(1))] {
+                        reference(&times, &ids, horizon, gap, cap, limit);
+                    }
+                }
+            }
+        }
+    }
+}
