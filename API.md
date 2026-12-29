@@ -718,7 +718,10 @@ wrote and give the same model back:
 | Linear, clustering and neighbor models | Always. Solver history isn't stored. |
 | `FittedPipeline<M>` | When `M` does and each step has as many columns as the estimator. |
 | `FittedMixed<M>` | When `M` does and the estimator takes the width that the schema lays out. |
-| Trees and forests | Not proved yet. The loader still checks every file. |
+| Trees and forests | When each tree passes the loader's own checks: rising classes, finite numbers, shares that sum to one within rounding, and splits that leave every leaf reachable. |
+
+It isn't proved that every fit meets the conditions for pipelines, trees
+and forests. [Reload tests](tests/tree_snapshots.rt) cover fitted ones.
 
 `StandardScaler::from_parts` and `MeanImputer::from_parts` refuse missing
 and infinite numbers with `InvalidModel`.

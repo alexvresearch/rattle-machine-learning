@@ -33,7 +33,7 @@ and separately fitted models.
 
 - Probability calibration and out-of-bag classification estimates for forests.
 - Indexed neighbor search and incremental training.
-- Prove that files from fitted trees and forests load again. The
-  [other models have this](API.md#persistence).
+- Prove that every fitted tree, forest and pipeline meets the
+  [conditions for loading again](API.md#persistence).
 
 See [project history](docs/history.md) for completed work.

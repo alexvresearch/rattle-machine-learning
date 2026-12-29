@@ -1,3 +1,4 @@
+pub mod Again
 from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌+◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌, ◌*◌, ◌-◌
 from Rattle.numeric.types use Leaf, Node, Split
 from Rattle.tables.specs use After, finite_fault, fit_fault, needs, new_fault, or_next, width_fault
@@ -16,6 +17,7 @@ from native.Bool use eqb, leb, ltb
 from native.List use drop, get_elem?, get_or, length, replicate, set, take
 use Rattle.numeric.specs as numbers
 use Rattle.counting.specs as counting
+from Rattle.tables.specs.Stored use AllKept, Kept as Stored
 use Rattle.wire.specs as wire
 from Rattle.draws.specs use Settled, drawn, moved
 from Rattle.core.specs.Numbers.F64 use abs, to_bits
@@ -1098,6 +1100,95 @@ read_forest read kind bytes =
 abbrev pub forest_refuses : {M : Type 0} → (List M → Type 0) → Option (List M) → Option Error → Type 0
 forest_refuses Good None fault = fault ≡ Some InvalidModel
 forest_refuses Good (Some trees) fault = Unless (Good trees) InvalidModel fault
+
+-- ---- Trees that load again
+
+-- Each label is at least `least` and above the one before.
+abbrev pub Rising : ℕ → List ℕ → Type 0
+Rising least [] = ⊤
+Rising least (label ∷ rest) = (least ≤ label) × Rising (suc label) rest
+
+-- Rising classes below `classes`, each with a share above zero and up to one.
+abbrev pub Entries : ℕ → ℕ → List (ℕ × Float) → Type 0
+Entries classes least [] = ⊤
+Entries classes least (entry ∷ rest) =
+    (least ≤ entry.0) × (entry.0 < classes) × (le entry.1 numbers.zero ≡ false) × (lt one entry.1 ≡ false) × Stored entry.1
+      × Entries classes (suc entry.0) rest
+
+-- In the order of their classes, a leaf's shares add up to one, and the
+-- winner is the first of the greatest.
+abbrev pub VoteWhole : ℕ → classifier-Vote → Type 0
+VoteWhole classes vote =
+    (entries : List (ℕ × Float)) → Permᴰ entries vote.probabilities → Ordered (λ one two. one.0 ≤ two.0) entries
+      → (0 < length entries) × Entries classes 0 entries
+        × (sums_to_one (gathered_shares numbers.zero entries) (length entries) ≡ true)
+        × (leader 0 numbers.zero entries ≡ vote.winner)
+
+-- Every place is taken in turn, and none is left over.
+abbrev pub Filled : {L : Type 0} → ℕ → ℕ → List (Node L) → Type 0
+Filled placed next [] = placed ≡ next
+Filled placed next (node ∷ rest) = (placed < next) × Filled (suc placed) (after next node) rest
+
+abbrev pub NodeWhole : {L : Type 0} → ℕ → (L → Type 0) → Node L → Type 0
+NodeWhole width Good (Leaf leaf) = Good leaf
+NodeWhole width Good (Split feature threshold left) = (feature < width) × Stored threshold
+
+abbrev pub NodesWhole : {L : Type 0} → ℕ → (L → Type 0) → List (Node L) → Type 0
+NodesWhole width Good [] = ⊤
+NodesWhole width Good (node ∷ rest) = NodeWhole width Good node × NodesWhole width Good rest
+
+-- Shares of one, in all or not at all.
+abbrev pub SharesWhole : List Float → Type 0
+SharesWhole shares =
+    AllKept shares × (all_shares shares ≡ true)
+      × ((eq (total shares (length shares)) numbers.zero || sums_to_one (total shares (length shares)) (length shares)) ≡ true)
+
+-- A tree that its own bytes give back.
+abbrev pub TreeWhole : {L : Type 0} → (L → Type 0) → List ℕ → grow-Tree L → Type 0
+TreeWhole Good classes tree =
+    (0 < length tree.importances) × Rising 0 classes × SharesWhole tree.importances
+      × Filled 0 1 tree.nodes × NodesWhole (length tree.importances) Good tree.nodes
+      × (idle_clear tree.nodes tree.importances (length tree.importances) ≡ true)
+      × (reachable tree.nodes (length tree.importances) ≡ true) × (tree.depth ≡ levels 0 1 1 0 tree.nodes)
+
+-- The same nodes, with leaves that say the same.
+abbrev pub NodeLike : {L : Type 0} → (L → L → Type 0) → Node L → Node L → Type 0
+NodeLike {L} like (Leaf leaf) other = (it : L) × like leaf it × (other ≡ Leaf it)
+NodeLike like (Split feature threshold left) other = other ≡ Split feature threshold left
+
+abbrev pub NodesLike : {L : Type 0} → (L → L → Type 0) → List (Node L) → List (Node L) → Type 0
+NodesLike like [] others = others ≡ []
+NodesLike {L} like (node ∷ rest) others =
+    (one : Node L) × (more : List (Node L)) × NodeLike like node one × NodesLike like rest more × (others ≡ one ∷ more)
+
+abbrev pub TreeLike : {L : Type 0} → (L → L → Type 0) → grow-Tree L → grow-Tree L → Type 0
+TreeLike like tree other =
+    NodesLike like tree.nodes other.nodes × (other.depth ≡ tree.depth) × (other.importances ≡ tree.importances)
+
+-- The shares of a leaf may be in another order.
+abbrev pub VoteLike : classifier-Vote → classifier-Vote → Type 0
+VoteLike vote other = (other.winner ≡ vote.winner) × Permᴰ other.probabilities vote.probabilities
+
+abbrev pub VotingWhole : classifier-ClassificationTree → Type 0
+VotingWhole tree = TreeWhole (VoteWhole (length tree.classes)) tree.classes tree.tree
+
+abbrev pub MeanWhole : regressor-RegressionTree → Type 0
+MeanWhole tree = TreeWhole Stored [] tree.tree
+
+abbrev pub VotingLike : classifier-ClassificationTree → classifier-ClassificationTree → Type 0
+VotingLike tree other = (other.classes ≡ tree.classes) × TreeLike VoteLike tree.tree other.tree
+
+abbrev pub MeanLike : regressor-RegressionTree → regressor-RegressionTree → Type 0
+MeanLike tree other = TreeLike (λ value it. value ≡ it) tree.tree other.tree
+
+abbrev pub TreesWhole : {M : Type 0} → (M → Type 0) → List M → Type 0
+TreesWhole Good [] = ⊤
+TreesWhole Good (tree ∷ rest) = Good tree × TreesWhole Good rest
+
+-- The same trees in the same order.
+abbrev pub TreesLike : {M : Type 0} → (M → M → Type 0) → List M → List M → Type 0
+TreesLike like [] others = others ≡ []
+TreesLike {M} like (tree ∷ rest) others = (one : M) × (more : List M) × like tree one × TreesLike like rest more × (others ≡ one ∷ more)
 
 -- After clearing the first n draws, every sampled row is absent. Every
 -- other row has the value of the leaf it reaches in this same tree.

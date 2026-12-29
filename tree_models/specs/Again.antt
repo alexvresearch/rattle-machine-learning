@@ -1,0 +1,555 @@
+-- Saved trees are read back as the same trees.
+mod Again where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.F64 use to_bits
+use Rattle.numeric.specs as numbers
+from Rattle.numeric.types use Leaf, Node, Split
+from Rattle.tables.specs.Stored use AllKept, Kept
+use Rattle.tree_models.specs as specs
+from Rattle.tree_models.types use classifier-ClassificationTree, classifier-Vote, forest-ClassificationForest, forest-RegressionForest, grow-Tree, regressor-RegressionTree
+use Rattle.wire.specs as wire
+from Rattle.wire.specs.Again use AllSmall, exact-again, number-again, numbers-again, size-again
+from Rattle.wire.specs.Saved use packed-long, words-long
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Arithmetic use add
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from RattleIeee.Compare use eq, le, lt
+from RattleIeee.Float use Float, binary64
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from native.List use drop, get_elem?, get_or, length, length-append, replicate, set, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌, Permᴰ
+use std.List.Permᴰ
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- ---- Class labels
+
+pub labels-again : (labels : List ℕ) (least : ℕ) (rest : List ℕ) → specs.Rising least labels → AllSmall labels
+    → specs.labels_from (length labels) least (wire.words labels ++ rest) ≡ Some (labels, rest)
+labels-again [] least rest rising small = refl
+labels-again (first ∷ more) least rest rising small =
+    let above : ltb first least ≡ false = grind only (rising.0) in
+    ap (specs.labels_from (suc (length more)) least) (append_assoc (wire.word first) (wire.words more) rest)
+      ∙ ap (λ it. wire.and_then it (λ label. cond (ltb label.0 least) None
+          (wire.and_then (specs.labels_from (length more) (suc label.0) label.1) (λ rest. Some (label.0 ∷ rest.0, rest.1)))))
+          (size-again first (wire.words more ++ rest) small.0)
+      ∙ ap (λ low. cond low None (wire.and_then (specs.labels_from (length more) (suc first) (wire.words more ++ rest)) (λ rest. Some (first ∷ rest.0, rest.1)))) above
+      ∙ ap (λ it. wire.and_then it (λ rest. Some (first ∷ rest.0, rest.1))) (labels-again more (suc first) rest rising.1 small.1)
+
+-- ---- Leaves
+
+pub entries-again : (classes : ℕ) (entries : List (ℕ × Float)) (least : ℕ) (rest : List ℕ) → classes < 2 ^ 64 → specs.Entries classes least entries
+    → specs.entries_from classes (length entries) least (specs.shares entries ++ rest) ≡ Some (entries, rest)
+entries-again classes [] least rest few good = refl
+entries-again classes ((column, share) ∷ more) least rest few (from, under, some, most, kept, later) =
+    let fine : (ltb column least || not (ltb column classes) || le share numbers.zero || lt specs.one share) ≡ false =
+          let a : ltb column least ≡ false = grind only from in
+          let b : ltb column classes ≡ true = grind only under in
+          grind only (a, b, some, most) in
+    let tail = specs.shares more ++ rest in
+    ap (specs.entries_from classes (suc (length more)) least) (shuffle (wire.word column) (wire.word (to_bits share)) (specs.shares more) rest)
+      ∙ ap (λ it. wire.and_then it (λ column. wire.and_then (wire.next_number column.1) (λ share. entry column.0 share)))
+          (size-again column (wire.word (to_bits share) ++ tail) (omega only (under, few)))
+      ∙ ap (λ it. wire.and_then it (λ share. entry column share)) (number-again share tail kept)
+      ∙ ap (λ bad. cond bad None (wire.and_then (specs.entries_from classes (length more) (suc column) tail) (λ rest. Some ((column, share) ∷ rest.0, rest.1)))) fine
+      ∙ ap (λ it. wire.and_then it (λ rest. Some ((column, share) ∷ rest.0, rest.1))) (entries-again classes more (suc column) rest few later)
+  where
+    shuffle : (a b c rest : List ℕ) → (a ++ b ++ c) ++ rest ≡ a ++ (b ++ (c ++ rest))
+    shuffle a b c rest = grind only (append_assoc)
+    entry : ℕ → Float × List ℕ → wire.Parsed (List (ℕ × Float))
+    entry column share =
+        cond (ltb column least || not (ltb column classes) || le share.0 numbers.zero || lt specs.one share.0) None
+          (wire.and_then (specs.entries_from classes (length more) (suc column) share.1) (λ rest. Some ((column, share.0) ∷ rest.0, rest.1)))
+
+shares-long : (entries : List (ℕ × Float)) → length (specs.shares entries) ≡ 16 * length entries
+shares-long [] = refl
+shares-long (first ∷ rest) = let more = shares-long rest in omega only more
+
+entries-few : (classes : ℕ) (entries : List (ℕ × Float)) (least : ℕ) → least ≤ classes → specs.Entries classes least entries
+    → least + length entries ≤ classes
+entries-few classes [] least under good = omega only under
+entries-few classes (first ∷ rest) least under (from, below, _, _, _, later) =
+    let more = entries-few classes rest (suc first.0) (omega only below) later in omega only (more, from)
+
+none-zero : (n : ℕ) → 0 < n → eqb n 0 ≡ false
+none-zero zero some = absurd (omega only some)
+none-zero (suc n) some = grind
+
+pub vote-again : (classes : ℕ) (entries : List (ℕ × Float)) (rest : List ℕ) → classes < 2 ^ 64 → 0 < length entries → specs.Entries classes 0 entries
+    → specs.sums_to_one (specs.gathered_shares numbers.zero entries) (length entries) ≡ true
+    → specs.read_vote classes ((wire.word (length entries) ++ specs.shares entries) ++ rest) ≡ Some (specs.vote_of entries, rest)
+vote-again classes entries rest few some good near =
+    let n = length entries in
+    let tail = specs.shares entries ++ rest in
+    let under = entries-few classes entries 0 (omega) good in
+    let fine : (eqb n 0 || ltb classes n || ltb (length tail / 16) n) ≡ false =
+          let a = none-zero n some in
+          let b : ltb classes n ≡ false = grind only under in
+          let long = length-append (specs.shares entries) rest in
+          let each = shares-long entries in
+          let enough : n ≤ length tail / 16 = omega only (long, each) in
+          let c : ltb (length tail / 16) n ≡ false = grind only enough in
+          grind only (a, b, c) in
+    ap (specs.read_vote classes) (append_assoc (wire.word n) (specs.shares entries) rest)
+      ∙ ap (λ it. wire.and_then it (λ n. cond (eqb n.0 0 || ltb classes n.0 || ltb (length n.1 / 16) n.0) None (told n.0 (specs.entries_from classes n.0 0 n.1))))
+          (size-again n tail (omega only (under, few)))
+      ∙ ap (λ bad. cond bad None (told n (specs.entries_from classes n 0 tail))) fine
+      ∙ ap (told n) (entries-again classes entries 0 rest few good)
+      ∙ ap (λ fine. cond fine (Some (specs.vote_of entries, rest)) None) near
+  where
+    told : ℕ → wire.Parsed (List (ℕ × Float)) → wire.Parsed classifier-Vote
+    told n read =
+        wire.and_then read (λ entries.
+          cond (specs.sums_to_one (specs.gathered_shares numbers.zero entries.0) n) (Some (specs.vote_of entries.0, entries.1)) None)
+
+-- ---- Nodes
+
+-- What a leaf wrote gives a leaf that says the same.
+abbrev pub LeafAgain : {L : Type 0} → (L → List ℕ → Type 0) → (List ℕ → wire.Parsed L) → (L → Type 0) → (L → L → Type 0) → Type 0
+LeafAgain {L} saves read Good like =
+    (leaf : L) (own rest : List ℕ) → Good leaf → saves leaf own → (it : L) × like leaf it × saves it own × (read (own ++ rest) ≡ Some (it, rest))
+
+pub vote-leaf : (classes : ℕ) → classes < 2 ^ 64 → LeafAgain specs.VoteSaved (specs.read_vote classes) (specs.VoteWhole classes) specs.VoteLike
+vote-leaf classes few vote own rest whole (entries, moved, ordered, is) =
+    let (some, good, near, winner) = whole entries moved ordered in
+    ( specs.vote_of entries, (winner, moved), (entries, Permᴰ.refl entries, ordered, is)
+    , ap (λ it. specs.read_vote classes (it ++ rest)) is ∙ vote-again classes entries rest few some good near )
+
+pub value-leaf : LeafAgain specs.ValueSaved wire.next_number Kept (λ value it. value ≡ it)
+value-leaf value own rest kept is =
+    (value, refl, is, ap (λ it. wire.next_number (it ++ rest)) is ∙ number-again value rest kept)
+
+mod _ {L : Type 0} (saves : L → List ℕ → Type 0) (read : List ℕ → wire.Parsed L) (Good : L → Type 0) (like : L → L → Type 0)
+    (leaves : LeafAgain saves read Good like) (width : ℕ) (few : width < 2 ^ 64) where
+
+  node-again : (next : ℕ) (node : Node L) (own rest : List ℕ) → specs.NodeWhole width Good node → specs.NodeSaved saves next node own
+      → (it : Node L) × specs.NodeLike like node it × (specs.after next it ≡ specs.after next node) × specs.NodeSaved saves next it own
+        × (specs.read_node read width next (own ++ rest) ≡ Some (it, rest))
+  node-again next (Leaf leaf) own rest good (bytes, saved, is) =
+      let (it, same, keeps, reads) = leaves leaf bytes rest good saved in
+      ( Leaf it, (it, same, refl), refl, (bytes, keeps, is)
+      , ap (λ own. specs.read_node read width next (own ++ rest)) is ∙ ap (λ it. wire.and_then it (λ leaf. Some (Leaf leaf.0, leaf.1))) reads )
+  node-again next (Split feature threshold left) own rest (inside, kept) (at, is) =
+      let under : ltb feature width ≡ true = grind only inside in
+      ( Split feature threshold left, refl, refl, (at, is)
+      , ap (λ own. specs.read_node read width next (own ++ rest)) is
+          ∙ ap (specs.read_split width next) (append_assoc (wire.word feature) (wire.word (to_bits threshold)) rest)
+          ∙ ap (λ it. wire.and_then it (λ feature. cond (ltb feature.0 width)
+              (wire.and_then (wire.next_number feature.1) (λ threshold. Some (Split feature.0 threshold.0 next, threshold.1))) None))
+              (size-again feature (wire.word (to_bits threshold) ++ rest) (omega only (inside, few)))
+          ∙ ap (λ fine. cond fine (wire.and_then (wire.next_number (wire.word (to_bits threshold) ++ rest)) (λ threshold. Some (Split feature threshold.0 next, threshold.1))) None) under
+          ∙ ap (λ it. wire.and_then it (λ threshold. Some (Split feature threshold.0 next, threshold.1))) (number-again threshold rest kept)
+          ∙ ap (λ left. Some (Split feature threshold left, rest)) (sym at) )
+
+  pub nodes-again : (nodes : List (Node L)) (fuel placed next : ℕ) (own rest : List ℕ) → length nodes ≤ fuel → specs.Filled placed next nodes
+      → specs.NodesWhole width Good nodes → specs.NodesSaved saves next nodes own
+      → (found : List (Node L)) × specs.NodesLike like nodes found × specs.NodesSaved saves next found own
+        × (specs.read_nodes read width fuel placed next (own ++ rest) ≡ Some (found, rest))
+  nodes-again [] zero placed next own rest enough full good is =
+      let past : ltb placed next ≡ false = grind only full in
+      ([], refl, is, ap (λ more. cond more None (Some ([], own ++ rest))) past ∙ ap (λ own. Some ([], own ++ rest)) is)
+  nodes-again [] (suc fuel) placed next own rest enough full good is =
+      let past : ltb placed next ≡ false = grind only full in
+      ([], refl, is, ap (λ more. cond more (one fuel placed next (own ++ rest)) (Some ([], own ++ rest))) past ∙ ap (λ own. Some ([], own ++ rest)) is)
+    where
+      one : ℕ → ℕ → ℕ → List ℕ → wire.Parsed (List (Node L))
+      one fuel placed next left =
+          wire.and_then (specs.read_node read width next left) (λ node.
+            wire.and_then (specs.read_nodes read width fuel (suc placed) (specs.after next node.0) node.1) (λ rest. Some (node.0 ∷ rest.0, rest.1)))
+  nodes-again (node ∷ nodes) zero placed next own rest enough full good saved = absurd (omega only enough)
+  nodes-again (node ∷ nodes) (suc fuel) placed next own rest enough (more, full) (fine, good) (bytes, others, saved, rest-saved, is) =
+      let before : ltb placed next ≡ true = grind only more in
+      let (it, same, moves, keeps, reads) = node-again next node bytes (others ++ rest) fine saved in
+      let (found, alike, kept, ends) = nodes-again nodes fuel (suc placed) (specs.after next node) others rest (omega only enough) full good rest-saved in
+      ( it ∷ found, (it, found, same, alike, refl)
+      , (bytes, others, keeps, subst (λ next. specs.NodesSaved saves next found others) (sym moves) kept, is)
+      , ap (λ more. cond more (one (own ++ rest)) (Some ([], own ++ rest))) before
+          ∙ ap (λ own. one (own ++ rest)) is
+          ∙ ap one (append_assoc bytes others rest)
+          ∙ ap (λ it. wire.and_then it (λ node. wire.and_then (specs.read_nodes read width fuel (suc placed) (specs.after next node.0) node.1) (λ rest. Some (node.0 ∷ rest.0, rest.1)))) reads
+          ∙ ap (λ next. wire.and_then (specs.read_nodes read width fuel (suc placed) next (others ++ rest)) (λ rest. Some (it ∷ rest.0, rest.1))) moves
+          ∙ ap (λ found. wire.and_then found (λ rest. Some (it ∷ rest.0, rest.1))) ends )
+    where
+      one : List ℕ → wire.Parsed (List (Node L))
+      one left =
+          wire.and_then (specs.read_node read width next left) (λ node.
+            wire.and_then (specs.read_nodes read width fuel (suc placed) (specs.after next node.0) node.1) (λ rest. Some (node.0 ∷ rest.0, rest.1)))
+
+  -- Every node takes a byte or more.
+  pub nodes-long : (nodes : List (Node L)) (next : ℕ) (own : List ℕ) → specs.NodesSaved saves next nodes own → length nodes ≤ length own
+  nodes-long [] next own is = omega
+  nodes-long (node ∷ nodes) next own (bytes, others, saved, more, is) =
+      let rest = nodes-long nodes (specs.after next node) others more in
+      let one = some node bytes saved in
+      let long = ap length is ∙ length-append bytes others in
+      omega only (rest, one, long)
+    where
+      some : (node : Node L) (bytes : List ℕ) → specs.NodeSaved saves next node bytes → 0 < length bytes
+      some (Leaf leaf) bytes (own, _, is) = let long = ap length is in omega only long
+      some (Split _ _ _) bytes (_, is) = let long = ap length is in omega only long
+
+-- ---- Checks that look at the splits alone
+
+mod _ {L : Type 0} (like : L → L → Type 0) where
+
+  alike-long : (nodes others : List (Node L)) → specs.NodesLike like nodes others → length nodes ≡ length others
+  alike-long [] others is = sym (ap length is)
+  alike-long (node ∷ nodes) others (one, more, _, rest, is) = ap suc (alike-long nodes more rest) ∙ sym (ap length is)
+
+  alike-splits : (feature : ℕ) (nodes others : List (Node L)) → specs.NodesLike like nodes others
+      → specs.splits_on feature nodes ≡ specs.splits_on feature others
+  alike-splits feature [] others is = sym (ap (specs.splits_on feature) is)
+  alike-splits feature (Leaf leaf ∷ nodes) others (one, more, (it, _, leafy), rest, is) =
+      alike-splits feature nodes more rest ∙ sym (ap (specs.splits_on feature) (is ∙ ap (λ one. one ∷ more) leafy))
+  alike-splits feature (Split column cut left ∷ nodes) others (one, more, same, rest, is) =
+      ap (λ it. eqb column feature || it) (alike-splits feature nodes more rest) ∙ sym (ap (specs.splits_on feature) (is ∙ ap (λ one. one ∷ more) same))
+
+  pub alike-idle : (nodes others : List (Node L)) (importances : List Float) (count : ℕ) → specs.NodesLike like nodes others
+      → specs.idle_clear nodes importances count ≡ specs.idle_clear others importances count
+  alike-idle nodes others importances zero same = refl
+  alike-idle nodes others importances (suc j) same =
+      ap₂ (λ before splits. before && (splits || eq (numbers.item importances j) numbers.zero))
+        (alike-idle nodes others importances j same) (alike-splits j nodes others same)
+
+  pub alike-levels : (placed next end depth : ℕ) (nodes others : List (Node L)) → specs.NodesLike like nodes others
+      → specs.levels placed next end depth nodes ≡ specs.levels placed next end depth others
+  alike-levels placed next end depth [] others is = sym (ap (specs.levels placed next end depth) is)
+  alike-levels placed next end depth (Leaf leaf ∷ nodes) others (one, more, (it, _, leafy), rest, is) =
+      ap₂ (λ a b. cond (eqb placed end) a b) (alike-levels (suc placed) next next (suc depth) nodes more rest) (alike-levels (suc placed) next end depth nodes more rest)
+        ∙ sym (ap (specs.levels placed next end depth) (is ∙ ap (λ one. one ∷ more) leafy))
+  alike-levels placed next end depth (Split column cut left ∷ nodes) others (one, more, same, rest, is) =
+      ap₂ (λ a b. cond (eqb placed end) a b) (alike-levels (suc placed) (next + 2) next (suc depth) nodes more rest) (alike-levels (suc placed) (next + 2) end depth nodes more rest)
+        ∙ sym (ap (specs.levels placed next end depth) (is ∙ ap (λ one. one ∷ more) same))
+
+  alike-path : (nodes others : List (Node L)) → specs.NodesLike like nodes others
+      → (i : ℕ) (limits : List (Float × Float)) (one two : ℕ → List (Float × Float) → Bool) → ((i : ℕ) (limits : List (Float × Float)) → one i limits ≡ two i limits)
+      → specs.path_ok (get_elem? nodes i) limits one ≡ specs.path_ok (get_elem? others i) limits two
+  alike-path [] others is i limits one two same = sym (ap (λ it. specs.path_ok (get_elem? it i) limits two) is)
+  alike-path (Leaf leaf ∷ nodes) others (it, more, (other, _, leafy), rest, is) zero limits one two same =
+      sym (ap (λ it. specs.path_ok (get_elem? it zero) limits two) (is ∙ ap (λ one. one ∷ more) leafy))
+  alike-path (Split column cut left ∷ nodes) others (it, more, split, rest, is) zero limits one two same =
+      let low = (get_or limits column (numbers.zero, numbers.zero)).0 in
+      let high = (get_or limits column (numbers.zero, numbers.zero)).1 in
+      ap₂ (λ a b. not (le cut low) && not (le high cut) && a && b) (same left (set limits column (low, cut))) (same (left + 1) (set limits column (cut, high)))
+        ∙ sym (ap (λ it. specs.path_ok (get_elem? it zero) limits two) (is ∙ ap (λ one. one ∷ more) split))
+  alike-path (Leaf _ ∷ nodes) others (it, more, _, rest, is) (suc i) limits one two same =
+      alike-path nodes more rest i limits one two same ∙ sym (ap (λ it. specs.path_ok (get_elem? it (suc i)) limits two) is)
+  alike-path (Split _ _ _ ∷ nodes) others (it, more, _, rest, is) (suc i) limits one two same =
+      alike-path nodes more rest i limits one two same ∙ sym (ap (λ it. specs.path_ok (get_elem? it (suc i)) limits two) is)
+
+  alike-paths : (nodes others : List (Node L)) → specs.NodesLike like nodes others → (fuel i : ℕ) (limits : List (Float × Float))
+      → specs.paths_ok nodes fuel i limits ≡ specs.paths_ok others fuel i limits
+  alike-paths nodes others same zero i limits = refl
+  alike-paths nodes others same (suc fuel) i limits =
+      alike-path nodes others same i limits (specs.paths_ok nodes fuel) (specs.paths_ok others fuel) (alike-paths nodes others same fuel)
+
+  pub alike-reach : (nodes others : List (Node L)) (width : ℕ) → specs.NodesLike like nodes others → specs.reachable nodes width ≡ specs.reachable others width
+  alike-reach nodes others width same =
+      alike-paths nodes others same (length nodes) 0 (replicate width specs.any_cut)
+        ∙ ap (λ fuel. specs.paths_ok others fuel 0 (replicate width specs.any_cut)) (alike-long nodes others same)
+
+-- ---- A whole tree
+
+front-long : (n : ℕ) (rest : List ℕ) → length (wire.word n ++ rest) ≡ 8 + length rest
+front-long n rest = length-append (wire.word n) rest
+
+item-long : (n : ℕ) (bytes more : List ℕ) → length (wire.word n ++ bytes ++ more) ≡ 8 + (length bytes + length more)
+item-long n bytes more =
+    let a = length-append (wire.word n ++ bytes) more in
+    let b = front-long n bytes in
+    omega only (a, b)
+
+-- The steps of the reader, from the last to the first.
+abbrev grown_nodes : {L : Type 0} → ℕ → List ℕ → List Float → wire.Parsed (List (Node L)) → Option (grow-Tree L × List ℕ)
+grown_nodes width classes importances read = wire.and_then read (λ nodes. specs.tree_of width classes importances nodes.0 nodes.1)
+
+abbrev shared_out : {L : Type 0} → (List ℕ → wire.Parsed L) → ℕ → List ℕ → wire.Parsed (List Float) → Option (grow-Tree L × List ℕ)
+shared_out read width classes parsed =
+    wire.and_then parsed (λ importances. grown_nodes width classes importances.0 (specs.read_nodes read width (length importances.1) 0 1 importances.1))
+
+abbrev checked : (width : ℕ) → List Float × List ℕ → wire.Parsed (List Float)
+checked width shares =
+    cond (specs.all_shares shares.0
+        && (eq (specs.total shares.0 (length shares.0)) numbers.zero || specs.sums_to_one (specs.total shares.0 (length shares.0)) width))
+      (Some shares) None
+
+shares-again : (shares : List Float) (rest : List ℕ) → specs.SharesWhole shares
+    → specs.read_importances (length shares) (wire.packed shares ++ rest) ≡ Some (shares, rest)
+shares-again shares rest (kept, each, near) =
+    ap (λ it. wire.and_then it (checked (length shares))) (numbers-again shares rest kept)
+      ∙ ap₂ (λ a b. cond (a && b) (Some (shares, rest)) None) each near
+
+pub tree-again : {L : Type 0} (saves : L → List ℕ → Type 0) (read : ℕ → List ℕ → wire.Parsed L) (Good : L → Type 0) (like : L → L → Type 0)
+    (classes : List ℕ) (tree : grow-Tree L) (classifier : Bool) (bytes : List ℕ)
+    → LeafAgain saves (read (length classes)) Good like → specs.TreeWhole Good classes tree
+    → cond classifier (ltb 0 (length classes)) (eqb (length classes) 0) ≡ true → AllSmall classes
+    → specs.TreeSaved saves classes tree bytes → length bytes < 2 ^ 64
+    → (found : List (Node L)) × specs.NodesLike like tree.nodes found
+      × specs.TreeSaved saves classes (record { nodes = found; depth = tree.depth; importances = tree.importances; }) bytes
+      × (specs.read_tree read classifier bytes ≡ Some (record { nodes = found; depth = tree.depth; importances = tree.importances; }, classes))
+tree-again {L} saves read Good like classes tree classifier bytes leaves whole kind small (own, saved, is) fits =
+    let (wide, rising, shares, filled, good, idle, reach, deep) = whole in
+    let importances = tree.importances in
+    let width = length importances in
+    let count = length classes in
+    let nodes-bytes = own ++ [] in
+    let from-shares = wire.packed importances ++ own in
+    let body = wire.words classes ++ from-shares in
+    let from-count = wire.word count ++ body in
+    let from-width = wire.word width ++ from-count in
+    let bytes-are : bytes ≡ (82 ∷ 77 ∷ 84 ∷ 49 ∷ []) ++ from-width =
+          is ∙ shuffle (82 ∷ 77 ∷ 84 ∷ 49 ∷ []) (wire.word width) (wire.word count) (wire.words classes) (wire.packed importances) own in
+    let long-body : length body ≡ 8 * count + (8 * width + length own) =
+          let a = length-append (wire.words classes) from-shares in
+          let b = length-append (wire.packed importances) own in
+          let c = words-long classes in
+          let d = packed-long importances in
+          omega only (a, b, c, d) in
+    let long : length bytes ≡ 20 + length body =
+          let a = ap length bytes-are in
+          let b = front-long width from-count in
+          let c = front-long count body in
+          omega only (a, b, c) in
+    let few : width < 2 ^ 64 = omega only (long-body, long, fits) in
+    let counted : count < 2 ^ 64 = omega only (long-body, long, fits) in
+    let head : specs.head_fits classifier width count (length body / 8) ≡ true =
+          let words : width + count ≤ length body / 8 = omega only long-body in
+          let a = none-zero width wide in
+          let b : ltb (length body / 8) width ≡ false = grind only words in
+          let c : ltb (length body / 8 - width) count ≡ false = grind only words in
+          grind only (a, b, c, kind) in
+    let (found, alike, kept, ends) = nodes-again saves (read count) Good like leaves width few tree.nodes (length own) 0 1 own [] (nodes-long saves (read count) Good like leaves width few tree.nodes 1 own saved) filled good saved in
+    let read-nodes : specs.read_nodes (read count) width (length own) 0 1 own ≡ Some (found, []) =
+          ap (specs.read_nodes (read count) width (length own) 0 1) (sym (append-nil own)) ∙ ends in
+    let clear : (idle_all found && specs.reachable found width) ≡ true =
+          ap₂ (λ a b. a && b) (sym (alike-idle like tree.nodes found importances width alike) ∙ idle) (sym (alike-reach like tree.nodes found width alike) ∙ reach) in
+    ( found, alike, (own, kept, is)
+    , ap (specs.read_tree read classifier) bytes-are
+        ∙ ap (λ it. wire.and_then it (started classifier)) (exact-again (82 ∷ 77 ∷ 84 ∷ 49 ∷ []) from-width)
+        ∙ ap (λ it. wire.and_then it (sized classifier)) (size-again width from-count few)
+        ∙ ap (λ it. wire.and_then it (fitted classifier width)) (size-again count body counted)
+        ∙ ap (λ fine. cond fine (specs.read_body (read count) width count body) None) head
+        ∙ ap (λ it. wire.and_then it (λ classes. shared_out (read count) width classes.0 (specs.read_importances width classes.1))) (labels-again classes 0 from-shares rising small)
+        ∙ ap (shared_out (read count) width classes) (shares-again importances own shares)
+        ∙ ap (grown_nodes width classes importances) read-nodes
+        ∙ ap (λ fine. cond fine (Some (record { nodes = found; depth = specs.levels 0 1 1 0 found; importances = importances; }, classes)) None) clear
+        ∙ ap (λ depth. Some (record { nodes = found; depth = depth; importances = importances; }, classes))
+            (sym (alike-levels like 0 1 1 0 tree.nodes found alike) ∙ sym deep) )
+  where
+    shuffle : (name a b c d own : List ℕ) → (name ++ (a ++ b ++ c ++ d)) ++ own ≡ name ++ (a ++ (b ++ (c ++ (d ++ own))))
+    shuffle name a b c d own = grind only (append_assoc)
+    idle_all : List (Node L) → Bool
+    idle_all nodes = specs.idle_clear nodes tree.importances (length tree.importances)
+    fitted : Bool → ℕ → ℕ × List ℕ → Option (grow-Tree L × List ℕ)
+    fitted classifier width count =
+        cond (specs.head_fits classifier width count.0 (length count.1 / 8)) (specs.read_body (read count.0) width count.0 count.1) None
+    sized : Bool → ℕ × List ℕ → Option (grow-Tree L × List ℕ)
+    sized classifier width = wire.and_then (wire.next_size width.1) (fitted classifier width.0)
+    started : Bool → List ℕ → Option (grow-Tree L × List ℕ)
+    started classifier start = wire.and_then (wire.next_size start) (sized classifier)
+
+-- ---- A whole forest
+
+abbrev pub TreeAgain : {M : Type 0} → (M → List ℕ → Type 0) → (List ℕ → Option M) → (M → Type 0) → (M → M → Type 0) → Type 0
+TreeAgain {M} saves read Good like =
+    (tree : M) (own : List ℕ) → Good tree → saves tree own → length own < 2 ^ 64 → (it : M) × like tree it × saves it own × (read own ≡ Some it)
+
+pub same-long : {M : Type 0} (like : M → M → Type 0) (trees others : List M) → specs.TreesLike like trees others → length trees ≡ length others
+same-long like [] others is = sym (ap length is)
+same-long like (tree ∷ trees) others (one, more, _, rest, is) = ap suc (same-long like trees more rest) ∙ sym (ap length is)
+
+take-front : (own rest : List ℕ) → take (length own) (own ++ rest) ≡ own
+take-front [] rest = refl
+take-front (first ∷ own) rest = ap (λ it. first ∷ it) (take-front own rest)
+
+drop-front : (own rest : List ℕ) → drop (length own) (own ++ rest) ≡ rest
+drop-front [] rest = refl
+drop-front (first ∷ own) rest = drop-front own rest
+
+mod _ {M : Type 0} (saves : M → List ℕ → Type 0) (read : List ℕ → Option M) (Good : M → Type 0) (like : M → M → Type 0)
+    (again : TreeAgain saves read Good like) where
+
+  trees-long : (trees : List M) (own : List ℕ) → specs.TreesSaved saves trees own → 8 * length trees ≤ length own
+  trees-long [] own is = omega
+  trees-long (tree ∷ trees) own (bytes, more, saved, others, is) =
+      let rest = trees-long trees more others in
+      let long = ap length is ∙ item-long (length bytes) bytes more in
+      omega only (rest, long)
+
+  trees-again : (trees : List M) (own : List ℕ) → specs.TreesWhole Good trees → specs.TreesSaved saves trees own → length own < 2 ^ 64
+      → (found : List M) × specs.TreesLike like trees found × specs.TreesSaved saves found own × (wire.next_many (specs.next_tree read) (length trees) own ≡ Some (found, []))
+  trees-again [] own good is fits = ([], refl, is, ap (λ own. Some ([], own)) is)
+  trees-again (tree ∷ trees) own (fine, good) (bytes, more, saved, others, is) fits =
+      let long : length own ≡ 8 + (length bytes + length more) = ap length is ∙ item-long (length bytes) bytes more in
+      let (it, same, keeps, one) = again tree bytes fine saved (omega only (long, fits)) in
+      let (found, alike, kept, rest) = trees-again trees more good others (omega only (long, fits)) in
+      let there : ltb (length (bytes ++ more)) (length bytes) ≡ false =
+            let whole = length-append bytes more in
+            let enough : length bytes ≤ length (bytes ++ more) = omega only whole in grind only enough in
+      ( it ∷ found, (it, found, same, alike, refl), (bytes, more, keeps, kept, is)
+      , ap (λ own. next (specs.next_tree read own)) (is ∙ append_assoc (wire.word (length bytes)) bytes more)
+          ∙ ap (λ it. next (wire.and_then it cut)) (size-again (length bytes) (bytes ++ more) (omega only (long, fits)))
+          ∙ ap (λ short. next (cond short None (wire.and_then (read (take (length bytes) (bytes ++ more))) (λ tree. Some (tree, drop (length bytes) (bytes ++ more)))))) there
+          ∙ ap₂ (λ front back. next (wire.and_then (read front) (λ tree. Some (tree, back)))) (take-front bytes more) (drop-front bytes more)
+          ∙ ap (λ it. next (wire.and_then it (λ tree. Some (tree, more)))) one
+          ∙ ap (λ others. wire.and_then others (λ rest. Some (it ∷ rest.0, rest.1))) rest )
+    where
+      next : wire.Parsed M → wire.Parsed (List M)
+      next first = wire.and_then first (λ first. wire.and_then (wire.next_many (specs.next_tree read) (length trees) first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1)))
+      cut : ℕ × List ℕ → wire.Parsed M
+      cut len = cond (ltb (length len.1) len.0) None (wire.and_then (read (take len.0 len.1)) (λ tree. Some (tree, drop len.0 len.1)))
+
+  pub forest-again : (kind : ℕ) (trees : List M) (bytes : List ℕ) → 0 < length trees → specs.TreesWhole Good trees → specs.ForestSaved saves kind trees bytes
+      → length bytes < 2 ^ 64 → (found : List M) × specs.TreesLike like trees found × specs.ForestSaved saves kind found bytes
+        × (specs.read_forest read kind bytes ≡ Some found)
+  forest-again kind trees bytes some good (own, saved, is) fits =
+      let long : length bytes ≡ 12 + length own =
+            let a = ap length is in
+            let b = front-long (length trees) own in
+            omega only (a, b) in
+      let each = trees-long trees own saved in
+      let (found, alike, kept, reads) = trees-again trees own good saved (omega only (long, fits)) in
+      let n = length trees in
+      let fine : (eqb n 0 || ltb (length own / 8) n) ≡ false =
+            let a = none-zero n some in
+            let enough : n ≤ length own / 8 = omega only each in
+            let b : ltb (length own / 8) n ≡ false = grind only enough in
+            grind only (a, b) in
+      ( found, alike, (own, kept, is ∙ ap (λ n. 82 ∷ 70 ∷ kind ∷ 49 ∷ wire.word n ++ own) (same-long like trees found alike))
+      , ap (specs.read_forest read kind) is
+          ∙ ap (λ it. wire.and_then it (λ start. wire.and_then (wire.next_size start) counted)) (exact-again (82 ∷ 70 ∷ kind ∷ 49 ∷ []) (wire.word n ++ own))
+          ∙ ap (λ it. wire.and_then it counted) (size-again n own (omega only (long, each, fits)))
+          ∙ ap (λ bad. cond bad None (wire.and_then (wire.next_many (specs.next_tree read) n own) last)) fine
+          ∙ ap (λ it. wire.and_then it last) reads )
+    where
+      last : List M × List ℕ → Option (List M)
+      last trees = cond (eqb (length trees.1) 0) (Some trees.0) None
+      counted : ℕ × List ℕ → Option (List M)
+      counted count =
+          cond (eqb count.0 0 || ltb (length count.1 / 8) count.0) None (wire.and_then (wire.next_many (specs.next_tree read) count.0 count.1) last)
+
+-- ---- The four models
+
+pub voting-again : TreeAgain (λ tree. specs.TreeSaved specs.VoteSaved tree.classes tree.tree) specs.voting_tree
+    (λ tree. specs.VotingWhole tree × (0 < length tree.classes) × AllSmall tree.classes) specs.VotingLike
+voting-again tree bytes (whole, some, small) saved fits =
+    let count = length tree.classes in
+    let long = few tree.classes tree.tree bytes saved fits in
+    let kind : ltb 0 count ≡ true = grind only some in
+    let (found, alike, keeps, reads) = tree-again specs.VoteSaved specs.read_vote (specs.VoteWhole count) specs.VoteLike tree.classes tree.tree true bytes
+          (vote-leaf count long) whole kind small saved fits in
+    ( record { tree = record { nodes = found; depth = tree.tree.depth; importances = tree.tree.importances; }; classes = tree.classes; }
+    , (refl, (alike, refl, refl)), keeps
+    , ap (λ it. wire.and_then it (λ it. Some (record { tree = it.0; classes = it.1; }))) reads )
+  where
+    few : (classes : List ℕ) (tree : grow-Tree classifier-Vote) (bytes : List ℕ) → specs.TreeSaved specs.VoteSaved classes tree bytes
+        → length bytes < 2 ^ 64 → length classes < 2 ^ 64
+    few classes tree bytes (own, _, is) fits =
+        let a = ap length is ∙ length-append (specs.tree_head classes tree.importances) own in
+        let b = length-append (wire.word (length tree.importances) ++ wire.word (length classes) ++ wire.words classes) (wire.packed tree.importances) in
+        let c = length-append (wire.word (length tree.importances) ++ wire.word (length classes)) (wire.words classes) in
+        let d = words-long classes in
+        omega only (a, b, c, d, fits)
+
+pub mean-again : TreeAgain (λ tree. specs.TreeSaved specs.ValueSaved [] tree.tree) specs.mean_tree specs.MeanWhole specs.MeanLike
+mean-again tree bytes whole saved fits =
+    let (found, alike, keeps, reads) = tree-again specs.ValueSaved (λ _. wire.next_number) Kept (λ value it. value ≡ it) [] tree.tree false bytes
+          value-leaf whole refl tt saved fits in
+    ( record { tree = record { nodes = found; depth = tree.tree.depth; importances = tree.tree.importances; } }
+    , (alike, refl, refl), keeps
+    , ap (λ it. wire.and_then it (λ it. Some (record { tree = it.0; }))) reads )
+
+look-like : {M A : Type 0} (of : M → List A) (like : M → M → Type 0) → ((tree other : M) → like tree other → of other ≡ of tree)
+    → (trees others : List M) → specs.TreesLike like trees others → (t : ℕ) → specs.look of [] others t ≡ specs.look of [] trees t
+look-like of like same [] others is t = ap (λ it. specs.look of [] it t) is
+look-like of like same (tree ∷ trees) others (one, more, first, rest, is) zero = ap (λ it. specs.look of [] it zero) is ∙ same tree one first
+look-like of like same (tree ∷ trees) others (one, more, first, rest, is) (suc t) =
+    ap (λ it. specs.look of [] it (suc t)) is ∙ look-like of like same trees more rest t
+
+-- Forests keep their importances, since those depend on nothing else.
+mod _ {M : Type 0} (gains : M → List Float) (like : M → M → Type 0) (same : (tree other : M) → like tree other → gains other ≡ gains tree) where
+
+  piled-same : (f g : ℕ → Float) (n : ℕ) → ((k : ℕ) → f k ≡ g k) → specs.piled f n ≡ specs.piled g n
+  piled-same f g zero each = ap numbers.number (each 0)
+  piled-same f g (suc n) each = ap₂ (λ a b. add binary64 a (numbers.number b)) (piled-same f g n each) (each (suc n))
+
+  column-same : (trees others : List M) → specs.TreesLike like trees others → (j : ℕ)
+      → specs.piled (λ t. numbers.item (specs.look gains [] others t) j) (length others - 1)
+        ≡ specs.piled (λ t. numbers.item (specs.look gains [] trees t) j) (length trees - 1)
+  column-same trees others alike j =
+      piled-same _ _ (length others - 1) (λ t. ap (λ it. numbers.item it j) (look-like gains like same trees others alike t))
+        ∙ ap (λ n. specs.piled (λ t. numbers.item (specs.look gains [] trees t) j) (n - 1)) (sym (same-long like trees others alike))
+
+  pub pooled-same : (trees others : List M) (importances : List Float) → specs.TreesLike like trees others
+      → specs.Pooled gains trees importances → specs.Pooled gains others importances
+  pooled-same trees others importances alike (sums, long, each, shares) =
+      ( sums, long ∙ sym (ap length (look-like gains like same trees others alike 0))
+      , λ j less. each j less ∙ sym (column-same trees others alike j)
+      , shares )
+
+  total-same : (trees others : List M) → specs.TreesLike like trees others → (count : ℕ) → specs.pool_total gains others count ≡ specs.pool_total gains trees count
+  total-same trees others alike zero = refl
+  total-same trees others alike (suc j) = ap₂ (add binary64) (total-same trees others alike j) (column-same trees others alike j)
+
+  back : (trees others : List M) → specs.TreesLike like trees others → (i : ℕ) (other : M) → get_elem? others i ≡ Some other
+      → (tree : M) × (get_elem? trees i ≡ Some tree) × like tree other
+  back [] others is i other at = absurd (let gone = ap (λ it. get_elem? it i) (sym is) ∙ at in grind only gone)
+  back (tree ∷ trees) others (one, more, first, rest, is) zero other at =
+      let same : one ≡ other = let there = ap (λ it. get_elem? it zero) (sym is) ∙ at in grind only there in
+      (tree, refl, subst (like tree) same first)
+  back (tree ∷ trees) others (one, more, first, rest, is) (suc i) other at = back trees more rest i other (ap (λ it. get_elem? it (suc i)) (sym is) ∙ at)
+
+  pub pools-same : (Alike Other : M → Type 0) (trees others : List M) → ((tree other : M) → like tree other → Alike tree → Other other)
+      → specs.TreesLike like trees others → specs.Pools gains Alike trees → specs.Pools gains Other others
+  pools-same Alike Other trees others moves alike (some, each, finite) =
+      let zeroth = look-like gains like same trees others alike 0 in
+      ( subst (λ n. 0 < n) (same-long like trees others alike) some
+      , (λ i other at.
+          let (tree, there, first) = back trees others alike i other at in
+          let (kind, long) = each i tree there in
+          (moves tree other first kind, ap length (same tree other first) ∙ long ∙ sym (ap length zeroth)))
+      , ap (λ width. is_finite (specs.pool_total gains others width)) (ap length zeroth)
+          ∙ ap is_finite (total-same trees others alike (length (specs.look gains [] trees 0))) ∙ finite )
+
+pub voting-forest-again : (forest : forest-ClassificationForest) (bytes : List ℕ) → specs.VotingPools forest.trees
+    → specs.Pooled (λ tree. tree.tree.importances) forest.trees forest.importances
+    → ((i : ℕ) (tree : classifier-ClassificationTree) → get_elem? forest.trees i ≡ Some tree → tree.classes ≡ forest.classes)
+    → 0 < length forest.classes → AllSmall forest.classes → specs.TreesWhole specs.VotingWhole forest.trees
+    → specs.ForestSaved (λ tree. specs.TreeSaved specs.VoteSaved tree.classes tree.tree) 67 forest.trees bytes → length bytes < 2 ^ 64
+    → (found : List classifier-ClassificationTree) × specs.TreesLike specs.VotingLike forest.trees found
+      × specs.ForestSaved (λ tree. specs.TreeSaved specs.VoteSaved tree.classes tree.tree) 67 found bytes
+      × (specs.read_forest specs.voting_tree 67 bytes ≡ Some found) × specs.VotingPools found
+      × (forest.classes ≡ specs.look (λ tree. tree.classes) [] found 0) × specs.Pooled (λ tree. tree.tree.importances) found forest.importances
+voting-forest-again forest bytes pools pooled each some small whole saved fits =
+    let (found, alike, keeps, reads) = forest-again _ specs.voting_tree _ specs.VotingLike voting-again 67 forest.trees bytes pools.0 (every forest.trees each whole) saved fits in
+    let classes = look-like (λ tree. tree.classes) specs.VotingLike (λ tree other like. like.0) forest.trees found alike 0 in
+    ( found, alike, keeps, reads
+    , pools-same (λ tree. tree.tree.importances) specs.VotingLike (λ tree other like. like.1.2) _ _ forest.trees found
+        (λ tree other like is. like.0 ∙ is ∙ sym classes) alike pools
+    , sym (classes ∙ first forest.trees each pools.0)
+    , pooled-same (λ tree. tree.tree.importances) specs.VotingLike (λ tree other like. like.1.2) forest.trees found forest.importances alike pooled )
+  where
+    every : (trees : List classifier-ClassificationTree) → ((i : ℕ) (tree : classifier-ClassificationTree) → get_elem? trees i ≡ Some tree → tree.classes ≡ forest.classes)
+        → specs.TreesWhole specs.VotingWhole trees
+        → specs.TreesWhole (λ tree. specs.VotingWhole tree × (0 < length tree.classes) × AllSmall tree.classes) trees
+    every [] each good = tt
+    every (tree ∷ trees) each (good, rest) =
+        let same = sym (each 0 tree refl) in
+        ((good, subst (λ it. 0 < length it) same some, subst AllSmall same small), every trees (λ i tree at. each (suc i) tree at) rest)
+    first : (trees : List classifier-ClassificationTree) → ((i : ℕ) (tree : classifier-ClassificationTree) → get_elem? trees i ≡ Some tree → tree.classes ≡ forest.classes)
+        → 0 < length trees → specs.look (λ tree. tree.classes) [] trees 0 ≡ forest.classes
+    first [] each some = absurd (omega only some)
+    first (tree ∷ trees) each some = each 0 tree refl
+
+pub mean-forest-again : (forest : forest-RegressionForest) (bytes : List ℕ) → specs.MeanPools forest.trees
+    → specs.Pooled (λ tree. tree.tree.importances) forest.trees forest.importances → specs.TreesWhole specs.MeanWhole forest.trees
+    → specs.ForestSaved (λ tree. specs.TreeSaved specs.ValueSaved [] tree.tree) 82 forest.trees bytes → length bytes < 2 ^ 64
+    → (found : List regressor-RegressionTree) × specs.TreesLike specs.MeanLike forest.trees found
+      × specs.ForestSaved (λ tree. specs.TreeSaved specs.ValueSaved [] tree.tree) 82 found bytes
+      × (specs.read_forest specs.mean_tree 82 bytes ≡ Some found) × specs.MeanPools found
+      × specs.Pooled (λ tree. tree.tree.importances) found forest.importances
+mean-forest-again forest bytes pools pooled whole saved fits =
+    let (found, alike, keeps, reads) = forest-again _ specs.mean_tree _ specs.MeanLike mean-again 82 forest.trees bytes pools.0 whole saved fits in
+    ( found, alike, keeps, reads
+    , pools-same (λ tree. tree.tree.importances) specs.MeanLike (λ tree other like. like.2) _ _ forest.trees found (λ _ _ _ _. tt) alike pools
+    , pooled-same (λ tree. tree.tree.importances) specs.MeanLike (λ tree other like. like.2) forest.trees found forest.importances alike pooled )

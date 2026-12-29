@@ -96,7 +96,7 @@ from the trait that they implement.
 | [pipelines](pipelines/src/lib.rt), [mixed_tables](mixed_tables/src/lib.rt) | Each fold or time window learns numeric statistics and category vocabularies from its training rows alone. Search scores each such fit on the held-out rows and refits the winning schema and estimator on all rows. Every cell of a transformed table is stated. Sparse export specifies each field’s absolute feature position, value or absence and checks that indices fit the schema. Sparse linear scoring specifies accumulation from the intercept in input order, with positive scores selecting the higher binary class. Column names are all different. `check_target_absent` rejects exactly a listed name. `check_input` accepts exactly the training names in order with matching numeric and categorical kinds. |
 | [Cluster snapshots](cluster_models/src/saved.rt) and [neighbor snapshots](neighbor_models/src/saved.rt) | A loaded k-means model has the parsed centers, assignments, iteration count, convergence flag and inertia. Loaded neighbor search and regression models preserve the parsed training rows in order and the neighbor count. Regression also preserves the targets and weights. Batch results follow these decoded states. Model errors precede query errors. |
 | [Bare linear snapshots](linear_models/src/saved.rt) | Successful loads match the parsed intercept and ordered coefficients. A binary classifier also has exactly the parsed class IDs and no solver history. The batch helpers give the linear score or its sigmoid for each row. Snapshot errors precede matrix and scoring errors. |
-| [wire](wire/src/lib.rt) and saved models | The exact bytes that are written. A file that loads is a model that saves as the same bytes. `Snapshot::whole` names the models whose bytes are sure to load as the same model. It holds for every linear, clustering and neighbor model. A pipeline also needs its steps and estimator to agree on the number of columns. Trees and forests promise nothing there yet. |
+| [wire](wire/src/lib.rt) and saved models | The exact bytes that are written. A file that loads is a model that saves as the same bytes. `Snapshot::whole` names the models whose bytes are sure to load as the same model. It holds for every linear, clustering and neighbor model. A pipeline also needs its steps and estimator to agree on the number of columns. For trees and forests it lists what the loader checks. |
 
 The contracts name the exact 64-bit floating-point operations and their
 order. They make no claim about the distance to a real-number result.
@@ -114,9 +114,9 @@ These have runtime tests only:
 - How good a clustering is. The contracts say which rows k-means starts from
   and that it keeps the first start with the lowest inertia, not that no
   better clustering exists.
-- That a file from a fitted tree or forest [loads again](tests/tree_snapshots.rt). The contracts say
-  which bytes load, and that a loaded model saves as the same bytes. The
-  other models are [proved to load again](API.md#persistence).
+- That every fitted tree, forest or pipeline meets the
+  [conditions for loading again](API.md#persistence). The contracts prove
+  that a model which meets them does load as the same model.
 - That a fit, a transform or a load finishes. Only the `#![total]` crates are
   proved to.
 

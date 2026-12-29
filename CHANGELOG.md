@@ -6,7 +6,8 @@
 
 - [Saved models load again](API.md#persistence), as the same model. This is
   proved for linear, clustering and neighbor models, and for numeric and
-  mixed pipelines around them. Trees and forests are next.
+  mixed pipelines around them. Trees and forests load again when they pass
+  the loader's checks, which `Snapshot` now states.
 
 - `StandardScaler::from_parts` and `MeanImputer::from_parts` refuse
   missing and infinite numbers.

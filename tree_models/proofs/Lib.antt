@@ -7,6 +7,8 @@ use Rattle.wire.specs as wire
 from Rattle.core.specs.Numbers.F64 use to_bits
 from Rattle.tree_models.crate.proofs.Saving use link-more, no-links, nodes-snoc, reach-snoc, rising-more, shares-snoc, take-next, trees-snoc, under-more
 from Rattle.wire.specs.Saved use words-snoc
+from Rattle.wire.specs.Again use AllSmall, all-under
+from Rattle.tree_models.specs.Again use mean-again, mean-forest-again, voting-again, voting-forest-again
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not, swap_permutes, take_at
@@ -2725,6 +2727,7 @@ forest-ClassificationForest-impl-Clone-clone-invariant_of-result known =
     record {
       some = rw classes before.some;
       same = rw (trees, classes, shares) before.same;
+      pools = rw (trees, shares) before.pools;
     }
 
 pub regressor-RegressionTree-impl-Clone-clone-invariant_of-result :
@@ -2742,7 +2745,7 @@ forest-RegressionForest-impl-Clone-clone-invariant_of-result known =
       all_equal (law contracts.regressor-RegressionTree-impl-Clone-members.exact refl) _ _ known.clone.ensures.value in
     let shares = all_equal same-number _ _ known.clone-2.ensures.value in
     let before = known.ranges.self-invariant in
-    record { some = rw trees before.some; same = rw (trees, shares) before.same; }
+    record { some = rw trees before.some; same = rw (trees, shares) before.same; pools = rw (trees, shares) before.pools; }
 
 zero-only : (i : ℕ) → i < 1 → i ≡ 0
 zero-only i under = omega only under
@@ -2955,6 +2958,44 @@ forest-impl-ClassificationForest-from_trees-invariant_of-result known =
         let there = at_bound known.args.trees i at in
         let old = known.loop-i.invariant.same i tree (omega only (there, all, test)) at in
         (old.0, old.1 ∙ sym long);
+      pools =
+        ((let trees = known.args.trees in
+        let before = known.loop-i.invariant in
+        let test = known.loop-i-test.is in
+        let all = known.len-2.ensures.value in
+        let some = before.place.0 in
+        let most = before.place.1 in
+        let end : known.loop-i.i ≡ length trees = omega only (test, all, most) in
+        let two = ap (λ it. get_elem? it 0) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
+        let long : length known.loop-i.sum ≡ length (specs.look (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) [] trees 0) =
+          sym (before.same 0 known.element-value-2.value (omega only some) two).1 ∙ sym (ap length (look-at (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) [] trees 0 known.element-value-2.value two)) in
+        let sums : specs.total known.loop-i.sum (length known.loop-i.sum) ≡ specs.pool_total (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) trees (length (specs.look (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) [] trees 0)) =
+          total-pools (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) trees known.loop-i.sum (length known.loop-i.sum)
+              (λ j less. before.sums j less ∙ ap (λ it. specs.piled (λ t. numbers.item (specs.look (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) [] trees t) j) (it - 1)) end)
+            ∙ ap (specs.pool_total (λ (tree : types.classifier-ClassificationTree). tree.tree.importances) trees) long in
+        let told = when-ok known.shared-importances.result known.in_ok-importances.field-0 known.in_ok-importances.is known.shared-importances.ensures.told in
+        ( omega only (some, end)
+        , (λ i tree at.
+              let there = at_bound trees i at in
+              let old = before.same i tree (omega only (there, end)) at in
+              let one = ap (λ it. get_elem? it 0) (sym known.deref.ensures.value) ∙ known.element-value.is in
+              ( old.0 ∙ all_equal same-number _ _ known.clone-classes.ensures.value
+                  ∙ sym (look-at (λ (tree : types.classifier-ClassificationTree). tree.classes) [] trees 0 known.element-value.value one)
+              , old.1 ∙ long ))
+        , ap is_finite (sym sums) ∙ told ))
+        , (let before = known.loop-i.invariant in
+        let test = known.loop-i-test.is in
+        let all = known.len-2.ensures.value in
+        let some = before.place.0 in
+        let most = before.place.1 in
+        let two = ap (λ it. get_elem? it 0) (sym known.deref-2.ensures.value) ∙ known.element-value-2.is in
+        let end : known.loop-i.i ≡ length known.args.trees = omega only (test, all, most) in
+        ( known.loop-i.sum
+        , sym (before.same 0 known.element-value-2.value (omega only some) two).1
+            ∙ sym (ap length (look-at (λ tree. tree.tree.importances) [] known.args.trees 0 known.element-value-2.value two))
+        , λ j less. before.sums j less
+            ∙ ap (λ it. specs.piled (λ t. numbers.item (specs.look (λ tree. tree.tree.importances) [] known.args.trees t) j) (it - 1)) end
+        , (known.shared-importances.ensures.shares known.in_ok-importances.field-0 known.in_ok-importances.is) )));
     }
 
 pub forest-impl-RegressionForest-from_trees-loop-i-init : goal.forest-impl-RegressionForest-from_trees-loop-i-init-goal
@@ -3080,6 +3121,40 @@ forest-impl-RegressionForest-from_trees-invariant_of-result known =
       same = λ i tree at.
         let there = at_bound known.args.trees i at in
         known.loop-i.invariant.same i tree (omega only (there, all, test)) at ∙ sym long;
+      pools =
+        ((let trees = known.args.trees in
+        let before = known.loop-i.invariant in
+        let test = known.loop-i-test.is in
+        let all = known.len-2.ensures.value in
+        let some = before.place.0 in
+        let most = before.place.1 in
+        let end : known.loop-i.i ≡ length trees = omega only (test, all, most) in
+        let two = ap (λ it. get_elem? it 0) (sym known.deref.ensures.value) ∙ known.element-value.is in
+        let long : length known.loop-i.sum ≡ length (specs.look (λ (tree : types.regressor-RegressionTree). tree.tree.importances) [] trees 0) =
+          sym (before.same 0 known.element-value.value (omega only some) two) ∙ sym (ap length (look-at (λ (tree : types.regressor-RegressionTree). tree.tree.importances) [] trees 0 known.element-value.value two)) in
+        let sums : specs.total known.loop-i.sum (length known.loop-i.sum) ≡ specs.pool_total (λ (tree : types.regressor-RegressionTree). tree.tree.importances) trees (length (specs.look (λ (tree : types.regressor-RegressionTree). tree.tree.importances) [] trees 0)) =
+          total-pools (λ (tree : types.regressor-RegressionTree). tree.tree.importances) trees known.loop-i.sum (length known.loop-i.sum)
+              (λ j less. before.sums j less ∙ ap (λ it. specs.piled (λ t. numbers.item (specs.look (λ (tree : types.regressor-RegressionTree). tree.tree.importances) [] trees t) j) (it - 1)) end)
+            ∙ ap (specs.pool_total (λ (tree : types.regressor-RegressionTree). tree.tree.importances) trees) long in
+        let told = when-ok known.shared-importances.result known.in_ok-importances.field-0 known.in_ok-importances.is known.shared-importances.ensures.told in
+        ( omega only (some, end)
+        , (λ i tree at.
+              let there = at_bound trees i at in
+              (tt, before.same i tree (omega only (there, end)) at ∙ long))
+        , ap is_finite (sym sums) ∙ told ))
+        , (let before = known.loop-i.invariant in
+        let test = known.loop-i-test.is in
+        let all = known.len-2.ensures.value in
+        let some = before.place.0 in
+        let most = before.place.1 in
+        let two = ap (λ it. get_elem? it 0) (sym known.deref.ensures.value) ∙ known.element-value.is in
+        let end : known.loop-i.i ≡ length known.args.trees = omega only (test, all, most) in
+        ( known.loop-i.sum
+        , sym (before.same 0 known.element-value.value (omega only some) two)
+            ∙ sym (ap length (look-at (λ tree. tree.tree.importances) [] known.args.trees 0 known.element-value.value two))
+        , λ j less. before.sums j less
+            ∙ ap (λ it. specs.piled (λ t. numbers.item (specs.look (λ tree. tree.tree.importances) [] known.args.trees t) j) (it - 1)) end
+        , (known.shared-importances.ensures.shares known.in_ok-importances.field-0 known.in_ok-importances.is) )));
     }
 
 -- ---- Forests
@@ -5659,3 +5734,65 @@ forest-impl-RandomForestRegressor-fit_tree_oob-returns-clause-votes known it is 
         known.cols.ensures.value (facts.tried sample there)
     , rw (set.0, known.new.ensures.value.0, set.1, tree) at known.fit_sample-tree.ensures.grown
     , rw (rows, tree, votes) at known.omitted-votes.ensures.votes )
+
+-- ---- Saved trees and forests load again
+
+small-labels : (labels : List ℕ) (limit : ℕ) → ((i label : ℕ) → get_elem? labels i ≡ Some label → label < limit) → limit ≤ 2 ^ 64 → AllSmall labels
+small-labels labels limit each most = all-under labels (λ i label at. let less = each i label at in omega only (less, most))
+
+pub saved-impl-Snapshot-for-ClassificationTree-to_bytes-returns : goal.saved-impl-Snapshot-for-ClassificationTree-to_bytes-returns-goal
+saved-impl-Snapshot-for-ClassificationTree-to_bytes-returns known =
+    let self = known.args.self.now in
+    let saves = subst (λ classes. specs.TreeSaved specs.VoteSaved classes self.tree known.encode.result) known.deref.ensures.value known.encode.ensures.saved in
+    record {
+      saved = saves;
+      again = λ whole.
+        let labels = small-labels self.classes _ known.ranges.self-classes-facts.1 (omega only known.wide_words.address_space) in
+        let (loaded, like, keeps, reads) = voting-again self known.encode.result (whole, known.ranges.self-invariant.some, labels) saves known.encode.ensures.small in
+        (ap specs.unread reads, (loaded, keeps, reads, like, λ width is. is ∙ sym (ap length like.1.2)));
+    }
+
+pub saved-impl-Snapshot-for-RegressionTree-to_bytes-returns : goal.saved-impl-Snapshot-for-RegressionTree-to_bytes-returns-goal
+saved-impl-Snapshot-for-RegressionTree-to_bytes-returns known =
+    let self = known.args.self.now in
+    let saves = known.encode.ensures.saved in
+    record {
+      saved = saves;
+      again = λ whole.
+        let (loaded, like, keeps, reads) = mean-again self known.encode.result whole saves known.encode.ensures.small in
+        (ap specs.unread reads, (loaded, keeps, reads, like, λ width is. is ∙ sym (ap length like.2)));
+    }
+
+pub saved-impl-Snapshot-for-ClassificationForest-to_bytes-returns : goal.saved-impl-Snapshot-for-ClassificationForest-to_bytes-returns-goal
+saved-impl-Snapshot-for-ClassificationForest-to_bytes-returns known =
+    let self = known.args.self.now in
+    let holds = known.ranges.self-invariant in
+    let bytes = known.encode_all.result in
+    let saves = subst (λ trees. specs.ForestSaved (λ tree it. specs.TreeSaved specs.VoteSaved tree.classes tree.tree it) 67 trees bytes)
+          known.trees.ensures.value known.encode_all.ensures.saved in
+    record {
+      saved = saves;
+      again = λ whole.
+        let labels = small-labels self.classes _ known.ranges.self-classes-facts.1 (omega only known.wide_words.address_space) in
+        let (found, alike, keeps, reads, pools, classes, pooled) = voting-forest-again self bytes holds.pools.0 holds.pools.1 (λ i tree at. (holds.same i tree at).0)
+              holds.some labels whole saves known.encode_all.ensures.small in
+        ( subst (λ read. specs.forest_refuses specs.VotingPools read None) (sym reads) pools
+        , ( record { trees = found; classes = self.classes; importances = self.importances; }
+          , keeps, (reads, classes, pooled), (alike, refl, refl), λ width is. is ));
+    }
+
+pub saved-impl-Snapshot-for-RegressionForest-to_bytes-returns : goal.saved-impl-Snapshot-for-RegressionForest-to_bytes-returns-goal
+saved-impl-Snapshot-for-RegressionForest-to_bytes-returns known =
+    let self = known.args.self.now in
+    let holds = known.ranges.self-invariant in
+    let bytes = known.encode_all.result in
+    let saves = subst (λ trees. specs.ForestSaved (λ tree it. specs.TreeSaved specs.ValueSaved [] tree.tree it) 82 trees bytes)
+          known.trees.ensures.value known.encode_all.ensures.saved in
+    record {
+      saved = saves;
+      again = λ whole.
+        let (found, alike, keeps, reads, pools, pooled) = mean-forest-again self bytes holds.pools.0 holds.pools.1 whole saves known.encode_all.ensures.small in
+        ( subst (λ read. specs.forest_refuses specs.MeanPools read None) (sym reads) pools
+        , ( record { trees = found; importances = self.importances; }
+          , keeps, (reads, pooled), (alike, refl), λ width is. is ));
+    }

@@ -17,7 +17,7 @@ ghost { use Rattle.numeric.specs as numbers };
 ghost { use Rattle.wire.specs as wire_specs };
 ghost { use Rattle.tables.types as tables_types };
 ghost { from std.Bool use false, true };
-ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌ };
 ghost { from Rattle.numeric.types use Leaf };
 ghost { from RattleGenerated.Prelude use Err, Ok, Option, Some };
 ghost { from native.List use get_elem?, length };
@@ -27,6 +27,7 @@ ghost { from std.Path use ◌≡◌ };
 fn encode<L: Answer>(tree: &Tree<L>, classes: &[usize]) -> Vec<u8>
     requires linked { specs.Linked tree.now.nodes }
     ensures saved { specs.TreeSaved L-Answer.saves classes.now tree.now result }
+    ensures small { length result < 2 ^ 64 }
 {
     let mut out = vec![b'R', b'M', b'T', b'1'];
     put_size(&mut out, tree.importances.len());
@@ -232,6 +233,8 @@ impl Snapshot for ClassificationTree {
     ghost takes = { λ self width. width ≡ length self.tree.importances };
     ghost refuses = { λ bytes fault. specs.unread (specs.voting_tree bytes) ≡ fault };
     ghost loads = { λ bytes self. specs.voting_tree bytes ≡ Some self };
+    ghost whole = { specs.VotingWhole };
+    ghost like = { specs.VotingLike };
 
     fn input_width(&self) -> usize { self.tree.importances.len() }
     fn to_bytes(&self) -> Vec<u8> { encode(&self.tree, &self.classes) }
@@ -246,6 +249,8 @@ impl Snapshot for RegressionTree {
     ghost takes = { λ self width. width ≡ length self.tree.importances };
     ghost refuses = { λ bytes fault. specs.unread (specs.mean_tree bytes) ≡ fault };
     ghost loads = { λ bytes self. specs.mean_tree bytes ≡ Some self };
+    ghost whole = { specs.MeanWhole };
+    ghost like = { specs.MeanLike };
 
     fn input_width(&self) -> usize { self.tree.importances.len() }
     fn to_bytes(&self) -> Vec<u8> { encode(&self.tree, &[]) }
@@ -259,6 +264,7 @@ impl Snapshot for RegressionTree {
 /// bytes after their length.
 fn encode_all<M: Snapshot>(name: u8, trees: &[M]) -> Vec<u8>
     ensures saved { specs.ForestSaved M-Snapshot.saves name trees.now result }
+    ensures small { length result < 2 ^ 64 }
 {
     let mut out = vec![b'R', b'F', name, b'1'];
     put_size(&mut out, trees.len());
@@ -298,6 +304,10 @@ impl Snapshot for ClassificationForest {
             (specs.read_forest specs.voting_tree 67 bytes ≡ Some self.trees) × (self.classes ≡ specs.look (λ tree. tree.classes) [] self.trees 0)
               × specs.Pooled (λ tree. tree.tree.importances) self.trees self.importances
     };
+    ghost whole = { λ self. specs.TreesWhole specs.VotingWhole self.trees };
+    ghost like = {
+        λ self it. specs.TreesLike specs.VotingLike self.trees it.trees × (it.classes ≡ self.classes) × (it.importances ≡ self.importances)
+    };
 
     fn input_width(&self) -> usize { self.feature_importances().len() }
     fn to_bytes(&self) -> Vec<u8> { encode_all(b'C', self.trees()) }
@@ -316,6 +326,8 @@ impl Snapshot for RegressionForest {
             (specs.read_forest specs.mean_tree 82 bytes ≡ Some self.trees)
               × specs.Pooled (λ tree. tree.tree.importances) self.trees self.importances
     };
+    ghost whole = { λ self. specs.TreesWhole specs.MeanWhole self.trees };
+    ghost like = { λ self it. specs.TreesLike specs.MeanLike self.trees it.trees × (it.importances ≡ self.importances) };
 
     fn input_width(&self) -> usize { self.feature_importances().len() }
     fn to_bytes(&self) -> Vec<u8> { encode_all(b'R', self.trees()) }
