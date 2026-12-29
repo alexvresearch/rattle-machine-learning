@@ -2,9 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.tables.crate.given {𝓁} as goal
 use Rattle.tables.specs as specs
-from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use Some
-from native.List use drop, get_elem?, length
+from native.List use drop, get_elem?, get_or, length
 from std.Bool use cond
 from Rattle.tables.types.Error use NonFinite
 from std.List use ◌++◌
@@ -40,5 +40,40 @@ impl-Matrix-new = record {
   loop-i = λ now. record {
     inside : now.i ≤ length now.«data»;
     clean : specs.infinite_fault (drop now.i now.«data») ≡ specs.infinite_fault now.«data»;
+  };
+}
+
+abbrev pub sparse-check_row : goal.sparse-check_row-given {0}
+sparse-check_row = record {
+  loop-c = λ now. specs.row_fault now.low now.width (drop now.c now.row.now) ≡ specs.row_fault 0 now.width now.row.now;
+}
+
+abbrev pub sparse-nonzero : goal.sparse-nonzero-given {0}
+sparse-nonzero = record {
+  loop-j = λ now. record {
+    inside : now.j ≤ length now.row.now;
+    done : now.out ++ specs.nonzero now.j (drop now.j now.row.now) ≡ specs.nonzero 0 now.row.now;
+  };
+}
+
+abbrev pub sparse-impl-SparseRows-from_matrix : goal.sparse-impl-SparseRows-from_matrix-given {0}
+sparse-impl-SparseRows-from_matrix = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ now.x.now.height;
+    width : now.out.width ≡ now.x.now.width;
+    long : length now.out.starts ≡ now.i + 1;
+    done : (k : ℕ) → k < now.i → specs.sparse_row now.out k ≡ specs.nonzero 0 (specs.line now.x.now.width now.x.now.values k);
+  };
+}
+
+abbrev pub sparse-impl-SparseRows-select : goal.sparse-impl-SparseRows-select-given {0}
+sparse-impl-SparseRows-select = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ length now.indices.now;
+    width : now.out.width ≡ now.self.now.width;
+    long : length now.out.starts ≡ now.k + 1;
+    done : (k : ℕ) → k < now.k → specs.sparse_row now.out k ≡ specs.sparse_row now.self.now (get_or now.indices.now k 0);
+    clean : specs.outside_fault (length now.self.now.starts - 1) (drop now.k now.indices.now)
+      ≡ specs.outside_fault (length now.self.now.starts - 1) now.indices.now;
   };
 }

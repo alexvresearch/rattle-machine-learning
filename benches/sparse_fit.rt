@@ -1,0 +1,37 @@
+//! Fit 200,000 rows of four one-hot fields and a number, about 20,000 columns.
+use learning::SparseRows;
+use learning::linear::{LogisticRegression, SparseRidge};
+use std::time::Instant;
+
+fn main() {
+    let (rows, field) = (200_000usize, 5_000u64);
+    let mut seed = 88172645463325252u64;
+    let mut x = SparseRows::new(4 * field as usize + 1).unwrap();
+    let mut y = Vec::with_capacity(rows);
+    let mut labels = Vec::with_capacity(rows);
+    for _ in 0..rows {
+        let mut row = Vec::with_capacity(5);
+        let mut sum = 0.0f64;
+        for f in 0..4u64 {
+            seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17;
+            let level = ((seed >> 20) % field).min((seed >> 40) % field);
+            row.push(((f * field + level) as usize, 1.0));
+            sum += ((level * 37 + f * 11) % 100) as f64 / 50.0 - 1.0;
+        }
+        seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17;
+        let hours = ((seed >> 20) % 1000) as f64 / 500.0;
+        row.push((4 * field as usize, hours));
+        sum += hours + ((seed >> 40) % 1000) as f64 / 500.0 - 2.0;
+        x.push(&row).unwrap();
+        y.push(sum);
+        labels.push(if sum > 0.0 { 1usize } else { 0 });
+    }
+    let start = Instant::now();
+    let ridge = SparseRidge::new(1.0).fit(&x, &y).unwrap();
+    println!("ridge {:.0} ms, settled {}, {} rounds, {:.10} {:.10}", start.elapsed().as_secs_f64() * 1000.0,
+        ridge.settled(), ridge.rounds(), ridge.model().intercept(), ridge.model().coefficients()[20_000]);
+    let start = Instant::now();
+    let model = LogisticRegression::new(1.0).with_solver(100, 1e-4).fit_sparse(&x, &labels).unwrap();
+    println!("logistic {:.0} ms, {:?} rounds, settled {:?}, {:.10} {:.10}", start.elapsed().as_secs_f64() * 1000.0,
+        model.iterations(), model.converged(), model.intercept(), model.coefficients()[20_000]);
+}

@@ -1,0 +1,36 @@
+//! Fit delivery costs on one-hot rows without a dense table, save the model and score new orders.
+use learning::linear::{RidgeModel, SparseRidge};
+use learning::mixed::{Column, FittedMixed, MixedSchema, Table};
+use learning::persistence::Snapshot;
+
+fn main() {
+    let train = Table::new(vec![
+        ("zone", Column::categorical(&["north", "south", "west", "north", "west", "south", "north", "west"])),
+        ("weight", Column::Numeric(vec![1., 4., 2., 3., 0., 1., 2., 5.])),
+    ]).unwrap();
+    let costs = [4., 11., 8., 8., 4., 5., 6., 14.];
+
+    // The schema learns the zones. Its rows store the zone and the weight, never the zeros.
+    let schema = MixedSchema::fit_unscaled(&train, true).unwrap();
+    let rows = schema.sparse_rows(&train).unwrap();
+    assert_eq!((rows.rows(), rows.cols(), rows.count()), (8, 4, 15));
+
+    let fit = SparseRidge::new(0.01).fit(&rows, &costs).unwrap();
+    assert!(fit.settled());
+    let (weights, intercept) = (fit.model().coefficients().to_vec(), fit.model().intercept());
+
+    // Keep the vocabulary and the weights together.
+    let bytes = schema.bind_ridge(weights, intercept).unwrap().to_bytes();
+    let deployed = FittedMixed::<RidgeModel>::from_bytes(&bytes).unwrap();
+    let next = Table::new(vec![
+        ("zone", Column::categorical(&["west", "north", "island"])),
+        ("weight", Column::Numeric(vec![3., 4., 1.])),
+    ]).unwrap();
+    for i in 0..next.rows() {
+        println!("order {} costs about {:.2}", i, deployed.predict_sparse_regressor(&next, i).unwrap());
+    }
+    let whole = fit.model().predict_sparse(&deployed.schema().sparse_rows(&next).unwrap()).unwrap();
+    for i in 0..next.rows() {
+        assert_eq!(whole[i], deployed.predict_sparse_regressor(&next, i).unwrap());
+    }
+}

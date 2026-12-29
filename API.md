@@ -194,8 +194,42 @@ scoring with an imputer or scaler returns `Error::InvalidParameter`.
 Use the existing `RMC1` mixed snapshot format to keep the vocabulary,
 policy and model together. The sparse prediction methods also work
 with unscaled mixed ridge and logistic fits made by `MixedPipeline`.
-Each call allocates one slot per input field. These methods do not
-fit coefficients or allocate an expanded feature matrix.
+Each call allocates one slot per input field. Get the coefficients from
+[a sparse fit](#fit-sparse-rows) to avoid the expanded matrix in
+training as well.
+
+### Fit sparse rows
+
+On `main`, `SparseRows` holds a table that is mostly zeros. Import it from
+`learning`. Memory grows with the stored pairs, not with rows times columns.
+
+| Call | Result |
+| --- | --- |
+| `SparseRows::new(width)` | No rows yet. A width of zero returns `Error::Shape`. |
+| `rows.push(&[(feature, value)])` | Adds one row. Features must rise and lie below the width. Values must be finite. A refused row leaves the table as it was. |
+| `SparseRows::from_matrix(&x)` | Every nonzero cell of a dense matrix |
+| `schema.sparse_rows(&table)` | Every row of a [mixed table](#sparse-mixed-rows) in fitted feature order, without zeros and ignored labels. The schema must be unscaled. |
+| `rows()`, `cols()`, `count()`, `row(i)` | The shape, the number of stored pairs and one row |
+| `select(&indices)` | A copy of those rows in that order, for folds |
+
+`SparseRidge::new(alpha).fit(&rows, &y)` minimizes the same objective as
+[`Ridge`](#linear-models). `LogisticRegression::fit_sparse(&rows, &labels)`
+uses the same objective, class weights and solver settings as `fit`. Both
+leave the intercept out of the penalty and return the usual `RidgeModel`
+and `LogisticModel`, so saving and dense prediction work too.
+
+The solver takes Newton steps and solves each one with conjugate gradients.
+It never builds a columns-by-columns matrix. `SparseRidgeFit` has `model()`,
+`into_model()`, `rounds()` and `settled()`. Ridge stops when the largest
+gradient component falls to `tolerance` times its value at zero. Change
+that with `with_solver(max_iter, tolerance)`. Check `settled()`, or
+`converged()` on a logistic model, since a limit can end a fit early.
+A run that overflows returns `Error::NonFinite`.
+
+`predict_sparse` gives one prediction per row for either model and
+`predict_proba_sparse` gives the probability of the larger label. The
+[delivery example](examples/sparse_fit.rt) fits named columns, saves the
+model with its schema and scores new orders.
 
 ## Estimators
 

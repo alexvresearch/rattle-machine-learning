@@ -1,12 +1,15 @@
 pub mod Faults
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌^◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌^◌, ◌<◌
 from Rattle.core.specs.Numbers.F64.Plain use is_finite, is_infinite
 from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types use sparse-SparseRows as SparseRows
 from Rattle.tables.types.Error use Empty, FeatureMismatch, InvalidSplit, LengthMismatch, NonFinite, Shape
 from RattleGenerated.Prelude use None, Option, Some
-from RattleIeee.Float use Float
+from RattleIeee.Bits use of_bits
+from RattleIeee.Compare use eq
+from RattleIeee.Float use Float, binary64
 from native.Bool use eqb, ltb
-from native.List use drop, length, take
+from native.List use drop, get_or, length, take
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -101,3 +104,28 @@ InTurn fails count (Some error) = (i : ℕ) × (i < count) × ((j : ℕ) → j <
 
 abbrev pub needs : Bool → Error → Option Error
 needs fine error = cond fine None (Some error)
+
+-- ---- Rows that store only some features
+
+-- Row `i` lies between two starts.
+abbrev pub entries_of : List ℕ → List (ℕ × Float) → ℕ → List (ℕ × Float)
+entries_of starts entries i = take (get_or starts (i + 1) 0 - get_or starts i 0) (drop (get_or starts i 0) entries)
+
+abbrev pub sparse_row : SparseRows → ℕ → List (ℕ × Float)
+sparse_row x i = entries_of x.starts x.entries i
+
+-- Features rise from `low` and lie below the width, and values are finite.
+abbrev pub row_fault : (low width : ℕ) → List (ℕ × Float) → Option Error
+row_fault low width [] = None
+row_fault low width (entry ∷ rest) =
+    cond (ltb entry.0 width)
+      (cond (ltb entry.0 low) (Some Shape) (cond (is_finite entry.1) (row_fault (entry.0 + 1) width rest) (Some NonFinite)))
+      (Some FeatureMismatch)
+
+abbrev pub sparse_new_fault : ℕ → Option Error
+sparse_new_fault width = cond (eqb width 0) (Some Shape) None
+
+-- The features of a dense row that aren't zero, numbered from `from`.
+abbrev pub nonzero : ℕ → List Float → List (ℕ × Float)
+nonzero from [] = []
+nonzero from (cell ∷ rest) = cond (eq cell (of_bits binary64 0)) (nonzero (suc from) rest) ((from, cell) ∷ nonzero (suc from) rest)

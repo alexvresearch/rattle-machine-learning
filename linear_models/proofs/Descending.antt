@@ -1,0 +1,440 @@
+-- The solver for sparse rows does what `specs/Descent.antt` says, step by step.
+from RattleGenerated.Prelude use Err, None, Ok, Some, ThisTarget
+mod Descending {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.linear_models.crate.needs {𝓁} as goal
+use Rattle.linear_models.specs as specs
+use Rattle.linear_models.specs.Descent as descent
+use Rattle.numeric.specs as numbers
+use Rattle.tables.specs as faults
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Numbers.F64 use abs
+from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite
+from Rattle.tables.specs use row_fault, sparse_row
+from Rattle.tables.types use sparse-SparseRows as SparseRows
+from Rattle.tables.types.Error use NonFinite
+from Rattle.linear_models.types use iterative-Goal as Goal
+from Prim.Native.Nat use ℕ, suc, zero, ◌*◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Elementary.Models.Exp use exp64
+from RattleIeee.Arithmetic use mul
+from RattleIeee.Compare use lt
+from Rattle.tables.specs.Faults use number-finite, tabled-broken, tabled-clean
+from RattleIeee.Float use Float, binary64, fin, inf, nan, neg
+from native.Bool use eqb, ltb
+from native.List use drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-set-ne, get_or-set_same, length, length-append, length-set, set, take
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub ruleset stepping = (auto, drop_next, drop_of_length-le, get_elem?-eq-get_or, append-nil, append_assoc, length-set)
+
+pub iterative-score-loop-c-preserved : goal.iterative-score-loop-c-preserved-goal
+iterative-score-loop-c-preserved known = grind stepping
+
+pub iterative-spread-loop-c-preserved : goal.iterative-spread-loop-c-preserved-goal
+iterative-spread-loop-c-preserved known = record { long = grind stepping; done = grind stepping; }
+
+pub iterative-spread_squares-loop-c-preserved : goal.iterative-spread_squares-loop-c-preserved-goal
+iterative-spread_squares-loop-c-preserved known = record { long = grind stepping; done = grind stepping; }
+
+pub iterative-damped-loop-j-preserved : goal.iterative-damped-loop-j-preserved-goal
+iterative-damped-loop-j-preserved known = record { inside = grind auto; long = grind stepping; done = grind stepping; }
+
+pub iterative-eased-loop-j-preserved : goal.iterative-eased-loop-j-preserved-goal
+iterative-eased-loop-j-preserved known = record { inside = grind auto; long = grind stepping; done = grind stepping; }
+
+pub iterative-inner-loop-j-preserved : goal.iterative-inner-loop-j-preserved-goal
+iterative-inner-loop-j-preserved known = record { inside = grind auto; done = grind stepping; }
+
+pub iterative-moved-loop-j-preserved : goal.iterative-moved-loop-j-preserved-goal
+iterative-moved-loop-j-preserved known = record { inside = grind auto; long = grind stepping; done = grind stepping; }
+
+pub iterative-plain_score-loop-c-preserved : goal.iterative-plain_score-loop-c-preserved-goal
+iterative-plain_score-loop-c-preserved known = grind stepping
+
+-- ---- Every column of a kept row lies inside the table
+
+row-inside : (low width : ℕ) (row : List (ℕ × Float)) → row_fault low width row ≡ None
+  → (c : ℕ) (e : ℕ × Float) → get_elem? row c ≡ Some e → e.0 < width
+row-inside low width [] fine c e is = absurd (grind only is)
+row-inside low width (x ∷ row) fine zero e is = grind only (is, fine)
+row-inside low width (x ∷ row) fine (suc c) e is = row-inside (x.0 + 1) width row (grind only fine) c e (grind only is)
+
+reach : (width size : ℕ) (row : List (ℕ × Float)) → size ≡ width + 1 → row_fault 0 width row ≡ None → descent.Reach row size
+reach width size row wide fine = (omega only wide, λ c e is. let less = row-inside 0 width row fine c e is in omega only (less, wide))
+
+pub iterative-bend-score-requires-clause-reach : goal.iterative-bend-score-requires-clause-reach-goal
+iterative-bend-score-requires-clause-reach known = reach known.args.x.now.width (length known.args.p.now) known.row.result.now (grind auto) (grind auto)
+
+pub iterative-bend-spread-requires-clause-reach : goal.iterative-bend-spread-requires-clause-reach-goal
+iterative-bend-spread-requires-clause-reach known = reach known.args.x.now.width (length known.loop-i.out) known.row-2.result.now (grind auto) (grind auto)
+
+pub iterative-bend-loop-i-preserved : goal.iterative-bend-loop-i-preserved-goal
+iterative-bend-loop-i-preserved known =
+  let first : known.row.result.now ≡ sparse_row known.args.x.now known.loop-i.i = grind auto in
+  let second : known.row-2.result.now ≡ sparse_row known.args.x.now known.loop-i.i = grind auto in
+  let bent : known.element-curve.value ≡ get_or known.args.curve.now known.loop-i.i numbers.zero = grind (auto, get_elem?-eq-get_or) in
+  let t : known.t.result ≡ mul binary64 (get_or known.args.curve.now known.loop-i.i numbers.zero) (descent.scored (sparse_row known.args.x.now known.loop-i.i) known.args.p.now) =
+        grind (auto, bent, first) in
+  record {
+    inside = grind auto;
+    long = grind stepping;
+    done = known.spread.ensures.value ∙ ap₂ (λ out r. descent.spread out r known.t.result) known.loop-i.invariant.done second
+      ∙ ap (descent.spread (descent.bend known.args.x.now known.args.curve.now known.args.alpha known.args.p.now known.loop-i.i) (sparse_row known.args.x.now known.loop-i.i)) t
+      ∙ ap (descent.bend known.args.x.now known.args.curve.now known.args.alpha known.args.p.now) (after known.loop-i.i ∙ sym known.i.is);
+  }
+  where
+    after : (i : ℕ) → suc i ≡ i + 1
+    after i = omega
+
+pub iterative-diagonal-spread_squares-requires-clause-reach : goal.iterative-diagonal-spread_squares-requires-clause-reach-goal
+iterative-diagonal-spread_squares-requires-clause-reach known = reach known.args.x.now.width (length known.loop-i.out) known.row.result.now (grind auto) (grind auto)
+
+pub iterative-diagonal-loop-i-preserved : goal.iterative-diagonal-loop-i-preserved-goal
+iterative-diagonal-loop-i-preserved known = record { inside = grind auto; long = grind stepping; done = grind stepping; }
+
+pub iterative-slope-score-requires-clause-reach : goal.iterative-slope-score-requires-clause-reach-goal
+iterative-slope-score-requires-clause-reach known = reach known.args.x.now.width (length known.args.w.now) known.row.result.now (grind auto) (grind auto)
+
+pub iterative-slope-spread-requires-clause-reach : goal.iterative-slope-spread-requires-clause-reach-goal
+iterative-slope-spread-requires-clause-reach known = reach known.args.x.now.width (length known.loop-i.out) known.row-2.result.now (grind auto) (grind auto)
+
+pub iterative-loss-score-requires-clause-reach : goal.iterative-loss-score-requires-clause-reach-goal
+iterative-loss-score-requires-clause-reach known = reach known.args.x.now.width (length known.args.w.now) known.row.result.now (grind auto) (grind auto)
+
+pub iterative-impl-RidgeModel-predict_sparse-plain_score-score-requires-clause-inside : goal.iterative-impl-RidgeModel-predict_sparse-plain_score-score-requires-clause-inside-goal
+iterative-impl-RidgeModel-predict_sparse-plain_score-score-requires-clause-inside known = λ c e is.
+  let less = row-inside 0 known.args.x.now.width known.row.result.now known.row.ensures.clean c e is in
+  let wide : known.args.x.now.width ≡ length known.deref.result.now = grind auto in omega only (less, wide)
+
+-- ---- A plain float scores like the number it holds
+
+same-exp : (x : Float) → exp64 (neg (abs x)) ≡ exp64 (neg (abs (numbers.number x)))
+unfolding exp64
+same-exp (fin _ _ _) = refl
+same-exp (inf _) = refl
+same-exp (nan _ _ _) = refl
+
+same-order : (x : Float) → lt x numbers.zero ≡ lt (numbers.number x) numbers.zero
+same-order (fin _ _ _) = refl
+same-order (inf _) = refl
+same-order (nan _ _ _) = refl
+
+same-sigmoid : (x : Float) → specs.sigmoid x ≡ specs.sigmoid (numbers.number x)
+same-sigmoid x = grind only (same-exp x, same-order x)
+
+same-turn : (x : Float) → numbers.number (neg x) ≡ numbers.number (neg (numbers.number x))
+same-turn (fin _ _ _) = refl
+same-turn (inf _) = refl
+same-turn (nan _ _ _) = refl
+
+same-down : (x : Float) → specs.sigmoid (neg x) ≡ specs.sigmoid (neg (numbers.number x))
+same-down x = same-sigmoid (neg x) ∙ ap specs.sigmoid (same-turn x) ∙ sym (same-sigmoid (neg (numbers.number x)))
+
+pub iterative-impl-Goal-pull-returns : goal.iterative-impl-Goal-pull-returns-goal
+iterative-impl-Goal-pull-returns known = elim known.match-self.branch [
+  | inl way ↦ grind (stepping, way)
+  | inr way ↦
+      let up = same-sigmoid way.plain.result in
+      let down = same-down way.plain-in-Labels.result in grind (stepping, way, up, down)
+  ]
+
+pub iterative-impl-Goal-price-returns : goal.iterative-impl-Goal-price-returns-goal
+iterative-impl-Goal-price-returns known = elim known.match-self.branch [
+  | inl way ↦ grind (stepping, way)
+  | inr way ↦ grind (stepping, way)
+  ]
+
+pub iterative-sound-returns : goal.iterative-sound-returns-goal
+iterative-sound-returns known = let same = number-finite known.plain.result in grind (auto, same)
+
+-- ---- Models
+
+numbers-more : (out rest : List Float) (x : Float) → descent.numbers_of (out ++ [ x ]) ++ rest ≡ descent.numbers_of out ++ numbers.number x ∷ rest
+numbers-more [] rest x = refl
+numbers-more (y ∷ out) rest x = ap (λ more. numbers.number y ∷ more) (numbers-more out rest x)
+
+numbers-finite : (out : List Float) → faults.finite_fault (descent.numbers_of out) ≡ faults.finite_fault out
+numbers-finite [] = refl
+numbers-finite (x ∷ out) = grind only (numbers-finite out, number-finite x)
+
+pub iterative-finished-loop-j-preserved : goal.iterative-finished-loop-j-preserved-goal
+iterative-finished-loop-j-preserved known =
+  let more = numbers-more known.loop-j.out (drop known.j.result known.args.w.now) known.plain.result in
+  record { inside = grind auto; long = grind stepping; done = grind (stepping, more); }
+
+pub iterative-finished-returns-then-not-all_finite-clause-told : goal.iterative-finished-returns-then-not-all_finite-clause-told-goal
+iterative-finished-returns-then-not-all_finite-clause-told known =
+  let same = numbers-finite known.loop-j.out in
+  let whole : descent.numbers_of known.loop-j.out ≡ known.args.w.now = grind stepping in grind (auto, same, whole)
+
+pub iterative-finished-returns-clause-told : goal.iterative-finished-returns-clause-told-goal
+iterative-finished-returns-clause-told known =
+  let same = numbers-finite known.loop-j.out in
+  let whole : descent.numbers_of known.loop-j.out ≡ known.args.w.now = grind stepping in (grind (auto, same, whole), grind (auto, whole))
+
+-- ---- Predictions
+
+from-nought : (i : ℕ) → 0 + i ≡ i
+from-nought i = omega
+
+pub iterative-impl-RidgeModel-predict_sparse-returns-then-not-is_finite-clause-told : goal.iterative-impl-RidgeModel-predict_sparse-returns-then-not-is_finite-clause-told-goal
+iterative-impl-RidgeModel-predict_sparse-returns-then-not-is_finite-clause-told known =
+  let model = known.args.self.now in
+  let x = known.args.x.now in
+  let i = known.loop-i.i in
+  let bad : is_finite (descent.sparse_score model x i) ≡ false = let same = number-finite known.plain_score-score.result in grind (auto, same) in
+  let broken = tabled-broken (descent.sparse_score model x) 0 (descent.height x) i (grind auto) (ap (λ k. is_finite (descent.sparse_score model x k)) (from-nought i) ∙ bad) in grind (auto, broken)
+
+pub iterative-impl-RidgeModel-predict_sparse-returns-clause-told : goal.iterative-impl-RidgeModel-predict_sparse-returns-clause-told-goal
+iterative-impl-RidgeModel-predict_sparse-returns-clause-told known =
+  let model = known.args.self.now in
+  let x = known.args.x.now in
+  let i = known.loop-i.i in
+  let clean = tabled-clean (descent.sparse_score model x) 0 (descent.height x)
+        (λ k less. ap (λ k. is_finite (descent.sparse_score model x k)) (from-nought k) ∙ known.loop-i.invariant.clean k (grind (auto, less))) in grind (auto, clean)
+
+last-or : (i k : ℕ) → k < i + 1 → (k < i) ⊎ (k ≡ i)
+last-or i k less = omega only less
+
+grown : {A : Type 0} (default : A) (P : ℕ → A → Type 0) (all : List A) (new : A) (i : ℕ) → length all ≡ i
+  → ((k : ℕ) → k < i → P k (get_or all k default)) → P i new → (k : ℕ) → k < i + 1 → P k (get_or (all ++ [ new ]) k default)
+grown {A} default P all new i long old last k less = go (last-or i k less)
+  where
+    newest : (all : List A) → get_or (all ++ [ new ]) (length all) default ≡ new
+    newest [] = refl
+    newest (_ ∷ all) = newest all
+    go : (k < i) ⊎ (k ≡ i) → P k (get_or (all ++ [ new ]) k default)
+    go (inl before) = subst (P k) (sym (get_or-append all [ new ] default k (omega only (before, long)))) (old k before)
+    go (inr here) =
+      let at : get_or (all ++ [ new ]) k default ≡ new = ap (λ k. get_or (all ++ [ new ]) k default) (here ∙ sym long) ∙ newest all in
+      subst (λ k. P k (get_or (all ++ [ new ]) k default)) (sym here) (subst (P i) (sym (ap (λ k. get_or (all ++ [ new ]) k default) (sym here) ∙ at)) last)
+
+pub iterative-impl-RidgeModel-predict_sparse-loop-i-preserved : goal.iterative-impl-RidgeModel-predict_sparse-loop-i-preserved-goal
+iterative-impl-RidgeModel-predict_sparse-loop-i-preserved known =
+  let model = known.args.self.now in
+  let x = known.args.x.now in
+  let i = known.loop-i.i in
+  let new = known.plain_score-score.result in
+  let here : numbers.number new ≡ descent.sparse_score model x i = grind auto in
+  let fine : is_finite (descent.sparse_score model x i) ≡ true = let same = number-finite new in grind (auto, same, here) in
+  let all = grown numbers.zero (λ k v. numbers.number v ≡ descent.sparse_score model x k) known.loop-i.out new i known.loop-i.invariant.long known.loop-i.invariant.done here in
+  record {
+    inside = grind auto;
+    long = grind stepping;
+    clean = λ k less. elim (last-or i k (subst (λ n. k < n) known.i.is less)) [
+      | inl before ↦ known.loop-i.invariant.clean k before
+      | inr same ↦ ap (λ k. is_finite (descent.sparse_score model x k)) same ∙ fine
+      ];
+    done = λ k less. ap (λ all. numbers.number (get_or all k numbers.zero)) known.push.ensures.value ∙ all k (subst (λ n. k < n) known.i.is less);
+  }
+
+same-above : (x : Float) → lt numbers.zero x ≡ lt numbers.zero (numbers.number x)
+same-above (fin _ _ _) = refl
+same-above (inf _) = refl
+same-above (nan _ _ _) = refl
+
+pub iterative-impl-LogisticModel-predict_sparse-loop-i-preserved : goal.iterative-impl-LogisticModel-predict_sparse-loop-i-preserved-goal
+iterative-impl-LogisticModel-predict_sparse-loop-i-preserved known =
+  let model = known.args.self.now in
+  let x = known.args.x.now in
+  let i = known.loop-i.i in
+  let scores = known.in_ok-scores.field-0 in
+  let rows = known.predict_sparse-scores.ensures.rows scores known.in_ok-scores.is in
+  let inside : i < length scores = grind auto in
+  let score = known.predict_sparse-scores.ensures.scores scores known.in_ok-scores.is i (omega only (inside, rows)) in
+  let cell : get_or scores i numbers.zero ≡ known.element-value.value = grind (auto, get_elem?-eq-get_or) in
+  let sign = same-above known.element-value.value in
+  let new = known.if-deref-gt0.value in
+  let here : new ≡ specs.label model.classes (descent.sparse_score model.linear x i) = grind (auto, get_elem?-eq-get_or, score, cell, sign) in
+  let all = grown 0 (λ k v. v ≡ specs.label model.classes (descent.sparse_score model.linear x k)) known.loop-i.labels new i known.loop-i.invariant.long known.loop-i.invariant.done here in
+  record {
+    inside = grind auto;
+    long = grind stepping;
+    done = λ k less. ap (λ all. get_or all k 0) known.push.ensures.value ∙ all k (subst (λ n. k < n) known.i.is less);
+  }
+
+pub iterative-impl-LogisticModel-predict_proba_sparse-loop-i-preserved : goal.iterative-impl-LogisticModel-predict_proba_sparse-loop-i-preserved-goal
+iterative-impl-LogisticModel-predict_proba_sparse-loop-i-preserved known =
+  let model = known.args.self.now in
+  let x = known.args.x.now in
+  let i = known.loop-i.i in
+  let scores = known.loop-i.scores in
+  let before = known.loop-i.invariant in
+  let next = known.i.is in
+  let value = known.plain-deref_mut.result in
+  let inside : i < length scores = subst (λ it. i < it) known.len.ensures.value known.loop-i-test.is in
+  let new-is : known.borrow-deref_mut.new ≡ set scores i value =
+        sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it i value) known.deref_mut.ensures.before in
+  let cell : get_or scores i numbers.zero ≡ known.element-value.value = grind (auto, get_elem?-eq-get_or) in
+  let score : numbers.number known.element-value.value ≡ descent.sparse_score model.linear x i =
+        ap numbers.number (sym cell) ∙ before.later i (omega) (subst (λ n. i < n) before.long inside) in
+  let here : numbers.number value ≡ specs.sigmoid (descent.sparse_score model.linear x i) =
+        known.plain-deref_mut.ensures.value ∙ known.sigmoid.ensures.value ∙ same-sigmoid known.element-value.value ∙ ap specs.sigmoid score in
+  record {
+    inside = omega only (inside, before.long, next);
+    long = ap length new-is ∙ length-set scores i value ∙ before.long;
+    done = λ k less. elim (last-or i k (subst (λ n. k < n) next less)) [
+      | inl old ↦ ap (λ all. numbers.number (get_or all k numbers.zero)) new-is
+          ∙ ap numbers.number (get_or-set-ne scores i k value numbers.zero (λ same. absurd (omega only (same, old)))) ∙ before.done k old
+      | inr new ↦ ap₂ (λ all k. numbers.number (get_or all k numbers.zero)) new-is new
+          ∙ ap numbers.number (get_or-set_same scores i value numbers.zero inside) ∙ here
+          ∙ ap (λ k. specs.sigmoid (descent.sparse_score model.linear x k)) (sym new)
+      ];
+    later = λ k from less.
+      ap (λ all. numbers.number (get_or all k numbers.zero)) new-is
+        ∙ ap numbers.number (get_or-set-ne scores i k value numbers.zero (λ same. absurd (omega only (same, from, next))))
+        ∙ before.later k (omega only (from, next)) less;
+  }
+
+-- ---- One step, and whole fits
+
+pub iterative-propose-returns-clause-weights : goal.iterative-propose-returns-clause-weights-goal
+iterative-propose-returns-clause-weights known =
+  let x = known.args.x.now in
+  let terms : known.count-terms.result ≡ specs.float (descent.terms x) = grind auto in
+  let bound : known.bound.result ≡ specs.allowed (descent.terms x) known.args.objective = grind (auto, terms) in
+  let g = known.requires.pull.0 in
+  let near : known.max-near.result ≡ greatest (mul binary64 (numbers.number specs.half) known.args.limit)
+        (mul binary64 known.args.ease (descent.largest numbers.zero (descent.slope x known.args.goal.now known.args.alpha known.args.w.now (descent.height x)))) = grind (auto, g) in
+  let curves : known.args.curve.now ≡ descent.curves x known.args.goal.now known.args.w.now (descent.height x) = known.requires.curve.0 in
+  let step : known.conjugate-step.result
+        ≡ descent.conjugate x (descent.curves x known.args.goal.now known.args.w.now (descent.height x)) known.args.alpha
+            (descent.slope x known.args.goal.now known.args.alpha known.args.w.now (descent.height x))
+            (greatest (mul binary64 (numbers.number specs.half) known.args.limit)
+              (mul binary64 known.args.ease (descent.largest numbers.zero (descent.slope x known.args.goal.now known.args.alpha known.args.w.now (descent.height x))))) 1000 =
+        known.conjugate-step.ensures.value ∙ ap₂ (λ c g. descent.conjugate x c known.args.alpha g known.max-near.result 1000) curves g
+          ∙ ap (λ n. descent.conjugate x (descent.curves x known.args.goal.now known.args.w.now (descent.height x)) known.args.alpha
+              (descent.slope x known.args.goal.now known.args.alpha known.args.w.now (descent.height x)) n 1000) near in
+  known.search-candidate.ensures.value
+    ∙ ap₂ (λ s b. descent.searched x known.args.goal.now known.args.alpha known.args.w.now s b) (known.deref.ensures.value ∙ step) bound
+
+-- ---- The outer loop
+
+mod _ (x : SparseRows) (task : Goal) (alpha limit ease : Float) (rounds : ℕ) (w : List Float) (objective : Float) where
+  walk-bad : (left : ℕ) → descent.sound (descent.slope x task alpha w (descent.height x)) ≡ false
+    → descent.walk x task alpha limit ease left rounds w objective ≡ Err NonFinite
+  walk-bad zero bad = grind only bad
+  walk-bad (suc left) bad = grind only bad
+
+  walk-done : (left : ℕ) → descent.sound (descent.slope x task alpha w (descent.height x)) ≡ true
+    → descent.within (descent.slope x task alpha w (descent.height x)) limit ≡ true
+    → descent.walk x task alpha limit ease left rounds w objective ≡ Ok (record { weights = w; rounds = rounds; settled = true; })
+  walk-done zero good near = grind only (good, near)
+  walk-done (suc left) good near = grind only (good, near)
+
+  mod _ (left : ℕ) (next : List Float) (cost : Float) (left? : 0 < left)
+      (good : descent.sound (descent.slope x task alpha w (descent.height x)) ≡ true)
+      (far : descent.within (descent.slope x task alpha w (descent.height x)) limit ≡ false)
+      (is : next ≡ descent.proposed x task alpha limit ease w objective) (costs : cost ≡ descent.total x task alpha next) where
+    whole : cost ≡ descent.total x task alpha (descent.proposed x task alpha limit ease w objective)
+    whole = costs ∙ ap (descent.total x task alpha) is
+
+    walk-over : is_finite cost ≡ false → descent.walk x task alpha limit ease left rounds w objective ≡ Err NonFinite
+    walk-over bad = go left left?
+      where
+        go : (left : ℕ) → 0 < left → descent.walk x task alpha limit ease left rounds w objective ≡ Err NonFinite
+        go zero left? = absurd (omega only left?)
+        go (suc left) left? = let bad' = ap is_finite (sym whole) ∙ bad in grind only (good, far, bad')
+
+    walk-stop : is_finite cost ≡ true → descent.good cost (specs.allowed (descent.terms x) objective) ≡ false
+      → descent.walk x task alpha limit ease left rounds w objective ≡ Ok (record { weights = w; rounds = rounds; settled = false; })
+    walk-stop fine worse = go left left?
+      where
+        go : (left : ℕ) → 0 < left → descent.walk x task alpha limit ease left rounds w objective ≡ Ok (record { weights = w; rounds = rounds; settled = false; })
+        go zero left? = absurd (omega only left?)
+        go (suc left) left? =
+          let fine' = ap is_finite (sym whole) ∙ fine in
+          let worse' = ap (λ c. descent.good c (specs.allowed (descent.terms x) objective)) (sym whole) ∙ worse in grind only (good, far, fine', worse')
+
+    before : (left : ℕ) → left ≡ suc left - 1
+    before left = omega
+
+    walk-on : is_finite cost ≡ true → descent.good cost (specs.allowed (descent.terms x) objective) ≡ true
+      → descent.walk x task alpha limit ease left rounds w objective ≡ descent.walk x task alpha limit ease (left - 1) (rounds + 1) next cost
+    walk-on fine better = go left left?
+      where
+        go : (left : ℕ) → 0 < left → descent.walk x task alpha limit ease left rounds w objective ≡ descent.walk x task alpha limit ease (left - 1) (rounds + 1) next cost
+        go zero left? = absurd (omega only left?)
+        go (suc left) left? =
+          let fine' = ap is_finite (sym whole) ∙ fine in
+          let better' = ap (λ c. descent.good c (specs.allowed (descent.terms x) objective)) (sym whole) ∙ better in
+          let here : descent.walk x task alpha limit ease (suc left) rounds w objective
+                ≡ descent.walk x task alpha limit ease left (rounds + 1) (descent.proposed x task alpha limit ease w objective)
+                    (descent.total x task alpha (descent.proposed x task alpha limit ease w objective)) = grind only (good, far, fine', better') in
+          here ∙ ap (λ l. descent.walk x task alpha limit ease l (rounds + 1) (descent.proposed x task alpha limit ease w objective)
+            (descent.total x task alpha (descent.proposed x task alpha limit ease w objective))) (before left) ∙ ap₂ (λ w c. descent.walk x task alpha limit ease (suc left - 1) (rounds + 1) w c) (sym is) (sym whole)
+
+positive : (n : ℕ) → (n ≡ 0 → ⊥) → 0 < n
+positive n some = omega only some
+
+pub iterative-descend-returns-then-not-sound : goal.iterative-descend-returns-then-not-sound-goal
+iterative-descend-returns-then-not-sound known =
+  let bad = walk-bad known.args.x.now known.args.goal.now known.args.alpha known.args.limit known.args.ease known.loop-pull.rounds known.loop-pull.w known.loop-pull.objective known.loop-pull.left (grind auto) in
+  sym bad ∙ known.loop-pull.invariant.done
+
+pub iterative-descend-returns-then-within : goal.iterative-descend-returns-then-within-goal
+iterative-descend-returns-then-within known =
+  let done = walk-done known.args.x.now known.args.goal.now known.args.alpha known.args.limit known.args.ease known.loop-pull.rounds known.loop-pull.w known.loop-pull.objective known.loop-pull.left (grind auto) (grind auto) in
+  sym done ∙ known.loop-pull.invariant.done
+
+pub iterative-descend-returns-then-not-is_finite : goal.iterative-descend-returns-then-not-is_finite-goal
+iterative-descend-returns-then-not-is_finite known =
+  let here = ap (λ w. descent.slope known.args.x.now known.args.goal.now known.args.alpha w (descent.height known.args.x.now)) known.deref-2.ensures.value in
+  let same = number-finite known.plain.result in
+  let over = walk-over known.args.x.now known.args.goal.now known.args.alpha known.args.limit known.args.ease known.loop-pull.rounds known.loop-pull.w known.loop-pull.objective
+        known.loop-pull.left known.propose-candidate.result.0 known.propose-candidate.result.1 (positive known.loop-pull.left known.if-left-eq0.is)
+          (ap descent.sound (sym (known.deref-3.ensures.value ∙ known.slope-pull.ensures.pull ∙ here)) ∙ sym known.sound.ensures.value ∙ known.if-not-sound.is)
+          (ap (λ g. descent.within g known.args.limit) (sym (known.deref-4.ensures.value ∙ known.slope-pull.ensures.pull ∙ here)) ∙ sym known.within.ensures.value ∙ known.if-within.is)
+          (known.propose-candidate.ensures.weights ∙ ap (λ w. descent.proposed known.args.x.now known.args.goal.now known.args.alpha known.args.limit known.args.ease w known.loop-pull.objective) known.deref-5.ensures.value)
+          known.propose-candidate.ensures.cost (grind (auto, same)) in
+  sym over ∙ known.loop-pull.invariant.done
+
+pub iterative-descend-returns-then-not-good : goal.iterative-descend-returns-then-not-good-goal
+iterative-descend-returns-then-not-good known =
+  let here = ap (λ w. descent.slope known.args.x.now known.args.goal.now known.args.alpha w (descent.height known.args.x.now)) known.deref-2.ensures.value in
+  let same = number-finite known.plain.result in
+  let stop = walk-stop known.args.x.now known.args.goal.now known.args.alpha known.args.limit known.args.ease known.loop-pull.rounds known.loop-pull.w known.loop-pull.objective
+        known.loop-pull.left known.propose-candidate.result.0 known.propose-candidate.result.1 (positive known.loop-pull.left known.if-left-eq0.is)
+          (ap descent.sound (sym (known.deref-3.ensures.value ∙ known.slope-pull.ensures.pull ∙ here)) ∙ sym known.sound.ensures.value ∙ known.if-not-sound.is)
+          (ap (λ g. descent.within g known.args.limit) (sym (known.deref-4.ensures.value ∙ known.slope-pull.ensures.pull ∙ here)) ∙ sym known.within.ensures.value ∙ known.if-within.is)
+          (known.propose-candidate.ensures.weights ∙ ap (λ w. descent.proposed known.args.x.now known.args.goal.now known.args.alpha known.args.limit known.args.ease w known.loop-pull.objective) known.deref-5.ensures.value)
+          known.propose-candidate.ensures.cost (grind (auto, same)) (grind auto) in
+  sym stop ∙ known.loop-pull.invariant.done
+
+pub iterative-descend-loop-pull-preserved : goal.iterative-descend-loop-pull-preserved-goal
+iterative-descend-loop-pull-preserved known =
+  let here = ap (λ w. descent.slope known.args.x.now known.args.goal.now known.args.alpha w (descent.height known.args.x.now)) known.deref-2.ensures.value in
+  let same = number-finite known.plain.result in
+  let on = walk-on known.args.x.now known.args.goal.now known.args.alpha known.args.limit known.args.ease known.loop-pull.rounds known.loop-pull.w known.loop-pull.objective
+        known.loop-pull.left known.propose-candidate.result.0 known.propose-candidate.result.1 (positive known.loop-pull.left known.if-left-eq0.is)
+          (ap descent.sound (sym (known.deref-3.ensures.value ∙ known.slope-pull.ensures.pull ∙ here)) ∙ sym known.sound.ensures.value ∙ known.if-not-sound.is)
+          (ap (λ g. descent.within g known.args.limit) (sym (known.deref-4.ensures.value ∙ known.slope-pull.ensures.pull ∙ here)) ∙ sym known.within.ensures.value ∙ known.if-within.is)
+          (known.propose-candidate.ensures.weights ∙ ap (λ w. descent.proposed known.args.x.now known.args.goal.now known.args.alpha known.args.limit known.args.ease w known.loop-pull.objective) known.deref-5.ensures.value)
+          known.propose-candidate.ensures.cost (grind (auto, same)) (grind auto) in
+  record {
+    long = grind auto;
+    count = grind auto;
+    done = ap₂ (λ l r. descent.walk known.args.x.now known.args.goal.now known.args.alpha known.args.limit known.args.ease l r known.propose-candidate.result.0 known.propose-candidate.result.1)
+      known.left.is known.rounds.is ∙ sym on ∙ known.loop-pull.invariant.done;
+  }
+
+pub iterative-impl-LogisticRegression-fit_sparse-returns-in_err-answer-clause-refused : goal.iterative-impl-LogisticRegression-fit_sparse-returns-in_err-answer-clause-refused-goal
+iterative-impl-LogisticRegression-fit_sparse-returns-in_err-answer-clause-refused known = λ error is.
+  let pair = known.in-Some.field-0 in
+  let two = known.two_labels-lo.ensures.both pair known.in-Some.is in
+  inr (inr (pair.0, pair.1, two, grind (auto, is)))
+
+pub iterative-impl-LogisticRegression-fit_sparse-returns-in_err-linear-clause-refused : goal.iterative-impl-LogisticRegression-fit_sparse-returns-in_err-linear-clause-refused-goal
+iterative-impl-LogisticRegression-fit_sparse-returns-in_err-linear-clause-refused known = λ error is.
+  let pair = known.in-Some.field-0 in
+  let two = known.two_labels-lo.ensures.both pair known.in-Some.is in
+  inr (inr (pair.0, pair.1, two, grind (auto, is)))
+
+pub iterative-impl-LogisticRegression-fit_sparse-returns-clause-fitted : goal.iterative-impl-LogisticRegression-fit_sparse-returns-clause-fitted-goal
+iterative-impl-LogisticRegression-fit_sparse-returns-clause-fitted known = λ it is.
+  let pair = known.in-Some.field-0 in
+  let two = known.two_labels-lo.ensures.both pair known.in-Some.is in
+  let answer = known.in_ok-answer.field-0 in
+  (grind auto, (pair.0, pair.1, answer.rounds, answer.settled, two, grind (auto, is), grind (auto, is), grind (auto, is), grind (auto, is), λ settled. grind (auto, is, settled)))

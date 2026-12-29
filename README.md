@@ -90,6 +90,7 @@ fn main() {
 | Compare forecasts with a reporting delay (main) | [forecast.rt](examples/forecast.rt) | [Time windows](docs/README.md#forecast-with-a-reporting-delay) |
 | Estimate out-of-bag predictions and count votes per row (main) | [out_of_bag.rt](examples/out_of_bag.rt) | [Out-of-bag regression](API.md#out-of-bag-regression) |
 | Score mixed rows with sparse indicators (main) | [sparse_mixed.rt](examples/sparse_mixed.rt) | [Feature indices](API.md#sparse-mixed-rows) |
+| Fit and save a model on sparse one-hot rows (main) | [sparse_fit.rt](examples/sparse_fit.rt) | [Fit sparse rows](API.md#fit-sparse-rows) |
 | Reload a sparse regression predictor (main) | [sparse_linear.rt](examples/sparse_linear.rt) | [Sparse linear scoring](API.md#sparse-linear-scoring) |
 | Route tickets from token counts (main) | [naive_bayes.rt](examples/naive_bayes.rt) | [Multinomial naive Bayes](API.md#multinomial-naive-bayes) |
 | Classify parts by continuous measurements (main) | [gaussian.rt](examples/gaussian.rt) | [Gaussian naive Bayes](API.md#gaussian-naive-bayes) |

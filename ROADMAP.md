@@ -1,6 +1,6 @@
 # Roadmap
 
-The library focuses on classical machine learning over dense data. The
+The library covers classical machine learning. The
 [scikit-learn user guide](https://scikit-learn.org/stable/user_guide.html)
 is a reference for coverage. The Rattle interface uses typed configurations
 and separately fitted models.
@@ -9,8 +9,8 @@ and separately fitted models.
 
 | Workflow | What works today | Current limit |
 | --- | --- | --- |
-| [Features](API.md#mixed-columns) | Numeric imputation and scaling, named columns and one-hot vocabularies learned inside each split. On `main`, [check training and scoring columns](docs/README.md#check-the-columns-before-scoring) before fitting or prediction. Export [sparse mixed rows](API.md#sparse-mixed-rows) or [single-column indices](API.md#sparse-one-hot-rows). [Score unscaled rows](API.md#sparse-linear-scoring) with ridge or binary logistic coefficients. | Mixed pipelines still expand each string column into a dense matrix. |
-| [Classification and regression](API.md#estimators) | Ridge, binary and [one-vs-rest logistic regression](docs/README.md#fit-one-logistic-model-per-class), [multinomial](API.md#multinomial-naive-bayes) and [Gaussian naive Bayes](API.md#gaussian-naive-bayes) on `main`, exact neighbors, decision trees, seeded random forests with [out-of-bag regression votes](API.md#out-of-bag-regression) on `main` and [squared-error boosting](API.md#gradient-boosting) | Logistic regression supports [class weights and balanced accuracy](docs/README.md#when-one-class-is-rare). Multinomial regression is unavailable. |
+| [Features](API.md#mixed-columns) | Numeric imputation and scaling, named columns and one-hot vocabularies learned inside each split. On `main`, [check training and scoring columns](docs/README.md#check-the-columns-before-scoring) before fitting or prediction. Export [sparse mixed rows](API.md#sparse-mixed-rows) or [single-column indices](API.md#sparse-one-hot-rows). [Score unscaled rows](API.md#sparse-linear-scoring) with ridge or binary logistic coefficients. | `MixedPipeline` still expands each string column into a dense matrix. |
+| [Classification and regression](API.md#estimators) | Ridge, binary and [one-vs-rest logistic regression](docs/README.md#fit-one-logistic-model-per-class), [multinomial](API.md#multinomial-naive-bayes) and [Gaussian naive Bayes](API.md#gaussian-naive-bayes) on `main`, ridge and binary logistic fits on [sparse rows](API.md#fit-sparse-rows) on `main`, exact neighbors, decision trees, seeded random forests with [out-of-bag regression votes](API.md#out-of-bag-regression) on `main` and [squared-error boosting](API.md#gradient-boosting) | Logistic regression supports [class weights and balanced accuracy](docs/README.md#when-one-class-is-rare). Multinomial regression is unavailable. |
 | [Fewer columns](API.md#fewer-columns) | Principal component analysis with variances, ratios and the way back | Dense data only. Not a pipeline step yet. |
 | [Clustering](API.md#clustering) | K-means with farthest-first, explicit or repeated greedy k-means++ starts, inertia and silhouette scoring | Dense Euclidean data only. |
 | [Validation](API.md#selection) | Ordered, shuffled, stratified and grouped folds, forward-only evaluation with expanding or rolling windows | On `main`, [plan a grouped outer holdout and inner windows together](API.md#time-windows). A split group still rejects a fixed schedule. |
@@ -20,8 +20,8 @@ and separately fitted models.
 
 ## Next
 
-1. Carry sparse one-hot rows through mixed pipelines and estimator fits
-   without allocating a dense matrix for every training fold.
+1. Search penalties for sparse fits across folds and time windows.
+   The [fits themselves](API.md#fit-sparse-rows) are on `main`.
 2. Compare different estimator families on the same inner windows
    and evaluate the winner on the outer holdout.
 3. Measure forest fitting and batch prediction on native x86-64 hardware

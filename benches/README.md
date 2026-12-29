@@ -8,6 +8,8 @@
 
 [Earlier changes to validation and scaling](workload-optimization.md)
 
+[Ridge and logistic fits on sparse one-hot rows](sparse.md)
+
 [NYC green taxi pickups one hour ahead](taxi.md) · [Hourly office demand on a two-week holdout](workload.md)
 
 ## Fit and predict on 4,096 rows

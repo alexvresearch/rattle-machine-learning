@@ -1,0 +1,269 @@
+-- Newton steps by conjugate gradients on rows that store only some features.
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use min
+from Rattle.core.specs.Numbers.F64 use abs
+from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite
+use Rattle.linear_models.specs as linear_models
+from Rattle.linear_models.types use LogisticModel, LogisticRegression, RidgeModel
+from Rattle.linear_models.types use iterative-Answer as Answer, iterative-Goal as Goal, iterative-SparseRidge as SparseRidge
+from Rattle.linear_models.types.iterative-Goal use Labels, Numbers
+from Rattle.numeric.specs use item, number
+from Rattle.numeric.specs use zero as nought
+from Rattle.tables.specs use finite_fault, needs, or_next, sparse_row, tabled
+from Rattle.tables.types use Error
+from Rattle.tables.types use sparse-SparseRows as SparseRows
+from Rattle.tables.types.Error use Empty, FeatureMismatch, InvalidLabel, InvalidParameter, LengthMismatch, NonFinite, Shape
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Bits use of_bits
+from RattleIeee.Compare use le, lt
+from RattleIeee.Float use Float, binary64, neg
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length, set
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub Entries : Type 0
+Entries = List (ℕ × Float)
+
+abbrev pub height : SparseRows → ℕ
+height x = length x.starts - 1
+
+-- Weight 0 is the intercept, so feature `j` has weight `j + 1`.
+abbrev pub Reach : Entries → ℕ → Type 0
+Reach row size = (0 < size) × ((c : ℕ) (e : ℕ × Float) → get_elem? row c ≡ Some e → e.0 + 1 < size)
+
+-- ---- The loss of one row
+
+-- How many rows have a target.
+abbrev pub told : Goal → ℕ
+told (Numbers targets) = length targets
+told (Labels task labels) = length labels
+
+abbrev pub numbers_goal : List Float → Goal
+numbers_goal targets = Numbers targets
+
+-- Minus the slope of the loss at score `z`, and its curvature.
+abbrev pub pull : Goal → ℕ → Float → Float × Float
+pull (Numbers targets) i z = (sub binary64 (number (item targets i)) z, linear_models.float 1)
+pull (Labels task labels) i z =
+    ( linear_models.residual task (get_or labels i 0) z
+    , mul binary64 (linear_models.multiplier task (get_or labels i 0))
+        (greatest (mul binary64 (linear_models.sigmoid z) (linear_models.sigmoid (neg z))) (number linear_models.epsilon)))
+
+abbrev pub price : Goal → ℕ → Float → Float
+price (Numbers targets) i z =
+    mul binary64 (mul binary64 (number linear_models.half) (sub binary64 (number (item targets i)) z)) (sub binary64 (number (item targets i)) z)
+price (Labels task labels) i z = linear_models.weighted_cost task (get_or labels i 0) z
+
+-- ---- Rows and vectors
+
+abbrev pub added : Float → Entries → List Float → Float
+added total [] w = total
+added total (e ∷ row) w = added (add binary64 total (mul binary64 (number e.1) (item w (e.0 + 1)))) row w
+
+abbrev pub scored : Entries → List Float → Float
+scored row w = added (item w 0) row w
+
+abbrev pub pushed : List Float → Entries → Float → List Float
+pushed out [] t = out
+pushed out (e ∷ row) t = pushed (set out (e.0 + 1) (add binary64 (item out (e.0 + 1)) (mul binary64 (number e.1) t))) row t
+
+abbrev pub spread : List Float → Entries → Float → List Float
+spread out row t = pushed (set out 0 (add binary64 (item out 0) t)) row t
+
+abbrev pub pushed_squares : List Float → Entries → Float → List Float
+pushed_squares out [] t = out
+pushed_squares out (e ∷ row) t =
+    pushed_squares (set out (e.0 + 1) (add binary64 (item out (e.0 + 1)) (mul binary64 (mul binary64 (number e.1) t) (number e.1)))) row t
+
+abbrev pub spread_squares : List Float → Entries → Float → List Float
+spread_squares out row t = pushed_squares (set out 0 (add binary64 (item out 0) t)) row t
+
+abbrev pub filled : ℕ → Float → List Float
+filled zero value = []
+filled (suc n) value = filled n value ++ [ value ]
+
+-- The penalty leaves the intercept alone.
+abbrev pub damped : Float → List Float → ℕ → List Float
+damped alpha w zero = []
+damped alpha w (suc j) = damped alpha w j ++ [ cond (eqb j 0) nought (mul binary64 alpha (item w j)) ]
+
+abbrev pub eased : List Float → List Float → ℕ → List Float
+eased r scale zero = []
+eased r scale (suc j) = eased r scale j ++ [ cond (lt nought (item scale j)) (div binary64 (item r j) (item scale j)) (item r j) ]
+
+abbrev pub inner : List Float → List Float → ℕ → Float
+inner a b zero = nought
+inner a b (suc j) = add binary64 (inner a b j) (mul binary64 (item a j) (item b j))
+
+abbrev pub moved : List Float → Float → List Float → ℕ → List Float
+moved a t b zero = []
+moved a t b (suc j) = moved a t b j ++ [ add binary64 (item a j) (mul binary64 t (item b j)) ]
+
+abbrev pub within : List Float → Float → Bool
+within [] limit = true
+within (value ∷ values) limit = le (abs value) limit && within values limit
+
+abbrev pub largest : Float → List Float → Float
+largest best [] = best
+largest best (value ∷ values) = largest (cond (lt best (abs value)) (abs value) best) values
+
+-- ---- The penalized loss over the first `n` rows
+
+abbrev pub slope : SparseRows → Goal → Float → List Float → ℕ → List Float
+slope x goal alpha w zero = damped (number (neg alpha)) w (length w)
+slope x goal alpha w (suc n) = spread (slope x goal alpha w n) (sparse_row x n) (pull goal n (scored (sparse_row x n) w)).0
+
+abbrev pub curves : SparseRows → Goal → List Float → ℕ → List Float
+curves x goal w zero = []
+curves x goal w (suc n) = curves x goal w n ++ [ (pull goal n (scored (sparse_row x n) w)).1 ]
+
+abbrev pub losses : SparseRows → Goal → Float → List Float → ℕ → Float
+losses x goal alpha w zero = mul binary64 (number linear_models.half) (inner (damped alpha w (length w)) w (length (damped alpha w (length w))))
+losses x goal alpha w (suc n) = add binary64 (losses x goal alpha w n) (price goal n (scored (sparse_row x n) w))
+
+abbrev pub total : SparseRows → Goal → Float → List Float → Float
+total x goal alpha w = losses x goal alpha w (height x)
+
+-- ---- Conjugate gradients for the curvature matrix
+
+abbrev pub bend : SparseRows → List Float → Float → List Float → ℕ → List Float
+bend x curve alpha p zero = damped alpha p (length p)
+bend x curve alpha p (suc n) =
+    spread (bend x curve alpha p n) (sparse_row x n) (mul binary64 (item curve n) (scored (sparse_row x n) p))
+
+abbrev pub diagonal : SparseRows → List Float → Float → ℕ → List Float
+diagonal x curve alpha zero = damped alpha (filled (x.width + 1) (linear_models.float 1)) (length (filled (x.width + 1) (linear_models.float 1)))
+diagonal x curve alpha (suc n) = spread_squares (diagonal x curve alpha n) (sparse_row x n) (item curve n)
+
+-- From the answer so far, the residual, the direction, and the residual's eased length.
+abbrev pub climb : SparseRows → List Float → Float → List Float → Float → ℕ → (w r p : List Float) → (size : Float) → List Float
+climb x curve alpha scale limit zero w r p size = w
+climb x curve alpha scale limit (suc left) w r p size =
+    cond (within r limit) w
+      (let bent = bend x curve alpha p (length curve) in
+       let along = inner p bent (length p) in
+       cond (lt nought along)
+         (let t = div binary64 size along in
+          let r' = moved r (number (neg t)) bent (length r) in
+          let z = eased r' scale (length r') in
+          let next = inner r' z (length r') in
+          climb x curve alpha scale limit left (moved w t p (length w)) r' (moved z (div binary64 next size) p (length z)) next)
+         w)
+
+abbrev pub conjugate : SparseRows → List Float → Float → List Float → Float → ℕ → List Float
+conjugate x curve alpha goal limit most =
+    let scale = diagonal x curve alpha (length curve) in
+    let p = eased goal scale (length goal) in
+    climb x curve alpha scale limit most (damped nought goal (length goal)) goal p (inner goal p (length goal))
+
+-- ---- Newton steps
+
+abbrev pub good : Float → Float → Bool
+good next bound = linear_models.accepted next bound
+
+-- The step times `t`, then half of that, until the loss is within the bound.
+abbrev pub tried : SparseRows → Goal → Float → (w step : List Float) → (bound : Float) → ℕ → (t : Float) → (candidate : List Float) → List Float
+tried x goal alpha w step bound zero t candidate = candidate
+tried x goal alpha w step bound (suc left) t candidate =
+    cond (good (total x goal alpha candidate) bound) candidate
+      (tried x goal alpha w step bound left (mul binary64 (number linear_models.half) t)
+        (moved w (mul binary64 (number linear_models.half) t) step (length w)))
+
+abbrev pub searched : SparseRows → Goal → Float → (w step : List Float) → (bound : Float) → List Float
+searched x goal alpha w step bound = tried x goal alpha w step bound 40 (linear_models.float 1) (moved w (linear_models.float 1) step (length w))
+
+abbrev pub terms : SparseRows → ℕ
+terms x = min (min (height x + x.width) (2 ^ 64 - 1) + 1) (2 ^ 64 - 1)
+
+abbrev pub proposed : SparseRows → Goal → (alpha limit ease : Float) → (w : List Float) → (objective : Float) → List Float
+proposed x goal alpha limit ease w objective =
+    let g = slope x goal alpha w (height x) in
+    let near = greatest (mul binary64 (number linear_models.half) limit) (mul binary64 ease (largest nought g)) in
+    searched x goal alpha w (conjugate x (curves x goal w (height x)) alpha g near 1000) (linear_models.allowed (terms x) objective)
+
+-- Every part of the gradient is finite.
+abbrev pub sound : List Float → Bool
+sound g = is_finite (largest nought g) && within g (largest nought g)
+
+abbrev pub walk : SparseRows → Goal → (alpha limit ease : Float) → (left rounds : ℕ) → (w : List Float) → (objective : Float) → Result Answer Error
+walk x goal alpha limit ease zero rounds w objective =
+    cond (sound (slope x goal alpha w (height x)))
+      (Ok (record { weights = w; rounds = rounds; settled = within (slope x goal alpha w (height x)) limit; })) (Err NonFinite)
+walk x goal alpha limit ease (suc left) rounds w objective =
+    cond (sound (slope x goal alpha w (height x)))
+      (cond (within (slope x goal alpha w (height x)) limit) (Ok (record { weights = w; rounds = rounds; settled = true; }))
+        (let next = proposed x goal alpha limit ease w objective in
+         let cost = total x goal alpha next in
+         cond (is_finite cost)
+           (cond (good cost (linear_models.allowed (terms x) objective)) (walk x goal alpha limit ease left (rounds + 1) next cost)
+             (Ok (record { weights = w; rounds = rounds; settled = false; })))
+           (Err NonFinite)))
+      (Err NonFinite)
+
+abbrev pub origin : SparseRows → List Float
+origin x = filled (x.width + 1) nought
+
+abbrev pub descended : SparseRows → Goal → (alpha limit ease : Float) → (most : ℕ) → Result Answer Error
+descended x goal alpha limit ease most = walk x goal alpha limit ease most 0 (origin x) (total x goal alpha (origin x))
+
+-- ---- Models
+
+abbrev pub numbers_of : List Float → List Float
+numbers_of [] = []
+numbers_of (value ∷ values) = number value ∷ numbers_of values
+
+abbrev pub all_weights_of : RidgeModel → List Float
+all_weights_of model = numbers_of (model.intercept ∷ model.coefficients)
+
+-- Weights become a model unless one isn't finite.
+abbrev pub usable : Result Answer Error → Result Answer Error
+usable (Err error) = Err error
+usable (Ok answer) = elim (finite_fault answer.weights) [ None ↦ Ok answer | Some error ↦ Err error ]
+
+abbrev pub sparse_fit_fault : ℕ → SparseRows → Option Error
+sparse_fit_fault len x =
+    cond (eqb (height x) 0) (Some Empty) (cond (eqb (height x) len) (cond (eqb x.width (2 ^ 64 - 1)) (Some Shape) None) (Some LengthMismatch))
+
+abbrev pub checked : Option Error → Result Answer Error → Result Answer Error
+checked None rest = rest
+checked (Some error) _ = Err error
+
+abbrev pub ridge_limit : SparseRidge → SparseRows → List Float → Float
+ridge_limit self x y =
+    mul binary64 (number self.tolerance) (largest nought (slope x (numbers_goal y) (number self.alpha) (origin x) (height x)))
+
+abbrev pub sparse_ridge_answer : SparseRidge → SparseRows → List Float → Result Answer Error
+sparse_ridge_answer self x y =
+    checked (or_next (sparse_fit_fault (length y) x)
+        (or_next (finite_fault y) (needs (linear_models.settings_fine self.alpha self.max_iter self.tolerance linear_models.balanced) InvalidParameter)))
+      (usable (descended x (numbers_goal y) (number self.alpha) (ridge_limit self x y) nought self.max_iter))
+
+abbrev pub sparse_logistic_checks : LogisticRegression → SparseRows → List ℕ → Option Error
+sparse_logistic_checks self x y =
+    or_next (sparse_fit_fault (length y) x)
+      (needs (linear_models.settings_fine self.alpha self.max_iter self.tolerance self.weights) InvalidParameter)
+
+abbrev pub labels_goal : LogisticRegression → List ℕ → ℕ → Goal
+labels_goal self y high = Labels (linear_models.training_task self.weights y high) y
+
+abbrev pub sparse_logistic_answer : LogisticRegression → SparseRows → List ℕ → ℕ → Result Answer Error
+sparse_logistic_answer self x y high =
+    usable (descended x (labels_goal self y high) (number self.alpha) (number self.tolerance)
+      (number (of_bits binary64 4576918229304087675)) self.max_iter)
+
+-- ---- Predictions
+
+abbrev pub weighed : Float → Entries → List Float → Float
+weighed total [] coefficients = total
+weighed total (e ∷ row) coefficients =
+    weighed (add binary64 total (mul binary64 (number e.1) (number (item coefficients e.0)))) row coefficients
+
+abbrev pub sparse_score : RidgeModel → SparseRows → ℕ → Float
+sparse_score model x i = weighed (number model.intercept) (sparse_row x i) model.coefficients
+
+abbrev pub sparse_scores_fault : RidgeModel → SparseRows → Option Error
+sparse_scores_fault model x =
+    cond (eqb x.width (length model.coefficients)) (finite_fault (tabled (sparse_score model x) 0 (height x))) (Some FeatureMismatch)

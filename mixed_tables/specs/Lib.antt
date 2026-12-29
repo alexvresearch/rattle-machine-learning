@@ -12,6 +12,7 @@ from Rattle.tables.specs use After, finite_fault, infinite_fault, needs, Next, o
 from Rattle.tables.types use InvalidSplit, NonFinite, Empty, Error, FeatureMismatch, InvalidModel, InvalidParameter, LengthMismatch, Matrix, Shape, UnknownCategory
 from Rattle.mixed_tables.types use fitting-FittedMixed as FittedMixed, fitting-MixedPipeline, schema-MixedSchema, table-Column, table-Table, Numeric, Categorical
 from RattleGenerated.Prelude use None, Option, Some, ⊤
+from RattleIeee.Compare use eq
 from RattleIeee.Float use Float, binary64
 from RattleOwnership.References use RefValue
 from native.Bool use eqb, ltb
@@ -533,3 +534,18 @@ ScoreFault schema x row weights intercept error =
     ⊎ ((c : ℕ) × (column : table-Column) × (word : Option (List texts.Text)) × (get_elem? x.columns c ≡ Some column)
       × (get_elem? schema.vocabularies c ≡ Some word) × SparseFault column word row schema.ignore_unknown error)
     ⊎ ((error ≡ NonFinite) × (v : Float) × (is_finite v ≡ false) × SparseScore schema x row weights intercept v)
+
+-- ---- Whole sparse tables
+
+-- What each input column gives in one row.
+abbrev pub Fields : schema-MixedSchema → table-Table → ℕ → Entries → Type 0
+Fields schema x row fields =
+    (length fields ≡ length x.columns)
+      × ((c : ℕ) (column : table-Column) (word : Option (List texts.Text)) (entry : Option (ℕ × Float))
+        → get_elem? x.columns c ≡ Some column → get_elem? schema.vocabularies c ≡ Some word → get_elem? fields c ≡ Some entry
+        → Sparse column word row schema.ignore_unknown (offset schema.vocabularies c) entry)
+
+abbrev pub stored : Entries → List (ℕ × Float)
+stored [] = []
+stored (None ∷ fields) = stored fields
+stored (Some pair ∷ fields) = cond (eq pair.1 numbers.zero) (stored fields) (pair ∷ stored fields)

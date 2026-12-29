@@ -1,0 +1,619 @@
+//! Linear fits on sparse rows. Newton steps by conjugate gradients, without a dense matrix.
+
+use crate::{BinaryTask, LogisticModel, LogisticRegression, RidgeModel, all_finite, cost, count, float, multiplier, settings_fine, sigmoid, training_task, two_labels, Float};
+use numeric::plain;
+use tables::{Error, SparseRows};
+
+ghost { use Rattle.linear_models.specs.Descent as descent };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.tables.specs as faults };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use get_elem?, get_or, length };
+ghost { from Rattle.tables.types use InvalidLabel };
+ghost { from std.List use [], ◌∷◌ };
+ghost { from std.Bool use false, true };
+ghost { from std.Logic use ◌⊎◌ };
+ghost { from std.Path use ◌≡◌ };
+
+// Weight 0 is the intercept, so feature `j` has weight `j + 1`.
+
+/// What each row should predict, and how a miss is priced.
+#[derive(Drop)]
+enum Goal {
+    Numbers(Vec<f64>),
+    Labels(BinaryTask, Vec<usize>),
+}
+
+impl Goal {
+    /// The slope of the loss at this score, negated, and its curvature.
+    fn pull(&self, i: usize, z: Float) -> (Float, Float)
+        requires inside { i < descent.told self.now }
+        ensures { result ≡ descent.pull self.now i z }
+    {
+        match self {
+            Goal::Numbers(targets) => (float(targets[i]) - z, float(1.0)),
+            Goal::Labels(task, labels) => {
+                let up = sigmoid(plain(z));
+                let down = sigmoid(-plain(z));
+                let factor = multiplier(*task, labels[i]);
+                let residual = if labels[i] == task.positive { down } else { -up };
+                (factor * residual, factor * (up * down).max(float(f64::EPSILON)))
+            }
+        }
+    }
+
+    fn price(&self, i: usize, z: Float) -> Float
+        requires inside { i < descent.told self.now }
+        ensures { result ≡ descent.price self.now i z }
+    {
+        match self {
+            Goal::Numbers(targets) => {
+                let miss = float(targets[i]) - z;
+                (float(0.5) * miss) * miss
+            }
+            Goal::Labels(task, labels) => multiplier(*task, labels[i]) * cost(plain(z), labels[i] == task.positive),
+        }
+    }
+}
+
+/// The intercept `w[0]` plus each stored feature times its weight.
+fn score(row: &[(usize, f64)], w: &[Float]) -> Float
+    requires reach { descent.Reach row.now (length w.now) }
+    ensures { result ≡ descent.scored row.now w.now }
+{
+    let mut total = w[0];
+    let mut c = 0usize;
+    while c < row.len() {
+        total = total + float(row[c].1) * w[row[c].0 + 1];
+        c += 1;
+    }
+    total
+}
+
+/// Add `t` times the row, whose intercept feature is one.
+fn spread(out: &mut Vec<Float>, row: &[(usize, f64)], t: Float)
+    requires reach { descent.Reach row.now (length out.old) }
+    ensures { out.new ≡ descent.spread out.old row.now t }
+    ensures long { length out.new ≡ length out.old }
+{
+    out[0] = out[0] + t;
+    let mut c = 0usize;
+    while c < row.len() {
+        let j = row[c].0 + 1;
+        out[j] = out[j] + float(row[c].1) * t;
+        c += 1;
+    }
+}
+
+/// Add `t` times the squared features of the row.
+fn spread_squares(out: &mut Vec<Float>, row: &[(usize, f64)], t: Float)
+    requires reach { descent.Reach row.now (length out.old) }
+    ensures { out.new ≡ descent.spread_squares out.old row.now t }
+    ensures long { length out.new ≡ length out.old }
+{
+    out[0] = out[0] + t;
+    let mut c = 0usize;
+    while c < row.len() {
+        let j = row[c].0 + 1;
+        let value = float(row[c].1);
+        out[j] = out[j] + (value * t) * value;
+        c += 1;
+    }
+}
+
+fn filled(n: usize, value: Float) -> Vec<Float>
+    ensures { result ≡ descent.filled n value }
+    ensures long { length result ≡ n }
+{
+    let mut out = Vec::with_capacity(n);
+    let mut j = 0usize;
+    while j < n {
+        out.push(value);
+        j += 1;
+    }
+    out
+}
+
+/// `alpha` times each weight. The intercept has no penalty.
+fn damped(alpha: Float, w: &[Float]) -> Vec<Float>
+    ensures { result ≡ descent.damped alpha w.now (length w.now) }
+    ensures long { length result ≡ length w.now }
+{
+    let mut out = Vec::with_capacity(w.len());
+    let mut j = 0usize;
+    while j < w.len() {
+        out.push(if j == 0 { float(0.0) } else { alpha * w[j] });
+        j += 1;
+    }
+    out
+}
+
+/// The curvature matrix times `p`.
+fn bend(x: &SparseRows, curve: &[Float], alpha: Float, p: &[Float]) -> Vec<Float>
+    requires rows { length curve.now ≤ descent.height x.now }
+    requires wide { length p.now ≡ x.now.width + 1 }
+    ensures { result ≡ descent.bend x.now curve.now alpha p.now (length curve.now) }
+    ensures long { length result ≡ x.now.width + 1 }
+{
+    let mut out = damped(alpha, p);
+    let mut i = 0usize;
+    while i < curve.len() {
+        let t = curve[i] * score(x.row(i), p);
+        spread(&mut out, x.row(i), t);
+        i += 1;
+    }
+    out
+}
+
+/// The diagonal of the curvature matrix.
+fn diagonal(x: &SparseRows, curve: &[Float], alpha: Float) -> Vec<Float>
+    requires rows { length curve.now ≤ descent.height x.now }
+    requires narrow { x.now.width + 1 < 2 ^ 64 }
+    ensures { result ≡ descent.diagonal x.now curve.now alpha (length curve.now) }
+    ensures long { length result ≡ x.now.width + 1 }
+{
+    let ones = filled(x.cols() + 1, float(1.0));
+    let mut out = damped(alpha, &ones);
+    let mut i = 0usize;
+    while i < curve.len() {
+        spread_squares(&mut out, x.row(i), curve[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Each number over its diagonal entry, or as it is where that entry isn't positive.
+fn eased(r: &[Float], diagonal: &[Float]) -> Vec<Float>
+    requires paired { length r.now ≡ length diagonal.now }
+    ensures { result ≡ descent.eased r.now diagonal.now (length r.now) }
+    ensures long { length result ≡ length r.now }
+{
+    let mut out = Vec::with_capacity(r.len());
+    let mut j = 0usize;
+    while j < r.len() {
+        out.push(if diagonal[j] > float(0.0) { r[j] / diagonal[j] } else { r[j] });
+        j += 1;
+    }
+    out
+}
+
+fn inner(a: &[Float], b: &[Float]) -> Float
+    requires paired { length a.now ≡ length b.now }
+    ensures { result ≡ descent.inner a.now b.now (length a.now) }
+{
+    let mut total = float(0.0);
+    let mut j = 0usize;
+    while j < a.len() {
+        total = total + a[j] * b[j];
+        j += 1;
+    }
+    total
+}
+
+/// Each `a + t * b`.
+fn moved(a: &[Float], t: Float, b: &[Float]) -> Vec<Float>
+    requires paired { length a.now ≡ length b.now }
+    ensures { result ≡ descent.moved a.now t b.now (length a.now) }
+    ensures long { length result ≡ length a.now }
+{
+    let mut out = Vec::with_capacity(a.len());
+    let mut j = 0usize;
+    while j < a.len() {
+        out.push(a[j] + t * b[j]);
+        j += 1;
+    }
+    out
+}
+
+/// Whether every number is within `limit` of zero. A NaN isn't.
+fn within(values: &[Float], limit: Float) -> bool
+    ensures { result ≡ descent.within values.now limit }
+{
+    let mut j = 0usize;
+    while j < values.len() {
+        if !(values[j].abs() <= limit) { return false; }
+        j += 1;
+    }
+    true
+}
+
+/// The largest distance from zero.
+fn largest(values: &[Float]) -> Float
+    ensures { result ≡ descent.largest numbers.zero values.now }
+{
+    let mut best = float(0.0);
+    let mut j = 0usize;
+    while j < values.len() {
+        let size = values[j].abs();
+        if size > best { best = size; }
+        j += 1;
+    }
+    best
+}
+
+/// Preconditioned conjugate gradients from zero. It stops when the residual
+/// is within `limit`, when the matrix bends the wrong way, or after `most` steps.
+fn conjugate(x: &SparseRows, curve: &[Float], alpha: Float, goal: &[Float], limit: Float, most: usize) -> Vec<Float>
+    requires rows { length curve.now ≤ descent.height x.now }
+    requires wide { length goal.now ≡ x.now.width + 1 }
+    ensures { result ≡ descent.conjugate x.now curve.now alpha goal.now limit most }
+    ensures long { length result ≡ x.now.width + 1 }
+{
+    let scale = diagonal(x, curve, alpha);
+    let mut w = damped(float(0.0), goal);
+    let mut r = goal.to_vec();
+    let mut p = eased(&r, &scale);
+    let mut size = inner(&r, &p);
+    let mut left = most;
+    while left > 0 {
+        if within(&r, limit) { break; }
+        let bent = bend(x, curve, alpha, &p);
+        let along = inner(&p, &bent);
+        if !(along > float(0.0)) { break; }
+        let t = size / along;
+        w = moved(&w, t, &p);
+        r = moved(&r, -t, &bent);
+        let z = eased(&r, &scale);
+        let next = inner(&r, &z);
+        p = moved(&z, next / size, &p);
+        size = next;
+        left -= 1;
+    }
+    w
+}
+
+/// The negated gradient of the penalized loss, and the curvature of each row.
+fn slope(x: &SparseRows, goal: &Goal, alpha: Float, w: &[Float]) -> (Vec<Float>, Vec<Float>)
+    requires paired { descent.height x.now ≤ descent.told goal.now }
+    requires wide { length w.now ≡ x.now.width + 1 }
+    ensures pull { result.0 ≡ descent.slope x.now goal.now alpha w.now (descent.height x.now) }
+    ensures curve { result.1 ≡ descent.curves x.now goal.now w.now (descent.height x.now) }
+    ensures long { (length result.0 ≡ x.now.width + 1) × (length result.1 ≡ descent.height x.now) }
+{
+    let mut out = damped(-alpha, w);
+    let mut curve = Vec::with_capacity(x.rows());
+    let mut i = 0usize;
+    while i < x.rows() {
+        let (residual, bent) = goal.pull(i, score(x.row(i), w));
+        spread(&mut out, x.row(i), residual);
+        curve.push(bent);
+        i += 1;
+    }
+    (out, curve)
+}
+
+/// Half of alpha times the squared slopes, plus what each row costs.
+fn loss(x: &SparseRows, goal: &Goal, alpha: Float, w: &[Float]) -> Float
+    requires paired { descent.height x.now ≤ descent.told goal.now }
+    requires wide { length w.now ≡ x.now.width + 1 }
+    ensures { result ≡ descent.total x.now goal.now alpha w.now }
+{
+    let mut total = float(0.5) * inner(&damped(alpha, w), w);
+    let mut i = 0usize;
+    while i < x.rows() {
+        total = total + goal.price(i, score(x.row(i), w));
+        i += 1;
+    }
+    total
+}
+
+fn accepted(next: Float, bound: Float) -> bool
+    ensures { result ≡ descent.good next bound }
+{
+    plain(next).is_finite() && next <= bound
+}
+
+/// Try the whole step, then half of it, and so on until the loss is within
+/// the bound, at most 40 times.
+fn search(x: &SparseRows, goal: &Goal, alpha: Float, w: &[Float], step: &[Float], bound: Float) -> (Vec<Float>, Float)
+    requires paired { descent.height x.now ≤ descent.told goal.now }
+    requires wide { length w.now ≡ x.now.width + 1 }
+    requires step { length step.now ≡ length w.now }
+    ensures { result.0 ≡ descent.searched x.now goal.now alpha w.now step.now bound }
+    ensures cost { result.1 ≡ descent.total x.now goal.now alpha result.0 }
+    ensures long { length result.0 ≡ x.now.width + 1 }
+{
+    let mut t = float(1.0);
+    let mut candidate = moved(w, t, step);
+    let mut next = loss(x, goal, alpha, &candidate);
+    let mut left = 40usize;
+    while left > 0 {
+        if accepted(next, bound) { break; }
+        t = float(0.5) * t;
+        candidate = moved(w, t, step);
+        next = loss(x, goal, alpha, &candidate);
+        left -= 1;
+    }
+    (candidate, next)
+}
+
+/// Whether every part of the gradient is finite.
+fn sound(pull: &[Float]) -> bool
+    ensures { result ≡ descent.sound pull.now }
+{
+    let size = largest(pull);
+    plain(size).is_finite() && within(pull, size)
+}
+
+/// Solve for one Newton step and search along it. The answer holds the new
+/// weights, their loss, and whether that loss is low enough.
+fn propose(x: &SparseRows, goal: &Goal, alpha: Float, limit: Float, ease: Float, w: &[Float], objective: Float, pull: &[Float], curve: &[Float]) -> (Vec<Float>, Float, bool)
+    requires paired { descent.height x.now ≤ descent.told goal.now }
+    requires wide { length w.now ≡ x.now.width + 1 }
+    requires narrow { x.now.width + 1 < 2 ^ 64 }
+    requires pull { (pull.now ≡ descent.slope x.now goal.now alpha w.now (descent.height x.now)) × (length pull.now ≡ x.now.width + 1) }
+    requires curve { (curve.now ≡ descent.curves x.now goal.now w.now (descent.height x.now)) × (length curve.now ≡ descent.height x.now) }
+    ensures weights { result.0 ≡ descent.proposed x.now goal.now alpha limit ease w.now objective }
+    ensures cost { result.1 ≡ descent.total x.now goal.now alpha result.0 }
+    ensures good { result.2 ≡ descent.good result.1 (specs.allowed (descent.terms x.now) objective) }
+    ensures long { length result.0 ≡ x.now.width + 1 }
+{
+    let near = (float(0.5) * limit).max(ease * largest(pull));
+    let step = conjugate(x, curve, alpha, pull, near, 1000);
+    // Leave room for rounding, as the dense fit does.
+    let terms = count(x.rows().saturating_add(x.cols()).saturating_add(1));
+    let bound = objective + float(2.0) * float(f64::EPSILON) * terms * objective;
+    let (candidate, next) = search(x, goal, alpha, w, &step, bound);
+    (candidate, next, accepted(next, bound))
+}
+
+#[derive(Drop)]
+struct Answer {
+    weights: Vec<Float>,
+    rounds: usize,
+    settled: bool,
+}
+
+/// Newton steps from zero until every component of the gradient is within
+/// `limit`, for at most `most` steps.
+fn descend(x: &SparseRows, goal: &Goal, alpha: Float, limit: Float, ease: Float, most: usize) -> Result<Answer, Error>
+    requires paired { descent.height x.now ≤ descent.told goal.now }
+    requires narrow { x.now.width + 1 < 2 ^ 64 }
+    ensures { result ≡ descent.descended x.now goal.now alpha limit ease most }
+    ensures long { (it : _) → result ≡ Ok it → length it.weights ≡ x.now.width + 1 }
+    ensures settled {
+        (it : _) → result ≡ Ok it → it.settled ≡ true
+        → descent.within (descent.slope x.now goal.now alpha it.weights (descent.height x.now)) limit ≡ true
+    }
+{
+    let mut w = filled(x.cols() + 1, float(0.0));
+    let mut objective = loss(x, goal, alpha, &w);
+    let mut rounds = 0usize;
+    let mut left = most;
+    loop {
+        let (pull, curve) = slope(x, goal, alpha, &w);
+        if !sound(&pull) { return Err(Error::NonFinite); }
+        if within(&pull, limit) { return Ok(Answer { weights: w, rounds, settled: true }); }
+        if left == 0 { return Ok(Answer { weights: w, rounds, settled: false }); }
+        let (candidate, next, good) = propose(x, goal, alpha, limit, ease, &w, objective, &pull, &curve);
+        if !plain(next).is_finite() { return Err(Error::NonFinite); }
+        if !good { return Ok(Answer { weights: w, rounds, settled: false }); }
+        w = candidate;
+        objective = next;
+        rounds += 1;
+        left -= 1;
+    }
+}
+
+/// Turn weights into a model, unless one of them isn't finite.
+fn finished(w: &[Float]) -> Result<RidgeModel, Error>
+    requires some { 2 ≤ length w.now }
+    ensures told {
+        elim result [
+          | Err error ↦ faults.finite_fault w.now ≡ Some error
+          | Ok it ↦ (faults.finite_fault w.now ≡ None) × (descent.all_weights_of it ≡ w.now)
+          ]
+    }
+    ensures width { (it : _) → result ≡ Ok it → length it.coefficients + 1 ≡ length w.now }
+{
+    let mut out = Vec::with_capacity(w.len());
+    let mut j = 0usize;
+    while j < w.len() {
+        out.push(plain(w[j]));
+        j += 1;
+    }
+    if !all_finite(&out) { return Err(Error::NonFinite); }
+    Ok(RidgeModel::of(&out))
+}
+
+fn check_fit(x: &SparseRows, len: usize) -> Result<(), Error>
+    ensures told { elim result [ Err error ↦ descent.sparse_fit_fault len x.now ≡ Some error | Ok _ ↦ descent.sparse_fit_fault len x.now ≡ None ] }
+    ensures narrow { result ≡ Ok tt → x.now.width + 1 < 2 ^ 64 }
+{
+    if x.rows() == 0 { return Err(Error::Empty); }
+    if x.rows() != len { return Err(Error::LengthMismatch); }
+    if x.cols() == usize::MAX { return Err(Error::Shape); }
+    Ok(())
+}
+
+/// Least squares on sparse rows with a penalty on the slopes.
+#[derive(Clone, Debug, Drop)]
+pub struct SparseRidge {
+    alpha: f64,
+    max_iter: usize,
+    tolerance: f64,
+}
+
+/// A ridge model and how its solver stopped.
+#[derive(Clone, Debug, Drop)]
+pub struct SparseRidgeFit {
+    model: RidgeModel,
+    rounds: usize,
+    settled: bool,
+}
+
+impl SparseRidge {
+    /// Minimize the sum of squared residuals plus alpha times the squared slopes.
+    pub fn new(alpha: f64) -> Self
+        ensures { (result.alpha ≡ alpha) × (result.max_iter ≡ 100) × (result.tolerance ≡ specs.usual_tolerance) }
+    {
+        Self { alpha, max_iter: 100, tolerance: 1e-8 }
+    }
+
+    /// Stop when every component of the gradient is within tolerance times
+    /// the largest component at zero.
+    pub fn with_solver(mut self, max_iter: usize, tolerance: f64) -> Self
+        ensures { (result.alpha ≡ self.alpha) × (result.max_iter ≡ max_iter) × (result.tolerance ≡ tolerance) }
+    {
+        self.max_iter = max_iter;
+        self.tolerance = tolerance;
+        self
+    }
+
+    pub fn fit(&self, x: &SparseRows, y: &[f64]) -> Result<SparseRidgeFit, Error>
+        ensures {
+            elim result [
+              | Err error ↦ descent.sparse_ridge_answer self.now x.now y.now ≡ Err error
+              | Ok it ↦ descent.sparse_ridge_answer self.now x.now y.now
+                  ≡ Ok (record { weights = descent.all_weights_of it.model; rounds = it.rounds; settled = it.settled; })
+              ]
+        }
+        ensures width { (it : _) → result ≡ Ok it → length it.model.coefficients ≡ x.now.width }
+        ensures settled {
+            (it : _) → result ≡ Ok it → it.settled ≡ true
+            → descent.within
+                (descent.slope x.now (descent.numbers_goal y.now) (numbers.number self.now.alpha) (descent.all_weights_of it.model) (descent.height x.now))
+                (descent.ridge_limit self.now x.now y.now) ≡ true
+        }
+    {
+        check_fit(x, y.len())?;
+        if !all_finite(y) { return Err(Error::NonFinite); }
+        if !settings_fine(self.alpha, self.max_iter, self.tolerance, crate::ClassWeights::Balanced) { return Err(Error::InvalidParameter); }
+        let goal = Goal::Numbers(y.to_vec());
+        let alpha = float(self.alpha);
+        let zero = filled(x.cols() + 1, float(0.0));
+        let limit = float(self.tolerance) * largest(&slope(x, &goal, alpha, &zero).0);
+        let answer = descend(x, &goal, alpha, limit, float(0.0), self.max_iter)?;
+        let model = finished(&answer.weights)?;
+        Ok(SparseRidgeFit { model, rounds: answer.rounds, settled: answer.settled })
+    }
+}
+
+impl SparseRidgeFit {
+    pub fn model(&self) -> &RidgeModel
+        ensures { result.now ≡ self.now.model }
+    { &self.model }
+
+    pub fn into_model(self) -> RidgeModel
+        ensures { result ≡ self.model }
+    { self.model }
+
+    /// Newton steps taken. Each one runs up to 1000 conjugate gradient steps.
+    pub fn rounds(&self) -> usize
+        ensures { result ≡ self.now.rounds }
+    { self.rounds }
+
+    /// Whether the gradient came within the tolerance.
+    pub fn settled(&self) -> bool
+        ensures { result ≡ self.now.settled }
+    { self.settled }
+}
+
+impl LogisticRegression {
+    /// The same objective, class weights and tolerance as `fit`, on sparse rows.
+    pub fn fit_sparse(&self, x: &SparseRows, y: &[usize]) -> Result<LogisticModel, Error>
+        ensures fitted {
+            (it : _) → result ≡ Ok it → (descent.sparse_logistic_checks self.now x.now y.now ≡ None)
+              × ((low : ℕ) × (high : ℕ) × (rounds : ℕ) × (settled : _) × specs.TwoLabels y.now low high
+                × (it.classes ≡ low ∷ high ∷ []) × (it.training ≡ Some (rounds, settled)) × (length it.linear.coefficients ≡ x.now.width)
+                × (descent.sparse_logistic_answer self.now x.now y.now high
+                    ≡ Ok (record { weights = descent.all_weights_of it.linear; rounds = rounds; settled = settled; }))
+                × (settled ≡ true
+                    → descent.within
+                        (descent.slope x.now (descent.labels_goal self.now y.now high) (numbers.number self.now.alpha)
+                          (descent.all_weights_of it.linear) (descent.height x.now))
+                        (numbers.number self.now.tolerance) ≡ true))
+        }
+        ensures refused {
+            (error : _) → result ≡ Err error → (descent.sparse_logistic_checks self.now x.now y.now ≡ Some error)
+              ⊎ ((error ≡ InvalidLabel) × ((low high : ℕ) → specs.TwoLabels y.now low high → ⊥))
+              ⊎ ((low : ℕ) × (high : ℕ) × specs.TwoLabels y.now low high
+                  × (descent.sparse_logistic_answer self.now x.now y.now high ≡ Err error))
+        }
+    {
+        check_fit(x, y.len())?;
+        if !settings_fine(self.alpha, self.max_iter, self.tolerance, self.weights) { return Err(Error::InvalidParameter); }
+        let Some((lo, hi)) = two_labels(y) else { return Err(Error::InvalidLabel); };
+        let goal = Goal::Labels(training_task(self.weights, y, hi), y.to_vec());
+        let answer = descend(x, &goal, float(self.alpha), float(self.tolerance), float(0.01), self.max_iter)?;
+        let linear = finished(&answer.weights)?;
+        Ok(LogisticModel { linear, classes: [lo, hi], training: Some((answer.rounds, answer.settled)) })
+    }
+}
+
+/// The intercept plus each stored feature times its coefficient.
+fn plain_score(row: &[(usize, f64)], intercept: f64, coefficients: &[f64]) -> f64
+    requires inside { (c : ℕ) (e : _) → get_elem? row.now c ≡ Some e → e.0 < length coefficients.now }
+    ensures { numbers.number result ≡ descent.weighed (numbers.number intercept) row.now coefficients.now }
+{
+    let mut total = float(intercept);
+    let mut c = 0usize;
+    while c < row.len() {
+        total = total + float(row[c].1) * float(coefficients[row[c].0]);
+        c += 1;
+    }
+    plain(total)
+}
+
+impl RidgeModel {
+    /// One prediction for each sparse row.
+    pub fn predict_sparse(&self, x: &SparseRows) -> Result<Vec<f64>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ descent.height x.now }
+        ensures scores {
+            (it : _) → result ≡ Ok it → (i : ℕ) → i < descent.height x.now
+            → numbers.number (get_or it i numbers.zero) ≡ descent.sparse_score self.now x.now i
+        }
+        ensures told { elim result [ Err error ↦ descent.sparse_scores_fault self.now x.now ≡ Some error | Ok _ ↦ descent.sparse_scores_fault self.now x.now ≡ None ] }
+    {
+        if x.cols() != self.coefficients.len() { return Err(Error::FeatureMismatch); }
+        let mut out = Vec::with_capacity(x.rows());
+        let mut i = 0usize;
+        while i < x.rows() {
+            let score = plain_score(x.row(i), self.intercept, &self.coefficients);
+            if !score.is_finite() { return Err(Error::NonFinite); }
+            out.push(score);
+            i += 1;
+        }
+        Ok(out)
+    }
+}
+
+impl LogisticModel {
+    /// Probability of the larger class label for each sparse row.
+    pub fn predict_proba_sparse(&self, x: &SparseRows) -> Result<Vec<f64>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ descent.height x.now }
+        ensures probabilities {
+            (it : _) → result ≡ Ok it → (i : ℕ) → i < descent.height x.now
+            → numbers.number (get_or it i numbers.zero) ≡ specs.sigmoid (descent.sparse_score self.now.linear x.now i)
+        }
+        ensures told { elim result [ Err error ↦ descent.sparse_scores_fault self.now.linear x.now ≡ Some error | Ok _ ↦ descent.sparse_scores_fault self.now.linear x.now ≡ None ] }
+    {
+        let mut scores = self.linear.predict_sparse(x)?;
+        let mut i = 0usize;
+        while i < scores.len() {
+            scores[i] = plain(sigmoid(scores[i]));
+            i += 1;
+        }
+        Ok(scores)
+    }
+
+    /// The larger label where the score is above zero, otherwise the smaller.
+    pub fn predict_sparse(&self, x: &SparseRows) -> Result<Vec<usize>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ descent.height x.now }
+        ensures labels {
+            (it : _) → result ≡ Ok it → (i : ℕ) → i < descent.height x.now
+            → get_or it i 0 ≡ specs.label self.now.classes (descent.sparse_score self.now.linear x.now i)
+        }
+        ensures told { elim result [ Err error ↦ descent.sparse_scores_fault self.now.linear x.now ≡ Some error | Ok _ ↦ descent.sparse_scores_fault self.now.linear x.now ≡ None ] }
+    {
+        let scores = self.linear.predict_sparse(x)?;
+        let mut labels = Vec::with_capacity(scores.len());
+        let mut i = 0usize;
+        while i < scores.len() {
+            labels.push(if scores[i] > 0.0 { self.classes[1] } else { self.classes[0] });
+            i += 1;
+        }
+        Ok(labels)
+    }
+}

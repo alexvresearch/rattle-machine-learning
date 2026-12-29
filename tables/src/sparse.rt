@@ -1,0 +1,145 @@
+//! Rows that store only their nonzero features.
+
+use crate::{Error, Matrix};
+
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌, ◌<◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use drop, get_or, length, take };
+ghost { from std.List use [], ◌++◌, ◌∷◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// Feature rows for data that is mostly zero, such as one-hot columns.
+/// Each row lists (feature, value) pairs in rising feature order.
+#[derive(Clone, Debug, Drop, PartialEq)]
+pub struct SparseRows {
+    width: usize,
+    starts: Vec<usize>,
+    entries: Vec<(usize, f64)>,
+    ghost wide: { 0 < width },
+    ghost some: { 0 < length starts },
+    ghost whole: { get_or starts (length starts - 1) 0 ≡ length entries },
+    ghost climbs: { (i : ℕ) → i + 1 < length starts → (get_or starts i 0 ≤ get_or starts (i + 1) 0) × (get_or starts (i + 1) 0 ≤ length entries) },
+    ghost clean: { (i : ℕ) → i + 1 < length starts → specs.row_fault 0 width (specs.entries_of starts entries i) ≡ None },
+}
+
+/// The first problem of a row, looking at features from `low` on.
+fn check_row(row: &[(usize, f64)], width: usize) -> Result<(), Error>
+    ensures told { elim result [ Err error ↦ specs.row_fault 0 width row.now ≡ Some error | Ok _ ↦ specs.row_fault 0 width row.now ≡ None ] }
+{
+    let mut low = 0usize;
+    let mut c = 0usize;
+    while c < row.len() {
+        let (feature, value) = row[c];
+        if feature >= width { return Err(Error::FeatureMismatch); }
+        if feature < low { return Err(Error::Shape); }
+        if !value.is_finite() { return Err(Error::NonFinite); }
+        low = feature + 1;
+        c += 1;
+    }
+    Ok(())
+}
+
+/// The features of a dense row that aren't zero.
+fn nonzero(row: &[f64]) -> Vec<(usize, f64)>
+    ensures { result ≡ specs.nonzero 0 row.now }
+{
+    let mut out = Vec::new();
+    let mut j = 0usize;
+    while j < row.len() {
+        if row[j] != 0.0 { out.push((j, row[j])); }
+        j += 1;
+    }
+    out
+}
+
+impl SparseRows {
+    /// No rows yet, for this many features.
+    pub fn new(width: usize) -> Result<Self, Error>
+        ensures kept { (it : _) → result ≡ Ok it → (it.width ≡ width) × (it.starts ≡ 0 ∷ []) × (it.entries ≡ []) }
+        ensures told { elim result [ Err error ↦ specs.sparse_new_fault width ≡ Some error | Ok _ ↦ specs.sparse_new_fault width ≡ None ] }
+    {
+        if width == 0 { return Err(Error::Shape); }
+        Ok(Self { width, starts: vec![0], entries: Vec::new() })
+    }
+
+    /// Keep the nonzero cells of a dense table.
+    pub fn from_matrix(x: &Matrix) -> Result<Self, Error>
+        ensures sized { (it : _) → result ≡ Ok it → (it.width ≡ x.now.width) × (length it.starts ≡ x.now.height + 1) }
+        ensures cells {
+            (it : _) → result ≡ Ok it → (i : ℕ) → i < x.now.height
+              → specs.sparse_row it i ≡ specs.nonzero 0 (specs.line x.now.width x.now.values i)
+        }
+        ensures told { elim result [ Err error ↦ specs.finite_fault x.now.values ≡ Some error | Ok _ ↦ specs.finite_fault x.now.values ≡ None ] }
+    {
+        x.validate()?;
+        let mut out = SparseRows::new(x.cols())?;
+        let mut i = 0usize;
+        while i < x.rows() {
+            out.push(&nonzero(x.row(i)))?;
+            i += 1;
+        }
+        Ok(out)
+    }
+
+    /// Add a row. Its features must rise and lie below `cols()`, and its values must be finite.
+    pub fn push(&mut self, row: &[(usize, f64)]) -> Result<(), Error>
+        ensures added {
+            result ≡ Ok tt → (self.new.width ≡ self.old.width) × (length self.new.starts ≡ length self.old.starts + 1)
+              × (specs.sparse_row self.new (length self.old.starts - 1) ≡ row.now)
+              × ((i : ℕ) → i + 1 < length self.old.starts → specs.sparse_row self.new i ≡ specs.sparse_row self.old i)
+        }
+        ensures refused { (error : _) → result ≡ Err error → self.new ≡ self.old }
+        ensures told { elim result [ Err error ↦ specs.row_fault 0 self.old.width row.now ≡ Some error | Ok _ ↦ specs.row_fault 0 self.old.width row.now ≡ None ] }
+    {
+        check_row(row, self.width)?;
+        self.entries.extend_from_slice(row);
+        self.starts.push(self.entries.len());
+        Ok(())
+    }
+
+    pub fn rows(&self) -> usize
+        ensures { result ≡ length self.now.starts - 1 }
+    { self.starts.len() - 1 }
+
+    pub fn cols(&self) -> usize
+        ensures { result ≡ self.now.width }
+    { self.width }
+
+    /// The number of stored pairs.
+    pub fn count(&self) -> usize
+        ensures { result ≡ length self.now.entries }
+    { self.entries.len() }
+
+    /// As with slice indexing, i must be less than rows().
+    pub fn row(&self, i: usize) -> &[(usize, f64)]
+        requires inside { i + 1 < length self.now.starts }
+        ensures { result.now ≡ specs.sparse_row self.now i }
+        ensures clean { specs.row_fault 0 self.now.width result.now ≡ None }
+    {
+        &self.entries[self.starts[i]..self.starts[i + 1]]
+    }
+
+    /// Copy the rows at these indices, in this order.
+    pub fn select(&self, indices: &[usize]) -> Result<Self, Error>
+        ensures sized { (it : _) → result ≡ Ok it → (it.width ≡ self.now.width) × (length it.starts ≡ length indices.now + 1) }
+        ensures picked {
+            (it : _) → result ≡ Ok it → (k : ℕ) → k < length indices.now
+              → specs.sparse_row it k ≡ specs.sparse_row self.now (get_or indices.now k 0)
+        }
+        ensures told {
+            elim result [
+              | Err error ↦ specs.outside_fault (length self.now.starts - 1) indices.now ≡ Some error
+              | Ok _ ↦ specs.outside_fault (length self.now.starts - 1) indices.now ≡ None
+              ]
+        }
+    {
+        let mut out = SparseRows::new(self.width)?;
+        let mut k = 0usize;
+        while k < indices.len() {
+            if indices[k] >= self.rows() { return Err(Error::InvalidSplit); }
+            out.push(self.row(indices[k]))?;
+            k += 1;
+        }
+        Ok(out)
+    }
+}

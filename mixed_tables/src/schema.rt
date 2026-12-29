@@ -5,12 +5,12 @@ use crate::table::valid_names;
 use crate::{Column, Table};
 use pipelines::Steps;
 use scaling::{MeanImputer, StandardScaler};
-use tables::{Error, Matrix};
+use tables::{Error, Matrix, SparseRows};
 
 ghost { use Rattle.counting.specs as texts };
 ghost { use Rattle.scaling.specs as scaling };
 ghost { use Rattle.pipelines.specs as pipelines };
-ghost { from Rattle.tables.specs use infinite_fault };
+ghost { from Rattle.tables.specs use infinite_fault, sparse_row };
 ghost { from Rattle.tables.types use FeatureMismatch, InvalidParameter, InvalidSplit };
 ghost { from Rattle.numeric.specs use zero };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
@@ -327,6 +327,21 @@ fn sparse_field(column: &Column, labels: &Option<Vec<String>>, row: usize, ignor
     }
 }
 
+/// The fields that are there and aren't zero.
+fn stored(fields: &[Option<(usize, f64)>]) -> Vec<(usize, f64)>
+    ensures { result ≡ specs.stored fields.now }
+{
+    let mut out = Vec::with_capacity(fields.len());
+    let mut c = 0usize;
+    while c < fields.len() {
+        if let Some((j, value)) = fields[c] {
+            if value != 0.0 { out.push((j, value)); }
+        }
+        c += 1;
+    }
+    out
+}
+
 impl MixedSchema {
     /// One optional (absolute feature index, value) per input column.
     /// Only unscaled schemas may export raw numeric values.
@@ -367,5 +382,38 @@ impl MixedSchema {
             c += 1;
         }
         Ok(entries)
+    }
+
+    /// All rows in fitted feature order, without zeros and absent labels.
+    /// Fit them with `SparseRidge` or `LogisticRegression::fit_sparse`.
+    pub fn sparse_rows(&self, x: &Table) -> Result<SparseRows, Error>
+        ensures sized {
+            (it : _) → result ≡ Ok it → (it.width ≡ self.now.width) × (length it.starts ≡ specs.height x.now.columns + 1)
+              × (x.now.names ≡ self.now.names) × (specs.same_kinds x.now.columns self.now.vocabularies ≡ true)
+              × (self.now.steps.imputer ≡ None) × (self.now.steps.scaler ≡ None)
+        }
+        ensures rows {
+            (it : _) → result ≡ Ok it → (i : ℕ) → i < specs.height x.now.columns
+              → (fields : _) × specs.Fields self.now x.now i fields × (sparse_row it i ≡ specs.stored fields)
+        }
+        ensures refused {
+            (error : _) → result ≡ Err error →
+              ((error ≡ FeatureMismatch) × (x.now.names ≡ self.now.names → specs.same_kinds x.now.columns self.now.vocabularies ≡ true → ⊥))
+              ⊎ ((error ≡ InvalidParameter) × (self.now.steps.imputer ≡ None → self.now.steps.scaler ≡ None → ⊥))
+              ⊎ ((i : ℕ) × (c : ℕ) × (column : _) × (word : _) × (i < specs.height x.now.columns)
+                × (get_elem? x.now.columns c ≡ Some column) × (get_elem? self.now.vocabularies c ≡ Some word)
+                × specs.SparseFault column word i self.now.ignore_unknown error)
+        }
+    {
+        self.check_input(x)?;
+        if self.steps.imputer().is_some() || self.steps.scaler().is_some() { return Err(Error::InvalidParameter); }
+        let mut out = SparseRows::new(self.width)?;
+        let mut i = 0usize;
+        while i < x.rows() {
+            let fields = self.sparse_row(x, i)?;
+            out.push(&stored(&fields))?;
+            i += 1;
+        }
+        Ok(out)
     }
 }

@@ -157,6 +157,21 @@ Each adds `0.5 / 2 * sum(weight²)` to the summed binary loss
 a gradient tolerance of `1e-9 / 9` on nine rows. The check allows an
 absolute probability difference of `1e-8`.
 
+## Fit many categories without a dense table
+
+Run `./run examples/sparse_fit.rt` on `main`. The [example](../examples/sparse_fit.rt)
+learns delivery costs from a zone name and a weight. The schema turns each
+order into its stored cells, and the fit reads only those.
+
+```rust
+let schema = MixedSchema::fit_unscaled(&train, true).unwrap();
+let rows = schema.sparse_rows(&train).unwrap();
+let fit = SparseRidge::new(0.01).fit(&rows, &costs).unwrap();
+```
+
+`schema.bind_ridge` then saves the weights together with the zone names. See
+[the sparse calls](../API.md#fit-sparse-rows) and the [timings](../benches/sparse.md).
+
 ## When one class is rare
 
 Run `./run examples/imbalance.rt`. In this [example](../examples/imbalance.rt),

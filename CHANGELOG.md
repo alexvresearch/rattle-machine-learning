@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- [Fit ridge and logistic regression on sparse rows](API.md#fit-sparse-rows)
+  with `SparseRidge` and `LogisticRegression::fit_sparse`.
+  `MixedSchema::sparse_rows` turns named columns into those rows. Neither
+  the training nor the scoring step builds a dense matrix.
+
 - Fit [Gaussian naive Bayes](API.md#gaussian-naive-bayes) to continuous
   measurements with a minimum variance for each class and feature.
 

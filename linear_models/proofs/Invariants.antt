@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.linear_models.crate.given {𝓁} as goal
 use Rattle.linear_models.specs as specs
+use Rattle.linear_models.specs.Descent as descent
 use Rattle.numeric.specs as numbers
 use Rattle.tables.specs as faults
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
@@ -13,6 +14,7 @@ from RattleGenerated.Prelude use None, Some
 from Rattle.core.specs.Numbers.F64 use abs
 from std.Bool use false, true
 from native.List use drop, get_elem?, get_or, length
+from std.List use ◌++◌
 from std.Logic use ◌⊎◌, ◌≢◌
 from std.Path use ◌≡◌
 
@@ -302,5 +304,176 @@ gaussian-impl-ClassifierModel-for-GaussianNBModel-predict = record {
     inside : now.i ≤ now.x.now.height;
     long : length now.out ≡ now.i;
     done : (j : ℕ) → j < now.i → specs.GaussianChoice now.self.now now.x.now j (get_or now.out j 0);
+  };
+}
+
+-- ---- Sparse rows
+
+abbrev pub iterative-score : goal.iterative-score-given {0}
+iterative-score = record {
+  loop-c = λ now. descent.added now.total (drop now.c now.row.now) now.w.now ≡ descent.scored now.row.now now.w.now;
+}
+
+abbrev pub iterative-spread : goal.iterative-spread-given {0}
+iterative-spread = record {
+  loop-c = λ now. record {
+    long : length now.out.old ≡ length now.args.out.old;
+    done : descent.pushed now.out.old (drop now.c now.row.now) now.t ≡ descent.spread now.args.out.old now.row.now now.t;
+  };
+}
+
+abbrev pub iterative-spread_squares : goal.iterative-spread_squares-given {0}
+iterative-spread_squares = record {
+  loop-c = λ now. record {
+    long : length now.out.old ≡ length now.args.out.old;
+    done : descent.pushed_squares now.out.old (drop now.c now.row.now) now.t ≡ descent.spread_squares now.args.out.old now.row.now now.t;
+  };
+}
+
+abbrev pub iterative-filled : goal.iterative-filled-given {0}
+iterative-filled = record {
+  loop-j = λ now. record { inside : now.j ≤ now.n; long : length now.out ≡ now.j; done : now.out ≡ descent.filled now.j now.value; };
+}
+
+abbrev pub iterative-damped : goal.iterative-damped-given {0}
+iterative-damped = record {
+  loop-j = λ now. record { inside : now.j ≤ length now.w.now; long : length now.out ≡ now.j; done : now.out ≡ descent.damped now.alpha now.w.now now.j; };
+}
+
+abbrev pub iterative-eased : goal.iterative-eased-given {0}
+iterative-eased = record {
+  loop-j = λ now. record { inside : now.j ≤ length now.r.now; long : length now.out ≡ now.j; done : now.out ≡ descent.eased now.r.now now.diagonal.now now.j; };
+}
+
+abbrev pub iterative-inner : goal.iterative-inner-given {0}
+iterative-inner = record {
+  loop-j = λ now. record { inside : now.j ≤ length now.a.now; done : now.total ≡ descent.inner now.a.now now.b.now now.j; };
+}
+
+abbrev pub iterative-moved : goal.iterative-moved-given {0}
+iterative-moved = record {
+  loop-j = λ now. record { inside : now.j ≤ length now.a.now; long : length now.out ≡ now.j; done : now.out ≡ descent.moved now.a.now now.t now.b.now now.j; };
+}
+
+abbrev pub iterative-within : goal.iterative-within-given {0}
+iterative-within = record {
+  loop-j = λ now. descent.within (drop now.j now.values.now) now.limit ≡ descent.within now.values.now now.limit;
+}
+
+abbrev pub iterative-largest : goal.iterative-largest-given {0}
+iterative-largest = record {
+  loop-j = λ now. descent.largest now.best (drop now.j now.values.now) ≡ descent.largest numbers.zero now.values.now;
+}
+
+abbrev pub iterative-bend : goal.iterative-bend-given {0}
+iterative-bend = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.curve.now;
+    long : length now.out ≡ now.x.now.width + 1;
+    done : now.out ≡ descent.bend now.x.now now.curve.now now.alpha now.p.now now.i;
+  };
+}
+
+abbrev pub iterative-diagonal : goal.iterative-diagonal-given {0}
+iterative-diagonal = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.curve.now;
+    long : length now.out ≡ now.x.now.width + 1;
+    done : now.out ≡ descent.diagonal now.x.now now.curve.now now.alpha now.i;
+  };
+}
+
+abbrev pub iterative-slope : goal.iterative-slope-given {0}
+iterative-slope = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ descent.height now.x.now;
+    long : length now.out ≡ now.x.now.width + 1;
+    tall : length now.curve ≡ now.i;
+    done : now.out ≡ descent.slope now.x.now now.goal.now now.alpha now.w.now now.i;
+    curved : now.curve ≡ descent.curves now.x.now now.goal.now now.w.now now.i;
+  };
+}
+
+abbrev pub iterative-loss : goal.iterative-loss-given {0}
+iterative-loss = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ descent.height now.x.now;
+    done : now.total ≡ descent.losses now.x.now now.goal.now now.alpha now.w.now now.i;
+  };
+}
+
+abbrev pub iterative-conjugate : goal.iterative-conjugate-given {0}
+iterative-conjugate = record {
+  loop-left = λ now. record {
+    w : length now.w ≡ now.x.now.width + 1;
+    r : length now.r ≡ now.x.now.width + 1;
+    p : length now.p ≡ now.x.now.width + 1;
+    done : descent.climb now.x.now now.curve.now now.alpha now.scale now.limit now.left now.w now.r now.p now.size
+      ≡ descent.conjugate now.x.now now.curve.now now.alpha now.goal.now now.limit now.most;
+  };
+}
+
+abbrev pub iterative-search : goal.iterative-search-given {0}
+iterative-search = record {
+  loop-left = λ now. record {
+    long : length now.candidate ≡ now.x.now.width + 1;
+    cost : now.next ≡ descent.total now.x.now now.goal.now now.alpha now.candidate;
+    done : descent.tried now.x.now now.goal.now now.alpha now.w.now now.step.now now.bound now.left now.t now.candidate
+      ≡ descent.searched now.x.now now.goal.now now.alpha now.w.now now.step.now now.bound;
+  };
+}
+
+abbrev pub iterative-descend : goal.iterative-descend-given {0}
+iterative-descend = record {
+  loop-pull = λ now. record {
+    long : length now.w ≡ now.x.now.width + 1;
+    count : now.rounds + now.left ≡ now.most;
+    done : descent.walk now.x.now now.goal.now now.alpha now.limit now.ease now.left now.rounds now.w now.objective
+      ≡ descent.descended now.x.now now.goal.now now.alpha now.limit now.ease now.most;
+  };
+}
+
+abbrev pub iterative-finished : goal.iterative-finished-given {0}
+iterative-finished = record {
+  loop-j = λ now. record {
+    inside : now.j ≤ length now.w.now;
+    long : length now.out ≡ now.j;
+    done : descent.numbers_of now.out ++ drop now.j now.w.now ≡ now.w.now;
+  };
+}
+
+abbrev pub iterative-plain_score : goal.iterative-plain_score-given {0}
+iterative-plain_score = record {
+  loop-c = λ now. descent.weighed now.total (drop now.c now.row.now) now.coefficients.now
+    ≡ descent.weighed (numbers.number now.intercept) now.row.now now.coefficients.now;
+}
+
+abbrev pub iterative-impl-RidgeModel-predict_sparse : goal.iterative-impl-RidgeModel-predict_sparse-given {0}
+iterative-impl-RidgeModel-predict_sparse = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ descent.height now.x.now;
+    long : length now.out ≡ now.i;
+    clean : (k : ℕ) → k < now.i → is_finite (descent.sparse_score now.self.now now.x.now k) ≡ true;
+    done : (k : ℕ) → k < now.i → numbers.number (get_or now.out k numbers.zero) ≡ descent.sparse_score now.self.now now.x.now k;
+  };
+}
+
+abbrev pub iterative-impl-LogisticModel-predict_proba_sparse : goal.iterative-impl-LogisticModel-predict_proba_sparse-given {0}
+iterative-impl-LogisticModel-predict_proba_sparse = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ descent.height now.x.now;
+    long : length now.scores ≡ descent.height now.x.now;
+    done : (k : ℕ) → k < now.i → numbers.number (get_or now.scores k numbers.zero) ≡ specs.sigmoid (descent.sparse_score now.self.now.linear now.x.now k);
+    later : (k : ℕ) → now.i ≤ k → k < descent.height now.x.now
+      → numbers.number (get_or now.scores k numbers.zero) ≡ descent.sparse_score now.self.now.linear now.x.now k;
+  };
+}
+
+abbrev pub iterative-impl-LogisticModel-predict_sparse : goal.iterative-impl-LogisticModel-predict_sparse-given {0}
+iterative-impl-LogisticModel-predict_sparse = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.scores;
+    long : length now.labels ≡ now.i;
+    done : (k : ℕ) → k < now.i → get_or now.labels k 0 ≡ specs.label now.self.now.classes (descent.sparse_score now.self.now.linear now.x.now k);
   };
 }

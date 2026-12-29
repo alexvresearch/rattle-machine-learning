@@ -1,0 +1,155 @@
+-- The stored cells of a row rise with their columns, so a sparse table accepts them.
+from RattleGenerated.Prelude use None, Option, Some, ThisTarget
+mod Stored {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.mixed_tables.crate.needs {𝓁} as goal
+use Rattle.mixed_tables.specs as specs
+use Rattle.counting.specs as texts
+use Rattle.numeric.specs as numbers
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.mixed_tables.crate.proofs.Schemas use kinds-long
+from Rattle.mixed_tables.types use Categorical, Numeric, schema-MixedSchema, table-Column, table-Table
+from Rattle.tables.specs use row_fault, sparse_row
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌≤◌, ◌<◌
+from RattleIeee.Compare use eq
+from RattleIeee.Float use Float
+from native.Bool use ltb
+from native.List use drop, drop_of_length-le, get_elem?, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+ruleset filling = (auto, drop_next, drop_of_length-le, append-nil, append_assoc)
+
+pub schema-stored-loop-c-preserved : goal.schema-stored-loop-c-preserved-goal
+schema-stored-loop-c-preserved known = grind filling
+
+pub schema-stored-returns : goal.schema-stored-returns-goal
+schema-stored-returns known = grind filling
+
+-- An entry lies inside its column's block.
+span : (column : table-Column) (word : Option (List texts.Text)) (row : ℕ) (ignore : Bool) (offset : ℕ) (pair : ℕ × Float)
+  → row < specs.long column → specs.Sparse column word row ignore offset (Some pair)
+  → (offset ≤ pair.0) × (pair.0 < offset + specs.block word) × (is_finite pair.1 ≡ true)
+span (Numeric values) None row ignore offset pair less is =
+  let cell = has values row less in
+  let one = is cell.0 cell.1 in
+  let same : pair ≡ (offset, cell.0) = grind only one.1 in
+  (grind only same, grind only same, grind only (same, one.0))
+  where
+    has : {A : Type 0} (all : List A) (i : ℕ) → i < length all → (x : A) × (get_elem? all i ≡ Some x)
+    has [] i less = absurd (omega only less)
+    has (x ∷ all) zero less = (x, refl)
+    has (x ∷ all) (suc i) less = has all i (omega only less)
+span (Categorical values) (Some labels) row ignore offset pair less is =
+  (grind only (is.3), grind only (is.2, is.3), grind only (is.3))
+span (Numeric values) (Some labels) row ignore offset pair less is = absurd is
+span (Categorical values) None row ignore offset pair less is = absurd is
+
+-- What `span` says of every entry, for blocks that start at `base`.
+abbrev Placed : ℕ → List (Option (List texts.Text)) → specs.Entries → Type 0
+Placed base words fields =
+  (c : ℕ) (word : Option (List texts.Text)) (pair : ℕ × Float) → get_elem? words c ≡ Some word → get_elem? fields c ≡ Some (Some pair)
+    → (base + specs.offset words c ≤ pair.0) × (pair.0 < base + specs.offset words c + specs.block word) × (is_finite pair.1 ≡ true)
+
+mod _ (low base width : ℕ) (word : Option (List texts.Text)) (words : List (Option (List texts.Text))) (field : Option (ℕ × Float)) (fields : specs.Entries)
+      (up : low ≤ base) (room : base + specs.spread (word ∷ words) ≤ width) (placed : Placed base (word ∷ words) (field ∷ fields))
+      (skip : row_fault low width (specs.stored fields) ≡ None)
+      (after : (next : ℕ) → next ≤ base + specs.block word → row_fault next width (specs.stored fields) ≡ None) where
+  one-more : (it : Option (ℕ × Float)) → field ≡ it → row_fault low width (specs.stored (field ∷ fields)) ≡ None
+  one-more None is = grind only (is, skip)
+  one-more (Some pair) is =
+    let here = placed 0 word pair refl (ap Some is) in
+    let first : base ≤ pair.0 = omega only (here.0) in
+    let last : pair.0 < base + specs.block word = omega only (here.1) in
+    kept (eq pair.1 numbers.zero) refl first last here.2 (after (pair.0 + 1) (omega only last))
+    where
+      kept : (zero? : Bool) → eq pair.1 numbers.zero ≡ zero? → base ≤ pair.0 → pair.0 < base + specs.block word → is_finite pair.1 ≡ true
+        → row_fault (pair.0 + 1) width (specs.stored fields) ≡ None → row_fault low width (specs.stored (field ∷ fields)) ≡ None
+      kept true zero? first last fine rest = grind only (is, zero?, skip)
+      kept false zero? first last fine rest =
+        let inside : pair.0 < width = omega only (last, room) in
+        let far : low ≤ pair.0 = omega only (first, up) in
+        let above : ltb pair.0 low ≡ false = grind only far in
+        grind only (is, zero?, inside, above, fine, rest)
+
+later : (base : ℕ) (word : Option (List texts.Text)) (words : List (Option (List texts.Text))) (field : Option (ℕ × Float)) (fields : specs.Entries)
+  → Placed base (word ∷ words) (field ∷ fields) → Placed (base + specs.block word) words fields
+later base word words field fields placed = λ c w pair at-word at-field.
+  let one = placed (suc c) w pair at-word at-field in (omega only (one.0), omega only (one.1), one.2)
+
+tidy : (low base width : ℕ) (words : List (Option (List texts.Text))) (fields : specs.Entries) → length fields ≡ length words
+  → low ≤ base → base + specs.spread words ≤ width → Placed base words fields → row_fault low width (specs.stored fields) ≡ None
+tidy low base width words [] long up room placed = refl
+tidy low base width [] (field ∷ fields) long up room placed = absurd (omega only long)
+tidy low base width (word ∷ words) (field ∷ fields) long up room placed =
+  let rest = later base word words field fields placed in
+  one-more low base width word words field fields up room placed
+    (tidy low (base + specs.block word) width words fields (omega only long) (omega only up) (omega only room) rest)
+    (λ next less. tidy next (base + specs.block word) width words fields (omega only long) less (omega only room) rest)
+    field refl
+
+-- Every row of a table gives a row that a sparse table takes.
+row-good : (schema : schema-MixedSchema) (x : table-Table) (row : ℕ) (fields : specs.Entries)
+  → specs.Even (specs.height x.columns) x.columns → specs.spread schema.vocabularies ≡ schema.width
+  → length x.columns ≡ length schema.vocabularies → row < specs.height x.columns → specs.Fields schema x row fields
+  → row_fault 0 schema.width (specs.stored fields) ≡ None
+row-good schema x row fields even total paired less made =
+  let size = made.0 in
+  let cells = made.1 in
+  let placed : Placed 0 schema.vocabularies fields = λ c word pair at-word at-field.
+        let under = at_bound fields c at-field in
+        let column = has_some x.columns c (omega only (under, size)) in
+        let long = even c column.0 column.1 in
+        let one = span column.0 word row schema.ignore_unknown (specs.offset schema.vocabularies c) pair (omega only (long, less))
+              (cells c column.0 word (Some pair) column.1 at-word at-field) in
+        (omega only (one.0), omega only (one.1), one.2) in
+  tidy 0 0 schema.width schema.vocabularies fields (omega only (size, paired)) (omega) (omega only total) placed
+
+clash : {A : Type 0} {a : A} → (Some a ≡ None) → ⊥
+clash same = grind only same
+
+pub schema-impl-MixedSchema-2-sparse_rows-returns-in_err-push-clause-refused : goal.schema-impl-MixedSchema-2-sparse_rows-returns-in_err-push-clause-refused-goal
+schema-impl-MixedSchema-2-sparse_rows-returns-in_err-push-clause-refused known =
+  let fields = known.in_ok-fields.field-0 in
+  let checked = known.sparse_row-fields.ensures.checked fields known.in_ok-fields.is in
+  let cells = known.sparse_row-fields.ensures.cells fields known.in_ok-fields.is in
+  let good = row-good known.args.self.now known.args.x.now known.loop-i.i fields known.ranges.x-invariant.even (sym known.ranges.self-invariant.total)
+        (kinds-long known.args.x.now.columns known.args.self.now.vocabularies checked.1) checked.4
+        (checked.5, λ c column word entry a b d. (cells c column word entry a b d).0) in
+  let width = known.loop-i.invariant.width in
+  let told : row_fault 0 known.loop-i.out.width (specs.stored fields) ≡ Some known.in_err-push.field-0 = grind auto in
+  let same = ap (λ w. row_fault 0 w (specs.stored fields)) width in
+  absurd (clash (sym told ∙ same ∙ good))
+
+pub schema-impl-MixedSchema-2-sparse_rows-loop-i-preserved : goal.schema-impl-MixedSchema-2-sparse_rows-loop-i-preserved-goal
+schema-impl-MixedSchema-2-sparse_rows-loop-i-preserved known =
+  let i = known.loop-i.i in
+  let before = known.loop-i.invariant in
+  let next = known.i.is in
+  let fields = known.in_ok-fields.field-0 in
+  let checked = known.sparse_row-fields.ensures.checked fields known.in_ok-fields.is in
+  let cells = known.sparse_row-fields.ensures.cells fields known.in_ok-fields.is in
+  let made : specs.Fields known.args.self.now known.args.x.now i fields = (checked.5, λ c column word entry a b d. (cells c column word entry a b d).0) in
+  let added = known.push.ensures.added (grind auto) in
+  let old-long : length known.loop-i.out.starts ≡ i + 1 = before.long in
+  let spot : length known.loop-i.out.starts - 1 ≡ i = omega only old-long in
+  let row : sparse_row known.borrow-push.new i ≡ specs.stored fields =
+        ap (sparse_row known.borrow-push.new) (sym spot) ∙ grind (auto, added) in
+  record {
+    inside = omega only (checked.4, next);
+    width = grind (auto, added);
+    long = grind (auto, added);
+    done = λ k less. elim (last-or i k (subst (λ n. k < n) next less)) [
+      | inl old ↦
+          let had = before.done k old in
+          (had.0, had.1, added.3 k (omega only (old, old-long)) ∙ had.2)
+      | inr new ↦ (fields, subst (λ k. specs.Fields known.args.self.now known.args.x.now k fields) (sym new) made,
+          ap (sparse_row known.borrow-push.new) new ∙ row)
+      ];
+  }
+  where
+    last-or : (i k : ℕ) → k < i + 1 → (k < i) ⊎ (k ≡ i)
+    last-or i k less = omega only less

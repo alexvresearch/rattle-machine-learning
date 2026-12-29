@@ -1,0 +1,243 @@
+-- Rows added to the end leave the earlier ones as they were.
+from RattleGenerated.Prelude use None, Ok, Some, ThisTarget
+mod Sparse {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.tables.crate.needs {𝓁} as goal
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Traits.Clone use all_equal
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.tables.specs use entries_of, finite_fault, line, nonzero, row_fault, sparse_row
+from Rattle.tables.specs.Faults use finite-kept
+from Prim.Native.Nat use ℕ, suc, zero, ◌*◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌
+from RattleIeee.Bits use of_bits
+from RattleIeee.Compare use eq
+from RattleIeee.Float use Float, binary64
+from native.Bool use ltb
+from native.List use drop, drop-append_of_le, drop-take, drop_left, drop_of_length-le, get_elem?-eq-get_or, get_or, get_or-append, length, length-append, length-drop, length-take_of_le, take, take-append_of_le, take-length
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+ruleset filling = (auto, drop_next, drop_of_length-le, append-nil, append_assoc)
+
+last-of : (all : List ℕ) (x : ℕ) → get_or (all ++ [ x ]) (length all) 0 ≡ x
+last-of [] x = refl
+last-of (_ ∷ all) x = last-of all x
+
+mod _ (starts new : List ℕ) (entries more row : List (ℕ × Float)) (is-more : more ≡ entries ++ row) (is-new : new ≡ starts ++ [ length more ])
+      (some : 0 < length starts) (whole : get_or starts (length starts - 1) 0 ≡ length entries) where
+  kept-start : (i : ℕ) → i < length starts → get_or new i 0 ≡ get_or starts i 0
+  kept-start i less = ap (λ s. get_or s i 0) is-new ∙ get_or-append starts [ length more ] 0 i less
+
+  pub longer : length new ≡ length starts + 1
+  longer = ap length is-new ∙ length-append starts [ length more ]
+
+  size : length more ≡ length entries + length row
+  size = ap length is-more ∙ length-append entries row
+
+  top : get_or new (length starts) 0 ≡ length entries + length row
+  top = ap (λ s. get_or s (length starts) 0) is-new ∙ last-of starts (length more) ∙ size
+
+  pub closed : get_or new (length new - 1) 0 ≡ length more
+  closed = ap (λ n. get_or new (n - 1) 0) longer ∙ ap (λ n. get_or new n 0) before ∙ top ∙ sym size
+    where
+      before : length starts + 1 - 1 ≡ length starts
+      before = omega
+
+  pub kept-row : (i : ℕ) → i + 1 < length starts → get_or starts i 0 ≤ get_or starts (i + 1) 0 → get_or starts (i + 1) 0 ≤ length entries
+    → entries_of new more i ≡ entries_of starts entries i
+  kept-row i less up inside =
+    let from = get_or starts i 0 in
+    let count = get_or starts (i + 1) 0 - from in
+    let long : count ≤ length (drop from entries) = omega only (length-drop from entries, up, inside) in
+    ap₂ (λ a b. take (a - b) (drop b more)) (kept-start (i + 1) less) (kept-start i (omega only less))
+      ∙ ap (λ m. take count (drop from m)) is-more
+      ∙ ap (take count) (drop-append_of_le from entries row (omega only (up, inside)))
+      ∙ take-append_of_le count (drop from entries) row long
+
+  pub new-row : entries_of new more (length starts - 1) ≡ row
+  new-row =
+    let place : length starts - 1 + 1 ≡ length starts = omega only some in
+    let from : get_or new (length starts - 1) 0 ≡ length entries = kept-start (length starts - 1) (omega only some) ∙ whole in
+    let to : get_or new (length starts - 1 + 1) 0 ≡ length entries + length row = ap (λ k. get_or new k 0) place ∙ top in
+    let gone : length entries + length row - length entries ≡ length row = omega in
+    ap₂ (λ a b. take (a - b) (drop b more)) to from
+      ∙ ap (λ m. take (length entries + length row - length entries) (drop (length entries) m)) is-more
+      ∙ ap₂ take gone (drop_left entries row)
+      ∙ take-length row
+
+  split : (i : ℕ) → (i + 1 < length starts) ⊎ (length starts ≤ i + 1)
+  split i = omega
+
+  pub all-climb : ((i : ℕ) → i + 1 < length starts → (get_or starts i 0 ≤ get_or starts (i + 1) 0) × (get_or starts (i + 1) 0 ≤ length entries))
+    → (i : ℕ) → i + 1 < length new → (get_or new i 0 ≤ get_or new (i + 1) 0) × (get_or new (i + 1) 0 ≤ length more)
+  all-climb climbs i less = go (split i)
+    where
+      go : (i + 1 < length starts) ⊎ (length starts ≤ i + 1) → (get_or new i 0 ≤ get_or new (i + 1) 0) × (get_or new (i + 1) 0 ≤ length more)
+      go (inl old) =
+        let was = climbs i old in
+        let a = kept-start i (omega only old) in
+        let b = kept-start (i + 1) old in
+        (omega only (was.0, a, b), omega only (was.1, b, size))
+      go (inr late) =
+        let here : i + 1 ≡ length starts = omega only (late, less, longer) in
+        let before : i ≡ length starts - 1 = omega only here in
+        let a = kept-start i (omega only here) ∙ ap (λ k. get_or starts k 0) before ∙ whole in
+        let b = ap (λ k. get_or new k 0) here ∙ top in
+        (omega only (a, b), omega only (b, size))
+
+  pub all-clean : (width : ℕ) → row_fault 0 width row ≡ None
+    → ((i : ℕ) → i + 1 < length starts → (get_or starts i 0 ≤ get_or starts (i + 1) 0) × (get_or starts (i + 1) 0 ≤ length entries))
+    → ((i : ℕ) → i + 1 < length starts → row_fault 0 width (entries_of starts entries i) ≡ None)
+    → (i : ℕ) → i + 1 < length new → row_fault 0 width (entries_of new more i) ≡ None
+  all-clean width fine climbs clean i less = go (split i)
+    where
+      go : (i + 1 < length starts) ⊎ (length starts ≤ i + 1) → row_fault 0 width (entries_of new more i) ≡ None
+      go (inl old) = ap (row_fault 0 width) (kept-row i old (climbs i old).0 (climbs i old).1) ∙ clean i old
+      go (inr late) =
+        let before : i ≡ length starts - 1 = omega only (late, less, longer, some) in
+        ap (λ k. row_fault 0 width (entries_of new more k)) before ∙ ap (row_fault 0 width) new-row ∙ fine
+
+pub sparse-SparseRows-impl-Clone-clone-invariant_of-result : goal.sparse-SparseRows-impl-Clone-clone-invariant_of-result-goal
+sparse-SparseRows-impl-Clone-clone-invariant_of-result known =
+  let old = known.args.self.now in
+  let was = known.ranges.self-invariant in
+  let starts : known.clone-2.result ≡ old.starts = all_equal (λ a b parts. parts) old.starts known.clone-2.result known.clone-2.ensures.value in
+  let entries : known.clone-3.result ≡ old.entries = all_equal (λ a b parts. grind (auto, parts)) old.entries known.clone-3.result known.clone-3.ensures.value in
+  record { wide = grind (auto, was.wide); some = grind (auto, starts, was.some); whole = grind (auto, starts, entries, was.whole);
+    climbs = λ i less. let one = was.climbs i (grind (auto, starts, less)) in grind (auto, starts, entries, one);
+    clean = λ i less. let one = was.clean i (grind (auto, starts, less)) in grind (auto, starts, entries, one); }
+
+pub sparse-impl-SparseRows-push-invariant_of-self : goal.sparse-impl-SparseRows-push-invariant_of-self-goal
+sparse-impl-SparseRows-push-invariant_of-self known =
+  let old = known.args.self.old in
+  let was = known.ranges.self-invariant in
+  let added = known.extend_from_slice.ensures.value in
+  let more : known.borrow-extend_from_slice.new ≡ old.entries ++ known.args.row.now =
+        added.2 ∙ ap (λ r. old.entries ++ r) (all_equal (λ a b parts. grind (auto, parts)) known.args.row.now added.0 added.1) in
+  let new : known.borrow-push.new ≡ old.starts ++ [ length known.borrow-extend_from_slice.new ] = grind auto in
+  let fine : row_fault 0 old.width known.args.row.now ≡ None = grind auto in
+  record {
+    wide = grind (auto, was.wide);
+    some = grind (auto, longer old.starts known.borrow-push.new old.entries known.borrow-extend_from_slice.new known.args.row.now more new was.some was.whole);
+    whole = closed old.starts known.borrow-push.new old.entries known.borrow-extend_from_slice.new known.args.row.now more new was.some was.whole;
+    climbs = all-climb old.starts known.borrow-push.new old.entries known.borrow-extend_from_slice.new known.args.row.now more new was.some was.whole was.climbs;
+    clean = all-clean old.starts known.borrow-push.new old.entries known.borrow-extend_from_slice.new known.args.row.now more new was.some was.whole old.width fine was.climbs was.clean;
+  }
+
+pub sparse-impl-SparseRows-push-returns-clause-added : goal.sparse-impl-SparseRows-push-returns-clause-added-goal
+sparse-impl-SparseRows-push-returns-clause-added known = λ _.
+  let old = known.args.self.old in
+  let was = known.ranges.self-invariant in
+  let added = known.extend_from_slice.ensures.value in
+  let more : known.borrow-extend_from_slice.new ≡ old.entries ++ known.args.row.now =
+        added.2 ∙ ap (λ r. old.entries ++ r) (all_equal (λ a b parts. grind (auto, parts)) known.args.row.now added.0 added.1) in
+  let new : known.borrow-push.new ≡ old.starts ++ [ length known.borrow-extend_from_slice.new ] = grind auto in
+  let long = longer old.starts known.borrow-push.new old.entries known.borrow-extend_from_slice.new known.args.row.now more new was.some was.whole in
+  let last = new-row old.starts known.borrow-push.new old.entries known.borrow-extend_from_slice.new known.args.row.now more new was.some was.whole in
+  (grind auto, grind (auto, long), grind (auto, last),
+    λ i less.
+      let up = was.climbs i less in
+      let kept = kept-row old.starts known.borrow-push.new old.entries known.borrow-extend_from_slice.new known.args.row.now more new was.some was.whole i less up.0 up.1 in
+      grind (auto, kept))
+
+pub sparse-impl-SparseRows-row-index-requires : goal.sparse-impl-SparseRows-row-index-requires-goal
+sparse-impl-SparseRows-row-index-requires known =
+  let up = known.ranges.self-invariant.climbs known.args.i known.requires.inside in grind (auto, up, get_elem?-eq-get_or)
+
+pub sparse-impl-SparseRows-row-returns : goal.sparse-impl-SparseRows-row-returns-goal
+sparse-impl-SparseRows-row-returns known =
+  let from = get_or known.args.self.now.starts known.args.i 0 in
+  let to = get_or known.args.self.now.starts (known.args.i + 1) 0 in
+  let a : known.element-value.value ≡ from = grind (auto, get_elem?-eq-get_or) in
+  let b : known.element-value-2.value ≡ to = grind (auto, get_elem?-eq-get_or) in
+  known.index.ensures.value ∙ ap₂ (λ a b. drop a (take b known.deref.result.now)) a b
+    ∙ ap (λ e. drop from (take to e)) known.deref.ensures.value ∙ drop-take from to known.args.self.now.entries
+
+pub sparse-impl-SparseRows-row-returns-clause-clean : goal.sparse-impl-SparseRows-row-returns-clause-clean-goal
+sparse-impl-SparseRows-row-returns-clause-clean known =
+  let from = get_or known.args.self.now.starts known.args.i 0 in
+  let to = get_or known.args.self.now.starts (known.args.i + 1) 0 in
+  let a : known.element-value.value ≡ from = grind (auto, get_elem?-eq-get_or) in
+  let b : known.element-value-2.value ≡ to = grind (auto, get_elem?-eq-get_or) in
+  ap (row_fault 0 known.args.self.now.width) (known.index.ensures.value ∙ ap₂ (λ a b. drop a (take b known.deref.result.now)) a b
+    ∙ ap (λ e. drop from (take to e)) known.deref.ensures.value ∙ drop-take from to known.args.self.now.entries)
+    ∙ known.ranges.self-invariant.clean known.args.i known.requires.inside
+
+pub sparse-nonzero-loop-j-preserved : goal.sparse-nonzero-loop-j-preserved-goal
+sparse-nonzero-loop-j-preserved known =
+  let next : known.loop-j.j + 1 ≡ suc known.loop-j.j = omega in grind (filling, next)
+
+pub sparse-nonzero-returns : goal.sparse-nonzero-returns-goal
+sparse-nonzero-returns known = grind filling
+
+nonzero-clean : (low from : ℕ) (cells : List Float) → low ≤ from → finite_fault cells ≡ None → row_fault low (from + length cells) (nonzero from cells) ≡ None
+nonzero-clean low from [] up fine = refl
+nonzero-clean low from (cell ∷ cells) up fine =
+  let rest = nonzero-clean low (suc from) cells (omega only up) (grind only fine) in
+  let next = nonzero-clean (from + 1) (suc from) cells (omega) (grind only fine) in
+  let size : from + length (cell ∷ cells) ≡ suc from + length cells = omega in
+  go (eq cell (of_bits binary64 0)) refl rest next size
+  where
+    go : (zero? : Bool) → eq cell (of_bits binary64 0) ≡ zero? → row_fault low (suc from + length cells) (nonzero (suc from) cells) ≡ None
+      → row_fault (from + 1) (suc from + length cells) (nonzero (suc from) cells) ≡ None → from + length (cell ∷ cells) ≡ suc from + length cells
+      → row_fault low (from + length (cell ∷ cells)) (nonzero from (cell ∷ cells)) ≡ None
+    go true is rest next size = grind only (is, rest, size)
+    go false is rest next size =
+      let inside : from < suc from + length cells = omega in
+      let above : ltb from low ≡ false = grind only up in grind only (is, next, size, fine, inside, above)
+
+finite-drop : (n : ℕ) (cells : List Float) → finite_fault cells ≡ None → finite_fault (drop n cells) ≡ None
+finite-drop zero cells fine = fine
+finite-drop (suc n) [] fine = refl
+finite-drop (suc n) (cell ∷ cells) fine = finite-drop n cells (grind only fine)
+
+finite-take : (n : ℕ) (cells : List Float) → finite_fault cells ≡ None → finite_fault (take n cells) ≡ None
+finite-take zero cells fine = refl
+finite-take (suc n) [] fine = refl
+finite-take (suc n) (cell ∷ cells) fine = let rest = finite-take n cells (grind only fine) in grind only (rest, fine)
+
+pub sparse-impl-SparseRows-from_matrix-returns-in_err-push-clause-told : goal.sparse-impl-SparseRows-from_matrix-returns-in_err-push-clause-told-goal
+sparse-impl-SparseRows-from_matrix-returns-in_err-push-clause-told known =
+  let x = known.args.x.now in
+  let i = known.loop-i.i in
+  let cells = line x.width x.values i in
+  let whole : finite_fault x.values ≡ None = grind auto in
+  let fine = finite-take x.width (drop (i * x.width) x.values) (finite-drop (i * x.width) x.values whole) in
+  let room : i * x.width + x.width ≤ length x.values = grind auto in
+  let long : length cells ≡ x.width =
+        length-take_of_le x.width (drop (i * x.width) x.values) (omega only (room, length-drop (i * x.width) x.values)) in
+  let size : 0 + length cells ≡ x.width = omega only long in
+  let clean = nonzero-clean 0 0 cells (omega) fine in
+  let good : row_fault 0 x.width (nonzero 0 cells) ≡ None = ap (λ w. row_fault 0 w (nonzero 0 cells)) (sym size) ∙ clean in
+  absurd (grind (auto, good))
+
+pub sparse-impl-SparseRows-select-loop-k-preserved : goal.sparse-impl-SparseRows-select-loop-k-preserved-goal
+sparse-impl-SparseRows-select-loop-k-preserved known =
+  let k = known.loop-k.k in
+  let was = known.loop-k.invariant in
+  let added = known.push.ensures.added (grind auto) in
+  let same : known.element-indices.value ≡ get_or known.args.indices.now k 0 = grind (auto, get_elem?-eq-get_or) in
+  record {
+    inside = grind auto;
+    width = grind (auto, added.0);
+    long = grind (auto, added.1);
+    done = λ i less.
+      let old = λ (before : i < k). added.3 i (omega only (before, was.long)) ∙ was.done i before in
+      let new = λ (here : i ≡ k).
+            let last : i ≡ length known.loop-k.out.starts - 1 = omega only (here, was.long) in
+            ap (λ i. sparse_row known.borrow-push.new i) last ∙ added.2 ∙ known.row.ensures.value
+              ∙ ap (sparse_row known.args.self.now) (same ∙ ap (λ i. get_or known.args.indices.now i 0) (sym here)) in
+      pick i k (omega only (less, known.k.is)) (λ i. sparse_row known.borrow-push.new i ≡ sparse_row known.args.self.now (get_or known.args.indices.now i 0)) old new;
+    clean = grind filling;
+  }
+  where
+    pick : (i k : ℕ) → i < k + 1 → (P : ℕ → Type 0) → (i < k → P i) → (i ≡ k → P i) → P i
+    pick i k less P old new = go (cases i k less)
+      where
+        cases : (i k : ℕ) → i < k + 1 → (i < k) ⊎ (i ≡ k)
+        cases i k less = omega only less
+        go : (i < k) ⊎ (i ≡ k) → P i
+        go (inl before) = old before
+        go (inr here) = new here
