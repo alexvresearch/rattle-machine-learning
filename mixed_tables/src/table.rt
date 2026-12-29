@@ -1,10 +1,13 @@
 //! Tables of named columns.
 
 use model_selection::Samples;
+use numeric::plain;
+use std::num::MaybeNan;
+use std::num::casts::FloatCast;
 use tables::{Error, Matrix};
 
 ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌ };
-ghost { from Rattle.mixed_tables.types use Categorical };
+ghost { from Rattle.mixed_tables.types use Categorical, Numeric };
 ghost { from Rattle.tables.types use NonFinite, InvalidParameter };
 ghost { use Rattle.counting.specs as texts };
 ghost { from Rattle.tables.specs use infinite_fault, outside_fault };
@@ -34,6 +37,71 @@ impl Column {
             i += 1;
         }
         Column::Categorical(texts)
+    }
+
+    /// A numeric column from values that may be missing. None becomes NaN,
+    /// which `impute` fills.
+    pub fn numbers(values: &[Option<f64>]) -> Self
+        ensures { (cells : _) × (result ≡ Numeric cells) × specs.Paired specs.Measured values.now cells }
+    {
+        let mut cells = Vec::with_capacity(values.len());
+        let mut i = 0usize;
+        while i < values.len() {
+            cells.push(match values[i] { Some(value) => value, None => f64::NAN });
+            i += 1;
+        }
+        Column::Numeric(cells)
+    }
+
+    /// A numeric column from integers that may be missing. Integers beyond
+    /// 2^53 in either direction are refused, since they could be rounded.
+    pub fn integers(values: &[Option<i64>]) -> Result<Self, Error>
+        ensures kept { (it : _) → result ≡ Ok it → (cells : _) × (it ≡ Numeric cells) × specs.Paired specs.Counted values.now cells }
+        ensures told {
+            (error : _) → result ≡ Err error
+            → (error ≡ InvalidParameter) × (i : ℕ) × (value : _) × (get_elem? values.now i ≡ Some (Some value)) × (specs.Exact value → ⊥)
+        }
+    {
+        let mut cells = Vec::with_capacity(values.len());
+        let mut i = 0usize;
+        while i < values.len() {
+            let cell = match values[i] {
+                Some(value) => {
+                    if value.unsigned_abs() > 9007199254740992 { return Err(Error::InvalidParameter); }
+                    let number: MaybeNan<f64> = FloatCast::cast(value);
+                    plain(number)
+                }
+                None => f64::NAN,
+            };
+            cells.push(cell);
+            i += 1;
+        }
+        Ok(Column::Numeric(cells))
+    }
+
+    /// A categorical column from texts that may be missing. A missing text
+    /// takes the label in `missing`. Without one it is refused.
+    pub fn texts(values: &[Option<String>], missing: Option<&str>) -> Result<Self, Error>
+        ensures kept {
+            (it : _) → result ≡ Ok it → (cells : _) × (it ≡ Categorical cells) × specs.Paired (specs.Worded (specs.heard missing)) values.now cells
+        }
+        ensures told {
+            (error : _) → result ≡ Err error → (error ≡ InvalidParameter) × (missing ≡ None) × (i : ℕ) × (get_elem? values.now i ≡ Some None)
+        }
+    {
+        let mut cells = Vec::with_capacity(values.len());
+        let mut i = 0usize;
+        while i < values.len() {
+            cells.push(match &values[i] {
+                Some(text) => text.clone(),
+                None => match missing {
+                    Some(label) => String::from(label),
+                    None => return Err(Error::InvalidParameter),
+                },
+            });
+            i += 1;
+        }
+        Ok(Column::Categorical(cells))
     }
 
     fn len(&self) -> usize
@@ -76,6 +144,19 @@ fn has_infinite(values: &[f64]) -> bool
         i += 1;
     }
     false
+}
+
+/// Where a name is in the list.
+fn place_of(names: &[String], name: &str) -> Option<usize>
+    ensures place { (i : ℕ) → result ≡ Some i → get_elem? names.now i ≡ Some name.now }
+    ensures missing { result ≡ None → texts.Listed name.now names.now → ⊥ }
+{
+    let mut i = 0usize;
+    while i < names.len() {
+        if names[i].as_str() == name { return Some(i); }
+        i += 1;
+    }
+    None
 }
 
 /// The numbers at these rows.
@@ -163,6 +244,37 @@ impl Table {
             i += 1;
         }
         Ok(())
+    }
+
+    /// Copy the columns with these names, in the order of the names. Use it
+    /// to keep the features and leave out the target. A name that the table
+    /// lacks gives `FeatureMismatch`.
+    pub fn pick(&self, names: &[&str]) -> Result<Self, Error>
+        ensures kept { (it : _) → result ≡ Ok it → specs.Gathering (specs.spoken names.now) self.now it }
+        ensures told { (error : _) → result ≡ Err error → specs.Ungathered (specs.spoken names.now) self.now error }
+    {
+        let mut wanted = Vec::with_capacity(names.len());
+        let mut i = 0usize;
+        while i < names.len() {
+            wanted.push(String::from(names[i]));
+            i += 1;
+        }
+        self.gather(wanted)
+    }
+
+    pub(crate) fn gather(&self, names: Vec<String>) -> Result<Self, Error>
+        ensures kept { (it : _) → result ≡ Ok it → specs.Gathering names self.now it }
+        ensures told { (error : _) → result ≡ Err error → specs.Ungathered names self.now error }
+    {
+        if !valid_names(&names) { return Err(Error::InvalidParameter); }
+        let mut columns = Vec::with_capacity(names.len());
+        let mut c = 0usize;
+        while c < names.len() {
+            let Some(d) = place_of(&self.names, names[c].as_str()) else { return Err(Error::FeatureMismatch); };
+            columns.push(self.columns[d].clone());
+            c += 1;
+        }
+        Ok(Table { names, columns })
     }
 
     pub fn rows(&self) -> usize

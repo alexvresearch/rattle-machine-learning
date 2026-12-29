@@ -51,5 +51,62 @@ fn main() {
     assert_eq!(Table::new(twice).unwrap_err(), Error::InvalidParameter);
     let uneven = vec![("a", Column::Numeric(vec![1.0])), ("b", Column::Numeric(vec![]))];
     assert_eq!(Table::new(uneven).unwrap_err(), Error::LengthMismatch);
+
+    // Gaps in each kind of column.
+    match Column::numbers(&[Some(1.5), None, Some(-0.0)]) {
+        Column::Numeric(cells) => {
+            assert_eq!(cells[0], 1.5);
+            assert!(cells[1].is_nan());
+            assert_eq!(cells[2].to_bits(), (-0.0f64).to_bits());
+            assert_eq!(cells.len(), 3);
+        }
+        _ => panic!(),
+    }
+    let edge = 9007199254740992i64;
+    match Column::integers(&[Some(edge), Some(-edge), None, Some(-7)]).unwrap() {
+        Column::Numeric(cells) => {
+            assert_eq!(cells[0], 9007199254740992.0);
+            assert_eq!(cells[1], -9007199254740992.0);
+            assert!(cells[2].is_nan());
+            assert_eq!(cells[3], -7.0);
+        }
+        _ => panic!(),
+    }
+    for wide in [edge + 1, -edge - 1, i64::MAX, i64::MIN] {
+        assert_eq!(Column::integers(&[Some(1), Some(wide)]).unwrap_err(), Error::InvalidParameter);
+    }
+    let cities = [Some(String::from("rome")), None, Some(String::new())];
+    assert_eq!(Column::texts(&cities, None).unwrap_err(), Error::InvalidParameter);
+    match Column::texts(&cities, Some("unknown")).unwrap() {
+        Column::Categorical(cells) => assert_eq!(cells.join("|"), "rome|unknown|"),
+        _ => panic!(),
+    }
+
+    // Columns are found by name, whatever their order, and others are left out.
+    let raw = Table::new(vec![
+        ("price", Column::Numeric(vec![9.0, 9.0])),
+        ("age", Column::integers(&[Some(8), Some(5)]).unwrap()),
+        ("city", Column::categorical(&["lima", "rome"])),
+        ("size", Column::numbers(&[Some(4.0), Some(1.0)])),
+    ]).unwrap();
+    assert_eq!(model.transform(&raw).unwrap_err(), Error::FeatureMismatch);
+    let ready = again.schema().arrange(&raw).unwrap();
+    assert_eq!(ready.names().join("|"), "size|city|age");
+    assert_eq!(model.transform(&ready).unwrap().row(0), laid.row(3));
+    assert_eq!(model.transform(&ready).unwrap().row(1), laid.row(0));
+    let features = raw.pick(&["size", "city", "age"]).unwrap();
+    assert_eq!(features.check_target_absent("price"), Ok(()));
+    assert_eq!(again.predict_regressor(&features).unwrap(), model.predict_regressor(&ready).unwrap());
+    assert_eq!(raw.pick(&["size", "weight"]).unwrap_err(), Error::FeatureMismatch);
+    assert_eq!(raw.pick(&["size", "size"]).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(raw.pick(&[]).unwrap_err(), Error::InvalidParameter);
+    let short = raw.pick(&["size", "city"]).unwrap();
+    assert_eq!(model.schema().arrange(&short).unwrap_err(), Error::FeatureMismatch);
+    let mistyped = Table::new(vec![
+        ("size", Column::Numeric(vec![1.0])),
+        ("city", Column::Numeric(vec![1.0])),
+        ("age", Column::Numeric(vec![1.0])),
+    ]).unwrap();
+    assert_eq!(model.schema().arrange(&mistyped).unwrap_err(), Error::FeatureMismatch);
     println!("mixed table tests passed");
 }

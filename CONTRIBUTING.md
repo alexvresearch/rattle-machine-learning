@@ -15,6 +15,7 @@ set [`RATTLE_SOURCE`](docs/install.md#use-a-compiler-that-you-built).
 | `./run check` | Run the suites, all standalone examples and the proof build |
 | `./run workflow` | Run the optional CSV, parallel fitting and file round trip |
 | `sh examples/integrations/run.sh forecast` | Check time splits, shuffled counts and scoring in a fresh process |
+| `sh examples/integrations/run.sh scoring` | Check that CSV and in-memory DataFrame batches give the same predictions |
 | `./run benchmark --smoke` | Check the original four workloads against scikit-learn |
 | `./run benchmark --workflows --smoke` | Check both forests, a mixed pipeline, rolling predictions and a tree snapshot |
 | `./run benchmark --workflows --smoke --skewed` | Repeat with tied features and a frequent category |

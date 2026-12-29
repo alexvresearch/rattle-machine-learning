@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- [Score DataFrame batches by column name](docs/README.md#score-a-dataframe-by-column-name).
+  `MixedSchema::arrange` finds the training columns in any table, and
+  `Table::pick` leaves out the target. `Column::numbers`, `integers` and
+  `texts` take columns with missing values.
+
 - [Saved models load again](API.md#persistence), as the same model. This is
   proved for linear, clustering and neighbor models, and for numeric and
   mixed pipelines around them. Trees and forests load again when they pass

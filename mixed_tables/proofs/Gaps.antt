@@ -1,0 +1,69 @@
+-- Lists that are built item by item, each by the same rule.
+mod Gaps where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.counting.specs use Text
+use Rattle.mixed_tables.specs as specs
+from Rattle.mixed_tables.crate.proofs.Layout use some-same
+from Rattle.mixed_tables.crate.proofs.Sums use snoc-long
+from RattleGenerated.Prelude use Option, Some
+from RattleOwnership.References use RefValue
+from native.List use get_elem?, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- The first `i` items have their cells.
+abbrev pub Filling : {A B : Type 0} → (A → B → Type 0) → List A → List B → ℕ → Type 0
+Filling {A} {B} rule from out i =
+    (i ≤ length from) × (length out ≡ i)
+      × ((j : ℕ) (item : A) → j < i → get_elem? from j ≡ Some item → (cell : B) × (get_elem? out j ≡ Some cell) × rule item cell)
+
+early : {A : Type 0} (list : List A) (last : A) (j : ℕ) (item : A) → get_elem? list j ≡ Some item → get_elem? (list ++ [ last ]) j ≡ Some item
+early [] last j item at = absurd (grind only at)
+early (first ∷ rest) last zero item at = at
+early (first ∷ rest) last (suc j) item at = early rest last j item at
+
+late : {A : Type 0} (list : List A) (last : A) → get_elem? (list ++ [ last ]) (length list) ≡ Some last
+late [] last = refl
+late (first ∷ rest) last = late rest last
+
+or-last : (j i up : ℕ) → j < up → up ≡ i + 1 → (j < i) ⊎ (j ≡ i)
+or-last j i up less next = omega only (less, next)
+
+pub filling-next : {A B : Type 0} (rule : A → B → Type 0) (from : List A) (out after : List B) (i up : ℕ) (item : A) (cell : B)
+    → Filling rule from out i → up ≡ i + 1 → get_elem? from i ≡ Some item → rule item cell → after ≡ out ++ [ cell ] → Filling rule from after up
+filling-next {B = B} rule from out after i up item cell (inside, long, each) next at fits is =
+    ( (let bound = at_bound from i at in omega only (bound, next))
+    , ap length is ∙ snoc-long out cell ∙ ap (λ n. n + 1) long ∙ sym next
+    , λ j other less there. elim (or-last j i up less next) [
+        | inl old ↦ let one = each j other old there in (one.0, ap (λ it. get_elem? it j) is ∙ early out cell j one.0 one.1, one.2)
+        | inr here ↦
+            let same : item ≡ other = let two = ap (get_elem? from) (sym here) ∙ there in grind only (at, two) in
+            (cell, ap (λ it. get_elem? it j) is ∙ ap (get_elem? (out ++ [ cell ])) (here ∙ sym long) ∙ late out cell, subst (λ item. rule item cell) same fits)
+        ] )
+
+pub filling-done : {A B : Type 0} (rule : A → B → Type 0) (from : List A) (out : List B) (i : ℕ)
+    → Filling rule from out i → length from ≤ i → specs.Paired rule from out
+filling-done rule from out i (inside, long, each) all =
+    ((omega only (inside, long, all)), λ j item at. each j item (let bound = at_bound from j at in omega only (bound, all)) at)
+
+-- Each cell comes from an item.
+pub paired-from : {A B : Type 0} (rule : A → B → Type 0) (from : List A) (out : List B)
+    → specs.Paired rule from out → (i : ℕ) (cell : B) → get_elem? out i ≡ Some cell → (item : A) × rule item cell
+paired-from rule from out (long, each) i cell at =
+    let item = has_some from i (let bound = at_bound out i at in omega only (bound, long)) in
+    let one = each i item.0 item.1 in
+    (item.0, subst (rule item.0) (some-same (sym one.1 ∙ at)) one.2)
+
+pub spoken-next : (names : List (RefValue Text)) (i up : ℕ) (name : RefValue Text) → up ≡ i + 1 → get_elem? names i ≡ Some name
+    → specs.spoken (take up names) ≡ specs.spoken (take i names) ++ [ name.now ]
+spoken-next names i up name next at = ap (λ it. specs.spoken (take it names)) one ∙ step names i name at
+  where
+    one : up ≡ suc i
+    one = omega only next
+    step : (names : List (RefValue Text)) (i : ℕ) (name : RefValue Text) → get_elem? names i ≡ Some name
+        → specs.spoken (take (suc i) names) ≡ specs.spoken (take i names) ++ [ name.now ]
+    step [] i name at = absurd (grind only at)
+    step (first ∷ rest) zero name at = ap (λ (it : RefValue Text). [ it.now ]) (some-same at)
+    step (first ∷ rest) (suc i) name at = ap (λ it. first.now ∷ it) (step rest i name at)

@@ -272,6 +272,24 @@ impl MixedSchema {
         Ok(())
     }
 
+    /// Find the training columns in a table by name and copy them in training
+    /// order. Other columns are left out. A missing column or a column of
+    /// another kind gives `FeatureMismatch`.
+    pub fn arrange(&self, x: &Table) -> Result<Table, Error>
+        ensures kept {
+            (it : _) → result ≡ Ok it → specs.Gathering self.now.names x.now it × (specs.same_kinds it.columns self.now.vocabularies ≡ true)
+        }
+        ensures told {
+            (error : _) → result ≡ Err error → (error ≡ FeatureMismatch)
+              × (specs.Lacks self.now.names x.now
+                ⊎ ((out : _) × specs.Gathering self.now.names x.now out × (specs.same_kinds out.columns self.now.vocabularies ≡ true → ⊥)))
+        }
+    {
+        let table = x.gather(self.names.clone())?;
+        self.check_input(&table)?;
+        Ok(table)
+    }
+
     /// Apply the stored training schema without learning from new rows.
     pub fn transform(&self, x: &Table) -> Result<Matrix, Error>
         ensures size { (it : _) → result ≡ Ok it → (it.height ≡ specs.height x.now.columns) × (it.width ≡ self.now.width) }

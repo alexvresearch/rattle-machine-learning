@@ -13,6 +13,7 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.core.specs.Traits.Clone use all_equal, IsEquality
 pub mod Again
+pub mod Gaps
 pub mod Stored
 pub mod Layout
 pub mod Sums
@@ -43,6 +44,7 @@ from Rattle.core.specs.Numbers.F64.Plain use is_finite, is_infinite
 from Rattle.core.specs.Lemmas.Traits.Hash use same_text
 from Rattle.core.specs.Traits.Cmp use list_eq, text_eq
 from Rattle.counting.specs.Names use same-name
+from Rattle.mixed_tables.crate.proofs.Gaps use filling-done, filling-next, paired-from, spoken-next
 from Rattle.mixed_tables.crate.proofs.Sums use
     cell, clones-long, Each, each-snoc, height-is, numerics-few, numerics-next, row-long, snoc-long, spread-next, take-all
 from Rattle.mixed_tables.crate.proofs.Layout use
@@ -59,7 +61,7 @@ from RattleLanguage.Options use is_some
 from native.List use get_elem?-eq-get_or, drop, drop_of_length-le, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, set, take
 from std.Bool use Bool, beq, cond, false, true, ◌&&◌
 from native.Bool use ltb
-from RattleIeee.Float use Float, binary64
+from RattleIeee.Float use Float, binary64, is_nan
 from RattleIeee.Arithmetic use add, mul
 from std.List use append-nil, append_assoc, List, [], ◌∷◌, ◌++◌, Permᴰ
 from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
@@ -2926,3 +2928,159 @@ sparse-score-dot-value-requires-clause-bound known c pair at =
     let inside = (facts.cells entries made c column.0 labels.0 (Some pair) column.1 labels.1 found).1 pair refl in
     let width = (known.check_linear.ensures.checked known.in_ok-check_linear.field-0 known.in_ok-check_linear.is).2 ∙ known.len.ensures.value in
     omega only (inside, width)
+
+-- ---- Columns with gaps
+
+pub table-impl-Column-numbers-loop-i-preserved : goal.table-impl-Column-numbers-loop-i-preserved-goal
+table-impl-Column-numbers-loop-i-preserved known =
+    filling-next specs.Measured known.args.values.now known.loop-i.cells known.borrow-push.new known.loop-i.i known.i.result
+      known.element-values.value known.match-values.value known.loop-i.invariant known.i.is known.element-values.is
+      (elim known.match-values.branch [
+        | inl way ↦ subst (λ it. specs.Measured it known.match-values.value) (sym way.in-Some.is) way.value-is
+        | inr way ↦ subst (λ it. specs.Measured it known.match-values.value) (sym way.in-None.is) (ap is_nan way.value-is)
+        ])
+      known.push.ensures.value
+
+pub table-impl-Column-numbers-returns : goal.table-impl-Column-numbers-returns-goal
+table-impl-Column-numbers-returns known =
+    (known.loop-i.cells, refl, filling-done specs.Measured known.args.values.now known.loop-i.cells known.loop-i.i known.loop-i.invariant
+      (let test = known.loop-i-test.is in let count = known.len-2.ensures.value in omega only (test, count)))
+
+pub table-impl-Column-integers-loop-i-preserved : goal.table-impl-Column-integers-loop-i-preserved-goal
+table-impl-Column-integers-loop-i-preserved known =
+    filling-next specs.Counted known.args.values.now known.loop-i.cells known.borrow-push.new known.loop-i.i known.i.result
+      known.element-values.value known.match-values.cell known.loop-i.invariant known.i.is known.element-values.is
+      (elim known.match-values.branch [
+        | inl way ↦ subst (λ it. specs.Counted it known.match-values.cell) (sym way.in-Some.is)
+            ( (let size = way.unsigned_abs.ensures.value in let small = way.if-unsigned_abs-gt9007199254740992.is in subst (λ it. it ≤ 2 ^ 53) size small)
+            , ap numbers.number way.cell-is ∙ way.plain-cell.ensures.value ∙ way.cast-number.ensures.value )
+        | inr way ↦ subst (λ it. specs.Counted it known.match-values.cell) (sym way.in-None.is) (ap is_nan way.cell-is)
+        ])
+      known.push.ensures.value
+
+pub table-impl-Column-integers-returns-clause-kept : goal.table-impl-Column-integers-returns-clause-kept-goal
+table-impl-Column-integers-returns-clause-kept known it is =
+    (known.loop-i.cells, sym (ok-is is), filling-done specs.Counted known.args.values.now known.loop-i.cells known.loop-i.i known.loop-i.invariant
+      (let test = known.loop-i-test.is in let count = known.len-2.ensures.value in omega only (test, count)))
+
+pub table-impl-Column-texts-loop-i-preserved : goal.table-impl-Column-texts-loop-i-preserved-goal
+table-impl-Column-texts-loop-i-preserved known =
+    filling-next (specs.Worded (specs.heard known.args.missing)) known.args.values.now known.loop-i.cells known.borrow-push.new known.loop-i.i known.i.result
+      known.element-values.value known.match-values.value known.loop-i.invariant known.i.is known.element-values.is
+      (elim known.match-values.branch [
+        | inl way ↦ subst (λ it. specs.Worded (specs.heard known.args.missing) it known.match-values.value) (sym way.in-Some.is)
+            (way.value-is ∙ way.clone.ensures.value)
+        | inr way ↦ subst (λ it. specs.Worded (specs.heard known.args.missing) it known.match-values.value) (sym way.in-None.is)
+            (ap specs.heard way.in-Some-missing.is ∙ ap (λ it. Some it) (sym (way.value-is ∙ way.from.ensures.value)))
+        ])
+      known.push.ensures.value
+
+pub table-impl-Column-texts-returns-clause-kept : goal.table-impl-Column-texts-returns-clause-kept-goal
+table-impl-Column-texts-returns-clause-kept known it is =
+    (known.loop-i.cells, sym (ok-is is)
+    , filling-done (specs.Worded (specs.heard known.args.missing)) known.args.values.now known.loop-i.cells known.loop-i.i known.loop-i.invariant
+      (let test = known.loop-i-test.is in let count = known.len-2.ensures.value in omega only (test, count)))
+
+-- ---- Columns by name
+
+pub table-place_of-returns-then-eq-clause-place : goal.table-place_of-returns-then-eq-clause-place-goal
+table-place_of-returns-then-eq-clause-place known i is =
+    let equal = same_text known.as_str.result.now known.args.name.now (sym known.eq.ensures.value ∙ known.if-eq.is) in
+    ap (get_elem? known.args.names.now) (sym (some-same is)) ∙ known.element-names.is
+      ∙ ap (λ it. Some it) (sym known.as_str.ensures.value ∙ equal)
+
+pub table-place_of-loop-i-preserved : goal.table-place_of-loop-i-preserved-goal
+table-place_of-loop-i-preserved known =
+    let next = known.i.is in
+    record {
+      inside = grind default_tactic;
+      absent = λ j below at.
+        let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega only (below, next) in
+        elim cases [
+          | inl old ↦ known.loop-i.invariant.absent j old at
+          | inr here ↦
+              let same : known.as_str.result.now ≡ known.args.name.now =
+                    grind only (known.as_str.ensures.value, at, known.element-names.is, here) in
+              let yes = ap (text_eq known.as_str.result.now) (sym same) ∙ same-name known.as_str.result.now in
+              let no = sym known.eq.ensures.value ∙ known.if-eq.is in
+              grind only (yes, no)
+          ];
+    }
+
+pub table-place_of-returns-clause-missing : goal.table-place_of-returns-clause-missing-goal
+table-place_of-returns-clause-missing known _ seen =
+    let bound = at_bound known.args.names.now seen.0 seen.1 in
+    known.loop-i.invariant.absent seen.0 (omega only (bound, known.loop-i-test.is, known.len.ensures.value)) seen.1
+
+pub table-impl-Table-pick-loop-i-preserved : goal.table-impl-Table-pick-loop-i-preserved-goal
+table-impl-Table-pick-loop-i-preserved known =
+    let names = known.args.names.now in
+    ( (let bound = at_bound names known.loop-i.i known.element-names.is in let next = known.i.is in omega only (bound, next))
+    , known.push.ensures.value ∙ ap₂ (λ a b. a ++ [ b ]) known.loop-i.invariant.1 known.from.ensures.value
+        ∙ sym (spoken-next names known.loop-i.i known.i.result known.element-names.value known.i.is known.element-names.is) )
+
+asked : (known : goal.table-impl-Table-pick-at-returns-clause-kept) → known.loop-i.wanted ≡ specs.spoken known.args.names.now
+asked known =
+    known.loop-i.invariant.1
+      ∙ ap specs.spoken (take-all known.args.names.now known.loop-i.i
+          (let test = known.loop-i-test.is in let count = known.len-2.ensures.value in omega only (test, count)))
+
+pub table-impl-Table-pick-returns-clause-kept : goal.table-impl-Table-pick-returns-clause-kept-goal
+table-impl-Table-pick-returns-clause-kept known it is =
+    subst (λ names. specs.Gathering names known.args.self.now it) (asked known) (known.gather.ensures.kept it is)
+
+pub table-impl-Table-pick-returns-clause-told : goal.table-impl-Table-pick-returns-clause-told-goal
+table-impl-Table-pick-returns-clause-told known error is =
+    subst (λ names. specs.Ungathered names known.args.self.now error) (asked known) (known.gather.ensures.told error is)
+
+pub table-impl-Table-gather-in_bounds-value-2 : goal.table-impl-Table-gather-in_bounds-value-2-goal
+table-impl-Table-gather-in_bounds-value-2 known =
+    let there = known.place_of-d.ensures.place known.in-Some.field-0 known.in-Some.is in
+    let bound = at_bound known.deref-2.result.now known.in-Some.field-0 there in
+    let names = ap length known.deref-2.ensures.value in
+    let columns = ap length known.deref-4.ensures.value in
+    let same = known.ranges.self-invariant.named in
+    omega only (bound, names, columns, same)
+
+pub table-impl-Table-gather-loop-c-preserved : goal.table-impl-Table-gather-loop-c-preserved-goal
+table-impl-Table-gather-loop-c-preserved known =
+    let table = known.args.self.now in
+    let d = known.in-Some.field-0 in
+    let name : known.as_str.result.now ≡ known.element-value.value = known.as_str.ensures.value in
+    let copy : known.clone.result ≡ known.element-value-2.value = law contracts.table-Column-impl-Clone-members.exact refl _ _ known.clone.ensures.value in
+    filling-next (specs.Under table) known.args.names known.loop-c.columns known.borrow-push.new known.loop-c.c known.c.result
+      known.element-value.value known.clone.result known.loop-c.invariant known.c.is
+      (ap (λ it. get_elem? it known.loop-c.c) (sym known.deref-3.ensures.value) ∙ known.element-value.is)
+      ( d
+      , ap (λ it. get_elem? it d) (sym known.deref-2.ensures.value) ∙ known.place_of-d.ensures.place d known.in-Some.is ∙ ap (λ it. Some it) name
+      , ap (λ it. get_elem? it d) (sym known.deref-4.ensures.value) ∙ known.element-value-2.is ∙ ap (λ it. Some it) (sym copy) )
+      known.push.ensures.value
+
+gathered : (known : goal.table-impl-Table-gather-at-invariant_of-result)
+    → specs.Named known.args.names × specs.Paired (specs.Under known.args.self.now) known.args.names known.loop-c.columns
+gathered known =
+    ( subst specs.Named known.deref.ensures.value (yes known.valid_names.result known.if-not-valid_names.is known.valid_names.ensures.value)
+    , filling-done (specs.Under known.args.self.now) known.args.names known.loop-c.columns known.loop-c.c known.loop-c.invariant
+        (let test = known.loop-c-test.is in let count = known.len-2.ensures.value in omega only (test, count)) )
+
+pub table-impl-Table-gather-invariant_of-result : goal.table-impl-Table-gather-invariant_of-result-goal
+table-impl-Table-gather-invariant_of-result known =
+    let table = known.args.self.now in
+    let before = known.ranges.self-invariant in
+    let all = gathered known in
+    let columns = known.loop-c.columns in
+    let from = paired-from (specs.Under table) known.args.names columns all.1 in
+    let some : 0 < length columns = let names = all.0.0 in let same = all.1.0 in omega only (names, same) in
+    let even : specs.Even (specs.height table.columns) columns =
+      λ c column at. let one = from c column at in before.even one.1.0 column one.1.2 in
+    record {
+      some = some;
+      named = sym all.1.0;
+      even = subst (λ it. specs.Even it columns) (sym (height-is columns some even)) even;
+      unique = all.0;
+      tame = λ c column at. let one = from c column at in before.tame one.1.0 column one.1.2;
+    }
+
+pub table-impl-Table-gather-returns-clause-kept : goal.table-impl-Table-gather-returns-clause-kept-goal
+table-impl-Table-gather-returns-clause-kept known it is =
+    subst (specs.Gathering known.args.names known.args.self.now) (ok-is is) (refl, (gathered known).1)

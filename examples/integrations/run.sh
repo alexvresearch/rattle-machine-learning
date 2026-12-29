@@ -18,7 +18,14 @@ case "${1-train}" in
         fixtures=examples/integrations/forecast
         set -- "$fixtures/hours.csv" "$fixtures/counts.csv" "$fixtures/upcoming.csv"
         ;;
-    *) echo "Usage: sh examples/integrations/run.sh [train|forecast]" >&2; exit 2 ;;
+    scoring)
+        frame=d575b16e92a823c17772a0c3848bf2c3d63da4dd
+        parallel=c122ac372e23176e9cbf4382ac66cf694b437bba
+        entry=examples/integrations/scoring/main.rt
+        fixtures=examples/integrations/scoring
+        set -- "$fixtures/homes.csv" "$fixtures/upcoming.csv"
+        ;;
+    *) echo "Usage: sh examples/integrations/run.sh [train|forecast|scoring]" >&2; exit 2 ;;
 esac
 mkdir -p .work/links
 fetch_packages
@@ -77,11 +84,14 @@ COPYFILE_DISABLE=1 tar -cf - crates.sh src $sources "$entry" "$@" \
             */train.rt) exec timeout -k 3s 120s "$PWD/app" ;;
         esac
         program="$PWD/app"
-        cd examples/integrations/forecast
+        cd "$(dirname "$entry")"
         timeout -k 3s 120s "$program" train
-        test -s orders.rml
-        mkdir scoring
-        cp orders.rml upcoming.csv counts.csv scoring/
-        cd scoring
+        case "$entry" in
+            */forecast/*) needed="orders.rml upcoming.csv counts.csv" ;;
+            *) needed="rent.rml upcoming.csv" ;;
+        esac
+        mkdir fresh
+        cp $needed fresh/
+        cd fresh
         exec timeout -k 3s 120s "$program" score
     ' sh "$package" "$entry"

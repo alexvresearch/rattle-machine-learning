@@ -1,0 +1,97 @@
+//! Train on a DataFrame batch, then score CSV and in-memory batches in a new process.
+use dataframe::{Column, RecordBatch, csv};
+use dataframe::csv::CsvType;
+use learning::Error;
+use learning::linear::{Ridge, RidgeModel};
+use learning::mixed::{Column as Feature, FittedMixed, MixedPipeline, Table};
+use learning::persistence::Snapshot;
+use std::fs;
+
+/// Copy the columns with these names. A missing number becomes NaN, which the
+/// model fills. A missing text becomes "", as it is in a CSV file.
+fn features(batch: &RecordBatch, names: &[&str]) -> Result<Table, Error> {
+    let mut fields = Vec::new();
+    for name in names {
+        let column = match batch.column(name) {
+            Some(Column::Float64(cells)) => Feature::numbers(cells),
+            Some(Column::Int64(cells)) => Feature::integers(cells)?,
+            Some(Column::Utf8(cells)) => Feature::texts(cells, Some(""))?,
+            Some(_) => return Err(Error::FeatureMismatch),
+            None => return Err(Error::MissingColumn),
+        };
+        fields.push((*name, column));
+    }
+    Table::new(fields)
+}
+
+/// The saved model says which columns it needs and in what order.
+fn predict(model: &FittedMixed<RidgeModel>, batch: &RecordBatch) -> Result<Vec<f64>, Error> {
+    let names: Vec<&str> = model.schema().names().iter().map(|it| it.as_str()).collect();
+    let table = features(batch, &names)?;
+    model.predict_regressor(&model.schema().arrange(&table)?)
+}
+
+fn train() {
+    let text = fs::read_to_string("homes.csv").unwrap();
+    let fields = [("id", CsvType::Int64), ("area", CsvType::Float64), ("rooms", CsvType::Int64), ("city", CsvType::Utf8), ("rent", CsvType::Float64)];
+    let mut fitted = Vec::new();
+    csv::visit_batches(&mut text.as_bytes(), &fields, 100, |batch| {
+        let rents: Vec<f64> = batch.float64("rent").unwrap().iter().map(|it| it.unwrap()).collect();
+        let x = features(&batch, &["area", "rooms", "city"]).unwrap();
+        x.check_target_absent("rent").unwrap();
+        fitted.push(MixedPipeline::new(Ridge::new(0.5)).impute().standardize().ignore_unknown().fit_regressor(&x, &rents).unwrap());
+        true
+    }).unwrap();
+    assert_eq!(fitted.len(), 1);
+    fs::write("rent.rml", fitted[0].to_bytes()).unwrap();
+    println!("trained on {:?}", fitted[0].schema().names());
+}
+
+// The rows of upcoming.csv with gaps as nulls, in another column order.
+fn upcoming(cities: Column) -> RecordBatch {
+    RecordBatch::new(vec![
+        ("rent".into(), Column::Float64(vec![Some(1.0), None, None, None, None])),
+        ("area".into(), Column::Float64(vec![Some(58.0), Some(75.0), Some(48.0), None, Some(35.0)])),
+        ("city".into(), cities),
+        ("rooms".into(), Column::Int64(vec![Some(2), Some(3), None, Some(4), Some(1)])),
+    ]).unwrap()
+}
+
+fn score() {
+    let model = FittedMixed::<RidgeModel>::from_bytes(&fs::read("rent.rml").unwrap()).unwrap();
+    let text = fs::read_to_string("upcoming.csv").unwrap();
+    let fields = [("id", CsvType::Int64), ("city", CsvType::Utf8), ("rooms", CsvType::Int64), ("area", CsvType::Float64)];
+    let mut ids = Vec::new();
+    let mut from_file = Vec::new();
+    // Two rows at a time.
+    csv::visit_batches(&mut text.as_bytes(), &fields, 2, |batch| {
+        for id in batch.int64("id").unwrap() { ids.push(id.unwrap()); }
+        from_file.extend(predict(&model, &batch).unwrap());
+        true
+    }).unwrap();
+
+    let cities = ["Rome", "", "Oslo", "Lima", "Oslo"];
+    let texts = cities.iter().map(|it| if it.is_empty() { None } else { Some(String::from(*it)) }).collect();
+    let from_memory = predict(&model, &upcoming(Column::Utf8(texts))).unwrap();
+    assert_eq!(from_file.len(), 5);
+    for row in 0..5 {
+        assert_eq!(from_file[row].to_bits(), from_memory[row].to_bits());
+        println!("score|{}|{:.4}", ids[row], from_file[row]);
+    }
+
+    // A column of another type and a missing column are both refused.
+    let codes = upcoming(Column::Int64(vec![Some(1), Some(2), Some(3), Some(4), Some(5)]));
+    assert_eq!(predict(&model, &codes).unwrap_err(), Error::FeatureMismatch);
+    let short = upcoming(Column::Boolean(vec![None, None, None, None, None])).project(&["area", "rooms"]).unwrap();
+    assert_eq!(predict(&model, &short).unwrap_err(), Error::MissingColumn);
+    println!("CSV and in-memory rows match");
+}
+
+fn main() {
+    let args: Vec<_> = std::env::args().collect();
+    match args[1].as_str() {
+        "train" => train(),
+        "score" => score(),
+        _ => panic!("expected train or score"),
+    }
+}

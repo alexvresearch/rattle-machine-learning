@@ -79,6 +79,18 @@ Use `Column::Numeric(Vec<f64>)`, `Column::Categorical(Vec<String>)` or the
 shortcut `Column::categorical(&[&str])`. Tables support `rows()`, `cols()`,
 `names()` and `select(indices)`.
 
+On `main`, these build columns with missing values and choose columns by
+name. The [scoring program](docs/README.md#score-a-dataframe-by-column-name)
+uses them on DataFrame batches.
+
+| Call | Result |
+| --- | --- |
+| `Column::numbers(&[Option<f64>])` | Build a numeric column. `None` becomes NaN, which `impute` fills. |
+| `Column::integers(&[Option<i64>])` | Build a numeric column from integers. Integers beyond 2^53 in either direction return `Error::InvalidParameter`, since `f64` could round them. |
+| `Column::texts(&[Option<String>], missing)` | Build a categorical column. A missing text takes the label in `missing`. With `None` there, a missing text returns `Error::InvalidParameter`. |
+| `table.pick(&[&str])` | Copy the columns with these names, in this order. Use it to keep the features and leave out the target. A name that the table lacks returns `Error::FeatureMismatch`. |
+| `schema.arrange(&table)` | Find the training columns by name, copy them in training order and leave out the rest. A missing column or a column of another kind returns `Error::FeatureMismatch`. |
+
 On `main`, two optional checks help separate the target from the features
 and validate a [scoring batch](tests/scoring_schema.rt) before encoding.
 
@@ -412,7 +424,7 @@ of a job cover all of `y`, even where its sample misses one.
 
 Both methods validate the same inputs as `fit_tree`, including a finite
 target per training row and an index below `n_trees()`. They retain the
-draws while fitting, predicts the training batch and clears the sampled
+draws while fitting, predict the training batch and clear the sampled
 positions. Allow extra memory proportional to the row count per active
 tree. Snapshots omit both draws and votes.
 

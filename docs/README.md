@@ -519,3 +519,31 @@ Only absolute errors above half an order appear, so IDs 10 and 12 appear
 in input order and ID 11 drops out. The example checks this with one, two
 and four workers. It also checks that `par_zip` rejects a short batch of
 actuals, which would otherwise hide the error for ID 12.
+
+### Score a DataFrame by column name
+
+```sh
+sh examples/integrations/run.sh scoring
+```
+
+The [scoring program](../examples/integrations/scoring/main.rt) predicts
+rents from area, rooms and city. The runner pins the
+[DataFrame](https://github.com/alexvresearch/rattle-dataframe/tree/d575b16e92a823c17772a0c3848bf2c3d63da4dd)
+commit it uses.
+
+1. **Train.** `features` copies three named columns of a `RecordBatch`
+   into a `mixed::Table`, so the rent and the ID stay out. Missing numbers
+   become NaN and are filled with the training mean. A missing city
+   becomes an empty text, as it is in a CSV file.
+2. **Save.** The snapshot holds the column names, their order, their kinds
+   and the city labels along with the model.
+3. **Score.** A second process has only the snapshot and `upcoming.csv`.
+   It reads the CSV two rows at a time, with its columns in another order,
+   and `MixedSchema::arrange` puts them in training order.
+4. **Compare.** The same rows built in memory, with nulls for the gaps
+   and an extra rent column, give the same predictions bit for bit. A city
+   column of integers and a batch without a city are both refused.
+
+Copy `features` into your own program to use it. It is a match over the
+DataFrame's column types. The column builders, `pick` and `arrange` are
+proved in the library. The match itself is only tested.

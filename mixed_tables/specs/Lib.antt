@@ -14,7 +14,9 @@ from Rattle.tables.types use InvalidSplit, NonFinite, Empty, Error, FeatureMisma
 from Rattle.mixed_tables.types use fitting-FittedMixed as FittedMixed, fitting-MixedPipeline, schema-MixedSchema, table-Column, table-Table, Numeric, Categorical
 from RattleGenerated.Prelude use None, Option, Some, ⊤
 from RattleIeee.Compare use eq
-from RattleIeee.Float use Float, binary64
+from RattleIeee.Float use Float, binary64, is_nan
+from RattleIeee.Convert use of_int
+from RattleIntegers.Integer use magnitude, ℤ
 from RattleOwnership.References use RefValue
 from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, get_or, length, take
@@ -92,6 +94,58 @@ columns_fault rows (first ∷ rest) =
 -- The numeric columns side by side have to fit in memory.
 abbrev pub numbers_fault : List table-Column → Option Error
 numbers_fault columns = needs (ltb (height columns * numerics columns) (2 ^ 64)) Shape
+
+-- ---- Columns with gaps
+
+-- Each item has a cell in its place that follows the rule.
+abbrev pub Paired : {A B : Type 0} → (A → B → Type 0) → List A → List B → Type 0
+Paired {A} {B} rule from out =
+    (length out ≡ length from)
+      × ((i : ℕ) (item : A) → get_elem? from i ≡ Some item → (cell : B) × (get_elem? out i ≡ Some cell) × rule item cell)
+
+-- A missing measurement is not a number.
+abbrev pub Measured : Option Float → Float → Type 0
+Measured (Some value) cell = cell ≡ value
+Measured None cell = is_nan cell ≡ true
+
+-- Every integer from -2^53 to 2^53 is a float.
+abbrev pub Exact : ℤ → Type 0
+Exact value = magnitude value ≤ 2 ^ 53
+
+abbrev pub Counted : Option ℤ → Float → Type 0
+Counted (Some value) cell = Exact value × (numbers.number cell ≡ of_int binary64 value)
+Counted None cell = is_nan cell ≡ true
+
+abbrev pub heard : Option (RefValue texts.Text) → Option texts.Text
+heard None = None
+heard (Some label) = Some label.now
+
+-- A missing text takes the given label.
+abbrev pub Worded : Option texts.Text → Option texts.Text → texts.Text → Type 0
+Worded missing (Some text) cell = cell ≡ text
+Worded missing None cell = missing ≡ Some cell
+
+-- ---- Choosing columns
+
+abbrev pub spoken : List (RefValue texts.Text) → List texts.Text
+spoken [] = []
+spoken (name ∷ rest) = name.now ∷ spoken rest
+
+-- The column that has this name.
+abbrev pub Under : table-Table → texts.Text → table-Column → Type 0
+Under table name column = (d : ℕ) × (get_elem? table.names d ≡ Some name) × (get_elem? table.columns d ≡ Some column)
+
+-- The columns with these names, in the order of the names.
+abbrev pub Gathering : List texts.Text → table-Table → table-Table → Type 0
+Gathering names table out = (out.names ≡ names) × Paired (Under table) names out.columns
+
+-- A name that the table lacks.
+abbrev pub Lacks : List texts.Text → table-Table → Type 0
+Lacks names table = (name : texts.Text) × texts.Listed name names × (texts.Listed name table.names → ⊥)
+
+abbrev pub Ungathered : List texts.Text → table-Table → Error → Type 0
+Ungathered names table error =
+    ((Named names → ⊥) × (error ≡ InvalidParameter)) ⊎ (Named names × Lacks names table × (error ≡ FeatureMismatch))
 
 -- ---- Choosing rows
 
