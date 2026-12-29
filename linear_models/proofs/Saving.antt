@@ -1,0 +1,167 @@
+-- Every linear model saves to bytes that load as the same model.
+from RattleGenerated.Prelude use None, Option, Some, ThisTarget
+mod Saving {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.linear_models.crate.needs {𝓁} as goal
+use Rattle.linear_models.specs as specs
+use Rattle.numeric.specs as numbers
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.numeric.specs.Finite use add-left, add-right, mul-right, number-finite
+from Rattle.linear_models.specs.Weights use logistic-again, ridge-again
+from Rattle.linear_models.types use BinaryTask
+from Rattle.tables.specs use finite_fault, fit_fault, or_next, tabled
+from Rattle.tables.types.Error use Empty, LengthMismatch, NonFinite
+from Rattle.tables.types use Error
+from Rattle.tables.specs.Stored use kept-of
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleIeee.Arithmetic use add, mul
+from RattleIeee.Float use Float, binary64
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length, length-take_of_le, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- ---- A finite score has finite weights
+
+next : Float → Float → Float → Float
+next total v w = add binary64 total (mul binary64 (numbers.number v) (numbers.number w))
+
+start-finite : (total : Float) (weights values : List Float) → is_finite (numbers.linear total weights values) ≡ true → is_finite total ≡ true
+unfolding next
+start-finite total weights [] is = is
+start-finite total [] (_ ∷ _) is = is
+start-finite total (w ∷ weights) (v ∷ values) is =
+  add-left total (mul binary64 (numbers.number v) (numbers.number w)) (start-finite (next total v w) weights values is)
+
+weights-finite : (total : Float) (weights values : List Float) → length weights ≡ length values
+  → is_finite (numbers.linear total weights values) ≡ true → finite_fault weights ≡ None
+unfolding next
+weights-finite total [] values long is = refl
+weights-finite total (w ∷ weights) [] long is = absurd (omega only long)
+weights-finite total (w ∷ weights) (v ∷ values) long is =
+  let here = start-finite (next total v w) weights values is in
+  let one : is_finite w ≡ true =
+        sym (number-finite w) ∙ mul-right (numbers.number v) (numbers.number w) (add-right total (mul binary64 (numbers.number v) (numbers.number w)) here) in
+  ap (λ fine. cond fine (finite_fault weights) (Some NonFinite)) one ∙ weights-finite (next total v w) weights values (omega only long) is
+
+both-clear : (a b : Option Error) → or_next a b ≡ None → (a ≡ None) × (b ≡ None)
+both-clear None b is = (refl, is)
+both-clear (Some _) b is = absurd (grind only is)
+
+first-clear : (gives : ℕ → Float) (count : ℕ) → 0 < count → finite_fault (tabled gives 0 count) ≡ None → is_finite (gives 0) ≡ true
+first-clear gives zero some fine = absurd (omega only some)
+first-clear gives (suc count) some fine = by-case (is_finite (gives 0)) refl
+  where
+    by-case : (it : Bool) → is_finite (gives 0) ≡ it → is_finite (gives 0) ≡ true
+    by-case true is = is
+    by-case false is = absurd (grind only (is, fine))
+
+-- The first row's score is finite, and it uses every parameter.
+params-finite : (alpha : Float) (task : BinaryTask) (width : ℕ) (table : List Float) (labels : List ℕ) (params : List Float)
+  → 0 < length labels → width ≤ length table → length params ≡ width + 1
+  → specs.step_fault alpha task width table labels params ≡ None → finite_fault params ≡ None
+params-finite alpha task width table labels [] some wide long clear = absurd (omega only long)
+params-finite alpha task width table labels (intercept ∷ coefficients) some wide long clear =
+  let gradients = finite_fault (tabled (specs.gradient alpha task width table labels (intercept ∷ coefficients) (length labels)) 0 (length (intercept ∷ coefficients))) in
+  let totals = finite_fault (tabled (specs.score_of (intercept ∷ coefficients) width table) 0 (length labels)) in
+  let after = (both-clear (specs.triangle_fault (length (intercept ∷ coefficients)) alpha) (or_next totals gradients) clear).1 in
+  let scores = (both-clear totals gradients after).0 in
+  let one = ap is_finite (refl) ∙ first-clear (specs.score_of (intercept ∷ coefficients) width table) (length labels) some scores in
+  let row = take width (drop (0 * width) table) in
+  let same : row ≡ take width table = ap (λ n. take width (drop n table)) (let none : 0 * width ≡ 0 = omega in none) in
+  let measured : length coefficients ≡ length row =
+        let cut : length row ≡ width = ap length same ∙ length-take_of_le width table wide in omega only (long, cut) in
+  let head : is_finite intercept ≡ true = sym (number-finite intercept) ∙ start-finite (numbers.number intercept) coefficients row one in
+  ap (λ fine. cond fine (finite_fault coefficients) (Some NonFinite)) head ∙ weights-finite (numbers.number intercept) coefficients row measured one
+
+pub impl-Classifier-for-LogisticRegression-fit-of-requires-clause-finite : goal.impl-Classifier-for-LogisticRegression-fit-of-requires-clause-finite-goal
+impl-Classifier-for-LogisticRegression-fit-of-requires-clause-finite known =
+  let x = known.args.x.now in
+  let y = known.args.y.now in
+  let fault = specs.step_fault known.args.self.now.alpha known.training_task-task.result x.width x.values y in
+  let ready : fault known.loop-x.params ≡ None =
+        ap fault (sym known.deref-2.ensures.value) ∙ (grind only (known.step.ensures.told, known.in_ok-step.is)) in
+  let clear : fit_fault (length y) x ≡ None =
+        ap (λ it. fit_fault it x) (sym known.len.ensures.value) ∙ (grind only (known.check_fit.ensures.told, known.in_ok-check_fit.is)) in
+  let tall : x.height ≡ length y = known.check_fit.ensures.same known.in_ok-check_fit.is ∙ known.len.ensures.value in
+  let some : 0 < x.height = has-rows x.height (cond (eqb x.height (length y)) (finite_fault x.values) (Some LengthMismatch)) clear in
+  let long : length known.loop-x.params ≡ x.width + 1 = known.loop-x.invariant.long ∙ grind auto in
+  let wide : x.width ≤ length x.values = first-row x.height x.width (length x.values) some known.ranges.x-invariant.shape in
+  ap finite_fault known.deref-4.ensures.value
+    ∙ params-finite known.args.self.now.alpha known.training_task-task.result x.width x.values y known.loop-x.params (omega only (some, tall)) wide long ready
+  where
+    has-rows : (height : ℕ) (rest : Option Error) → cond (eqb height 0) (Some Empty) rest ≡ None → 0 < height
+    has-rows zero rest is = absurd (grind only is)
+    has-rows (suc height) rest is = omega
+    first-row : (height width cells : ℕ) → 0 < height → height * width ≡ cells → width ≤ cells
+    first-row zero width cells some is = absurd (omega only some)
+    first-row (suc height) width cells some is = let more : suc height * width ≡ width + height * width = grind in omega only (is, more)
+
+-- ---- Loading what was saved
+
+coefficients-fine : (intercept : Float) (coefficients : List Float) → finite_fault (intercept ∷ coefficients) ≡ None
+  → (is_finite intercept ≡ true) × (finite_fault coefficients ≡ None)
+coefficients-fine intercept coefficients fine = by-case (is_finite intercept) refl
+  where
+    by-case : (it : Bool) → is_finite intercept ≡ it → (is_finite intercept ≡ true) × (finite_fault coefficients ≡ None)
+    by-case true is = (is, sym (ap (λ it. cond it (finite_fault coefficients) (Some NonFinite)) is) ∙ fine)
+    by-case false is = absurd (grind only (is, fine))
+
+ridge-fine : (coefficients : List Float) (intercept : Float) → 0 < length coefficients → finite_fault (intercept ∷ coefficients) ≡ None
+  → specs.parts_fault coefficients intercept ≡ None
+ridge-fine [] intercept some fine = absurd (omega only some)
+ridge-fine (first ∷ rest) intercept some fine =
+  let two = coefficients-fine intercept (first ∷ rest) fine in grind only (two.0, two.1)
+
+half : (n space : ℕ) → 2 * n < space → space ≡ 2 ^ 64 → n < 2 ^ 64
+half n space less is = omega only (less, is)
+
+pub saved-impl-Snapshot-for-RidgeModel-to_bytes-returns : goal.saved-impl-Snapshot-for-RidgeModel-to_bytes-returns-goal
+saved-impl-Snapshot-for-RidgeModel-to_bytes-returns known =
+  let self = known.args.self.now in
+  let result = known.borrow-body.new in
+  let facts = known.ranges.self-coefficients-facts in
+  let is : result ≡ specs.saved_ridge self.coefficients self.intercept = grind (auto, append-nil, append_assoc) in
+  let two = coefficients-fine self.intercept self.coefficients known.ranges.self-invariant.finite in
+  let back = ridge-again self.coefficients self.intercept (half (length self.coefficients) _ facts.0 known.wide_words.address_space)
+        (known.ranges.self-intercept.0, two.0) (kept-of {𝓁} self.coefficients facts.1 two.1) in
+  let read : specs.read_ridge result ≡ Some (self.intercept, self.coefficients) = ap specs.read_ridge is ∙ back in
+  record {
+    saved = is;
+    again = λ _. (ap specs.weigh_ridge read ∙ ridge-fine self.coefficients self.intercept known.ranges.self-invariant.wide known.ranges.self-invariant.finite,
+      (self, is, read, refl, λ width takes. takes));
+  }
+
+pair-of : (classes : List ℕ) → length classes ≡ 2 → classes ≡ get_or classes 0 0 ∷ get_or classes 1 0 ∷ []
+pair-of [] two = absurd (omega only two)
+pair-of (a ∷ []) two = absurd (omega only two)
+pair-of (a ∷ b ∷ []) two = refl
+pair-of (a ∷ b ∷ c ∷ rest) two = absurd (omega only two)
+
+pub saved-impl-Snapshot-for-LogisticModel-to_bytes-returns : goal.saved-impl-Snapshot-for-LogisticModel-to_bytes-returns-goal
+saved-impl-Snapshot-for-LogisticModel-to_bytes-returns known =
+  let self = known.args.self.now in
+  let linear = self.linear in
+  let result = known.borrow-body.new in
+  let facts = known.ranges.self-linear-coefficients-facts in
+  let is : result ≡ specs.saved_logistic linear.coefficients linear.intercept self.classes = grind (auto, append-nil, append_assoc, get_elem?-eq-get_or) in
+  let two = coefficients-fine linear.intercept linear.coefficients known.ranges.self-linear-invariant.finite in
+  let space = known.wide_words.address_space in
+  let pair = pair-of self.classes known.ranges.self-classes-length in
+  let under : (i : ℕ) → i < 2 → get_or self.classes i 0 < 2 ^ 64 = λ i less. subst (λ n. get_or self.classes i 0 < n) space
+        (known.ranges.self-classes-items i (get_or self.classes i 0) (let long = known.ranges.self-classes-length in grind (get_elem?-eq-get_or, less, long))) in
+  let back = logistic-again linear.coefficients linear.intercept self.classes (half (length linear.coefficients) _ facts.0 space)
+        (under 0 (omega)) (under 1 (omega)) (known.ranges.self-linear-intercept.0, two.0) (kept-of {𝓁} linear.coefficients facts.1 two.1) in
+  let read : specs.read_logistic result ≡ Some (self.classes, (linear.intercept, linear.coefficients)) =
+        ap specs.read_logistic is ∙ back ∙ ap (λ classes. Some (classes, (linear.intercept, linear.coefficients))) (sym pair) in
+  let fine : specs.classes_fault linear.coefficients linear.intercept self.classes ≡ None =
+        let rising = known.ranges.self-invariant.ordered in
+        let rest = ridge-fine linear.coefficients linear.intercept known.ranges.self-linear-invariant.wide known.ranges.self-linear-invariant.finite in
+        grind only (rising, rest) in
+  record {
+    saved = is;
+    again = λ _. (ap specs.weigh_logistic read ∙ fine,
+      (record { linear = linear; classes = self.classes; training = None }, is, (refl, read), (refl, refl), λ width takes. takes));
+  }

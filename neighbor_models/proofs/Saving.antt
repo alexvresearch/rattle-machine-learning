@@ -1,0 +1,98 @@
+-- Every neighbor model saves to bytes that load as the same model.
+from RattleGenerated.Prelude use None, Option, Some, ThisTarget
+mod Saving {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.neighbor_models.crate.needs {𝓁} as goal
+use Rattle.neighbor_models.specs as specs
+from Rattle.neighbor_models.specs.Again use search-again, weights-known
+from Rattle.neighbor_models.crate.proofs.Labels use relabelled
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.tables.specs.Stored use kept-of
+use Rattle.wire.specs as wire
+from Rattle.wire.specs.Again use AllSmall, all-under, numbers-again, sizes-again
+from Rattle.wire.specs.Saved use packed-long, words-long
+from Prim.Native.Nat use ℕ, suc, zero, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from native.List use drop, drop_of_length-le, get_elem?, length
+from std.List use [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+pub saved-impl-Snapshot-for-NearestNeighbors-to_bytes-returns : goal.saved-impl-Snapshot-for-NearestNeighbors-to_bytes-returns-goal
+saved-impl-Snapshot-for-NearestNeighbors-to_bytes-returns known =
+    let self = known.args.self.now in
+    let holds = known.ranges.self-invariant in
+    let table = known.ranges.self-train-invariant in
+    let saves = known.encode.ensures.value in
+    let read = ap (specs.read_search 83) (saves ∙ sym (append-nil (specs.saved 83 self specs.uniform)))
+          ∙ search-again 83 self specs.uniform [] refl holds.some holds.few table.wide table.shape table.checked holds.finite known.encode.ensures.fits refl in
+    record {
+      saved = saves;
+      again = λ _. (ap specs.whole read, (self, saves, read, refl, λ width is. is));
+    }
+
+pub saved-impl-Snapshot-for-KNeighborsRegressorModel-to_bytes-returns : goal.saved-impl-Snapshot-for-KNeighborsRegressorModel-to_bytes-returns-goal
+saved-impl-Snapshot-for-KNeighborsRegressorModel-to_bytes-returns known =
+    let self = known.args.self.now in
+    let holds = known.ranges.self-invariant in
+    let search = known.ranges.self-search-invariant in
+    let table = known.ranges.self-search-train-invariant in
+    let rows = self.search.train.height in
+    let saves : known.borrow-floats.new ≡ specs.saved 82 self.search self.weights ++ wire.packed self.targets =
+          known.floats.ensures.value ∙ ap (λ it. it ++ wire.packed known.deref.result.now) known.encode-bytes.ensures.value
+            ∙ ap (λ it. specs.saved 82 self.search self.weights ++ wire.packed it) known.deref.ensures.value in
+    let one = ap (specs.read_search 82) saves
+          ∙ search-again 82 self.search self.weights (wire.packed self.targets) (weights-known self.weights).0 search.some search.few table.wide table.shape
+              table.checked search.finite known.encode-bytes.ensures.fits (packed-long self.targets ∙ ap (λ n. 8 * n) holds.paired) in
+    let kept = kept-of {𝓁} self.targets known.ranges.self-targets-facts.1 holds.finite in
+    let two : wire.next_many wire.next_number rows (wire.packed self.targets) ≡ Some (self.targets, []) =
+          ap (λ n. wire.next_many wire.next_number n (wire.packed self.targets)) (sym holds.paired)
+            ∙ ap (wire.next_many wire.next_number (length self.targets)) (sym (append-nil (wire.packed self.targets))) ∙ numbers-again self.targets [] kept in
+    record {
+      saved = saves;
+      again = λ _.
+        ( ap (λ it. specs.whole (wire.and_then it (λ it. wire.next_many wire.next_number it.0.0.train.height it.1))) one ∙ ap specs.whole two
+        , ( self, saves
+          , ap (λ it. wire.and_then it (λ it. wire.and_then (wire.next_many wire.next_number it.0.0.train.height it.1) (λ ys.
+              Some (record { search = it.0.0; weights = it.0.1; targets = ys.0 }, ys.1)))) one
+              ∙ ap (λ it. wire.and_then it (λ ys. Some (record { search = self.search; weights = self.weights; targets = ys.0 }, ys.1))) two
+          , refl, λ width is. is ));
+    }
+
+pub saved-impl-Snapshot-for-KNeighborsClassifierModel-to_bytes-returns : goal.saved-impl-Snapshot-for-KNeighborsClassifierModel-to_bytes-returns-goal
+saved-impl-Snapshot-for-KNeighborsClassifierModel-to_bytes-returns known =
+    let self = known.args.self.now in
+    let holds = known.ranges.self-invariant in
+    let search = known.ranges.self-search-invariant in
+    let table = known.ranges.self-search-train-invariant in
+    let rows = self.search.train.height in
+    let (labels, coded) = holds.fitted in
+    let codes = coded.2 in
+    let end = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let size = known.len.ensures.value in
+    let over : length self.targets ≤ known.loop-i.i = omega only (test, size) in
+    let past : drop known.loop-i.i self.targets ≡ [] = drop_of_length-le self.targets over in
+    let saves : known.loop-i.bytes ≡ specs.saved 67 self.search self.weights ++ specs.named self.classes self.targets =
+          sym (append-nil known.loop-i.bytes)
+            ∙ ap (λ it. known.loop-i.bytes ++ specs.named self.classes it) (sym past)
+            ∙ end.done in
+    let named : specs.named self.classes self.targets ≡ wire.words labels = relabelled self.classes self.targets labels codes.0 codes.1 in
+    let long : length labels ≡ rows = sym codes.0 ∙ holds.paired in
+    let one = ap (specs.read_search 67) (saves ∙ ap (λ it. specs.saved 67 self.search self.weights ++ it) named)
+          ∙ search-again 67 self.search self.weights (wire.words labels) (weights-known self.weights).1 search.some search.few table.wide table.shape
+              table.checked search.finite known.encode-bytes.ensures.fits (words-long labels ∙ ap (λ n. 8 * n) long) in
+    let small : AllSmall labels = all-under labels (λ i value at.
+          let found = codes.1 i value at in
+          omega only (known.ranges.self-classes-facts.1 found.0 value found.2, known.wide_words.address_space)) in
+    let two : wire.next_many wire.next_size rows (wire.words labels) ≡ Some (labels, []) =
+          ap (λ n. wire.next_many wire.next_size n (wire.words labels)) (sym long)
+            ∙ ap (wire.next_many wire.next_size (length labels)) (sym (append-nil (wire.words labels))) ∙ sizes-again labels [] small in
+    record {
+      saved = saves;
+      again = λ _.
+        ( ap (λ it. specs.whole (wire.and_then it (λ it. wire.next_many wire.next_size it.0.0.train.height it.1))) one ∙ ap specs.whole two
+        , ( self, saves
+          , (labels
+            , ap (λ it. wire.and_then it (λ it. wire.and_then (wire.next_many wire.next_size it.0.0.train.height it.1) (λ labels. Some ((it.0, labels.0), labels.1)))) one
+                ∙ ap (λ it. wire.and_then it (λ found. Some (((self.search, self.weights), found.0), found.1))) two
+            , coded)
+          , refl, λ width is. is ));
+    }

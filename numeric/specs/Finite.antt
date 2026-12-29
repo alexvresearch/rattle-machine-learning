@@ -1,0 +1,95 @@
+-- A finite result has finite inputs.
+mod Finite where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.numeric.specs use number, zero as nought
+from RattleIeee.Arithmetic use add, div, mul, root_twice, sqrt, sub
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64, down, fin, inf, is_sign_negative, nan, neg, up, with_sign
+from RattleIeee.Round use round
+from RattleSep.Proofs.Ieee.Signs use with_sign-round
+from std.Bool use Bool, beq, cond, false, true
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+pub add-left : (a b : Float) → is_finite (add binary64 a b) ≡ true → is_finite a ≡ true
+add-left (fin _ _ _) b is = refl
+add-left (nan _ _ _) b is = is
+add-left (inf s) (nan _ _ _) is = is
+add-left (inf s) (fin _ _ _) is = is
+add-left (inf s) (inf t) is = by-sign (beq s t) is
+  where
+    by-sign : (same : Bool) → is_finite (cond same (inf s) (nan false true 0)) ≡ true → false ≡ true
+    by-sign true is = is
+    by-sign false is = is
+
+pub add-right : (a b : Float) → is_finite (add binary64 a b) ≡ true → is_finite b ≡ true
+add-right a (fin _ _ _) is = refl
+add-right (nan _ _ _) (inf t) is = is
+add-right (inf s) (inf t) is = add-left (inf s) (inf t) is
+add-right (fin _ _ _) (inf t) is = is
+add-right (nan _ _ _) (nan _ _ _) is = is
+add-right (inf s) (nan _ _ _) is = is
+add-right (fin _ _ _) (nan _ _ _) is = is
+
+pub mul-right : (a b : Float) → is_finite (mul binary64 a b) ≡ true → is_finite b ≡ true
+mul-right a (fin _ _ _) is = refl
+mul-right (nan _ _ _) (inf t) is = is
+mul-right (inf s) (inf t) is = is
+mul-right (fin s m e) (inf t) is = grind only is
+mul-right (nan _ _ _) (nan _ _ _) is = is
+mul-right (inf s) (nan _ _ _) is = is
+mul-right (fin _ _ _) (nan _ _ _) is = is
+
+pub number-finite : (x : Float) → is_finite (number x) ≡ is_finite x
+number-finite (fin _ _ _) = refl
+number-finite (inf _) = refl
+number-finite (nan _ _ _) = refl
+
+pub sub-right : (a b : Float) → is_finite (sub binary64 a b) ≡ true → is_finite b ≡ true
+sub-right a b is = unsign b (add-right a (neg b) is)
+  where
+    unsign : (b : Float) → is_finite (neg b) ≡ true → is_finite b ≡ true
+    unsign (fin _ _ _) is = refl
+    unsign (inf _) is = is
+    unsign (nan _ _ _) is = is
+
+pub div-left : (a b : Float) → is_finite (div binary64 a b) ≡ true → is_finite a ≡ true
+div-left (fin _ _ _) b is = refl
+div-left (nan _ _ _) b is = is
+div-left (inf s) (nan _ _ _) is = is
+div-left (inf s) (inf t) is = is
+div-left (inf s) (fin _ _ _) is = is
+
+pub sqrt-in : (a : Float) → is_finite (sqrt binary64 a) ≡ true → is_finite a ≡ true
+sqrt-in (fin _ _ _) is = refl
+sqrt-in (nan _ _ _) is = is
+sqrt-in (inf false) is = is
+sqrt-in (inf true) is = is
+
+-- A float without a minus sign isn't below zero.
+pub not-below : (x : Float) → is_sign_negative x ≡ false → lt x nought ≡ false
+not-below (nan _ _ _) plus = refl
+not-below (inf false) plus = refl
+not-below (inf true) plus = absurd (grind only plus)
+not-below (fin true m e) plus = absurd (grind only plus)
+not-below (fin false m e) plus = grind
+
+unsigned : (x : Float) → with_sign false x ≡ x → is_sign_negative x ≡ false
+unsigned x same = ap is_sign_negative (sym same) ∙ always x
+  where
+    always : (x : Float) → is_sign_negative (with_sign false x) ≡ false
+    always (nan _ _ _) = refl
+    always (inf _) = refl
+    always (fin _ _ _) = refl
+
+round-above : (a c : ℕ) → lt (round binary64 false a c) nought ≡ false
+round-above a c = not-below (round binary64 false a c) (unsigned (round binary64 false a c) (with_sign-round false binary64 false a c))
+
+pub sqrt-above : (a : Float) → is_finite (sqrt binary64 a) ≡ true → lt (sqrt binary64 a) nought ≡ false
+sqrt-above (nan _ _ _) is = refl
+sqrt-above (inf false) is = refl
+sqrt-above (inf true) is = refl
+sqrt-above (fin false zero e) is = refl
+sqrt-above (fin true zero e) is = refl
+sqrt-above (fin true (suc m) e) is = refl
+sqrt-above (fin false (suc m) e) is = round-above (root_twice (suc m * up e * 2 ^ 4542 / down e)) (2 ^ 2272)

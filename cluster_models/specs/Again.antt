@@ -1,0 +1,142 @@
+-- A saved clustering is read back as the same clustering.
+mod Again where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+use Rattle.cluster_models.specs as specs
+from Rattle.cluster_models.types use KMeansModel
+from Rattle.core.specs.Numbers.F64 use to_bits
+from Rattle.numeric.specs use zero as nought
+from Rattle.tables.specs use all_finite, finite_fault, finite_when, new_fault
+from Rattle.tables.specs.Faults use finite-kept
+from Rattle.tables.specs.Stored use AllKept, Kept, kept-flag
+use Rattle.wire.specs as wire
+from Rattle.wire.specs.Again use exact-again, number-again, numbers-again, size-again
+from Rattle.wire.specs.Saved use packed-long, words-long
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from native.List use length, length-append
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+below-again : (k value : ℕ) (rest : List ℕ) → value < k → k < 2 ^ 64 → specs.next_below k (wire.word value ++ rest) ≡ Some (value, rest)
+below-again k value rest less small =
+    ap (λ it. wire.and_then it (λ it. cond (ltb it.0 k) (Some it) None)) (size-again value rest (omega only (less, small)))
+      ∙ ap (λ it. cond {A = wire.Parsed ℕ} it (Some (value, rest)) None) (let is : ltb value k ≡ true = grind only less in is)
+
+labels-again : (k : ℕ) (labels rest : List ℕ) → specs.Below k labels → k < 2 ^ 64
+    → wire.next_many (specs.next_below k) (length labels) (wire.words labels ++ rest) ≡ Some (labels, rest)
+labels-again k [] rest below small = refl
+labels-again k (first ∷ more) rest below small =
+    ap (wire.next_many (specs.next_below k) (suc (length more))) (append_assoc (wire.word first) (wire.words more) rest)
+      ∙ ap (λ it. wire.and_then it (λ first. wire.and_then (wire.next_many (specs.next_below k) (length more) first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1))))
+          (below-again k first (wire.words more ++ rest) (below 0 first refl) small)
+      ∙ ap (λ it. wire.and_then it (λ rest. Some (first ∷ rest.0, rest.1))) (labels-again k more rest (λ i item at. below (suc i) item at) small)
+
+flag-again : (settled : Bool) (rest : List ℕ) → specs.next_flag (specs.flag settled ∷ rest) ≡ Some (settled, rest)
+flag-again false rest = refl
+flag-again true rest = refl
+
+none : (n : ℕ) → 0 < n → eqb n 0 ≡ false
+none zero some = absurd (omega only some)
+none (suc n) some = grind
+
+fits : (k width rows iterations : ℕ) (inertia : Float) (left : ℕ) → 0 < k → 0 < width → k ≤ rows → 0 < iterations → lt inertia nought ≡ false
+    → (k * width + rows) * 8 ≡ left → specs.sizes_fit k width rows iterations inertia left ≡ true
+fits k width rows iterations inertia left some wide many tried above same =
+    let a : eqb k 0 ≡ false = none k some in
+    let b : eqb width 0 ≡ false = none width wide in
+    let c : ltb rows k ≡ false = grind only many in
+    let d : eqb iterations 0 ≡ false = none iterations tried in
+    let e : eqb ((k * width + rows) * 8) left ≡ true = (eqb-eq-true_iff ((k * width + rows) * 8) left).1 same in
+    grind only (a, b, c, d, above, e)
+
+-- The steps of the reader, from the last to the first.
+abbrev done : (k width tries : ℕ) → Float → Bool → List Float → List ℕ × List ℕ → wire.Parsed KMeansModel
+done k width tries inertia settled values labels =
+    Some (record {
+      centers = record { height = k; width = width; values = values; finite = all_finite values };
+      labels = labels.0;
+      inertia = inertia;
+      iterations = tries;
+      converged = settled;
+    }, labels.1)
+
+abbrev marked : (k width rows tries : ℕ) → Float → Bool → List Float → List ℕ → wire.Parsed KMeansModel
+marked k width rows tries inertia settled values left =
+    wire.and_then (wire.next_many (specs.next_below k) rows left) (done k width tries inertia settled values)
+
+abbrev placed : (k width rows tries : ℕ) → Float → Bool → List Float × List ℕ → wire.Parsed KMeansModel
+placed k width rows tries inertia settled centers =
+    wire.and_then (specs.after_centers k width centers) (marked k width rows tries inertia settled centers.0)
+
+abbrev ended : (k width rows tries : ℕ) → Float → Bool × List ℕ → wire.Parsed KMeansModel
+ended k width rows tries inertia settled =
+    cond (specs.sizes_fit k width rows tries inertia (length settled.1))
+      (wire.and_then (wire.next_many wire.next_number (k * width) settled.1) (placed k width rows tries inertia settled.0)) None
+
+abbrev summed : (k width rows tries : ℕ) → Float × List ℕ → wire.Parsed KMeansModel
+summed k width rows tries inertia = wire.and_then (specs.next_flag inertia.1) (ended k width rows tries inertia.0)
+
+abbrev tried : (k width rows : ℕ) → ℕ × List ℕ → wire.Parsed KMeansModel
+tried k width rows tries = wire.and_then (wire.next_number tries.1) (summed k width rows tries.0)
+
+abbrev many : (k width : ℕ) → ℕ × List ℕ → wire.Parsed KMeansModel
+many k width rows = wire.and_then (wire.next_size rows.1) (tried k width rows.0)
+
+abbrev across : ℕ → ℕ × List ℕ → wire.Parsed KMeansModel
+across k width = wire.and_then (wire.next_size width.1) (many k width.0)
+
+abbrev tall : ℕ × List ℕ → wire.Parsed KMeansModel
+tall k = wire.and_then (wire.next_size k.1) (across k.0)
+
+abbrev named : List ℕ → wire.Parsed KMeansModel
+named start = wire.and_then (wire.next_size start) tall
+
+pub model-again : (it : KMeansModel) → 0 < it.centers.height → 0 < it.centers.width → it.centers.height * it.centers.width ≡ length it.centers.values
+    → finite_fault it.centers.values ≡ finite_when it.centers.finite → specs.Below it.centers.height it.labels → specs.Trained it.centers it.labels it.inertia it.iterations
+    → AllKept it.centers.values → Kept it.inertia
+    → it.centers.height < 2 ^ 64 → it.centers.width < 2 ^ 64 → length it.labels < 2 ^ 64 → it.iterations < 2 ^ 64
+    → specs.decoded (specs.saved it) ≡ Some (it, [])
+model-again it some wide shape checked below sound cells total k-small width-small rows-small tries-small =
+    let k = it.centers.height in
+    let width = it.centers.width in
+    let values = it.centers.values in
+    let rows = length it.labels in
+    let tries = it.iterations in
+    let body = wire.packed values ++ wire.words it.labels in
+    let from-total = wire.word (to_bits it.inertia) ++ (specs.flag it.converged ∷ body) in
+    let from-tries = wire.word tries ++ from-total in
+    let from-rows = wire.word rows ++ from-tries in
+    let from-width = wire.word width ++ from-rows in
+    let long : (k * width + rows) * 8 ≡ length body =
+          let whole = length-append (wire.packed values) (wire.words it.labels) in
+          let one = packed-long values in
+          let two = words-long it.labels in
+          grind only (whole, one, two, shape) in
+    let clean : new_fault k width values ≡ None =
+          let sized : eqb width 0 ≡ false = none width wide in
+          let whole : eqb (k * width) (length values) ≡ true = (eqb-eq-true_iff (k * width) (length values)).1 shape in
+          grind only (sized, whole, finite-kept values sound.3) in
+    ap (λ it. wire.and_then it named) (exact-again (82 ∷ 75 ∷ 77 ∷ 49 ∷ []) (wire.word k ++ from-width))
+      ∙ ap (λ it. wire.and_then it tall) (size-again k from-width k-small)
+      ∙ ap (λ it. wire.and_then it (across k)) (size-again width from-rows width-small)
+      ∙ ap (λ it. wire.and_then it (many k width)) (size-again rows from-tries rows-small)
+      ∙ ap (λ it. wire.and_then it (tried k width rows)) (size-again tries from-total tries-small)
+      ∙ ap (λ it. wire.and_then it (summed k width rows tries)) (number-again it.inertia (specs.flag it.converged ∷ body) total)
+      ∙ ap (λ read. wire.and_then read (ended k width rows tries it.inertia)) (flag-again it.converged body)
+      ∙ ap (λ fine. cond fine (wire.and_then (wire.next_many wire.next_number (k * width) body) (placed k width rows tries it.inertia it.converged)) None)
+          (fits k width rows tries it.inertia (length body) some wide sound.1 sound.0 sound.2 long)
+      ∙ ap (λ n. wire.and_then (wire.next_many wire.next_number n body) (placed k width rows tries it.inertia it.converged)) shape
+      ∙ ap (λ read. wire.and_then read (placed k width rows tries it.inertia it.converged)) (numbers-again values (wire.words it.labels) cells)
+      ∙ ap (λ fault. wire.and_then (specs.left_if fault (wire.words it.labels)) (marked k width rows tries it.inertia it.converged values)) clean
+      ∙ ap (λ left. wire.and_then (wire.next_many (specs.next_below k) rows left) (done k width tries it.inertia it.converged values)) (sym (append-nil (wire.words it.labels)))
+      ∙ ap (λ read. wire.and_then read (done k width tries it.inertia it.converged values)) (labels-again k it.labels [] below k-small)
+      ∙ ap (λ finite. Some (record {
+            centers = record { height = k; width = width; values = values; finite = finite };
+            labels = it.labels;
+            inertia = it.inertia;
+            iterations = tries;
+            converged = it.converged;
+          }, [])) (kept-flag values it.centers.finite checked)

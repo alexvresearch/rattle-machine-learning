@@ -1,10 +1,15 @@
 -- Facts about saved numbers for the crates that save models.
 mod Saved where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌
-from RattleGenerated.Prelude use None, Some
-from Rattle.wire.specs use Parsed, and_then, next_many, packed, word, words
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.tables.specs use finite_fault
+from Rattle.tables.types.Error use NonFinite
+from RattleGenerated.Prelude use None, Option, Some
+from Rattle.wire.specs use Parsed, and_then, next_many, next_number, packed, real, word, words
 from RattleIeee.Float use Float
-from native.List use length
+from native.Bool use ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
 from std.Path use ◌≡◌, ◌∙◌, ap, refl, sym
 
@@ -12,6 +17,14 @@ pub words-snoc : (values : List ℕ) (value : ℕ) → words (values ++ [ value 
 words-snoc [] value = append-nil (word value)
 words-snoc (first ∷ rest) value =
     ap (λ it. word first ++ it) (words-snoc rest value) ∙ sym (append_assoc (word first) (words rest) (word value))
+
+pub packed-long : (values : List Float) → length (packed values) ≡ 8 * length values
+packed-long [] = refl
+packed-long (first ∷ rest) = let more = packed-long rest in omega only more
+
+pub words-long : (values : List ℕ) → length (words values) ≡ 8 * length values
+words-long [] = refl
+words-long (first ∷ rest) = let more = words-long rest in omega only more
 
 -- ---- Lists that are read item by item
 
@@ -32,3 +45,32 @@ joined-step {A = A} next before more left rest value is =
         ≡ joined before (and_then parsed (λ rest. Some (value ∷ rest.0, rest.1)))
     glue None = refl
     glue (Some (list, bytes)) = ap (λ it. Some (it, bytes)) (append_assoc before [ value ] list)
+
+-- ---- Floats that were read are finite
+
+and-then-some : {A B : Type 0} (first : Option A) (next : A → Option B) (it : B) → and_then first next ≡ Some it
+    → (found : A) × (first ≡ Some found) × (next found ≡ Some it)
+and-then-some None next it is = absurd (grind only is)
+and-then-some (Some found) next it is = (found, refl, is)
+
+pub number-finite : (left : List ℕ) (value : Float) (rest : List ℕ) → next_number left ≡ Some (value, rest) → is_finite value ≡ true
+number-finite left value rest is = go (ltb (length left) 8) (real (take 8 left)) is
+  where
+    go : (short : Bool) (read : Float) → cond {A = Parsed Float} short None (cond {A = Parsed Float} (is_finite read) (Some (read, drop 8 left)) None) ≡ Some (value, rest) → is_finite value ≡ true
+    go true read is = absurd (grind only is)
+    go false read is = fine (is_finite read) refl is
+      where
+        fine : (whole : Bool) → is_finite read ≡ whole → cond {A = Parsed Float} whole (Some (read, drop 8 left)) None ≡ Some (value, rest) → is_finite value ≡ true
+        fine true whole is = ap is_finite (sym (let same : read ≡ value = grind only is in same)) ∙ whole
+        fine false whole is = absurd (grind only is)
+
+pub reads-finite : (count : ℕ) (left : List ℕ) (values : List Float) (rest : List ℕ) → next_many next_number count left ≡ Some (values, rest)
+    → finite_fault values ≡ None
+reads-finite zero left values rest is = ap finite_fault (sym (let same : [] ≡ values = grind only is in same))
+reads-finite (suc count) left values rest is =
+    let (first, one, more) = and-then-some (next_number left) (λ first. and_then (next_many next_number count first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1))) (values, rest) is in
+    let (others, two, end) = and-then-some (next_many next_number count first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1)) (values, rest) more in
+    let same : first.0 ∷ others.0 ≡ values = grind only end in
+    ap finite_fault (sym same)
+      ∙ ap (λ fine. cond fine (finite_fault others.0) (Some NonFinite)) (number-finite left first.0 first.1 one)
+      ∙ reads-finite count first.1 others.0 others.1 two

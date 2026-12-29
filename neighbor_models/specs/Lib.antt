@@ -1,3 +1,4 @@
+pub mod Again
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
 use Prim.Native.Nat as nat
 from Rattle.core.specs.Numbers.F64 use abs, from_bits, sqrt, to_bits
@@ -8,6 +9,7 @@ from Rattle.tables.types use Error, Matrix
 from Rattle.tables.types.Error use InvalidModel, InvalidParameter, NonFinite, Shape
 from Rattle.neighbor_models.types use Distance, KNeighborsClassifierModel, KNeighborsRegressorModel, NearestNeighbors, Neighbor, Uniform, Weights
 use Rattle.counting.specs as counting
+from Rattle.tables.specs.Stored use AllKept
 use Rattle.wire.specs as wire
 pub from Rattle.numeric.specs use row_of
 from Rattle.numeric.specs use number, zero
@@ -222,6 +224,10 @@ saved kind it weights =
     82 ∷ 78 ∷ kind ∷ 49 ∷ flag weights ∷ wire.word it.train.height ++ wire.word it.train.width ++ wire.word it.k
       ++ wire.packed it.train.values
 
+-- What the bytes of a fitted search need: sizes that 64 bits hold, and finite cells.
+abbrev pub Fits : NearestNeighbors → Type 0
+Fits it = (it.train.height < 2 ^ 64) × (it.train.width < 2 ^ 64) × (it.k < 2 ^ 64) × AllKept it.train.values
+
 -- The original label of each training row.
 abbrev pub named : List ℕ → List ℕ → List ℕ
 named _ [] = []
@@ -273,6 +279,12 @@ search_bytes_fault bytes = whole (read_search 83 bytes)
 abbrev pub classifier_bytes_fault : List ℕ → Option Error
 classifier_bytes_fault bytes =
     whole (wire.and_then (read_search 67 bytes) (λ it. wire.next_many wire.next_size it.0.0.train.height it.1))
+
+-- The search, the weights, and the label of every row.
+abbrev pub read_classifier : List ℕ → wire.Parsed ((NearestNeighbors × Weights) × List ℕ)
+read_classifier bytes =
+    wire.and_then (read_search 67 bytes) (λ it.
+      wire.and_then (wire.next_many wire.next_size it.0.0.train.height it.1) (λ labels. Some ((it.0, labels.0), labels.1)))
 
 -- Retain the fitted row order, weights and target of every row.
 abbrev pub read_regressor : List ℕ → wire.Parsed KNeighborsRegressorModel

@@ -1,0 +1,43 @@
+-- Finite numbers that 64 bits hold.
+mod Stored where
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.alloc.specs.Vec use All
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.tables.specs use all_finite, finite_fault, finite_when
+from RattleGenerated.Prelude use None, Some, ⊤
+from RattleIeee.Float use Float, binary64
+from RattleOwnership.Values use plain
+from RattleSep.Proofs.Ieee.Class use fits
+from RattleTriples.Tests use T
+from RattleTyping.Scalars use InRange, floats
+from native.List use get_elem?
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌≡◌
+
+-- A finite 64-bit float.
+abbrev pub Kept : Float → Type 0
+Kept value = T (fits binary64 value) × (is_finite value ≡ true)
+
+abbrev pub AllKept : List Float → Type 0
+AllKept [] = ⊤
+AllKept (first ∷ rest) = Kept first × AllKept rest
+
+pub all-kept : (values : List Float) → ((i : ℕ) (value : Float) → get_elem? values i ≡ Some value → Kept value) → AllKept values
+all-kept [] each = tt
+all-kept (first ∷ rest) each = (each 0 first refl, all-kept rest (λ i value at. each (suc i) value at))
+
+each-finite : (values : List Float) → finite_fault values ≡ None → (i : ℕ) (value : Float) → get_elem? values i ≡ Some value → is_finite value ≡ true
+each-finite [] fine i value at = absurd (grind only at)
+each-finite (first ∷ rest) fine zero value at = grind only (fine, at)
+each-finite (first ∷ rest) fine (suc i) value at =
+    let more : finite_fault rest ≡ None = grind only fine in each-finite rest more i value at
+
+-- Every float that a vector holds is stored in 64 bits.
+pub kept-of {𝓁} : (values : List Float) → All values (λ item. InRange {𝓁} (floats (plain binary64)) item) → finite_fault values ≡ None → AllKept values
+kept-of values all fine = all-kept values (λ i value at. ((all i value at).0, each-finite values fine i value at))
+
+-- A table's flag says whether its cells are finite.
+pub kept-flag : (values : List Float) (finite : Bool) → finite_fault values ≡ finite_when finite → all_finite values ≡ finite
+kept-flag values true is = ap (λ it. elim it [ None ↦ true | Some _ ↦ false ]) is
+kept-flag values false is = ap (λ it. elim it [ None ↦ true | Some _ ↦ false ]) is

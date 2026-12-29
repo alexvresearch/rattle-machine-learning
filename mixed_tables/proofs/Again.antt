@@ -1,0 +1,89 @@
+-- A fitted table model saves to bytes that load as the same model.
+from RattleGenerated.Prelude use None, Option, Some, ThisTarget, ⊤
+mod Again {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.mixed_tables.crate.needs {𝓁} as goal
+use Rattle.mixed_tables.specs as specs
+from Rattle.mixed_tables.specs.Again use AllFull, Full, firsts-paired, own-again, paired, seconds-paired
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Lemmas.Text.Str use test_in
+use Rattle.counting.specs as texts
+use Rattle.pipelines.specs as pipelines
+from Rattle.pipelines.types use steps-Steps
+use Rattle.wire.specs as wire
+use Rattle.std.contracts {𝓁} as text-copies
+from Rattle.scaling.types use MeanImputer, StandardScaler
+from Rattle.tables.specs use finite_fault, needs
+from Rattle.tables.types use InvalidModel
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌
+from RattleIeee.Float use Float
+from native.Bool use eqb, eqb-eq-true_iff
+from native.List use drop, drop_of_length-le, get_elem?, length
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+all-full : (words : List (Option (List texts.Text))) → specs.Filled words → AllFull words
+all-full [] filled = tt
+all-full (None ∷ words) filled = (tt, all-full words (λ c labels at. filled (suc c) labels at))
+all-full (Some labels ∷ words) filled = (filled 0 labels refl, all-full words (λ c labels at. filled (suc c) labels at))
+
+usable-long : (values : List Float) (numeric : ℕ) → specs.usable values numeric ≡ true → length values ≡ numeric
+usable-long values numeric is = grind only is
+
+steps-fit : (words : List (Option (List texts.Text))) (steps : steps-Steps) → specs.fill_usable (pipelines.learnt steps).0 (specs.plain words) ≡ true
+    → specs.scale_usable (pipelines.learnt steps).1 (specs.plain words) ≡ true → pipelines.Fits (specs.plain words) steps
+steps-fit words steps one two = (fill steps.imputer one, scale steps.scaler two)
+  where
+    fill : (step : Option MeanImputer) → specs.fill_usable (pipelines.fill_numbers step) (specs.plain words) ≡ true → pipelines.FillFits (specs.plain words) step
+    fill None is = tt
+    fill (Some step) is = usable-long step.means (specs.plain words) is
+    scale : (step : Option StandardScaler) → specs.scale_usable (pipelines.scale_numbers step) (specs.plain words) ≡ true → pipelines.ScaleFits (specs.plain words) step
+    scale None is = tt
+    scale (Some step) is = usable-long step.means (specs.plain words) (grind only is)
+
+pub saved-put_text-returns-clause-fits : goal.saved-put_text-returns-clause-fits-goal
+saved-put_text-returns-clause-fits known = ((let same = known.len.ensures.value in let small = known.put_size.ensures.small in subst (λ n. n < 2 ^ 64) same small), test_in known.as_bytes.ensures.is_utf8)
+
+pub saved-impl-Snapshot-for-FittedMixed-M-to_bytes-returns :
+    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.saved-impl-Snapshot-for-FittedMixed-M-to_bytes-returns-goal
+saved-impl-Snapshot-for-FittedMixed-M-to_bytes-returns generics known =
+  let self = known.args.self.now in
+  let schema = self.schema in
+  let own = known.to_bytes.result in
+  let sound = known.ranges.self-schema-invariant.sound in
+  let saves = known.to_bytes.ensures.saved in
+  let is : known.borrow-extend_from_slice.new ≡ 82 ∷ 77 ∷ 67 ∷ 49 ∷ specs.flag schema.ignore_unknown ∷ wire.word (length schema.names)
+          ++ specs.columns_bytes schema.names schema.vocabularies ++ pipelines.flags schema.steps
+          ++ pipelines.learned schema.steps ++ own = grind (auto, append-nil, append_assoc) in
+  let some : 0 < length schema.names = sound.1.0 in
+  let small : length schema.names < 2 ^ 64 = grind only (known.put_size.ensures.small, known.len.ensures.value, known.names.ensures.value) in
+  let columns : specs.ColumnsFit schema.names schema.vocabularies =
+        subst (λ it. specs.ColumnsFit it schema.vocabularies) known.names-2.ensures.value
+          (subst (specs.ColumnsFit known.names-2.result.now) known.vocabularies.ensures.value known.put_columns.ensures.fits) in
+  let kept : pipelines.Kept schema.steps = subst pipelines.Kept known.steps-2.ensures.value known.put_values.ensures.kept in
+  let read = ap specs.next_own is
+        ∙ own-again schema own sound.0 some small columns (all-full schema.vocabularies sound.2)
+            (steps-fit schema.vocabularies schema.steps sound.5 sound.6) kept in
+  let first = firsts-paired schema.names schema.vocabularies sound.0 in
+  let second = seconds-paired schema.names schema.vocabularies sound.0 in
+  let entry = paired schema.names schema.vocabularies in
+  let good : specs.Unsound (specs.firsts entry) (specs.seconds entry) (pipelines.learnt schema.steps) None =
+        subst (λ it. specs.Sound it (specs.seconds entry) (pipelines.learnt schema.steps)) (sym first)
+          (subst (λ it. specs.Sound schema.names it (pipelines.learnt schema.steps)) (sym second) sound) in
+  record {
+    saved = (own, saves, is);
+    again = λ whole.
+      let (none, (model, model-saves, model-loads, model-like, model-takes)) = known.to_bytes.ensures.again whole.0 in
+      let width = specs.spread (specs.seconds entry) in
+      let laid = model-takes width (subst (generics.M-Snapshot.takes self.estimator) (sym (ap specs.spread second)) whole.1) in
+      let same : needs (eqb width width) InvalidModel ≡ None = ap (λ it. needs it InvalidModel) ((eqb-eq-true_iff width width).1 refl) in
+      ( subst (λ it. specs.UnloadedFrom generics.M-Snapshot.saves generics.M-Snapshot.takes generics.M-Snapshot.refuses generics.M-Snapshot.loads it None) (sym read)
+          (inr (tt, good, tt, inr (model, none, (model-saves, model-loads), (width, laid, same))))
+      , ( record { estimator = model; schema = schema }
+        , (own, model-saves, is)
+        , (entry, own, read, first, second, model-loads)
+        , (refl, model-like)
+        , λ width is. is));
+  }

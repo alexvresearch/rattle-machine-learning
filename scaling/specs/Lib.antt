@@ -1,5 +1,6 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌^◌
 from Rattle.scaling.types use MeanImputer, StandardScaler
+from Rattle.tables.specs.Stored use AllKept
 from Rattle.tables.types use Matrix
 use Rattle.numeric.specs as numbers
 from Rattle.numeric.specs use number
@@ -174,9 +175,14 @@ abbrev pub positive_fault : List Float → Option Error
 positive_fault [] = None
 positive_fault (scale ∷ rest) = cond (le scale nought) (Some InvalidModel) (positive_fault rest)
 
+-- Saved numbers that are missing or infinite.
+abbrev pub not_finite : List Float → Option Error
+not_finite cells = elim (finite_fault cells) [ None ↦ None | Some _ ↦ Some InvalidModel ]
+
 abbrev pub scaler_parts_fault : List Float → List Float → Option Error
 scaler_parts_fault means scales =
-    cond (eqb (length means) 0 || not (eqb (length means) (length scales))) (Some InvalidModel) (positive_fault scales)
+    cond (eqb (length means) 0 || not (eqb (length means) (length scales))) (Some InvalidModel)
+      (or_next (not_finite means) (or_next (not_finite scales) (positive_fault scales)))
 
 abbrev pub scale_fault : StandardScaler → Matrix → Option Error
 scale_fault step x =
@@ -203,7 +209,14 @@ imputer_fault x =
       (or_next (means_fault x x.height) (missing_fault (λ j. (known x.values x.width j x.height).0) 0 x.width))
 
 abbrev pub imputer_parts_fault : List Float → Option Error
-imputer_parts_fault means = cond (eqb (length means) 0) (Some InvalidModel) None
+imputer_parts_fault means = cond (eqb (length means) 0) (Some InvalidModel) (not_finite means)
+
+-- What a fitted step is sure to hold.
+abbrev pub FillKept : MeanImputer → Type 0
+FillKept step = AllKept step.means × (imputer_parts_fault step.means ≡ None)
+
+abbrev pub ScaleKept : StandardScaler → Type 0
+ScaleKept step = AllKept step.means × AllKept step.scales × (length step.means ≡ length step.scales) × (scaler_parts_fault step.means step.scales ≡ None)
 
 abbrev pub fill_fault : MeanImputer → Matrix → Option Error
 fill_fault step x =

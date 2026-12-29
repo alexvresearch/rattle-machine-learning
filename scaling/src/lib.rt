@@ -20,6 +20,17 @@ ghost { from std.Logic use ◌↔◌ };
 ghost { from native.List use get_or, length };
 ghost { from std.Path use ◌≡◌ };
 
+fn all_finite(values: &[f64]) -> bool
+    ensures { faults.finite_fault values.now ≡ faults.finite_when result }
+{
+    let mut i = 0usize;
+    while i < values.len() {
+        if !values[i].is_finite() { return false; }
+        i += 1;
+    }
+    true
+}
+
 /// Fold one more row into every column. `count` includes this row.
 fn absorb(means: &mut Vec<f64>, squares: &mut Vec<f64>, row: &[f64], count: usize)
     requires means_fit { length means.old ≡ length row.now }
@@ -108,6 +119,7 @@ pub struct StandardScaler {
     scales: Vec<f64>,
     ghost paired: { length means ≡ length scales },
     ghost wide: { 0 < length means },
+    ghost sound: { specs.scaler_parts_fault means scales ≡ None },
 }
 
 impl StandardScaler {
@@ -137,7 +149,7 @@ impl StandardScaler {
         ensures kept { (it : _) → result ≡ Ok it → (it.means ≡ means) × (it.scales ≡ scales) }
         ensures told { elim result [ Err error ↦ specs.scaler_parts_fault means scales ≡ Some error | Ok _ ↦ specs.scaler_parts_fault means scales ≡ None ] }
     {
-        if means.is_empty() || means.len() != scales.len() {
+        if means.is_empty() || means.len() != scales.len() || !all_finite(&means) || !all_finite(&scales) {
             return Err(Error::InvalidModel);
         }
         let mut i = 0usize;
@@ -151,7 +163,8 @@ impl StandardScaler {
     }
 
     pub fn means(&self) -> &[f64]
-        ensures { result.now ≡ self.now.means }
+        ensures value { result.now ≡ self.now.means }
+        ensures kept { specs.ScaleKept self.now }
     { &self.means }
 
     pub fn scales(&self) -> &[f64]
@@ -233,6 +246,7 @@ fn learn(counts: &mut Vec<usize>, means: &mut Vec<f64>, row: &[f64], limit: usiz
 pub struct MeanImputer {
     means: Vec<f64>,
     ghost wide: { 0 < length means },
+    ghost sound: { specs.imputer_parts_fault means ≡ None },
 }
 
 impl MeanImputer {
@@ -272,14 +286,15 @@ impl MeanImputer {
         ensures kept { (it : _) → result ≡ Ok it → it.means ≡ means }
         ensures told { elim result [ Err error ↦ specs.imputer_parts_fault means ≡ Some error | Ok _ ↦ specs.imputer_parts_fault means ≡ None ] }
     {
-        if means.is_empty() {
+        if means.is_empty() || !all_finite(&means) {
             return Err(Error::InvalidModel);
         }
         Ok(MeanImputer { means })
     }
 
     pub fn means(&self) -> &[f64]
-        ensures { result.now ≡ self.now.means }
+        ensures value { result.now ≡ self.now.means }
+        ensures kept { specs.FillKept self.now }
     { &self.means }
 
     pub fn transform(&self, x: &Matrix) -> Result<Matrix, Error>

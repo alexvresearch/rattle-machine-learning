@@ -1,0 +1,195 @@
+-- A fitted clustering is sound, and its bytes load as the same clustering.
+from RattleGenerated.Prelude use None, Option, Some, ThisTarget
+mod Sound {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.cluster_models.crate.needs {𝓁} as goal
+use Rattle.cluster_models.specs as specs
+from Rattle.cluster_models.specs.Again use model-again
+use Rattle.numeric.specs as numbers
+from Rattle.numeric.specs.Finite use add-left, add-right, mul-right, not-below, number-finite, sub-right
+from Rattle.numeric.specs.Signs use Unsigned, add-unsigned, square-unsigned
+use Rattle.tables.specs as faults
+use Rattle.wire.specs as wire
+from Rattle.tables.specs.Stored use Kept, kept-of
+from Rattle.tables.types use Error
+from Rattle.tables.types.Error use NonFinite
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleIeee.Arithmetic use add, mul, sub
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64, fin, inf, is_sign_negative, nan
+from native.List use drop, drop-drop, get_or, length, length-drop, length-take_of_le, take
+from native.Nat use mul-le-mul_right
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- ---- A finite sum of squares has finite parts
+
+squares-start : (total : Float) (a b : List Float) → is_finite (numbers.squares total a b) ≡ true → is_finite total ≡ true
+squares-start total [] b fine = fine
+squares-start total (_ ∷ _) [] fine = fine
+squares-start total (a ∷ rest) (b ∷ more) fine =
+  let gap = sub binary64 (numbers.number a) (numbers.number b) in
+  add-left total (mul binary64 gap gap) (squares-start (add binary64 total (mul binary64 gap gap)) rest more fine)
+
+squares-ends : (total : Float) (a b : List Float) → length a ≡ length b → is_finite (numbers.squares total a b) ≡ true → faults.finite_fault b ≡ None
+squares-ends total [] [] same fine = refl
+squares-ends total [] (_ ∷ _) same fine = absurd (omega only same)
+squares-ends total (_ ∷ _) [] same fine = absurd (omega only same)
+squares-ends total (a ∷ rest) (b ∷ more) same fine =
+  let gap = sub binary64 (numbers.number a) (numbers.number b) in
+  let next = add binary64 total (mul binary64 gap gap) in
+  let here : is_finite b ≡ true =
+        sym (number-finite b) ∙ sub-right (numbers.number a) (numbers.number b)
+          (mul-right gap gap (add-right total (mul binary64 gap gap) (squares-start next rest more fine))) in
+  ap (λ it. cond it (faults.finite_fault more) (Some NonFinite)) here ∙ squares-ends next rest more (omega only same) fine
+
+squares-unsigned : (total : Float) (a b : List Float) → Unsigned total → Unsigned (numbers.squares total a b)
+squares-unsigned total [] b plus = plus
+squares-unsigned total (_ ∷ _) [] plus = plus
+squares-unsigned total (a ∷ rest) (b ∷ more) plus =
+  let gap = sub binary64 (numbers.number a) (numbers.number b) in
+  squares-unsigned (add binary64 total (mul binary64 gap gap)) rest more
+    (add-unsigned total (mul binary64 gap gap) plus (square-unsigned gap))
+
+cost-unsigned : (width : ℕ) (table centers : List Float) (labels : List ℕ) (n : ℕ) → Unsigned (specs.cost width table centers labels n)
+cost-unsigned width table centers labels zero = refl
+cost-unsigned width table centers labels (suc n) =
+  let row = numbers.row_of width table n in
+  add-unsigned (specs.cost width table centers labels n) (numbers.distance row centers (get_or labels n 0))
+    (cost-unsigned width table centers labels n)
+    (squares-unsigned numbers.zero row (take (length row) (drop (get_or labels n 0 * length row) centers)) refl)
+
+-- ---- Centers that moved by a finite distance are finite
+
+quiet-row : (value : Float) → specs.near_fault value ≡ None → is_finite value ≡ true
+quiet-row value is = go (is_finite value) is
+  where
+    go : (fine : Bool) → faults.needs fine NonFinite ≡ None → fine ≡ true
+    go true is = refl
+    go false is = absurd (grind only is)
+
+first-at : (each : ℕ → Option Error) (from count i : ℕ) → faults.first_fault each from count ≡ None → i < count → each (from + i) ≡ None
+first-at each from zero i is less = absurd (omega only less)
+first-at each from (suc count) i is less = go (each from) refl is i less (λ rest i less. first-at each (suc from) count i rest less)
+  where
+    go : (first : Option Error) → each from ≡ first → faults.or_next first (faults.first_fault each (suc from) count) ≡ None
+        → (i : ℕ) → i < suc count → (faults.first_fault each (suc from) count ≡ None → (i : ℕ) → i < count → each (suc from + i) ≡ None)
+        → each (from + i) ≡ None
+    go (Some _) same is i less more = absurd (grind only is)
+    go None same is zero less more = ap each (let same : from + 0 ≡ from = omega in same) ∙ same
+    go None same is (suc i) less more = ap each (let same : from + suc i ≡ suc from + i = omega in same) ∙ more is i (omega only less)
+
+joined-fine : (n : ℕ) (cells : List Float) → faults.finite_fault (take n cells) ≡ None → faults.finite_fault (drop n cells) ≡ None → faults.finite_fault cells ≡ None
+joined-fine zero cells one two = two
+joined-fine (suc n) [] one two = refl
+joined-fine (suc n) (first ∷ rest) one two = go (is_finite first) refl one (λ more. joined-fine n rest more two)
+  where
+    go : (fine : Bool) → is_finite first ≡ fine → cond fine (faults.finite_fault (take n rest)) (Some NonFinite) ≡ None
+        → (faults.finite_fault (take n rest) ≡ None → faults.finite_fault rest ≡ None) → faults.finite_fault (first ∷ rest) ≡ None
+    go true is one more = ap (λ it. cond it (faults.finite_fault rest) (Some NonFinite)) is ∙ more one
+    go false is one more = absurd (grind only one)
+
+rows-fine : (k width : ℕ) (cells : List Float) → length cells ≡ k * width
+    → ((c : ℕ) → c < k → faults.finite_fault (numbers.row_of width cells c) ≡ None) → faults.finite_fault cells ≡ None
+rows-fine zero width [] long each = refl
+rows-fine zero width (_ ∷ _) long each = absurd (grind only long)
+rows-fine (suc k) width cells long each =
+  let first : faults.finite_fault (take width cells) ≡ None =
+        ap (λ n. faults.finite_fault (take width (drop n cells))) (let same : 0 ≡ 0 * width = grind in same) ∙ each 0 omega in
+  let shorter : length (drop width cells) ≡ k * width =
+        let cut = length-drop width cells in let more : suc k * width ≡ width + k * width = grind in omega only (cut, more, long) in
+  joined-fine width cells first (rows-fine k width (drop width cells) shorter (λ c less.
+    ap (λ it. faults.finite_fault (take width it))
+        (drop-drop (c * width) width cells ∙ ap (λ n. drop n cells) (let same : width + c * width ≡ suc c * width = grind in same))
+      ∙ each (suc c) (omega only less)))
+
+-- ---- A finished run
+
+number-lt : (x : Float) → lt x numbers.zero ≡ lt (numbers.number x) numbers.zero
+number-lt (fin _ _ _) = refl
+number-lt (inf _) = refl
+number-lt (nan _ _ _) = refl
+
+moved-fine : (k width : ℕ) (before after : List Float) → length before ≡ k * width → length after ≡ k * width → specs.shift_fault width k before after ≡ None
+    → faults.finite_fault after ≡ None
+moved-fine k width before after one two quiet = rows-fine k width after two (λ c less.
+    squares-ends numbers.zero (numbers.row_of width before c) (numbers.row_of width after c)
+      (row-long k width before c one less ∙ sym (row-long k width after c two less))
+      (quiet-row (numbers.squared (numbers.row_of width before c) (numbers.row_of width after c)) (subst (λ n. specs.near_fault (numbers.squared (numbers.row_of width before n) (numbers.row_of width after n)) ≡ None)
+        (let same : 0 + c ≡ c = omega in same)
+        (first-at (λ c. specs.near_fault (numbers.squared (numbers.row_of width before c) (numbers.row_of width after c))) 0 k c quiet less))))
+  where
+    row-long : (k width : ℕ) (cells : List Float) (c : ℕ) → length cells ≡ k * width → c < k → length (numbers.row_of width cells c) ≡ width
+    row-long k width cells c long less =
+      let wide = mul-le-mul_right width less in
+      let rest = length-drop (c * width) cells in
+      length-take_of_le width (drop (c * width) cells) (grind only (wide, rest, long))
+
+walked-long : (width : ℕ) (table : List Float) (rows k : ℕ) (tolerance : Float) (start : List Float) (n : ℕ) (centers : List Float) (settled : Bool)
+    → length start ≡ k * width → specs.Walked width table rows k tolerance start n centers settled → length centers ≡ k * width
+walked-long width table rows k tolerance start zero centers settled long walk = ap length walk.0 ∙ long
+walked-long width table rows k tolerance start (suc n) centers settled long (before, walk, round, still) = round.1.0
+
+walked-fine : (width : ℕ) (table : List Float) (rows k : ℕ) (tolerance : Float) (start : List Float) (n : ℕ) (centers : List Float) (settled : Bool)
+    → length start ≡ k * width → 0 < n → specs.Walked width table rows k tolerance start n centers settled → faults.finite_fault centers ≡ None
+walked-fine width table rows k tolerance start zero centers settled long some walk = absurd (omega only some)
+walked-fine width table rows k tolerance start (suc n) centers settled long some (before, walk, round, still) =
+    moved-fine k width before centers (walked-long width table rows k tolerance start n before false long walk) round.1.0 round.3
+
+walked-some : (width : ℕ) (table : List Float) (rows k : ℕ) (tolerance : Float) (start : List Float) (n : ℕ) (centers : List Float) (settled : Bool)
+    → specs.Walked width table rows k tolerance start n centers settled → settled ≡ true → 0 < n
+walked-some width table rows k tolerance start zero centers settled walk is = absurd (grind only (walk.1, is))
+walked-some width table rows k tolerance start (suc n) centers settled walk is = omega
+
+pub impl-KMeans-run-invariant_of-result : goal.impl-KMeans-run-invariant_of-result-goal
+impl-KMeans-run-invariant_of-result known =
+    let x = known.args.x.now in
+    let self = known.args.self.now in
+    let run = known.loop-iterations.invariant in
+    let pair = known.in_ok-labels-2.field-0 in
+    let centers = known.loop-iterations.centers in
+    let rounds = known.loop-iterations.iterations in
+    let settled = known.loop-iterations.converged in
+    let start = known.args.initial.values in
+    let start-long : length start ≡ self.k * x.width =
+          sym known.ranges.initial-invariant.shape ∙ ap₂ (λ a b. a * b) known.requires.each known.requires.wide in
+    let tried = known.requires.tries in
+    let some : 0 < rounds = elim known.not-then-iterations-max_iter.branch [
+          | inl way ↦ omega only (way.if-iterations-max_iter.is, tried)
+          | inr way ↦ walked-some x.width x.values x.height self.k self.tol start rounds centers.values settled run.walked way.if-not-converged.is
+        ] in
+    let long = known.assign-labels-2.ensures.long pair known.in_ok-labels-2.is in
+    let few = known.requires.few in
+    let fine : is_finite known.plain-inertia.result ≡ true = grind only (known.is_finite.ensures.value, known.if-not-is_finite.is) in
+    let total = known.loop-i.invariant.total in
+    let above : lt known.plain-inertia.result numbers.zero ≡ false = number-lt known.plain-inertia.result ∙ not-below (numbers.number known.plain-inertia.result)
+          (ap is_sign_negative (known.plain-inertia.ensures.value ∙ total)
+            ∙ cost-unsigned x.width x.values centers.values pair.0 known.loop-i.i) in
+    record {
+      some = grind only (run.tall, known.requires.some);
+      named = known.assign-labels-2.ensures.named pair known.in_ok-labels-2.is;
+      sound = (some, omega only (long, few, run.tall), above,
+        walked-fine x.width x.values x.height self.k self.tol start rounds centers.values settled start-long some run.walked, fine);
+    }
+
+pub saved-impl-Snapshot-for-KMeansModel-to_bytes-returns : goal.saved-impl-Snapshot-for-KMeansModel-to_bytes-returns-goal
+saved-impl-Snapshot-for-KMeansModel-to_bytes-returns known =
+    let self = known.args.self.now in
+    let holds = known.ranges.self-invariant in
+    let table = known.ranges.self-centers-invariant in
+    let saves : known.borrow-sizes.new ≡ specs.saved self = grind (auto, append-nil, append_assoc) in
+    let read = ap specs.decoded saves ∙ model-again self holds.some table.wide table.shape table.checked holds.named holds.sound
+          (known.«data».ensures.kept holds.sound.3) (known.ranges.self-inertia.0, holds.sound.4)
+          (grind only (known.put_size.ensures.small, known.rows.ensures.value))
+          (grind only (known.put_size-2.ensures.small, known.cols.ensures.value))
+          (grind only (known.put_size-3.ensures.small, known.len.ensures.value))
+          known.put_size-4.ensures.small in
+    record {
+      saved = saves;
+      again = λ _.
+        ( ap (λ it. specs.whole (wire.and_then it (λ it. Some it.1))) read
+        , (self, saves, read, refl, λ width is. is));
+    }

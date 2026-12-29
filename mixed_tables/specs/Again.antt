@@ -1,0 +1,163 @@
+-- A saved schema is read back as the same schema.
+mod Again where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Text.Str use is_utf8
+use Rattle.counting.specs as texts
+use Rattle.mixed_tables.specs as specs
+from Rattle.mixed_tables.types use schema-MixedSchema
+use Rattle.pipelines.specs as pipelines
+from Rattle.pipelines.specs.Again use steps-again
+from Rattle.pipelines.types use steps-Steps
+from Rattle.tables.specs use finite_fault
+use Rattle.wire.specs as wire
+from Rattle.wire.specs.Again use exact-again, size-again
+from RattleGenerated.Prelude use None, Option, Some, ⊤
+from RattleIeee.Float use Float
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from native.List use drop, length, length-append, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], append_assoc, ◌∷◌, ◌++◌
+from std.Path use ap, ap₂, refl, sym, ◌≡◌, ◌∙◌
+
+taken : (text rest : List ℕ) → take (length text) (text ++ rest) ≡ text
+taken [] rest = refl
+taken (first ∷ text) rest = ap (λ it. first ∷ it) (taken text rest)
+
+dropped : (text rest : List ℕ) → drop (length text) (text ++ rest) ≡ rest
+dropped [] rest = refl
+dropped (first ∷ text) rest = dropped text rest
+
+pub text-again : (text rest : List ℕ) → specs.TextFits text → specs.next_text (specs.text_bytes text ++ rest) ≡ Some (text, rest)
+text-again text rest fits =
+    let room : ltb (length (text ++ rest)) (length text) ≡ false = let long = length-append text rest in grind only (long) in
+    ap specs.next_text (append_assoc (wire.word (length text)) text rest)
+      ∙ ap (λ it. wire.and_then it cut) (size-again (length text) (text ++ rest) fits.0)
+      ∙ ap (λ short. cond {A = wire.Parsed texts.Text} short None (cond {A = wire.Parsed texts.Text} (is_utf8 (take (length text) (text ++ rest)))
+            (Some (take (length text) (text ++ rest), drop (length text) (text ++ rest))) None)) room
+      ∙ ap₂ (λ a b. cond {A = wire.Parsed texts.Text} (is_utf8 a) (Some (a, b)) None) (taken text rest) (dropped text rest)
+      ∙ ap (λ fine. cond {A = wire.Parsed texts.Text} fine (Some (text, rest)) None) fits.1
+  where
+    cut : ℕ × List ℕ → wire.Parsed texts.Text
+    cut size = cond (ltb (length size.1) size.0) None
+        (cond (is_utf8 (take size.0 size.1)) (Some (take size.0 size.1, drop size.0 size.1)) None)
+
+pub texts-again : (labels : List texts.Text) (rest : List ℕ) → specs.AllTexts labels
+    → wire.next_many specs.next_text (length labels) (specs.texts_bytes labels ++ rest) ≡ Some (labels, rest)
+texts-again [] rest fits = refl
+texts-again (first ∷ more) rest fits =
+    ap (wire.next_many specs.next_text (suc (length more))) (append_assoc (specs.text_bytes first) (specs.texts_bytes more) rest)
+      ∙ ap (λ it. wire.and_then it (λ first. wire.and_then (wire.next_many specs.next_text (length more) first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1))))
+          (text-again first (specs.texts_bytes more ++ rest) fits.0)
+      ∙ ap (λ it. wire.and_then it (λ rest. Some (first ∷ rest.0, rest.1))) (texts-again more rest fits.1)
+
+-- A label list that is there isn't empty.
+abbrev pub Full : Option (List texts.Text) → Type 0
+Full None = ⊤
+Full (Some labels) = 0 < length labels
+
+vocabulary-again : (word : Option (List texts.Text)) (rest : List ℕ) → specs.WordFits word → Full word
+    → specs.next_vocabulary (specs.vocabulary_bytes word ++ rest) ≡ Some (word, rest)
+vocabulary-again None rest fits full = ap (λ it. wire.and_then it read) (size-again 0 rest omega)
+  where
+    read : ℕ × List ℕ → wire.Parsed (Option (List texts.Text))
+    read count = cond (eqb count.0 0) (Some (None, count.1))
+        (wire.and_then (wire.next_many specs.next_text count.0 count.1) (λ labels. Some (Some labels.0, labels.1)))
+vocabulary-again (Some labels) rest fits full =
+    ap specs.next_vocabulary (append_assoc (wire.word (length labels)) (specs.texts_bytes labels) rest)
+      ∙ ap (λ it. wire.and_then it read) (size-again (length labels) (specs.texts_bytes labels ++ rest) fits.0)
+      ∙ ap (λ none. cond none (Some (None, specs.texts_bytes labels ++ rest))
+          (wire.and_then (wire.next_many specs.next_text (length labels) (specs.texts_bytes labels ++ rest)) (λ labels. Some (Some labels.0, labels.1)))) (some (length labels) full)
+      ∙ ap (λ it. wire.and_then it (λ labels. Some (Some labels.0, labels.1))) (texts-again labels rest fits.1)
+  where
+    read : ℕ × List ℕ → wire.Parsed (Option (List texts.Text))
+    read count = cond (eqb count.0 0) (Some (None, count.1))
+        (wire.and_then (wire.next_many specs.next_text count.0 count.1) (λ labels. Some (Some labels.0, labels.1)))
+    some : (n : ℕ) → 0 < n → eqb n 0 ≡ false
+    some zero full = absurd (omega only full)
+    some (suc n) full = grind
+
+abbrev pub AllFull : List (Option (List texts.Text)) → Type 0
+AllFull [] = ⊤
+AllFull (word ∷ words) = Full word × AllFull words
+
+abbrev pub paired : List texts.Text → List (Option (List texts.Text)) → List specs.Named-column
+paired (name ∷ names) (word ∷ words) = (name, word) ∷ paired names words
+paired _ _ = []
+
+pub firsts-paired : (names : List texts.Text) (words : List (Option (List texts.Text))) → length names ≡ length words → specs.firsts (paired names words) ≡ names
+firsts-paired [] [] same = refl
+firsts-paired [] (_ ∷ _) same = refl
+firsts-paired (_ ∷ _) [] same = absurd (omega only same)
+firsts-paired (name ∷ names) (word ∷ words) same = ap (λ it. name ∷ it) (firsts-paired names words (omega only same))
+
+pub seconds-paired : (names : List texts.Text) (words : List (Option (List texts.Text))) → length names ≡ length words → specs.seconds (paired names words) ≡ words
+seconds-paired [] [] same = refl
+seconds-paired [] (_ ∷ _) same = absurd (omega only same)
+seconds-paired (_ ∷ _) [] same = refl
+seconds-paired (name ∷ names) (word ∷ words) same = ap (λ it. word ∷ it) (seconds-paired names words (omega only same))
+
+columns-again : (names : List texts.Text) (words : List (Option (List texts.Text))) (rest : List ℕ) → length names ≡ length words
+    → specs.ColumnsFit names words → AllFull words
+    → wire.next_many specs.next_column (length names) (specs.columns_bytes names words ++ rest) ≡ Some (paired names words, rest)
+columns-again [] [] rest same fits full = refl
+columns-again [] (_ ∷ _) rest same fits full = absurd (omega only same)
+columns-again (_ ∷ _) [] rest same fits full = absurd (omega only same)
+columns-again (name ∷ names) (word ∷ words) rest same fits full =
+    let more = specs.columns_bytes names words ++ rest in
+    ap (wire.next_many specs.next_column (suc (length names)))
+        (shuffle (specs.text_bytes name) (specs.vocabulary_bytes word) (specs.columns_bytes names words) rest)
+      ∙ ap (λ it. wire.and_then (wire.and_then it column) (then (length names))) (text-again name (specs.vocabulary_bytes word ++ more) fits.0)
+      ∙ ap (λ it. wire.and_then (wire.and_then it (λ word. Some ((name, word.0), word.1))) (then (length names))) (vocabulary-again word more fits.1 full.0)
+      ∙ ap (λ it. wire.and_then it (λ rest. Some ((name, word) ∷ rest.0, rest.1))) (columns-again names words rest (omega only same) fits.2 full.1)
+  where
+    shuffle : (a b c rest : List ℕ) → a ++ b ++ c ++ rest ≡ a ++ (b ++ (c ++ rest))
+    shuffle a b c rest = grind only (append_assoc)
+    column : texts.Text × List ℕ → wire.Parsed specs.Named-column
+    column name = wire.and_then (specs.next_vocabulary name.1) (λ word. Some ((name.0, word.0), word.1))
+    then : ℕ → specs.Named-column × List ℕ → wire.Parsed (List specs.Named-column)
+    then n first = wire.and_then (wire.next_many specs.next_column n first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1))
+
+ignores : (flag : Bool) → (pipelines.flag_fine (specs.flag flag) ≡ true) × (eqb (specs.flag flag) 1 ≡ flag)
+ignores false = (refl, refl)
+ignores true = (refl, refl)
+
+-- Everything that comes before the model's own bytes.
+pub own-again : (schema : schema-MixedSchema) (own : List ℕ) → length schema.names ≡ length schema.vocabularies → 0 < length schema.names
+    → length schema.names < 2 ^ 64 → specs.ColumnsFit schema.names schema.vocabularies → AllFull schema.vocabularies
+    → pipelines.Fits (specs.plain schema.vocabularies) schema.steps → pipelines.Kept schema.steps
+    → specs.next_own (82 ∷ 77 ∷ 67 ∷ 49 ∷ specs.flag schema.ignore_unknown ∷ wire.word (length schema.names)
+          ++ specs.columns_bytes schema.names schema.vocabularies ++ pipelines.flags schema.steps
+          ++ pipelines.learned schema.steps ++ own)
+        ≡ Some ((pipelines.learnt schema.steps, schema.ignore_unknown, paired schema.names schema.vocabularies), own)
+own-again schema own same some small fits full steps-fit kept =
+    let names = schema.names in
+    let words = schema.vocabularies in
+    let steps = schema.steps in
+    let flag = specs.flag schema.ignore_unknown in
+    let columns = paired names words in
+    let after = pipelines.learned steps ++ own in
+    let tail = specs.columns_bytes names words ++ (pipelines.flags steps ++ after) in
+    let head : specs.next_heading (82 ∷ 77 ∷ 67 ∷ 49 ∷ flag ∷ wire.word (length names) ++ tail) ≡ Some ((flag, length names), tail) =
+          ap (λ it. wire.and_then it headed) (exact-again (82 ∷ 77 ∷ 67 ∷ 49 ∷ []) (flag ∷ wire.word (length names) ++ tail))
+            ∙ ap (λ fine. cond fine (wire.and_then (wire.next_size (wire.word (length names) ++ tail)) (counted flag)) None) (ignores schema.ignore_unknown).0
+            ∙ ap (λ it. wire.and_then it (counted flag)) (size-again (length names) tail small)
+            ∙ ap (λ none. cond none None (Some ((flag, length names), tail))) (filled (length names) some) in
+    ap (λ it. specs.next_own (82 ∷ 77 ∷ 67 ∷ 49 ∷ flag ∷ it))
+        (shuffle (wire.word (length names)) (specs.columns_bytes names words) (pipelines.flags steps) (pipelines.learned steps) own)
+      ∙ ap (λ it. wire.and_then it (λ start. wire.and_then (wire.next_many specs.next_column start.0.1 start.1) (specs.next_rest start.0.0))) head
+      ∙ ap (λ it. wire.and_then it (specs.next_rest flag)) (columns-again names words (pipelines.flags steps ++ after) same fits full)
+      ∙ ap (λ words. wire.and_then (pipelines.next_steps (specs.plain words) (pipelines.flag steps.imputer) (pipelines.flag steps.scaler) after)
+            (λ steps. Some ((steps.0, eqb flag 1, columns), steps.1))) (seconds-paired names words same)
+      ∙ ap (λ it. wire.and_then it (λ steps. Some ((steps.0, eqb flag 1, columns), steps.1))) (steps-again (specs.plain words) steps own steps-fit kept)
+      ∙ ap (λ ignore. Some ((pipelines.learnt steps, ignore, columns), own)) (ignores schema.ignore_unknown).1
+  where
+    shuffle : (a b c d rest : List ℕ) → a ++ b ++ c ++ d ++ rest ≡ a ++ (b ++ (c ++ (d ++ rest)))
+    shuffle a b c d rest = grind only (append_assoc)
+    counted : ℕ → ℕ × List ℕ → wire.Parsed (ℕ × ℕ)
+    counted ignore cols = cond (eqb cols.0 0) None (Some ((ignore, cols.0), cols.1))
+    headed : List ℕ → wire.Parsed (ℕ × ℕ)
+    headed left = wire.and_then (wire.next_byte left) (λ ignore.
+        cond (pipelines.flag_fine ignore.0) (wire.and_then (wire.next_size ignore.1) (counted ignore.0)) None)
+    filled : (n : ℕ) → 0 < n → eqb n 0 ≡ false
+    filled zero some = absurd (omega only some)
+    filled (suc n) some = grind

@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+- [Saved models load again](API.md#persistence), as the same model. This is
+  proved for linear, clustering and neighbor models, and for numeric and
+  mixed pipelines around them. Trees and forests are next.
+
+- `StandardScaler::from_parts` and `MeanImputer::from_parts` refuse
+  missing and infinite numbers.
+
 - [Fit ridge and logistic regression on sparse rows](API.md#fit-sparse-rows)
   with `SparseRidge` and `LogisticRegression::fit_sparse`.
   `MixedSchema::sparse_rows` turns named columns into those rows. Neither

@@ -1,0 +1,207 @@
+-- What a scaler or an imputer learns are finite numbers, and scales are above zero.
+from RattleGenerated.Prelude use None, Option, Some, ThisTarget
+mod Sound {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.scaling.crate.needs {𝓁} as goal
+use Rattle.scaling.specs as specs
+use Rattle.numeric.specs as numbers
+use Rattle.tables.specs as faults
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.numeric.specs.Finite use add-right, div-left, mul-right, number-finite, sqrt-above, sqrt-in, sub-right
+from Rattle.tables.specs.Faults use cells-finite
+from Rattle.tables.specs.Stored use kept-of
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use InvalidModel, NonFinite
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌<◌
+from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
+from RattleIeee.Compare use eq, le, lt
+from RattleIeee.Float use Float, binary64, fin, inf, nan
+from native.Bool use eqb, eqb-eq-true_iff
+from native.List use drop, get_or, length
+from std.Bool use Bool, cond, false, not, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub all_finite-returns-then-not-is_finite : goal.all_finite-returns-then-not-is_finite-goal
+all_finite-returns-then-not-is_finite known =
+  let i = known.loop-i.i in
+  let values = known.args.values.now in
+  sym known.loop-i.invariant ∙ ap faults.finite_fault (drop_next values i known.element-values.is)
+    ∙ ap (λ it. cond it (faults.finite_fault (drop (i + 1) values)) (Some NonFinite))
+        (sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is)
+
+-- ---- From each number to the whole list
+
+fine-clear : (cells : List Float) → ((j : ℕ) → j < length cells → is_finite (get_or cells j numbers.zero) ≡ true) → faults.finite_fault cells ≡ None
+fine-clear [] each = refl
+fine-clear (first ∷ rest) each =
+  ap (λ it. cond it (faults.finite_fault rest) (Some NonFinite)) (each 0 omega)
+    ∙ fine-clear rest (λ j less. each (suc j) (omega only less))
+
+at-clear : (cells : List Float) → faults.finite_fault cells ≡ None → (j : ℕ) → j < length cells → is_finite (get_or cells j numbers.zero) ≡ true
+at-clear [] fine j less = absurd (omega only less)
+at-clear (first ∷ rest) fine zero less = grind only fine
+at-clear (first ∷ rest) fine (suc j) less =
+  let more : faults.finite_fault rest ≡ None = grind only fine in at-clear rest more j (omega only less)
+
+above-clear : (scales : List Float) → ((j : ℕ) → j < length scales → le (get_or scales j numbers.zero) numbers.zero ≡ false) → specs.positive_fault scales ≡ None
+above-clear [] each = refl
+above-clear (first ∷ rest) each =
+  ap (λ it. cond it (Some InvalidModel) (specs.positive_fault rest)) (each 0 omega)
+    ∙ above-clear rest (λ j less. each (suc j) (omega only less))
+
+-- ---- One column
+
+mean-fine : (count : ℕ) (value : Float) (before : Float × Float) → is_finite (specs.step count value before).1 ≡ true
+  → is_finite (specs.step count value before).0 ≡ true
+mean-fine count value (mean, square) fine =
+  let gap = sub binary64 (numbers.number value) mean in
+  let moved = add binary64 mean (div binary64 gap (specs.float count)) in
+  let left = sub binary64 (numbers.number value) moved in
+  sub-right (numbers.number value) moved (mul-right gap left (add-right square (mul binary64 gap left) fine))
+
+mean-clear : (table : List Float) (width column rows : ℕ) → is_finite (specs.running table width column rows).1 ≡ true
+  → is_finite (specs.running table width column rows).0 ≡ true
+mean-clear table width column zero fine = refl
+mean-clear table width column (suc rows) fine =
+  mean-fine (suc rows) (specs.cell table width rows column) (specs.running table width column rows) fine
+
+root-of : (rows : ℕ) (square : Float) → Float
+root-of rows square = sqrt binary64 (div binary64 (numbers.number square) (specs.float rows))
+
+root-fine : (rows : ℕ) (square : Float) → is_finite (specs.deviation rows square) ≡ true → is_finite (root-of rows square) ≡ true
+unfolding root-of
+root-fine rows square fine = pick (root-of rows square) fine
+  where
+    pick : (root : Float) → is_finite (cond (eq root numbers.zero) (specs.float 1) root) ≡ true → is_finite root ≡ true
+    pick (fin _ _ _) fine = refl
+    pick (inf _) fine = fine
+    pick (nan _ _ _) fine = fine
+
+square-fine : (rows : ℕ) (square : Float) → is_finite (specs.deviation rows square) ≡ true → is_finite square ≡ true
+unfolding root-of
+square-fine rows square fine =
+  sym (number-finite square)
+    ∙ div-left (numbers.number square) (specs.float rows) (sqrt-in (div binary64 (numbers.number square) (specs.float rows)) (root-fine rows square fine))
+
+scale-above : (rows : ℕ) (square : Float) → is_finite (specs.deviation rows square) ≡ true → le (specs.deviation rows square) numbers.zero ≡ false
+unfolding root-of
+scale-above rows square fine =
+  pick (root-of rows square) (sqrt-above (div binary64 (numbers.number square) (specs.float rows)) (root-fine rows square fine))
+  where
+    pick : (root : Float) → lt root numbers.zero ≡ false → le (cond (eq root numbers.zero) (specs.float 1) root) numbers.zero ≡ false
+    pick root under = go (eq root numbers.zero) refl
+      where
+        go : (none : Bool) → eq root numbers.zero ≡ none → le (cond none (specs.float 1) root) numbers.zero ≡ false
+        go true is = refl
+        go false is = ap₂ (λ a b. a || b) under is
+
+number-le : (x : Float) → le (numbers.number x) numbers.zero ≡ le x numbers.zero
+number-le (fin _ _ _) = refl
+number-le (inf _) = refl
+number-le (nan _ _ _) = refl
+
+-- ---- The whole scaler and imputer
+
+no-width : (n : ℕ) → 0 < n → eqb n 0 ≡ false
+no-width zero some = absurd (omega only some)
+no-width (suc n) some = grind
+
+scaler-sound : (means scales : List Float) → 0 < length means → length means ≡ length scales → faults.finite_fault means ≡ None
+  → faults.finite_fault scales ≡ None → specs.positive_fault scales ≡ None → specs.scaler_parts_fault means scales ≡ None
+scaler-sound means scales some same means-fine scales-fine above =
+  let first = no-width (length means) some in
+  let second : eqb (length means) (length scales) ≡ true = (eqb-eq-true_iff (length means) (length scales)).1 same in
+  grind only (first, second, means-fine, scales-fine, above)
+
+pub impl-StandardScaler-fit-invariant_of-result : goal.impl-StandardScaler-fit-invariant_of-result-goal
+impl-StandardScaler-fit-invariant_of-result known =
+  let x = known.args.x.now in
+  let means = known.spread-means.result.0 in
+  let squares = known.spread-means.result.1 in
+  let scales = known.in-Some.field-0 in
+  let rows = known.rows-2.result in
+  let cells = known.deviations-scales.ensures.kept scales known.in-Some.is in
+  let clear : faults.finite_fault (faults.mapped (λ _ value. specs.deviation rows value) 0 squares) ≡ None =
+        ap (λ it. faults.finite_fault (faults.mapped (λ _ value. specs.deviation rows value) 0 it)) (sym known.deref.ensures.value)
+          ∙ known.deviations-scales.ensures.told ∙ ap (λ it. elim it [ None ↦ specs.unfinite | Some _ ↦ None ]) known.in-Some.is in
+  let sum-is : known.deref.result.now ≡ squares = known.deref.ensures.value in
+  let long : length scales ≡ length squares = cells.0 ∙ ap length sum-is in
+  let means-long = known.spread-means.ensures.means_long in
+  let squares-long = known.spread-means.ensures.squares_long in
+  let scale-is : (j : ℕ) → j < length scales → numbers.number (get_or scales j numbers.zero) ≡ specs.deviation rows (get_or squares j numbers.zero) =
+        λ j less. cells.1 j (omega only (less, cells.0)) ∙ ap (λ it. specs.deviation rows (get_or it j numbers.zero)) sum-is in
+  let scales-fine : faults.finite_fault scales ≡ None =
+        cells-finite (λ _ value. specs.deviation rows value) numbers.zero 0 scales squares long
+          (λ j less. scale-is j (omega only (less, long))) ∙ clear in
+  let fine-at : (j : ℕ) → j < length scales → is_finite (specs.deviation rows (get_or squares j numbers.zero)) ≡ true =
+        λ j less. ap is_finite (sym (scale-is j less)) ∙ number-finite (get_or scales j numbers.zero) ∙ at-clear scales scales-fine j less in
+  let above = above-clear scales (λ j less.
+        sym (number-le (get_or scales j numbers.zero)) ∙ ap (λ it. le it numbers.zero) (scale-is j less)
+          ∙ scale-above rows (get_or squares j numbers.zero) (fine-at j less)) in
+  let means-fine = fine-clear means (λ j less.
+        let below : j < x.width = omega only (less, means-long) in
+        let run = known.spread-means.ensures.runs j below in
+        let square : is_finite (specs.running x.values x.width j x.height).1 ≡ true =
+              ap (λ it. is_finite it.1) (sym run) ∙ number-finite (get_or squares j numbers.zero)
+                ∙ square-fine rows (get_or squares j numbers.zero) (fine-at j (omega only (below, long, squares-long))) in
+        sym (number-finite (get_or means j numbers.zero)) ∙ ap (λ it. is_finite it.0) run ∙ mean-clear x.values x.width j x.height square) in
+  let wide = known.ranges.x-invariant.wide in
+  let some : 0 < length means = omega only (wide, means-long) in
+  let same : length means ≡ length scales = means-long ∙ sym squares-long ∙ sym long in
+  record {
+    paired = same;
+    wide = some;
+    sound = scaler-sound means scales some same means-fine scales-fine above;
+  }
+
+pub impl-MeanImputer-fit-invariant_of-result : goal.impl-MeanImputer-fit-invariant_of-result-goal
+impl-MeanImputer-fit-invariant_of-result known =
+  let before = known.loop-i.invariant in
+  let wide = known.ranges.x-invariant.wide in
+  let some : 0 < length known.loop-i.means = omega only (wide, before.means_long) in
+  let fine = fine-clear known.loop-i.means (λ j less. before.steady j (omega only (less, before.means_long))) in
+  let first = no-width (length known.loop-i.means) some in
+  record {
+    wide = some;
+    sound = grind only (first, fine);
+  }
+
+finite-in : (cells : List Float) → specs.not_finite cells ≡ None → faults.finite_fault cells ≡ None
+finite-in cells is = go (faults.finite_fault cells) is
+  where
+    go : (found : Option Error) → elim found [ None ↦ None | Some _ ↦ Some InvalidModel ] ≡ None → found ≡ None
+    go None is = refl
+    go (Some _) is = absurd (grind only is)
+
+parts-in : (means scales : List Float) → specs.scaler_parts_fault means scales ≡ None → (faults.finite_fault means ≡ None) × (faults.finite_fault scales ≡ None)
+parts-in means scales is =
+  split (eqb (length means) 0 || not (eqb (length means) (length scales))) (specs.not_finite means) (specs.not_finite scales) is refl refl
+  where
+    split : (short : Bool) (a b : Option Error) → cond short (Some InvalidModel) (faults.or_next a (faults.or_next b (specs.positive_fault scales))) ≡ None
+      → a ≡ specs.not_finite means → b ≡ specs.not_finite scales → (faults.finite_fault means ≡ None) × (faults.finite_fault scales ≡ None)
+    split true a b is one two = absurd (grind only is)
+    split false (Some _) b is one two = absurd (grind only is)
+    split false None (Some _) is one two = absurd (grind only is)
+    split false None None is one two = (finite-in means (sym one), finite-in scales (sym two))
+
+pub impl-StandardScaler-means-returns-clause-kept : goal.impl-StandardScaler-means-returns-clause-kept-goal
+impl-StandardScaler-means-returns-clause-kept known =
+  let self = known.args.self.now in
+  let holds = known.ranges.self-invariant in
+  let both = parts-in self.means self.scales holds.sound in
+  (kept-of {𝓁} self.means known.ranges.self-means-facts.1 both.0, kept-of {𝓁} self.scales known.ranges.self-scales-facts.1 both.1, holds.paired, holds.sound)
+
+imputer-in : (means : List Float) → specs.imputer_parts_fault means ≡ None → faults.finite_fault means ≡ None
+imputer-in means is = finite-in means (go (eqb (length means) 0) is)
+  where
+    go : (none : Bool) → cond none (Some InvalidModel) (specs.not_finite means) ≡ None → specs.not_finite means ≡ None
+    go true is = absurd (grind only is)
+    go false is = is
+
+pub impl-MeanImputer-means-returns-clause-kept : goal.impl-MeanImputer-means-returns-clause-kept-goal
+impl-MeanImputer-means-returns-clause-kept known =
+  let self = known.args.self.now in
+  let holds = known.ranges.self-invariant in
+  (kept-of {𝓁} self.means known.ranges.self-means-facts.1 (imputer-in self.means holds.sound), holds.sound)

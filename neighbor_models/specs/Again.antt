@@ -1,0 +1,88 @@
+-- Saved neighbor models are read back as the same models.
+mod Again where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+use Rattle.neighbor_models.specs as specs
+from Rattle.neighbor_models.types use Distance, KNeighborsRegressorModel, NearestNeighbors, Uniform, Weights
+from Rattle.tables.specs use all_finite, finite_fault, finite_when, new_fault
+from Rattle.tables.specs.Faults use finite-kept, new-sized
+from Rattle.tables.specs.Stored use AllKept, kept-flag
+use Rattle.wire.specs as wire
+from Rattle.wire.specs.Again use AllSmall, exact-again, numbers-again, size-again, sizes-again
+from Rattle.wire.specs.Saved use packed-long, words-long
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Float use Float
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from native.List use length, length-append
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+-- The steps of the reader, from the last to the first.
+abbrev table : (kind rows cols k : ℕ) → Weights → List ℕ → wire.Parsed (NearestNeighbors × Weights)
+table kind rows cols k weights left =
+    cond (specs.sizes_fit kind rows cols k (length left))
+      (wire.and_then (wire.next_many wire.next_number (rows * cols) left) (specs.trained rows cols k weights)) None
+
+abbrev counted : (kind rows cols : ℕ) → Weights → ℕ × List ℕ → wire.Parsed (NearestNeighbors × Weights)
+counted kind rows cols weights k = table kind rows cols k.0 weights k.1
+
+abbrev across : (kind rows : ℕ) → Weights → ℕ × List ℕ → wire.Parsed (NearestNeighbors × Weights)
+across kind rows weights cols = wire.and_then (wire.next_size cols.1) (counted kind rows cols.0 weights)
+
+abbrev tall : ℕ → Weights → ℕ × List ℕ → wire.Parsed (NearestNeighbors × Weights)
+tall kind weights rows = wire.and_then (wire.next_size rows.1) (across kind rows.0 weights)
+
+abbrev named : ℕ → List ℕ → wire.Parsed (NearestNeighbors × Weights)
+named kind start =
+    wire.and_then (wire.next_byte start) (λ first.
+      wire.and_then (specs.weighting kind first.0) (λ weights. wire.and_then (wire.next_size first.1) (tall kind weights)))
+
+none : (n : ℕ) → 0 < n → eqb n 0 ≡ false
+none zero some = absurd (omega only some)
+none (suc n) some = grind
+
+pub search-again : (kind : ℕ) (it : NearestNeighbors) (weights : Weights) (rest : List ℕ) → specs.weighting kind (specs.flag weights) ≡ Some weights
+    → 0 < it.k → it.k ≤ it.train.height → 0 < it.train.width → it.train.height * it.train.width ≡ length it.train.values
+    → finite_fault it.train.values ≡ finite_when it.train.finite → finite_fault it.train.values ≡ None → specs.Fits it
+    → length rest ≡ 8 * specs.targets_of kind it.train.height
+    → specs.read_search kind (specs.saved kind it weights ++ rest) ≡ Some ((it, weights), rest)
+search-again kind it weights rest known-weights some few wide shape checked fine fits follows =
+    let k = it.k in
+    let rows = it.train.height in
+    let cols = it.train.width in
+    let values = it.train.values in
+    let body = wire.packed values ++ rest in
+    let from-k = wire.word k ++ body in
+    let from-cols = wire.word cols ++ from-k in
+    let from-rows = wire.word rows ++ from-cols in
+    let long : (rows * cols + specs.targets_of kind rows) * 8 ≡ length body =
+          let whole = length-append (wire.packed values) rest in
+          let one = packed-long values in
+          grind only (whole, one, follows, shape) in
+    let good : specs.sizes_fit kind rows cols k (length body) ≡ true =
+          let a = none cols wide in
+          let b = none k some in
+          let c : ltb rows k ≡ false = grind only few in
+          let d = (eqb-eq-true_iff ((rows * cols + specs.targets_of kind rows) * 8) (length body)).1 long in
+          grind only (a, b, c, d) in
+    let clean : new_fault rows cols values ≡ None = new-sized rows cols values wide shape ∙ finite-kept values fine in
+    ap (specs.read_search kind) (shuffle (82 ∷ 78 ∷ kind ∷ 49 ∷ specs.flag weights ∷ []) (wire.word rows) (wire.word cols) (wire.word k) (wire.packed values) rest)
+      ∙ ap (λ it. wire.and_then it (named kind)) (exact-again (82 ∷ 78 ∷ kind ∷ 49 ∷ []) (specs.flag weights ∷ from-rows))
+      ∙ ap (λ it. wire.and_then it (λ weights. wire.and_then (wire.next_size from-rows) (tall kind weights))) known-weights
+      ∙ ap (λ it. wire.and_then it (tall kind weights)) (size-again rows from-cols fits.0)
+      ∙ ap (λ it. wire.and_then it (across kind rows weights)) (size-again cols from-k fits.1)
+      ∙ ap (λ it. wire.and_then it (counted kind rows cols weights)) (size-again k body fits.2)
+      ∙ ap (λ fine. cond fine (wire.and_then (wire.next_many wire.next_number (rows * cols) body) (specs.trained rows cols k weights)) None) good
+      ∙ ap (λ n. wire.and_then (wire.next_many wire.next_number n body) (specs.trained rows cols k weights)) shape
+      ∙ ap (λ it. wire.and_then it (specs.trained rows cols k weights)) (numbers-again values rest fits.3)
+      ∙ ap (λ fault. specs.weighed {A = (NearestNeighbors × Weights) × List ℕ} fault
+            (Some ((record { train = record { height = rows; width = cols; values = values; finite = all_finite values }; k = k }, weights), rest))) clean
+      ∙ ap (λ finite. Some ((record { train = record { height = rows; width = cols; values = values; finite = finite }; k = k }, weights), rest))
+          (kept-flag values it.train.finite checked)
+  where
+    shuffle : (name a b c d rest : List ℕ) → (name ++ (a ++ b ++ c ++ d)) ++ rest ≡ name ++ (a ++ (b ++ (c ++ (d ++ rest))))
+    shuffle name a b c d rest = grind only (append_assoc)
+
+pub weights-known : (weights : Weights) → (specs.weighting 82 (specs.flag weights) ≡ Some weights) × (specs.weighting 67 (specs.flag weights) ≡ Some weights)
+weights-known Uniform = (refl, refl)
+weights-known Distance = (refl, refl)

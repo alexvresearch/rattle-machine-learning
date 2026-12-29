@@ -1,0 +1,78 @@
+-- The saved steps of a pipeline are read back as the same steps.
+mod Again where
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+use Rattle.pipelines.specs as specs
+from Rattle.pipelines.specs use FillFits, FillHolds, Fits, Kept, ScaleFits, ScaleHolds
+from Rattle.pipelines.types use steps-Steps
+from Rattle.scaling.specs use imputer_parts_fault, scaler_parts_fault
+from Rattle.scaling.types use MeanImputer, StandardScaler
+from Rattle.tables.types use Error
+use Rattle.wire.specs as wire
+from Rattle.wire.specs.Again use exact-again, numbers-again, size-again
+from RattleGenerated.Prelude use None, Option, Some, ⊤
+from RattleIeee.Float use Float
+from native.Bool use eqb
+from native.List use length
+from std.Bool use cond, true
+from std.List use List, [], append_assoc, ◌∷◌, ◌++◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+fill-again : (width : ℕ) (step : Option MeanImputer) (rest : List ℕ) → FillFits width step → FillHolds step
+    → specs.next_fill width (specs.flag step) (specs.filling step ++ rest) ≡ Some (specs.fill_numbers step, rest)
+fill-again width None rest fits kept = refl
+fill-again width (Some step) rest fits kept =
+    ap (λ n. wire.and_then (wire.next_many wire.next_number n (wire.packed step.means ++ rest)) after) (sym fits)
+      ∙ ap (λ it. wire.and_then it after) (numbers-again step.means rest kept.0)
+      ∙ ap (λ it. cond (specs.sound it) (Some (Some step.means, rest)) None) kept.1
+  where
+    after : List Float × List ℕ → wire.Parsed (Option (List Float))
+    after means = cond (specs.sound (imputer_parts_fault means.0)) (Some (Some means.0, means.1)) None
+
+scale-again : (width : ℕ) (step : Option StandardScaler) (rest : List ℕ) → ScaleFits width step → ScaleHolds step
+    → specs.next_scale width (specs.flag step) (specs.scaling step ++ rest) ≡ Some (specs.scale_numbers step, rest)
+scale-again width None rest fits kept = refl
+scale-again width (Some step) rest fits kept =
+    ap (λ it. wire.and_then (wire.next_many wire.next_number width it) (first width)) (append_assoc (wire.packed step.means) (wire.packed step.scales) rest)
+      ∙ ap (λ n. wire.and_then (wire.next_many wire.next_number n (wire.packed step.means ++ (wire.packed step.scales ++ rest))) (first width)) (sym fits)
+      ∙ ap (λ it. wire.and_then it (first width)) (numbers-again step.means (wire.packed step.scales ++ rest) kept.0)
+      ∙ ap (λ n. wire.and_then (wire.next_many wire.next_number n (wire.packed step.scales ++ rest)) (second step.means)) (sym fits ∙ kept.2)
+      ∙ ap (λ it. wire.and_then it (second step.means)) (numbers-again step.scales rest kept.1)
+      ∙ ap (λ it. cond (specs.sound it) (Some (Some (step.means, step.scales), rest)) None) kept.3
+  where
+    second : List Float → List Float × List ℕ → wire.Parsed (Option (List Float × List Float))
+    second means scales = cond (specs.sound (scaler_parts_fault means scales.0)) (Some (Some (means, scales.0), scales.1)) None
+    first : ℕ → List Float × List ℕ → wire.Parsed (Option (List Float × List Float))
+    first width means = wire.and_then (wire.next_many wire.next_number width means.1) (second means.0)
+
+flag-fine : {A : Type 0} (step : Option A) → specs.flag_fine (specs.flag step) ≡ true
+flag-fine None = refl
+flag-fine (Some _) = refl
+
+pub steps-again : (width : ℕ) (steps : steps-Steps) (rest : List ℕ) → Fits width steps → Kept steps
+    → specs.next_steps width (specs.flag steps.imputer) (specs.flag steps.scaler) (specs.learned steps ++ rest) ≡ Some (specs.learnt steps, rest)
+steps-again width steps rest fits kept =
+    ap (λ fine. cond fine (cond (specs.flag_fine (specs.flag steps.scaler)) (body (specs.learned steps ++ rest)) None) None) (flag-fine steps.imputer)
+      ∙ ap (λ fine. cond fine (body (specs.learned steps ++ rest)) None) (flag-fine steps.scaler)
+      ∙ ap body (append_assoc (specs.filling steps.imputer) (specs.scaling steps.scaler) rest)
+      ∙ ap (λ it. wire.and_then it after) (fill-again width steps.imputer (specs.scaling steps.scaler ++ rest) fits.0 kept.0)
+      ∙ ap (λ it. wire.and_then it (λ scaling. Some ((specs.fill_numbers steps.imputer, scaling.0), scaling.1))) (scale-again width steps.scaler rest fits.1 kept.1)
+  where
+    after : Option (List Float) × List ℕ → wire.Parsed specs.Learnt
+    after filling = wire.and_then (specs.next_scale width (specs.flag steps.scaler) filling.1) (λ scaling. Some ((filling.0, scaling.0), scaling.1))
+    body : List ℕ → wire.Parsed specs.Learnt
+    body left = wire.and_then (specs.next_fill width (specs.flag steps.imputer) left) after
+
+-- The steps and the width that come before a model's own bytes.
+pub own-again : (width : ℕ) (steps : steps-Steps) (own : List ℕ) → width < 2 ^ 64 → Fits width steps → Kept steps
+    → specs.next_own (82 ∷ 77 ∷ 80 ∷ 49 ∷ [] ++ wire.word width ++ specs.flags steps ++ specs.learned steps ++ own) ≡ Some ((specs.learnt steps, width), own)
+own-again width steps own less fits kept =
+    ap (λ it. wire.and_then it (λ left. wire.and_then (wire.next_size left) sized))
+        (exact-again (82 ∷ 77 ∷ 80 ∷ 49 ∷ []) (wire.word width ++ specs.flags steps ++ specs.learned steps ++ own))
+      ∙ ap (λ it. wire.and_then it sized) (size-again width (specs.flags steps ++ specs.learned steps ++ own) less)
+      ∙ ap (λ it. wire.and_then it (λ steps. Some ((steps.0, width), steps.1))) (steps-again width steps own fits kept)
+  where
+    sized : ℕ × List ℕ → wire.Parsed (specs.Learnt × ℕ)
+    sized width =
+        wire.and_then (wire.next_byte width.1) (λ fill.
+          wire.and_then (wire.next_byte fill.1) (λ scale.
+            wire.and_then (specs.next_steps width.0 fill.0 scale.0 scale.1) (λ steps. Some ((steps.0, width.0), steps.1))))

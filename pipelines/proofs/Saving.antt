@@ -1,0 +1,56 @@
+-- A pipeline saves to bytes that load as the same pipeline.
+from RattleGenerated.Prelude use None, Option, Some, ThisTarget
+mod Saving {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.pipelines.crate.needs {𝓁} as goal
+use Rattle.pipelines.specs as specs
+use Rattle.wire.specs as wire
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.pipelines.specs.Again use own-again
+from Rattle.scaling.specs use imputer_parts_fault, not_finite, scaler_parts_fault
+from Rattle.tables.specs use After, needs
+from Rattle.tables.types use Error, InvalidModel
+from Rattle.tables.specs.Stored use kept-of
+from Prim.Native.Nat use ℕ, suc, zero, ◌<◌
+from RattleIeee.Float use Float
+from native.Bool use eqb, eqb-eq-true_iff
+from native.List use length
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub steps-impl-Steps-put_values-returns-clause-kept : goal.steps-impl-Steps-put_values-returns-clause-kept-goal
+steps-impl-Steps-put_values-returns-clause-kept known = grind auto
+
+pub saved-impl-Snapshot-for-FittedPipeline-M-to_bytes-returns : goal.saved-impl-Snapshot-for-FittedPipeline-M-to_bytes-returns-goal
+saved-impl-Snapshot-for-FittedPipeline-M-to_bytes-returns generics known =
+  let self = known.args.self.now in
+  let own = known.to_bytes.result in
+  let width = known.input_width.result in
+  let takes = known.input_width.ensures.width in
+  let saves = known.to_bytes.ensures.saved in
+  let is : known.borrow-extend_from_slice.new ≡ 82 ∷ 77 ∷ 80 ∷ 49 ∷ [] ++ wire.word width ++ specs.flags self.steps ++ specs.learned self.steps ++ own = grind (auto, append-nil, append_assoc) in
+  record {
+    saved = (width, own, takes, saves, is);
+    again = λ whole.
+      let some = whole.1 width takes in
+      let ready = known.to_bytes.ensures.again whole.0 in
+      let read : specs.next_own known.borrow-extend_from_slice.new ≡ Some ((specs.learnt self.steps, width), own) =
+            ap specs.next_own is ∙ own-again width self.steps own known.put_size.ensures.small some.1 known.put_values.ensures.kept in
+      let (none, (model, model-saves, model-loads, model-like, model-takes)) = ready in
+      let some-width : needs (not (eqb width 0)) InvalidModel ≡ None = wide width some.0 in
+      let same-width : needs (eqb width width) InvalidModel ≡ None = ap (λ it. needs it InvalidModel) ((eqb-eq-true_iff width width).1 refl) in
+      let right = subst (λ it. After it (λ found. (w : ℕ) × generics.M-Snapshot.takes model w × (needs (eqb width w) InvalidModel ≡ found)) None) (sym some-width)
+            (width, model-takes width takes, same-width) in
+      ( subst (λ it. specs.UnloadedFrom generics.M-Snapshot.saves generics.M-Snapshot.takes generics.M-Snapshot.refuses generics.M-Snapshot.loads it None) (sym read)
+          (inr (model, none, (model-saves, model-loads), right))
+      , ( record { estimator = model; steps = self.steps }
+        , (width, own, model-takes width takes, model-saves, is)
+        , (width, own, read, model-loads)
+        , (refl, model-like)
+        , model-takes));
+  }
+  where
+    wide : (n : ℕ) → 0 < n → needs (not (eqb n 0)) InvalidModel ≡ None
+    wide zero some = absurd (omega only some)
+    wide (suc n) some = grind

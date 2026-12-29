@@ -3,7 +3,9 @@ mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 pub mod Distances
 pub mod Hits
 pub mod Keys
+pub mod Labels
 pub mod Ranks
+pub mod Saving
 pub mod Signs
 use Rattle.neighbor_models.crate.needs {𝓁} as goal
 use Rattle.neighbor_models.specs as specs
@@ -32,6 +34,7 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
 from Rattle.neighbor_models.crate.proofs.Keys use Upto, at-mem, kept-full, kept-more, kept-none, kept-skip, kept-swap, snoc-at
 from Rattle.neighbor_models.crate.proofs.Distances use distance-plain, same-finite, same-value
 from Rattle.neighbor_models.crate.proofs.Hits use nearest-rows
+from Rattle.neighbor_models.crate.proofs.Labels use found-label, relabelled
 from Rattle.neighbor_models.types use KNeighborsClassifierModel, NearestNeighbors, Neighbor
 from Rattle.core.specs.Numbers.F64 use from_bits, to_bits
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
@@ -318,6 +321,7 @@ impl-KNeighborsClassifierModel-from_search-invariant_of-result known =
       coded = coded;
       named = let found = codes.1 0 (get_or y 0 0) (get_elem?-eq-get_or y 0 full) in
         let inside = at_bound known.encode-classes.result.0 found.0 found.2 in omega only inside;
+      fitted = (y, (known.encode-classes.ensures.ascending, known.encode-classes.ensures.same, codes));
     }
 
 pub impl-KNeighborsClassifierModel-votes-in_bounds-value-2 : goal.impl-KNeighborsClassifierModel-votes-in_bounds-value-2-goal
@@ -823,33 +827,30 @@ impl-KNeighborsClassifierModel-predict_proba-returns-clause-told known =
 
 -- ---- Saved models
 
-found-label : {A : Type 0} (list : List A) (i : ℕ) (x default : A) → get_elem? list i ≡ Some x → get_or list i default ≡ x
-found-label list i x default at =
-    let same = get_elem?-eq-get_or list default (at_bound list i at) in grind only (same, at)
-
-saved-label : (classes : List ℕ) (id first label : ℕ) → id ≡ first → get_elem? classes first ≡ Some label → get_or classes id 0 ≡ label
-saved-label classes id first label same names = ap (λ k. get_or classes k 0) same ∙ found-label classes first label 0 names
-
--- Each code stands for its label, so writing the labels from the class table
--- writes the same bytes.
-relabelled : (classes codes labels : List ℕ) → length codes ≡ length labels
-    → ((i value : ℕ) → get_elem? labels i ≡ Some value → (id : ℕ) × (get_elem? codes i ≡ Some id) × (get_elem? classes id ≡ Some value))
-    → specs.named classes codes ≡ wire.words labels
-relabelled classes [] [] long each = refl
-relabelled classes [] (_ ∷ _) long each = absurd (omega only long)
-relabelled classes (_ ∷ _) [] long each = absurd (omega only long)
-relabelled classes (id ∷ codes) (label ∷ labels) long each =
-    let (first, at, names) = each 0 label refl in
-    let named : get_or classes id 0 ≡ label = saved-label classes id first label (grind only at) names in
-    ap₂ (λ a b. wire.word a ++ b) named (relabelled classes codes labels (omega only long) (λ i value at. each (suc i) value at))
-
 model-is : {A E : Type 0} {one other : A} → Path (Result A E) (Ok one) (Ok other) → one ≡ other
 model-is same = grind only same
 
 pub saved-impl-Snapshot-for-KNeighborsClassifierModel-from_bytes-returns :
     goal.saved-impl-Snapshot-for-KNeighborsClassifierModel-from_bytes-returns-goal
 saved-impl-Snapshot-for-KNeighborsClassifierModel-from_bytes-returns known = record {
-  given = λ it is. (known.deref.result.now, subst (λ (it : KNeighborsClassifierModel). specs.Coded it.classes it.targets known.deref.result.now) (model-is is) known.from_search.ensures.coded);
+  given = λ it is.
+    let kept = known.from_search.ensures.kept in
+    let read : specs.read_classifier known.args.bytes.now ≡ Some (((known.from_search.result.search, known.from_search.result.weights), known.deref.result.now), []) =
+          let found = known.in_ok-search.field-0 in
+          let labels = known.in_ok-labels.field-0 in
+          let one : specs.read_search 67 known.args.bytes.now ≡ Some ((found.0, found.1), found.2.left.now) =
+                grind only (known.decode-search.ensures.told, known.in_ok-search.is) in
+          let two : wire.next_many wire.next_size found.0.train.height found.2.left.now ≡ Some (labels, known.borrow-sizes.new.left.now) =
+                grind only (known.sizes-labels.ensures.told, known.in_ok-labels.is, known.rows-rows.ensures.value) in
+          let none = known.is_empty.ensures.value in
+          let shut = known.if-not-is_empty.is in
+          let end : known.borrow-sizes.new.left.now ≡ [] = grind only (none, shut) in
+          ap (λ it. wire.and_then it (λ it. wire.and_then (wire.next_many wire.next_size it.0.0.train.height it.1) (λ labels. Some ((it.0, labels.0), labels.1)))) one
+            ∙ ap (λ it. wire.and_then it (λ labels. Some (((found.0, found.1), labels.0), labels.1))) two
+            ∙ grind only (kept, end, known.deref.ensures.value) in
+    ( known.deref.result.now
+    , subst (λ (it : KNeighborsClassifierModel). specs.read_classifier known.args.bytes.now ≡ Some (((it.search, it.weights), known.deref.result.now), [])) (model-is is) read
+    , subst (λ (it : KNeighborsClassifierModel). specs.Coded it.classes it.targets known.deref.result.now) (model-is is) known.from_search.ensures.coded );
   loaded = λ it is.
     let (search, weights, rest) = known.in_ok-search.field-0 in
     let held = known.decode-search.ensures.held known.in_ok-search.field-0 known.in_ok-search.is in

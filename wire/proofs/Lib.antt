@@ -9,7 +9,8 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
 from Rattle.core.specs.Numbers.F64 use to_bits
 from Rattle.wire.crate.proofs.Bytes use again, all-small, cut, packed-snoc, small-value, taken-all, taken-next
-from Rattle.wire.specs.Saved use joined, joined-step, words-snoc
+from Rattle.wire.specs.Saved use joined, joined-step, reads-finite, words-snoc
+from Rattle.tables.specs use finite_fault
 from RattleGenerated.Prelude use None, Ok, Result, Some
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from native.Bool use ltb
@@ -97,6 +98,18 @@ pub impl-Reader-a-sizes-returns-then-count-len-clause-told : goal.impl-Reader-a-
 impl-Reader-a-sizes-returns-then-count-len-clause-told known =
     (refl, too-long specs.next_size size-eight known.args.count known.args.self.old.left.now
       (let long = known.len.ensures.value in let test = known.if-count-len.is in omega only (long, test)))
+
+pub impl-Reader-a-vector-returns-clause-finite : goal.impl-Reader-a-vector-returns-clause-finite-goal
+impl-Reader-a-vector-returns-clause-finite known = λ it is.
+    let values = known.loop-values.values in
+    let test = known.loop-values-test.is in
+    let long = known.len-2.ensures.value in
+    let done : known.args.width - length values ≡ 0 = omega only (test, long) in
+    let read = sym known.loop-values.invariant.told
+      ∙ ap (λ n. joined values (specs.next_many specs.next_number n known.loop-values.self.left.now)) done
+      ∙ ap (λ it. Some (it, known.loop-values.self.left.now)) (append-nil values) in
+    let same : values ≡ it = grind only is in
+    ap finite_fault (sym same) ∙ reads-finite known.args.width known.args.self.old.left.now values known.loop-values.self.left.now read
 
 pub impl-Reader-a-vector-loop-values-preserved : goal.impl-Reader-a-vector-loop-values-preserved-goal
 impl-Reader-a-vector-loop-values-preserved known =

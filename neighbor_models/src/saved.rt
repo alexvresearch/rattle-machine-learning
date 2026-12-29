@@ -7,7 +7,7 @@ use wire::{floats, put_size, Reader, Snapshot};
 
 ghost { use Rattle.wire.specs as wire_specs };
 ghost { from Prim.Native.Nat use ℕ };
-ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some, ⊤ };
 ghost { from native.List use get_elem?, length };
 ghost { from std.List use [], ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
@@ -17,7 +17,8 @@ const CLASSIFIER: u8 = b'C';
 const REGRESSOR: u8 = b'R';
 
 fn encode(kind: u8, search: &NearestNeighbors, weights: Weights) -> Vec<u8>
-    ensures { result ≡ specs.saved kind search.now weights }
+    ensures value { result ≡ specs.saved kind search.now weights }
+    ensures fits { specs.Fits search.now }
 {
     let mut bytes = vec![b'R', b'N', kind, b'1'];
     bytes.push(match weights { Weights::Uniform => 0, Weights::Distance => 1 });
@@ -59,6 +60,7 @@ fn decode<'a>(kind: u8, bytes: &'a [u8]) -> Result<(NearestNeighbors, Weights, R
 
 impl Snapshot for NearestNeighbors {
     ghost saves = { λ self bytes. bytes ≡ specs.saved 83 self specs.uniform };
+    ghost whole = { λ _. ⊤ };
     ghost loads = { λ bytes self. specs.read_search 83 bytes ≡ Some ((self, specs.uniform), []) };
     ghost refuses = { λ bytes fault. specs.search_bytes_fault bytes ≡ fault };
     ghost takes = { λ self width. width ≡ self.train.width };
@@ -79,8 +81,12 @@ impl Snapshot for KNeighborsClassifierModel {
         λ self bytes. bytes ≡ specs.saved 67 self.search self.weights ++ specs.named self.classes self.targets
     };
     ghost refuses = { λ bytes fault. specs.classifier_bytes_fault bytes ≡ fault };
+    ghost whole = { λ _. ⊤ };
     // The classes are the saved labels, each once and in order.
-    ghost loads = { λ _ self. (labels : _) × specs.Coded self.classes self.targets labels };
+    ghost loads = {
+        λ bytes self. (labels : _) × (specs.read_classifier bytes ≡ Some (((self.search, self.weights), labels), []))
+          × specs.Coded self.classes self.targets labels
+    };
     ghost takes = { λ self width. width ≡ self.search.train.width };
 
     fn input_width(&self) -> usize { self.search.train.cols() }
@@ -109,6 +115,7 @@ impl Snapshot for KNeighborsRegressorModel {
     ghost saves = {
         λ self bytes. bytes ≡ specs.saved 82 self.search self.weights ++ wire_specs.packed self.targets
     };
+    ghost whole = { λ _. ⊤ };
     ghost loads = { λ bytes self. specs.read_regressor bytes ≡ Some (self, []) };
     ghost refuses = { λ bytes fault. specs.regressor_bytes_fault bytes ≡ fault };
     ghost takes = { λ self width. width ≡ self.search.train.width };

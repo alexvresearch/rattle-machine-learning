@@ -1,0 +1,30 @@
+-- Codes stand for the labels that they were made from.
+mod Labels where
+from Prim.Native.Nat use suc, ℕ
+use Rattle.neighbor_models.specs as specs
+use Rattle.wire.specs as wire
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ap, ap₂, refl, ◌≡◌, ◌∙◌
+
+pub found-label : {A : Type 0} (list : List A) (i : ℕ) (x default : A) → get_elem? list i ≡ Some x → get_or list i default ≡ x
+found-label list i x default at =
+    let same = get_elem?-eq-get_or list default (at_bound list i at) in grind only (same, at)
+
+saved-label : (classes : List ℕ) (id first label : ℕ) → id ≡ first → get_elem? classes first ≡ Some label → get_or classes id 0 ≡ label
+saved-label classes id first label same names = ap (λ k. get_or classes k 0) same ∙ found-label classes first label 0 names
+
+-- Each code stands for its label, so writing the labels from the class table
+-- writes the same bytes.
+pub relabelled : (classes codes labels : List ℕ) → length codes ≡ length labels
+    → ((i value : ℕ) → get_elem? labels i ≡ Some value → (id : ℕ) × (get_elem? codes i ≡ Some id) × (get_elem? classes id ≡ Some value))
+    → specs.named classes codes ≡ wire.words labels
+relabelled classes [] [] long each = refl
+relabelled classes [] (_ ∷ _) long each = absurd (omega only long)
+relabelled classes (_ ∷ _) [] long each = absurd (omega only long)
+relabelled classes (id ∷ codes) (label ∷ labels) long each =
+    let (first, at, names) = each 0 label refl in
+    let named : get_or classes id 0 ≡ label = saved-label classes id first label (grind only at) names in
+    ap₂ (λ a b. wire.word a ++ b) named (relabelled classes codes labels (omega only long) (λ i value at. each (suc i) value at))

@@ -710,6 +710,19 @@ files that require preprocessing. Use the typed `FittedPipeline` loader for
 new `RMP1` files. All readers check type, format version, shapes, lengths
 and finite parameters. See [mixed model file I/O](examples/forest.rt).
 
+`Snapshot` states when `from_bytes` is sure to accept what `to_bytes`
+wrote and give the same model back:
+
+| Fitted type | Loads again |
+| --- | --- |
+| Linear, clustering and neighbor models | Always. Solver history isn't stored. |
+| `FittedPipeline<M>` | When `M` does and each step has as many columns as the estimator. |
+| `FittedMixed<M>` | When `M` does and the estimator takes the width that the schema lays out. |
+| Trees and forests | Not proved yet. The loader still checks every file. |
+
+`StandardScaler::from_parts` and `MeanImputer::from_parts` refuse missing
+and infinite numbers with `InvalidModel`.
+
 ### Score a batch from linear model bytes
 
 On `main`, use the [linear reload example](examples/linear_reload.rt)

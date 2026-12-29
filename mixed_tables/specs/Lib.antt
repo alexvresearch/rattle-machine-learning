@@ -1,3 +1,4 @@
+pub mod Again
 from RattleIeee.Arithmetic use add, mul
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌, ◌+◌, ◌*◌, ◌<◌, ◌^◌
@@ -398,6 +399,27 @@ Saved saves takes it bytes =
       × (bytes ≡ 82 ∷ 77 ∷ 67 ∷ 49 ∷ flag it.schema.ignore_unknown ∷ wire.word (length it.schema.names)
           ++ columns_bytes it.schema.names it.schema.vocabularies ++ pipelines.flags it.schema.steps
           ++ pipelines.learned it.schema.steps ++ own)
+
+-- What the bytes of a schema need: lengths that 64 bits hold, and UTF-8.
+abbrev pub TextFits : texts.Text → Type 0
+TextFits text = (length text < 2 ^ 64) × (is_utf8 text ≡ true)
+
+abbrev pub AllTexts : List texts.Text → Type 0
+AllTexts [] = ⊤
+AllTexts (text ∷ rest) = TextFits text × AllTexts rest
+
+abbrev pub WordFits : Option (List texts.Text) → Type 0
+WordFits None = ⊤
+WordFits (Some labels) = (length labels < 2 ^ 64) × AllTexts labels
+
+abbrev pub ColumnsFit : List texts.Text → List (Option (List texts.Text)) → Type 0
+ColumnsFit (name ∷ names) (word ∷ words) = TextFits name × WordFits word × ColumnsFit names words
+ColumnsFit _ _ = ⊤
+
+-- The models whose bytes are sure to load: the estimator takes one column for
+-- each cell that the schema lays out.
+abbrev pub Whole : {M : Type 0} → (M → Type 0) → (M → ℕ → Type 0) → FittedMixed M → Type 0
+Whole whole takes it = whole it.estimator × takes it.estimator (spread it.schema.vocabularies)
 
 -- ---- Reading. What is there when these bytes are read, or nothing.
 

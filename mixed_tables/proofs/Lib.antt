@@ -5,12 +5,14 @@ use Rattle.mixed_tables.contracts {𝓁} as contracts
 use Rattle.core.contracts {𝓁} as core-copies
 use Rattle.alloc.contracts {𝓁} as list-copies
 use Rattle.std.contracts {𝓁} as text-copies
+use Rattle.pipelines.contracts {𝓁} as pipeline-copies
 use Rattle.mixed_tables.specs as specs
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.core.specs.Traits.Clone use all_equal, IsEquality
+pub mod Again
 pub mod Stored
 pub mod Layout
 pub mod Sums
@@ -99,6 +101,14 @@ schema-MixedSchema-impl-Clone-clone-invariant_of-result known =
       total = known.clone-5.ensures.value ∙ before.total ∙ ap specs.spread (sym words);
       ordered = subst specs.Ordered (sym words) before.ordered;
       wide = subst (λ it. 0 < it) (sym known.clone-5.ensures.value) before.wide;
+      sound =
+        let names : known.clone.result ≡ known.args.self.now.names =
+              all_equal (law text-copies.string-impl-Clone-for-String-members.exact refl) _ _ known.clone.ensures.value in
+        let steps : known.clone-3.result ≡ known.args.self.now.steps =
+              law pipeline-copies.steps-Steps-impl-Clone-members.exact refl _ _ known.clone-3.ensures.value in
+        subst (λ it. specs.Sound it known.clone-2.result (pipelines.learnt known.clone-3.result)) (sym names)
+          (subst (λ it. specs.Sound known.args.self.now.names it (pipelines.learnt known.clone-3.result)) (sym words)
+            (subst (λ it. specs.Sound known.args.self.now.names known.args.self.now.vocabularies (pipelines.learnt it)) (sym steps) before.sound));
     }
 
 pub schema-impl-MixedSchema-from_parts-loop-c-preserved : goal.schema-impl-MixedSchema-from_parts-loop-c-preserved-goal
@@ -173,25 +183,6 @@ schema-impl-MixedSchema-from_parts-loop-c-preserved known =
                 | inr way ↦ absurd (grind only (sym way.in-None.is ∙ same))
                 ]
           ];
-    }
-
-pub schema-impl-MixedSchema-from_parts-invariant_of-result : goal.schema-impl-MixedSchema-from_parts-invariant_of-result-goal
-schema-impl-MixedSchema-from_parts-invariant_of-result known =
-    let test = known.loop-c-test.is in
-    let count = known.len-3.ensures.value in
-    record {
-      named = sym known.len.ensures.value ∙ known.if-len-len.is ∙ known.len-2.ensures.value;
-      total = known.loop-c.invariant.width
-        ∙ ap specs.spread (take-all known.args.vocabularies known.loop-c.c (omega only (test, count)));
-      ordered = λ d labels at-d.
-        let less = at_bound known.args.vocabularies d at-d in
-        known.loop-c.invariant.ordered d labels (omega only (less, test, count)) at-d;
-      wide =
-        let some = (yes known.valid_names.result known.if-not-valid_names.is known.valid_names.ensures.value).0 in
-        let shown = ap length known.deref.ensures.value in
-        let same = sym known.len.ensures.value ∙ known.if-len-len.is ∙ known.len-2.ensures.value in
-        let old = known.loop-c.invariant.some in
-        omega only (some, shown, same, test, count, old);
     }
 
 -- What a borrowed step holds.
@@ -274,8 +265,8 @@ schema-impl-MixedSchema-from_parts-returns-then-not-usable-2-clause-told known =
       ∙ scale-usable known.args.steps.scaler known.scaler.result step known.loop-c.numeric known.scaler.ensures.value known.in-Some-scaler.is ∙ bad in
     ((λ sound. let good = sound.6 in absurd (grind only (good, whole))), refl)
 
-pub schema-impl-MixedSchema-from_parts-returns-clause-told : goal.schema-impl-MixedSchema-from_parts-returns-clause-told-goal
-schema-impl-MixedSchema-from_parts-returns-clause-told known =
+from_parts-sound : (known : goal.schema-impl-MixedSchema-from_parts-known-47) → specs.Sound known.args.names known.args.vocabularies (pipelines.learnt known.args.steps)
+from_parts-sound known =
     let words = known.args.vocabularies in
     let steps = known.args.steps in
     let before = known.loop-c.invariant in
@@ -308,6 +299,29 @@ schema-impl-MixedSchema-from_parts-returns-clause-told known =
     , (let small = before.small in omega only (small, width))
     , ap (specs.fill_usable (pipelines.fill_numbers steps.imputer)) n ∙ fill
     , ap (specs.scale_usable (pipelines.scale_numbers steps.scaler)) n ∙ scale )
+
+pub schema-impl-MixedSchema-from_parts-invariant_of-result : goal.schema-impl-MixedSchema-from_parts-invariant_of-result-goal
+schema-impl-MixedSchema-from_parts-invariant_of-result known =
+    let test = known.loop-c-test.is in
+    let count = known.len-3.ensures.value in
+    record {
+      named = sym known.len.ensures.value ∙ known.if-len-len.is ∙ known.len-2.ensures.value;
+      total = known.loop-c.invariant.width
+        ∙ ap specs.spread (take-all known.args.vocabularies known.loop-c.c (omega only (test, count)));
+      ordered = λ d labels at-d.
+        let less = at_bound known.args.vocabularies d at-d in
+        known.loop-c.invariant.ordered d labels (omega only (less, test, count)) at-d;
+      wide =
+        let some = (yes known.valid_names.result known.if-not-valid_names.is known.valid_names.ensures.value).0 in
+        let shown = ap length known.deref.ensures.value in
+        let same = sym known.len.ensures.value ∙ known.if-len-len.is ∙ known.len-2.ensures.value in
+        let old = known.loop-c.invariant.some in
+        omega only (some, shown, same, test, count, old);
+      sound = from_parts-sound known;
+    }
+
+pub schema-impl-MixedSchema-from_parts-returns-clause-told : goal.schema-impl-MixedSchema-from_parts-returns-clause-told-goal
+schema-impl-MixedSchema-from_parts-returns-clause-told known = from_parts-sound known
 
 pub schema-impl-MixedSchema-from_parts-returns-clause-total : goal.schema-impl-MixedSchema-from_parts-returns-clause-total-goal
 schema-impl-MixedSchema-from_parts-returns-clause-total known it is =
@@ -2148,12 +2162,6 @@ columns-snoc (first ∷ names) (other ∷ words) name word same =
 
 pub saved-put_text-returns : goal.saved-put_text-returns-goal
 saved-put_text-returns known = grind (default_tactic, append-nil, append_assoc)
-
-pub saved-impl-Snapshot-for-FittedMixed-M-to_bytes-returns :
-    ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.saved-impl-Snapshot-for-FittedMixed-M-to_bytes-returns-goal
-saved-impl-Snapshot-for-FittedMixed-M-to_bytes-returns generics known = record {
-  saved = (known.to_bytes.result, known.to_bytes.ensures.saved, grind (default_tactic, append-nil, append_assoc));
-}
 
 texts-snoc : (names : List texts.Text) (name : texts.Text) → specs.texts_bytes (names ++ [ name ]) ≡ specs.texts_bytes names ++ specs.text_bytes name
 texts-snoc [] name = append-nil (specs.text_bytes name)

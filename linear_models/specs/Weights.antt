@@ -1,0 +1,63 @@
+-- Saved weights are read back as the same weights.
+mod Weights where
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.linear_models.specs use all_weights, classes_fault, heading, open_heading, parts_fault, read_logistic, read_ridge, saved_logistic, saved_ridge, weights
+use Rattle.wire.specs as wire
+from Rattle.tables.specs.Stored use AllKept, Kept
+from Rattle.wire.specs.Again use exact-again, number-again, numbers-again, size-again
+from Rattle.core.specs.Numbers.F64 use to_bits
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Float use Float
+from native.Bool use eqb
+from native.List use get_or, length
+from std.Bool use cond
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, sym
+
+pub weights-again : (intercept : Float) (coefficients : List Float) → Kept intercept → AllKept coefficients
+    → all_weights (length coefficients) (weights intercept coefficients) ≡ Some (intercept, coefficients)
+weights-again intercept coefficients first rest =
+    ap (λ it. wire.and_then it (λ first.
+        wire.and_then (wire.next_many wire.next_number (length coefficients) first.1) (λ rest.
+          cond (eqb (length rest.1) 0) (Some (first.0, rest.0)) None)))
+        (number-again intercept (wire.packed coefficients) first)
+      ∙ ap (λ it. wire.and_then it (λ rest. cond (eqb (length rest.1) 0) (Some (intercept, rest.0)) None))
+          (ap (wire.next_many wire.next_number (length coefficients)) (sym (append-nil (wire.packed coefficients)))
+            ∙ numbers-again coefficients [] rest)
+
+heading-again : (kind width : ℕ) (rest : List ℕ) → width < 2 ^ 64
+    → open_heading kind (heading kind ++ wire.word width ++ rest) ≡ Some (width, rest)
+heading-again kind width rest less =
+    ap (λ it. wire.and_then it wire.next_size) (exact-again (heading kind) (wire.word width ++ rest)) ∙ size-again width rest less
+
+pub ridge-again : (coefficients : List Float) (intercept : Float) → length coefficients < 2 ^ 64 → Kept intercept → AllKept coefficients
+    → read_ridge (saved_ridge coefficients intercept) ≡ Some (intercept, coefficients)
+ridge-again coefficients intercept less first rest =
+    ap (λ it. wire.and_then it (λ start. all_weights start.0 start.1)) (heading-again 1 (length coefficients) (weights intercept coefficients) less)
+      ∙ weights-again intercept coefficients first rest
+
+pub logistic-again : (coefficients : List Float) (intercept : Float) (classes : List ℕ) → length coefficients < 2 ^ 64
+    → get_or classes 0 0 < 2 ^ 64 → get_or classes 1 0 < 2 ^ 64 → Kept intercept → AllKept coefficients
+    → read_logistic (saved_logistic coefficients intercept classes) ≡ Some (get_or classes 0 0 ∷ get_or classes 1 0 ∷ [], (intercept, coefficients))
+logistic-again coefficients intercept classes less one two first rest =
+    ap (λ it. wire.and_then it (λ start.
+        wire.and_then (wire.next_size start.1) (λ first.
+          wire.and_then (wire.next_size first.1) (λ second.
+            wire.and_then (all_weights start.0 second.1) (λ rest. Some (first.0 ∷ second.0 ∷ [], rest))))))
+        (heading-again 2 (length coefficients) (wire.word low ++ wire.word high ++ body) less)
+      ∙ ap (λ it. wire.and_then it (λ first.
+          wire.and_then (wire.next_size first.1) (λ second.
+            wire.and_then (all_weights (length coefficients) second.1) (λ rest. Some (first.0 ∷ second.0 ∷ [], rest)))))
+          (size-again low (wire.word high ++ body) one)
+      ∙ ap (λ it. wire.and_then it (λ second.
+            wire.and_then (all_weights (length coefficients) second.1) (λ rest. Some (low ∷ second.0 ∷ [], rest))))
+          (size-again high body two)
+      ∙ ap (λ it. wire.and_then it (λ rest. Some (low ∷ high ∷ [], rest))) (weights-again intercept coefficients first rest)
+  where
+    low : ℕ
+    low = get_or classes 0 0
+    high : ℕ
+    high = get_or classes 1 0
+    body : List ℕ
+    body = weights intercept coefficients

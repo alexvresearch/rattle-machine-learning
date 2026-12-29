@@ -14,7 +14,8 @@ ghost { from std.List use [], ◌∷◌, ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
 fn put_text(bytes: &mut Vec<u8>, text: &str)
-    ensures { bytes.new ≡ bytes.old ++ specs.text_bytes text.now }
+    ensures value { bytes.new ≡ bytes.old ++ specs.text_bytes text.now }
+    ensures fits { specs.TextFits text.now }
 {
     put_size(bytes, text.len());
     bytes.extend_from_slice(text.as_bytes());
@@ -32,7 +33,8 @@ fn text(r: &mut Reader) -> Result<String, Error>
 }
 
 fn put_texts(bytes: &mut Vec<u8>, texts: &[String])
-    ensures { bytes.new ≡ bytes.old ++ specs.texts_bytes texts.now }
+    ensures value { bytes.new ≡ bytes.old ++ specs.texts_bytes texts.now }
+    ensures fits { specs.AllTexts texts.now }
 {
     let mut i = 0usize;
     while i < texts.len() {
@@ -56,7 +58,8 @@ fn texts(r: &mut Reader, count: usize) -> Result<Vec<String>, Error>
 // A zero count marks a numeric column. Fitted vocabularies are nonempty.
 fn put_columns(bytes: &mut Vec<u8>, names: &[String], vocabularies: &[Option<Vec<String>>])
     requires paired { length names.now ≡ length vocabularies.now }
-    ensures { bytes.new ≡ bytes.old ++ specs.columns_bytes names.now vocabularies.now }
+    ensures value { bytes.new ≡ bytes.old ++ specs.columns_bytes names.now vocabularies.now }
+    ensures fits { specs.ColumnsFit names.now vocabularies.now }
 {
     let mut c = 0usize;
     while c < names.len() {
@@ -77,6 +80,9 @@ impl<M: Snapshot + Drop> Snapshot for FittedMixed<M> {
     ghost takes = { λ self width. width ≡ length self.schema.names };
     ghost refuses = { specs.Unloaded M-Snapshot.saves M-Snapshot.takes M-Snapshot.refuses M-Snapshot.loads };
     ghost loads = { specs.Loads M-Snapshot.loads };
+    // The estimator takes one column for each cell that the schema lays out.
+    ghost whole = { specs.Whole M-Snapshot.whole M-Snapshot.takes };
+    ghost like = { λ self loaded. (loaded.schema ≡ self.schema) × M-Snapshot.like self.estimator loaded.estimator };
 
     /// Number of source columns, before one-hot expansion.
     fn input_width(&self) -> usize { self.schema.names().len() }

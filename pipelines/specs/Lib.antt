@@ -1,13 +1,14 @@
-from Prim.Native.Nat use ℕ
+pub mod Again
+from Prim.Native.Nat use ℕ, ◌<◌
 use Rattle.linear_models.specs as linear
 from Rattle.linear_models.types use LogisticModel, RidgeModel
 from Rattle.pipelines.types use FittedPipeline, steps-Steps
-from Rattle.scaling.specs use fill_fault, Filled, imputer_fault, imputer_parts_fault, ImputerOf, scale_fault, Scaled, scaler_fault, scaler_parts_fault, ScalerOf
+from Rattle.scaling.specs use fill_fault, Filled, FillKept, imputer_fault, imputer_parts_fault, ImputerOf, scale_fault, Scaled, ScaleKept, scaler_fault, scaler_parts_fault, ScalerOf
 from Rattle.tables.specs use After, needs, Next
 from Rattle.scaling.types use MeanImputer, StandardScaler
 from Rattle.tables.types use Error, InvalidModel, Matrix
 use Rattle.wire.specs as wire
-from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, ⊤
 from RattleIeee.Float use Float
 from native.Bool use eqb
 from native.List use get_or, length
@@ -233,3 +234,31 @@ Unloaded saves takes refuses loads bytes = UnloadedFrom saves takes refuses load
 abbrev pub Loads : {M : Type 0} → (List ℕ → M → Type 0) → List ℕ → FittedPipeline M → Type 0
 Loads loads bytes it =
     (width : ℕ) × (own : List ℕ) × (next_own bytes ≡ Some ((learnt it.steps, width), own)) × loads own it.estimator
+
+-- The pipelines whose bytes are sure to load: the steps have as many columns
+-- as the estimator, which has at least one.
+abbrev pub FillFits : ℕ → Option MeanImputer → Type 0
+FillFits width None = ⊤
+FillFits width (Some step) = length step.means ≡ width
+
+abbrev pub ScaleFits : ℕ → Option StandardScaler → Type 0
+ScaleFits width None = ⊤
+ScaleFits width (Some step) = length step.means ≡ width
+
+abbrev pub Fits : ℕ → steps-Steps → Type 0
+Fits width steps = FillFits width steps.imputer × ScaleFits width steps.scaler
+
+abbrev pub Whole : {M : Type 0} → (M → Type 0) → (M → ℕ → Type 0) → FittedPipeline M → Type 0
+Whole whole takes it = whole it.estimator × ((width : ℕ) → takes it.estimator width → (0 < width) × Fits width it.steps)
+
+-- What the types of the steps promise about their numbers.
+abbrev pub FillHolds : Option MeanImputer → Type 0
+FillHolds None = ⊤
+FillHolds (Some step) = FillKept step
+
+abbrev pub ScaleHolds : Option StandardScaler → Type 0
+ScaleHolds None = ⊤
+ScaleHolds (Some step) = ScaleKept step
+
+abbrev pub Kept : steps-Steps → Type 0
+Kept steps = FillHolds steps.imputer × ScaleHolds steps.scaler

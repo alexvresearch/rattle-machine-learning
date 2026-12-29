@@ -1,0 +1,88 @@
+-- What was written is read back, whatever bytes come after it.
+mod Again where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.core.specs.Numbers.F64 use to_bits
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.tables.specs.Stored use AllKept, Kept
+from Rattle.wire.specs use and_then, next_exact, next_many, next_number, next_size, packed, real, word, words
+from RattleGenerated.Prelude use None, Option, Some, ⊤
+from RattleIeee.Bits use of_bits, top
+from RattleIeee.Float use Float, binary64
+from RattleSep.Proofs.Ieee.Bits use of_bits-to_bits, to_bits-lt
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from native.List use drop, get_elem?, length, take
+from native.Nat use pow-suc
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, sym
+
+-- Counts that a 64-bit word holds.
+abbrev pub AllSmall : List ℕ → Type 0
+AllSmall [] = ⊤
+AllSmall (first ∷ rest) = (first < 2 ^ 64) × AllSmall rest
+
+joined : (count n : ℕ) → n < 256 ^ count → of_little_endian (little_endian count n) ≡ n
+joined zero n fits = omega only fits
+joined (suc count) n fits =
+    let more = pow-suc 256 count in
+    ap (λ k. n % 256 + 256 * k) (joined count (n / 256) (omega only (fits, more))) ∙ omega
+
+pub word-again : (value : ℕ) → value < 2 ^ 64 → of_little_endian (word value) ≡ value
+word-again value less = joined 8 value (let same : 256 ^ 8 ≡ 2 ^ 64 = refl in omega only (less, same))
+
+taken : (value : ℕ) (rest : List ℕ) → (take 8 (word value ++ rest) ≡ word value) × (drop 8 (word value ++ rest) ≡ rest)
+taken value rest = (refl, refl)
+
+enough : (value : ℕ) (rest : List ℕ) → ltb (length (word value ++ rest)) 8 ≡ false
+enough value rest = go (length rest)
+  where
+    go : (n : ℕ) → ltb (suc (suc (suc (suc (suc (suc (suc (suc n)))))))) 8 ≡ false
+    go n = grind
+
+pub size-again : (value : ℕ) (rest : List ℕ) → value < 2 ^ 64 → next_size (word value ++ rest) ≡ Some (value, rest)
+size-again value rest less =
+    ap (λ short. cond short None (Some (of_little_endian (word value), rest))) (enough value rest)
+      ∙ ap (λ n. Some (n, rest)) (word-again value less)
+
+pub real-again : (value : Float) → Kept value → real (word (to_bits value)) ≡ value
+real-again value kept =
+    let small = to_bits-lt binary64 value kept.0 in
+    ap (of_bits binary64) (word-again (to_bits value) (let same : 2 * top binary64 ≡ 2 ^ 64 = refl in omega only (small, same)))
+      ∙ of_bits-to_bits binary64 value kept.0
+
+pub number-again : (value : Float) (rest : List ℕ) → Kept value → next_number (word (to_bits value) ++ rest) ≡ Some (value, rest)
+number-again value rest kept =
+    ap (λ short. cond short None (cond (is_finite it) (Some (it, rest)) None)) (enough (to_bits value) rest)
+      ∙ ap (λ x. cond (is_finite x) (Some (x, rest)) None) (real-again value kept)
+      ∙ ap (λ fine. cond fine (Some (value, rest)) None) kept.1
+  where
+    it : Float
+    it = real (word (to_bits value))
+
+pub numbers-again : (values : List Float) (rest : List ℕ) → AllKept values
+    → next_many next_number (length values) (packed values ++ rest) ≡ Some (values, rest)
+numbers-again [] rest kept = refl
+numbers-again (first ∷ more) rest kept =
+    ap (next_many next_number (suc (length more))) (append_assoc (word (to_bits first)) (packed more) rest)
+      ∙ ap (λ it. and_then it (λ first. and_then (next_many next_number (length more) first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1))))
+          (number-again first (packed more ++ rest) kept.0)
+      ∙ ap (λ it. and_then it (λ rest. Some (first ∷ rest.0, rest.1))) (numbers-again more rest kept.1)
+
+pub sizes-again : (values : List ℕ) (rest : List ℕ) → AllSmall values
+    → next_many next_size (length values) (words values ++ rest) ≡ Some (values, rest)
+sizes-again [] rest small = refl
+sizes-again (first ∷ more) rest small =
+    ap (next_many next_size (suc (length more))) (append_assoc (word first) (words more) rest)
+      ∙ ap (λ it. and_then it (λ first. and_then (next_many next_size (length more) first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1))))
+          (size-again first (words more ++ rest) small.0)
+      ∙ ap (λ it. and_then it (λ rest. Some (first ∷ rest.0, rest.1))) (sizes-again more rest small.1)
+
+pub exact-again : (name rest : List ℕ) → next_exact name (name ++ rest) ≡ Some rest
+exact-again [] rest = refl
+exact-again (byte ∷ name) rest =
+    ap (λ same. cond same (next_exact name (name ++ rest)) None) ((eqb-eq-true_iff byte byte).1 refl) ∙ exact-again name rest
+
+pub all-under : (values : List ℕ) → ((i value : ℕ) → get_elem? values i ≡ Some value → value < 2 ^ 64) → AllSmall values
+all-under [] each = tt
+all-under (first ∷ rest) each = (each 0 first refl, all-under rest (λ i value at. each (suc i) value at))
