@@ -1,0 +1,215 @@
+-- A sparse row holds the same numbers as the row of the dense table.
+mod Dense where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.core.specs.Traits.Cmp use text_eq
+use Rattle.counting.specs as texts
+from Rattle.counting.specs.Names use other-name, same-name, unlisted
+use Rattle.mixed_tables.specs as specs
+from Rattle.mixed_tables.crate.proofs.Layout use some-same, spread-before
+from Rattle.mixed_tables.crate.proofs.Schemas use kinds-at, kinds-long
+from Rattle.mixed_tables.crate.proofs.Sums use numerics-next
+from Rattle.mixed_tables.types use Categorical, Numeric, schema-MixedSchema, table-Column, table-Table
+use Rattle.numeric.specs as numbers
+use Rattle.pipelines.specs as pipelines
+from Rattle.pipelines.types use steps-Steps
+use Rattle.scaling.specs as scaling
+from Rattle.tables.types use Matrix
+from RattleGenerated.Prelude use None, Option, Some, ⊤
+from RattleIeee.Compare use eq
+from RattleIeee.Float use Float
+from native.Bool use eqb, eqb-eq-true_iff
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- What one field gives at feature `j`.
+abbrev pub hit : Option (ℕ × Float) → ℕ → Float
+hit None j = numbers.zero
+hit (Some pair) j = cond (eqb pair.0 j) pair.1 numbers.zero
+
+self-equal : (n : ℕ) → eqb n n ≡ true
+self-equal n = (eqb-eq-true_iff n n).1 refl
+
+differs : (a b : ℕ) → (a ≡ b → ⊥) → eqb a b ≡ false
+differs a b other = choose (eqb a b) refl
+  where
+    choose : (it : Bool) → eqb a b ≡ it → eqb a b ≡ false
+    choose false is = is
+    choose true is = absurd (other ((eqb-eq-true_iff a b).0 is))
+
+-- No other field is at feature `j`.
+abbrev pub Lone : specs.Entries → ℕ → ℕ → Type 0
+Lone fields c j = (d : ℕ) (pair : ℕ × Float) → (d ≡ c → ⊥) → get_elem? fields d ≡ Some (Some pair) → pair.0 ≡ j → ⊥
+
+-- A stored field comes first, unless it's zero.
+drawn : (pair : ℕ × Float) (fields : specs.Entries) (j : ℕ) (b : Bool) → eq pair.1 numbers.zero ≡ b
+    → specs.expanded (specs.stored (Some pair ∷ fields)) j ≡ specs.expanded (cond b (specs.stored fields) (pair ∷ specs.stored fields)) j
+drawn pair fields j b is = ap (λ b. specs.expanded (cond b (specs.stored fields) (pair ∷ specs.stored fields)) j) is
+
+-- A field somewhere else changes nothing at feature `j`.
+passed : (pair : ℕ × Float) (fields : specs.Entries) (j : ℕ) → eqb pair.0 j ≡ false
+    → specs.expanded (specs.stored (Some pair ∷ fields)) j ≡ specs.expanded (specs.stored fields) j
+passed pair fields j away = split (eq pair.1 numbers.zero) refl
+  where
+    split : (b : Bool) → eq pair.1 numbers.zero ≡ b → specs.expanded (specs.stored (Some pair ∷ fields)) j ≡ specs.expanded (specs.stored fields) j
+    split true is = drawn pair fields j true is
+    split false is = drawn pair fields j false is ∙ ap (λ b. cond b pair.1 (specs.expanded (specs.stored fields) j)) away
+
+nowhere : (fields : specs.Entries) (j : ℕ) → ((d : ℕ) (pair : ℕ × Float) → get_elem? fields d ≡ Some (Some pair) → pair.0 ≡ j → ⊥)
+    → specs.expanded (specs.stored fields) j ≡ numbers.zero
+nowhere [] j never = refl
+nowhere (None ∷ fields) j never = nowhere fields j (λ d pair at. never (suc d) pair at)
+nowhere (Some pair ∷ fields) j never =
+    passed pair fields j (differs pair.0 j (never zero pair refl)) ∙ nowhere fields j (λ d pair at. never (suc d) pair at)
+
+first-shown : (entry : Option (ℕ × Float)) (fields : specs.Entries) (j : ℕ) → specs.expanded (specs.stored fields) j ≡ numbers.zero
+    → specs.SameCell (hit entry j) (specs.expanded (specs.stored (entry ∷ fields)) j)
+first-shown None fields j rest = inl (sym rest)
+first-shown (Some pair) fields j rest = split (eq pair.1 numbers.zero) refl (eqb pair.0 j) refl
+  where
+    split : (b : Bool) → eq pair.1 numbers.zero ≡ b → (e : Bool) → eqb pair.0 j ≡ e
+        → specs.SameCell (hit (Some pair) j) (specs.expanded (specs.stored (Some pair ∷ fields)) j)
+    split true is true same =
+        inr (ap (λ e. eq (cond e pair.1 numbers.zero) numbers.zero) same ∙ is, drawn pair fields j true is ∙ rest)
+    split false is true same =
+        inl (ap (λ e. cond e pair.1 numbers.zero) same
+          ∙ sym (drawn pair fields j false is ∙ ap (λ e. cond e pair.1 (specs.expanded (specs.stored fields) j)) same))
+    split b is false same = inl (ap (λ e. cond e pair.1 numbers.zero) same ∙ sym (passed pair fields j same ∙ rest))
+
+pub shown : (fields : specs.Entries) (c j : ℕ) (entry : Option (ℕ × Float)) → get_elem? fields c ≡ Some entry → Lone fields c j
+    → specs.SameCell (hit entry j) (specs.expanded (specs.stored fields) j)
+shown [] c j entry at lone = absurd (grind only at)
+shown (first ∷ fields) zero j entry at lone =
+    subst (λ it. specs.SameCell (hit it j) (specs.expanded (specs.stored (first ∷ fields)) j)) (some-same at)
+      (first-shown first fields j (nowhere fields j (λ d pair there. lone (suc d) pair (λ same. absurd (omega only same)) there)))
+shown (None ∷ fields) (suc c) j entry at lone =
+    shown fields c j entry at (λ d pair other there. lone (suc d) pair (λ same. other (omega only same)) there)
+shown (Some pair ∷ fields) (suc c) j entry at lone =
+    subst (specs.SameCell (hit entry j)) (sym (passed pair fields j (differs pair.0 j (lone zero pair (λ same. absurd (omega only same)) refl))))
+      (shown fields c j entry at (λ d pair other there. lone (suc d) pair (λ same. other (omega only same)) there))
+
+-- The column whose cells hold feature `j`.
+holder : {A : Type 0} (words : List (Option (List A))) (j : ℕ) → j < specs.spread words
+    → (c : ℕ) × (k : ℕ) × (word : Option (List A)) × (get_elem? words c ≡ Some word) × (j ≡ specs.offset words c + k) × (k < specs.block word)
+holder [] j small = absurd (omega only small)
+holder (first ∷ rest) j small =
+    let cases : (j < specs.block first) ⊎ (specs.block first ≤ j) = omega in
+    elim cases [
+      | inl here ↦ (zero, j, first, refl, omega, here)
+      | inr past ↦
+          let next = holder rest (j - specs.block first) (omega only (small, past)) in
+          let at = next.4 in
+          (suc next.0, next.1, next.2, next.3, omega only (at, past), next.5)
+      ]
+
+-- ---- One cell
+
+-- A field lies among its own column's features.
+within : (column : table-Column) (word : Option (List texts.Text)) (row : ℕ) (ignore : Bool) (offset : ℕ) (pair : ℕ × Float) → row < specs.long column
+    → specs.Sparse column word row ignore offset (Some pair) → (offset ≤ pair.0) × (pair.0 < offset + specs.block word)
+within (Numeric values) None row ignore offset pair small field =
+    let value = has_some values row small in
+    let is = ap (λ it. it.0) (some-same (field value.0 value.1).1) in
+    (omega only is, omega only is)
+within (Categorical values) (Some labels) row ignore offset pair small (j, _, inside, is) =
+    let at = ap (λ it. it.0) is in
+    (omega only at, omega only (at, inside))
+within (Numeric values) (Some _) row ignore offset pair small field = absurd field
+within (Categorical values) None row ignore offset pair small field = absurd field
+
+same-source : (steps : steps-Steps) (raw out : Matrix) → steps.imputer ≡ None → steps.scaler ≡ None → pipelines.Applied steps raw out → out ≡ raw
+same-source steps raw out no-fill no-scale (filled, fill, scale) =
+    subst (λ it. pipelines.ScaleStep it filled out) no-scale scale ∙ subst (λ it. pipelines.FillStep it raw filled) no-fill fill
+
+number-at : (steps : steps-Steps) (columns : List table-Column) (source : Option Matrix) (c i : ℕ) (values : List Float) (value : Float)
+    → steps.imputer ≡ None → steps.scaler ≡ None → specs.Prepared steps columns source
+    → get_elem? columns c ≡ Some (Numeric values) → get_elem? values i ≡ Some value
+    → specs.cell source i (specs.place columns c) ≡ value
+number-at steps columns None c i values value no-fill no-scale none at there =
+    let more = (numerics-next columns c (Numeric values) at).1 in absurd (omega only (more, none))
+number-at steps columns (Some table) c i values value no-fill no-scale (raw, gathered, applied) at there =
+    ap (λ it. get_or it.values (i * it.width + specs.place columns c) numbers.zero) (same-source steps raw table no-fill no-scale applied)
+      ∙ gathered c i values value at there
+
+hit-here : (pair : ℕ × Float) (at : ℕ) (value : Float) → pair ≡ (at, value) → hit (Some pair) at ≡ value
+hit-here pair at value is =
+    ap (λ it. hit (Some it) at) is ∙ ap (λ b. cond b value numbers.zero) (self-equal at)
+
+hit-away : (pair : ℕ × Float) (at j : ℕ) (value : Float) → pair ≡ (at, value) → (at ≡ j → ⊥) → hit (Some pair) j ≡ numbers.zero
+hit-away pair at j value is other =
+    ap (λ it. hit (Some it) j) is ∙ ap (λ b. cond b value numbers.zero) (differs at j other)
+
+marked : (labels : List texts.Text) (k : ℕ) (label word : texts.Text) (offset row : ℕ) (values : List texts.Text) (ignore : Bool)
+    (entry : Option (ℕ × Float)) → texts.Alphabetical labels → get_elem? labels k ≡ Some label → get_elem? values row ≡ Some word
+    → specs.Sparse (Categorical values) (Some labels) row ignore offset entry → scaling.mark label word ≡ hit entry (offset + k)
+marked labels k label word offset row values ignore None order at there (_, missing) =
+    ap (λ b. cond b (scaling.float 1) numbers.zero) (unlisted labels k label word at (missing word there))
+marked labels k label word offset row values ignore (Some pair) order at there (j, found, inside, is) = choose (eqb j k) refl
+  where
+    at-j : get_elem? labels j ≡ Some word
+    at-j = found ∙ there
+    choose : (b : Bool) → eqb j k ≡ b → scaling.mark label word ≡ hit (Some pair) (offset + k)
+    choose true same =
+        let here = (eqb-eq-true_iff j k).0 same in
+        let equal : label ≡ word = some-same (sym at ∙ ap (get_elem? labels) (sym here) ∙ at-j) in
+        ap (λ b. cond b (scaling.float 1) numbers.zero) (ap (text_eq label) (sym equal) ∙ same-name label)
+          ∙ sym (hit-here pair (offset + k) (scaling.float 1) (is ∙ ap (λ it. (offset + it, scaling.float 1)) here))
+    choose false other =
+        let apart : j ≡ k → ⊥ = λ same. let yes = (eqb-eq-true_iff j k).1 same in absurd (grind only (yes, other)) in
+        ap (λ b. cond b (scaling.float 1) numbers.zero) (other-name labels k j label word order at at-j (λ same. apart (sym same)))
+          ∙ sym (hit-away pair (offset + j) (offset + k) (scaling.float 1) is (λ same. apart (omega only same)))
+
+one-cell : (schema : schema-MixedSchema) (x : table-Table) (out : Matrix) (source : Option Matrix) (i c k : ℕ) (column : table-Column)
+    (word : Option (List texts.Text)) (entry : Option (ℕ × Float)) → schema.steps.imputer ≡ None → schema.steps.scaler ≡ None
+    → specs.Ordered schema.vocabularies → specs.Prepared schema.steps x.columns source → i < specs.height x.columns → i < specs.long column
+    → k < specs.block word → get_elem? x.columns c ≡ Some column → get_elem? schema.vocabularies c ≡ Some word
+    → specs.Laid source out.values out.width (specs.height x.columns) (specs.offset schema.vocabularies c) (specs.place x.columns c) column word
+    → specs.Sparse column word i schema.ignore_unknown (specs.offset schema.vocabularies c) entry
+    → get_or out.values (i * out.width + (specs.offset schema.vocabularies c + k)) numbers.zero ≡ hit entry (specs.offset schema.vocabularies c + k)
+one-cell schema x out source i c k (Numeric values) None entry no-fill no-scale order ready below small inside at-c at-w laid field =
+    let value = has_some values i small in
+    let offset = specs.offset schema.vocabularies c in
+    let first : offset + k ≡ offset = omega only inside in
+    ap (λ it. get_or out.values (i * out.width + it) numbers.zero) first ∙ laid i below
+      ∙ number-at schema.steps x.columns source c i values value.0 no-fill no-scale ready at-c value.1
+      ∙ sym (ap (hit entry) first ∙ ap (λ it. hit it offset) (field value.0 value.1).1 ∙ hit-here (offset, value.0) offset value.0 refl)
+one-cell schema x out source i c k (Categorical values) (Some labels) entry no-fill no-scale order ready below small inside at-c at-w laid field =
+    let word = has_some values i small in
+    let label = has_some labels k inside in
+    laid i k word.0 label.0 word.1 label.1
+      ∙ marked labels k label.0 word.0 (specs.offset schema.vocabularies c) i values schema.ignore_unknown entry (order c labels at-w) label.1 word.1 field
+one-cell schema x out source i c k (Numeric _) (Some _) entry no-fill no-scale order ready below small inside at-c at-w laid field = absurd laid
+one-cell schema x out source i c k (Categorical _) None entry no-fill no-scale order ready below small inside at-c at-w laid field = absurd laid
+
+pub dense-same : (schema : schema-MixedSchema) (x : table-Table) (out : Matrix) (i j : ℕ) (fields : specs.Entries)
+    → schema.steps.imputer ≡ None → schema.steps.scaler ≡ None → specs.Ordered schema.vocabularies
+    → specs.same_kinds x.columns schema.vocabularies ≡ true → specs.Even (specs.height x.columns) x.columns
+    → specs.Fields schema x i fields → specs.Laid-out schema x out → i < specs.height x.columns → j < specs.spread schema.vocabularies
+    → specs.SameCell (get_or out.values (i * out.width + j) numbers.zero) (specs.expanded (specs.stored fields) j)
+dense-same schema x out i j fields no-fill no-scale order kinds even (long, field) (_, (source, ready, laid, _)) below small =
+    let words = schema.vocabularies in
+    let (c, k, word, at-w, is, inside) = holder words j small in
+    let count = kinds-long x.columns words kinds in
+    let bound = at_bound words c at-w in
+    let column = has_some x.columns c (omega only (bound, count)) in
+    let entry = has_some fields c (omega only (bound, count, long)) in
+    let tall : (d : ℕ) (column : table-Column) → get_elem? x.columns d ≡ Some column → i < specs.long column =
+      λ d column at. let all = even d column at in omega only (all, below) in
+    let same = one-cell schema x out source i c k column.0 word entry.0 no-fill no-scale order ready below (tall c column.0 column.1) inside column.1 at-w
+          (laid c column.0 word column.1 at-w) (field c column.0 word entry.0 column.1 at-w entry.1) in
+    let lone : Lone fields c j = λ d pair other there at-j.
+      let more = at_bound fields d there in
+      let near = has_some x.columns d (omega only (more, long)) in
+      let label = has_some words d (omega only (more, long, count)) in
+      let (from, to) = within near.0 label.0 i schema.ignore_unknown (specs.offset words d) pair (tall d near.0 near.1) (field d near.0 label.0 (Some pair) near.1 label.1 there) in
+      let cases : (d < c) ⊎ (c < d) = omega only other in
+      elim cases [
+        | inl before ↦ let room = spread-before words d c label.0 before label.1 in absurd (omega only (room, from, to, at-j, is, inside))
+        | inr after ↦ let room = spread-before words c d word after at-w in absurd (omega only (room, from, to, at-j, is, inside))
+        ] in
+    subst (λ it. specs.SameCell it (specs.expanded (specs.stored fields) j))
+      (sym (ap (λ it. get_or out.values (i * out.width + it) numbers.zero) is ∙ same ∙ ap (hit entry.0) (sym is)))
+      (shown fields c j entry.0 entry.1 lone)

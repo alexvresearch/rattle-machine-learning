@@ -1,0 +1,202 @@
+//! Scores and searches for anything that fits on named columns.
+
+use crate::search::{TableError, TableScore};
+use crate::Table;
+use model_selection::{backtest, evaluate, search_folds, ClassifierScore, FoldPlan, Refit, RegressorLoss, SearchResult};
+use model_selection::{TimePlan, TimeValidation, Tuned, Validation};
+use pipelines::OneOf;
+use tables::Error;
+
+ghost { from Rattle.model_selection.types use folds-FoldPlan as folds_FoldPlan };
+ghost { use Rattle.model_selection.specs.Scoring as meaning };
+ghost { use Rattle.pipelines.specs as pipelines };
+ghost { from Rattle.tables.specs use Next };
+ghost { from RattleGenerated.Prelude use Ok, ⊤ };
+ghost { from native.List use length };
+ghost { from std.Bool use false, true };
+
+/// Score a pipeline, a choice of pipelines or a tuned search by S on held-out folds.
+pub fn cross_validate_classifier<S: ClassifierScore, E: Refit<Table, usize>>(estimator: &E, x: &Table, y: &[usize], plan: &FoldPlan)
+    -> Result<Validation<usize>, Error>
+    panics_only_if { ⊤ }
+    ensures long { (it : _) → result ≡ Ok it → length it.predictions ≡ length y.now }
+    ensures evaluated {
+        (it : _) → result ≡ Ok it
+          → meaning.Evaluated specs.Picked (meaning.Through E-Refit.fits E-Refit.predicts) S-ClassifierScore.scored estimator.now x.now y.now plan.now it
+    }
+    ensures told {
+        meaning.Told (meaning.Unevaluated specs.Rows specs.Picked specs.Unpicked (meaning.Through E-Refit.fits E-Refit.predicts)
+          (meaning.Thwarted E-Refit.fits E-Refit.refuses E-Refit.stops) meaning.NoShare estimator.now x.now y.now plan.now) result
+    }
+{
+    evaluate::<TableScore<S>, _, _, _>(estimator, x, y, plan)
+}
+
+/// Score by the loss L on held-out folds.
+pub fn cross_validate_regressor<L: RegressorLoss, E: Refit<Table, f64>>(estimator: &E, x: &Table, y: &[f64], plan: &FoldPlan)
+    -> Result<Validation<f64>, Error>
+    panics_only_if { ⊤ }
+    ensures long { (it : _) → result ≡ Ok it → length it.predictions ≡ length y.now }
+    ensures evaluated {
+        (it : _) → result ≡ Ok it
+          → meaning.Evaluated specs.Picked (meaning.Through E-Refit.fits E-Refit.predicts) L-RegressorLoss.scored estimator.now x.now y.now plan.now it
+    }
+    ensures told {
+        meaning.Told (meaning.Unevaluated specs.Rows specs.Picked specs.Unpicked (meaning.Through E-Refit.fits E-Refit.predicts)
+          (meaning.Thwarted E-Refit.fits E-Refit.refuses E-Refit.stops) L-RegressorLoss.unscored estimator.now x.now y.now plan.now) result
+    }
+{
+    evaluate::<TableError<L>, _, _, _>(estimator, x, y, plan)
+}
+
+/// Score by S on later rows, fitting each window on earlier ones.
+pub fn backtest_classifier<S: ClassifierScore, E: Refit<Table, usize>>(estimator: &E, x: &Table, y: &[usize], plan: &TimePlan)
+    -> Result<TimeValidation<usize>, Error>
+    panics_only_if { ⊤ }
+    ensures evaluated {
+        (it : _) → result ≡ Ok it
+          → meaning.Backtested specs.Picked (meaning.Through E-Refit.fits E-Refit.predicts) S-ClassifierScore.scored estimator.now x.now y.now plan.now it
+    }
+    ensures told {
+        meaning.Told (meaning.Untested specs.Rows specs.Picked specs.Unpicked (meaning.Through E-Refit.fits E-Refit.predicts)
+          (meaning.Thwarted E-Refit.fits E-Refit.refuses E-Refit.stops) meaning.NoShare estimator.now x.now y.now plan.now) result
+    }
+{
+    backtest::<TableScore<S>, _, _, _>(estimator, x, y, plan)
+}
+
+/// Score by the loss L on later rows.
+pub fn backtest_regressor<L: RegressorLoss, E: Refit<Table, f64>>(estimator: &E, x: &Table, y: &[f64], plan: &TimePlan)
+    -> Result<TimeValidation<f64>, Error>
+    panics_only_if { ⊤ }
+    ensures evaluated {
+        (it : _) → result ≡ Ok it
+          → meaning.Backtested specs.Picked (meaning.Through E-Refit.fits E-Refit.predicts) L-RegressorLoss.scored estimator.now x.now y.now plan.now it
+    }
+    ensures told {
+        meaning.Told (meaning.Untested specs.Rows specs.Picked specs.Unpicked (meaning.Through E-Refit.fits E-Refit.predicts)
+          (meaning.Thwarted E-Refit.fits E-Refit.refuses E-Refit.stops) L-RegressorLoss.unscored estimator.now x.now y.now plan.now) result
+    }
+{
+    backtest::<TableError<L>, _, _, _>(estimator, x, y, plan)
+}
+
+impl<A: Refit<Table, usize>, B: Refit<Table, usize>> Refit<Table, usize> for OneOf<A, B> {
+    type Fitted = OneOf<A::Fitted, B::Fitted>;
+    ghost fits = { pipelines.EitherFits A-Refit.fits B-Refit.fits };
+    ghost refuses = { pipelines.EitherTakes A-Refit.refuses B-Refit.refuses };
+    ghost predicts = { pipelines.EitherGives A-Refit.predicts B-Refit.predicts };
+    ghost stops = { pipelines.EitherGives A-Refit.stops B-Refit.stops };
+
+    fn refit(&self, x: &Table, y: &[usize]) -> Result<Self::Fitted, Error>
+        panics_only_if { ⊤ }
+    {
+        match self {
+            OneOf::First(it) => Ok(OneOf::First(it.refit(x, y)?)),
+            OneOf::Second(it) => Ok(OneOf::Second(it.refit(x, y)?)),
+        }
+    }
+    fn answer(fitted: &Self::Fitted, x: &Table) -> Result<Vec<usize>, Error>
+        panics_only_if { ⊤ }
+    {
+        match fitted {
+            OneOf::First(it) => A::answer(it, x),
+            OneOf::Second(it) => B::answer(it, x),
+        }
+    }
+}
+
+impl<A: Refit<Table, f64>, B: Refit<Table, f64>> Refit<Table, f64> for OneOf<A, B> {
+    type Fitted = OneOf<A::Fitted, B::Fitted>;
+    ghost fits = { pipelines.EitherFits A-Refit.fits B-Refit.fits };
+    ghost refuses = { pipelines.EitherTakes A-Refit.refuses B-Refit.refuses };
+    ghost predicts = { pipelines.EitherGives A-Refit.predicts B-Refit.predicts };
+    ghost stops = { pipelines.EitherGives A-Refit.stops B-Refit.stops };
+
+    fn refit(&self, x: &Table, y: &[f64]) -> Result<Self::Fitted, Error>
+        panics_only_if { ⊤ }
+    {
+        match self {
+            OneOf::First(it) => Ok(OneOf::First(it.refit(x, y)?)),
+            OneOf::Second(it) => Ok(OneOf::Second(it.refit(x, y)?)),
+        }
+    }
+    fn answer(fitted: &Self::Fitted, x: &Table) -> Result<Vec<f64>, Error>
+        panics_only_if { ⊤ }
+    {
+        match fitted {
+            OneOf::First(it) => A::answer(it, x),
+            OneOf::Second(it) => B::answer(it, x),
+        }
+    }
+}
+
+impl<S: ClassifierScore, E: Refit<Table, usize>> Refit<Table, usize> for Tuned<S, E> {
+    type Fitted = SearchResult<E::Fitted>;
+    ghost fits = {
+        λ self x y it.
+          (plan : folds_FoldPlan) × meaning.Dealt y self.folds self.seed plan
+            × meaning.Searched true
+                (λ candidate found.
+                  meaning.Evaluated specs.Picked (meaning.Through E-Refit.fits E-Refit.predicts) S-ClassifierScore.scored candidate x y plan found)
+                (λ found. found.scores) (λ candidate. E-Refit.fits candidate x y) self.candidates it
+    };
+    ghost refuses = {
+        λ self x y.
+          Next (meaning.Undealt (length y) self.folds) (meaning.Dealt y self.folds self.seed) (λ plan.
+            meaning.Unsearched true
+              (λ candidate.
+                meaning.Unevaluated specs.Rows specs.Picked specs.Unpicked (meaning.Through E-Refit.fits E-Refit.predicts)
+                  (meaning.Thwarted E-Refit.fits E-Refit.refuses E-Refit.stops) meaning.NoShare candidate x y plan)
+                (λ candidate found.
+                  meaning.Evaluated specs.Picked (meaning.Through E-Refit.fits E-Refit.predicts) S-ClassifierScore.scored candidate x y plan found)
+                (λ found. found.scores) (λ candidate. E-Refit.refuses candidate x y) self.candidates)
+    };
+    ghost predicts = { λ it. E-Refit.predicts it.model };
+    ghost stops = { λ it. E-Refit.stops it.model };
+
+    fn refit(&self, x: &Table, y: &[usize]) -> Result<Self::Fitted, Error>
+        panics_only_if { ⊤ }
+    {
+        let plan = FoldPlan::stratified(y, self.folds(), self.seed())?;
+        search_folds::<TableScore<S>, _, _, _>(self.candidates(), x, y, &plan, true)
+    }
+    fn answer(fitted: &Self::Fitted, x: &Table) -> Result<Vec<usize>, Error>
+        panics_only_if { ⊤ }
+    { E::answer(&fitted.model, x) }
+}
+
+impl<L: RegressorLoss, E: Refit<Table, f64>> Refit<Table, f64> for Tuned<L, E> {
+    type Fitted = SearchResult<E::Fitted>;
+    ghost fits = {
+        λ self x y it.
+          (plan : folds_FoldPlan) × meaning.Shuffled (length y) self.folds self.seed plan
+            × meaning.Searched false
+                (λ candidate found.
+                  meaning.Evaluated specs.Picked (meaning.Through E-Refit.fits E-Refit.predicts) L-RegressorLoss.scored candidate x y plan found)
+                (λ found. found.scores) (λ candidate. E-Refit.fits candidate x y) self.candidates it
+    };
+    ghost refuses = {
+        λ self x y.
+          Next (meaning.Undealt (length y) self.folds) (meaning.Shuffled (length y) self.folds self.seed) (λ plan.
+            meaning.Unsearched false
+              (λ candidate.
+                meaning.Unevaluated specs.Rows specs.Picked specs.Unpicked (meaning.Through E-Refit.fits E-Refit.predicts)
+                  (meaning.Thwarted E-Refit.fits E-Refit.refuses E-Refit.stops) L-RegressorLoss.unscored candidate x y plan)
+                (λ candidate found.
+                  meaning.Evaluated specs.Picked (meaning.Through E-Refit.fits E-Refit.predicts) L-RegressorLoss.scored candidate x y plan found)
+                (λ found. found.scores) (λ candidate. E-Refit.refuses candidate x y) self.candidates)
+    };
+    ghost predicts = { λ it. E-Refit.predicts it.model };
+    ghost stops = { λ it. E-Refit.stops it.model };
+
+    fn refit(&self, x: &Table, y: &[f64]) -> Result<Self::Fitted, Error>
+        panics_only_if { ⊤ }
+    {
+        let plan = FoldPlan::shuffled(y.len(), self.folds(), self.seed())?;
+        search_folds::<TableError<L>, _, _, _>(self.candidates(), x, y, &plan, false)
+    }
+    fn answer(fitted: &Self::Fitted, x: &Table) -> Result<Vec<f64>, Error>
+        panics_only_if { ⊤ }
+    { E::answer(&fitted.model, x) }
+}

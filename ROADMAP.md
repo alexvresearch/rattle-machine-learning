@@ -9,22 +9,19 @@ and separately fitted models.
 
 | Workflow | What works today | Current limit |
 | --- | --- | --- |
-| [Features](API.md#mixed-columns) | Numeric imputation and scaling, named columns and one-hot vocabularies learned inside each split. On `main`, [check training and scoring columns](docs/README.md#check-the-columns-before-scoring) before fitting or prediction. Export [sparse mixed rows](API.md#sparse-mixed-rows) or [single-column indices](API.md#sparse-one-hot-rows). [Score unscaled rows](API.md#sparse-linear-scoring) with ridge or binary logistic coefficients. | `MixedPipeline` still expands each string column into a dense matrix. |
+| [Features](API.md#mixed-columns) | Numeric imputation and scaling, named columns and one-hot vocabularies learned inside each split. On `main`, [check training and scoring columns](docs/README.md#check-the-columns-before-scoring) before fitting or prediction. Export [sparse mixed rows](API.md#sparse-mixed-rows) or [single-column indices](API.md#sparse-one-hot-rows). [Score unscaled rows](API.md#sparse-linear-scoring) with ridge or binary logistic coefficients. | `MixedPipeline` expands each string column into a dense matrix. On `main`, [`SparsePipeline`](API.md#sparse-pipelines) avoids that for ridge and binary logistic fits, without scaling or filling. |
 | [Classification and regression](API.md#estimators) | Ridge, binary and [one-vs-rest logistic regression](docs/README.md#fit-one-logistic-model-per-class), [multinomial](API.md#multinomial-naive-bayes) and [Gaussian naive Bayes](API.md#gaussian-naive-bayes) on `main`, ridge and binary logistic fits on [sparse rows](API.md#fit-sparse-rows) on `main`, exact neighbors, decision trees, seeded random forests with [out-of-bag votes](API.md#out-of-bag-votes) on `main` and [squared-error boosting](API.md#gradient-boosting) | Logistic regression supports [class weights and balanced accuracy](docs/README.md#when-one-class-is-rare). Multinomial regression is unavailable. |
 | [Fewer columns](API.md#fewer-columns) | Principal component analysis with variances, ratios and the way back | Dense data only. Not a pipeline step yet. |
 | [Clustering](API.md#clustering) | K-means with farthest-first, explicit or repeated greedy k-means++ starts, inertia and silhouette scoring | Dense Euclidean data only. |
 | [Validation](API.md#selection) | Ordered, shuffled, stratified and grouped folds, forward-only evaluation with expanding or rolling windows | On `main`, [plan a grouped outer holdout and inner windows together](API.md#time-windows). A split group still rejects a fixed schedule. |
-| [Model selection](API.md#time-windows) | Accuracy and mean squared error by default. On `main`, choose [classifier scores including macro F1](API.md#classifier-scores) or [regression losses](API.md#regression-losses) and search [named tables](docs/README.md#search-a-named-table) across folds or time windows. Refit the winner on all rows. | Search uses same-type candidates. |
+| [Model selection](API.md#time-windows) | Accuracy and mean squared error by default. On `main`, choose [classifier scores including macro F1](API.md#classifier-scores) or [regression losses](API.md#regression-losses) and search [named tables](docs/README.md#search-a-named-table) across folds or time windows. Refit the winner on all rows. [Mix kinds and nest searches](API.md#mix-kinds-and-nest-searches) on `main`. | `Tuned` deals inner folds, not inner time windows. |
 | [Persistence](API.md#persistence) | Linear, tree, forest, neighbor and clustering models, fitted numeric and mixed pipelines. On `main`, score a batch from [bare linear](API.md#score-a-batch-from-linear-model-bytes) or [cluster and neighbor](API.md#query-saved-clusters-and-neighbors) snapshots. | Inference snapshots omit training recipes. Neighbor files include training data. |
 | [Integration](docs/README.md#use-all-three-libraries) | Optional CSV input, parallel evaluation, per-tree parallel training and [forecasting in a fresh process](docs/README.md#forecast-orders-in-a-new-process) | Core fits run sequentially. Use the optional Parallel workflow for multiple workers. |
 
 ## Next
 
-1. Search penalties for sparse fits across folds and time windows.
-   The [fits themselves](API.md#fit-sparse-rows) are on `main`.
-2. Compare different estimator families on the same inner windows
-   and evaluate the winner on the outer holdout.
-3. Measure forest fitting and batch prediction on native x86-64 hardware
+1. Scale numbers in a sparse pipeline without filling in the zeros.
+2. Measure forest fitting and batch prediction on native x86-64 hardware
    and real datasets. Compare parallel fits under matched CPU budgets.
    The [serial comparison](benches/forests.md) uses synthetic data and
    translated Linux x86-64.

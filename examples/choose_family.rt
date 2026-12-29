@@ -1,0 +1,36 @@
+//! Compare sparse ridge fits with a nearest-neighbor model, then score the whole search on days it never saw.
+use learning::linear::{RidgeModel, SparseRidge};
+use learning::mixed::{self, Column, FittedMixed, MixedPipeline, SparsePipeline, Table};
+use learning::neighbors::{KNeighborsRegressor, KNeighborsRegressorModel};
+use learning::persistence::Snapshot;
+use learning::selection::{AbsoluteError, FoldPlan, OneOf, Tuned};
+
+fn main() {
+    let shops = ["dock", "mall", "park", "dock", "park", "mall", "dock", "park", "mall", "dock", "mall", "park"];
+    let hours = vec![4., 6., 3., 8., 5., 2., 6., 7., 4., 3., 8., 2.];
+    let sales = [31., 52., 18., 48., 29., 33., 40., 38., 41., 25., 63., 13.];
+    let table = Table::new(vec![("shop", Column::categorical(&shops)), ("hours", Column::Numeric(hours))]).unwrap();
+
+    let choices = vec![
+        OneOf::First(SparsePipeline::new(SparseRidge::new(10.0)).ignore_unknown()),
+        OneOf::First(SparsePipeline::new(SparseRidge::new(0.1)).ignore_unknown()),
+        OneOf::Second(MixedPipeline::new(KNeighborsRegressor::new(2)).ignore_unknown()),
+    ];
+
+    // The outer folds score the whole recipe. Each of them runs its own inner search.
+    let outer = FoldPlan::k_fold(12, 3).unwrap();
+    let recipe = Tuned::<AbsoluteError, _>::new(choices.clone(), 2, 7);
+    let honest = mixed::cross_validate_regressor::<AbsoluteError, _>(&recipe, &table, &sales, &outer).unwrap();
+    println!("off by about {:.2} on unseen days", honest.mean_score());
+
+    // Then choose once more with every row, and save the winner.
+    let found = mixed::search_regressor_with::<AbsoluteError, _>(&choices, &table, &sales, &outer).unwrap();
+    println!("mean errors {:.3} {:.3} {:.3}", found.mean_scores[0], found.mean_scores[1], found.mean_scores[2]);
+    assert_eq!(found.best_index, 1);
+    let bytes = found.model.to_bytes();
+    let saved = OneOf::<FittedMixed<RidgeModel>, FittedMixed<KNeighborsRegressorModel>>::from_bytes(&bytes).unwrap();
+    let OneOf::First(ridge) = saved else { panic!("ridge won"); };
+    let next = Table::new(vec![("shop", Column::categorical(&["mall", "pier"])), ("hours", Column::Numeric(vec![5., 5.]))]).unwrap();
+    let guess = ridge.predict_sparse(&next).unwrap();
+    println!("mall {:.2}, a new shop {:.2}", guess[0], guess[1]);
+}

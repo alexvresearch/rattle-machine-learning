@@ -1,0 +1,103 @@
+//! Candidates of different kinds in one list.
+
+use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
+use wire::{Reader, Snapshot};
+
+/// One of two kinds of estimator, or of fitted model. A search over a list of
+/// these compares both kinds. Nest it to compare more than two.
+#[derive(Clone, Debug, Drop, PartialEq)]
+pub enum OneOf<A, B> {
+    First(A),
+    Second(B),
+}
+
+impl<A: Classifier, B: Classifier> Classifier for OneOf<A, B> {
+    type Model = OneOf<A::Model, B::Model>;
+    ghost fits = { specs.EitherFits A-Classifier.fits B-Classifier.fits };
+    ghost refuses = { specs.EitherTakes A-Classifier.refuses B-Classifier.refuses };
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<Self::Model, Error> {
+        match self {
+            OneOf::First(it) => Ok(OneOf::First(it.fit(x, y)?)),
+            OneOf::Second(it) => Ok(OneOf::Second(it.fit(x, y)?)),
+        }
+    }
+}
+
+impl<A: Regressor, B: Regressor> Regressor for OneOf<A, B> {
+    type Model = OneOf<A::Model, B::Model>;
+    ghost fits = { specs.EitherFits A-Regressor.fits B-Regressor.fits };
+    ghost refuses = { specs.EitherTakes A-Regressor.refuses B-Regressor.refuses };
+
+    fn fit(&self, x: &Matrix, y: &[f64]) -> Result<Self::Model, Error> {
+        match self {
+            OneOf::First(it) => Ok(OneOf::First(it.fit(x, y)?)),
+            OneOf::Second(it) => Ok(OneOf::Second(it.fit(x, y)?)),
+        }
+    }
+}
+
+impl<A: ClassifierModel, B: ClassifierModel> ClassifierModel for OneOf<A, B> {
+    ghost predicts = { specs.EitherGives A-ClassifierModel.predicts B-ClassifierModel.predicts };
+    ghost refuses = { specs.EitherGives A-ClassifierModel.refuses B-ClassifierModel.refuses };
+
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
+        match self {
+            OneOf::First(it) => it.predict(x),
+            OneOf::Second(it) => it.predict(x),
+        }
+    }
+}
+
+impl<A: RegressorModel, B: RegressorModel> RegressorModel for OneOf<A, B> {
+    ghost predicts = { specs.EitherGives A-RegressorModel.predicts B-RegressorModel.predicts };
+    ghost refuses = { specs.EitherGives A-RegressorModel.refuses B-RegressorModel.refuses };
+
+    fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
+        match self {
+            OneOf::First(it) => it.predict(x),
+            OneOf::Second(it) => it.predict(x),
+        }
+    }
+}
+
+/// `R M O 1`, a byte for the kind, and then the model's own bytes.
+impl<A: Snapshot + Drop, B: Snapshot + Drop> Snapshot for OneOf<A, B> {
+    ghost saves = { specs.EitherSaves A-Snapshot.saves B-Snapshot.saves };
+    ghost takes = { specs.EitherIs A-Snapshot.takes B-Snapshot.takes };
+    ghost refuses = { specs.EitherUnloaded A-Snapshot.refuses B-Snapshot.refuses };
+    ghost loads = { specs.EitherLoads A-Snapshot.loads B-Snapshot.loads };
+    ghost whole = { specs.EitherWhole A-Snapshot.whole B-Snapshot.whole };
+    ghost like = { specs.EitherLike A-Snapshot.like B-Snapshot.like };
+
+    fn input_width(&self) -> usize {
+        match self {
+            OneOf::First(it) => it.input_width(),
+            OneOf::Second(it) => it.input_width(),
+        }
+    }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        match self {
+            OneOf::First(it) => {
+                let mut bytes = vec![b'R', b'M', b'O', b'1', 1];
+                bytes.extend_from_slice(&it.to_bytes());
+                bytes
+            }
+            OneOf::Second(it) => {
+                let mut bytes = vec![b'R', b'M', b'O', b'1', 2];
+                bytes.extend_from_slice(&it.to_bytes());
+                bytes
+            }
+        }
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        r.expect(&[b'R', b'M', b'O', b'1'])?;
+        let kind = r.byte()?;
+        if kind == 1 { return Ok(OneOf::First(A::from_bytes(r.left)?)); }
+        if kind == 2 { return Ok(OneOf::Second(B::from_bytes(r.left)?)); }
+        Err(Error::InvalidModel)
+    }
+}

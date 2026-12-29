@@ -1,0 +1,171 @@
+-- What the sparse pipeline returns, or why it returns nothing.
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, ThisTarget
+mod Sparsely {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.mixed_tables.crate.needs {𝓁} as goal
+use Rattle.mixed_tables.specs as specs
+use Rattle.linear_models.specs.Descent as descent
+use Rattle.model_selection.specs as folds
+use Rattle.model_selection.specs.Scoring as meaning
+from Rattle.std.contracts {𝓁} use string-String-read-Hidden
+from Prim.Native.Nat use ℕ
+from Rattle.tables.specs use Next
+from Rattle.tables.specs.Faults use says-ok
+from Rattle.tables.types use Error
+from native.List use get_elem?, length
+from std.Bool use false, true
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+ridge-rows : (known : goal.pipeline-impl-SparsePipeline-SparseRidge-fit-at-returns-then-not-settled-clause-told)
+    → specs.SparseOf known.in_ok-schema.field-0 known.args.x.now known.in_ok-sparse_rows.field-0
+ridge-rows known =
+    let sized = known.sparse_rows.ensures.sized known.in_ok-sparse_rows.field-0 known.in_ok-sparse_rows.is in
+    (sized.0, sized.1, known.sparse_rows.ensures.rows known.in_ok-sparse_rows.field-0 known.in_ok-sparse_rows.is)
+
+pub pipeline-impl-SparsePipeline-SparseRidge-fit-returns-then-not-settled-clause-told : goal.pipeline-impl-SparsePipeline-SparseRidge-fit-returns-then-not-settled-clause-told-goal
+pipeline-impl-SparsePipeline-SparseRidge-fit-returns-then-not-settled-clause-told known =
+    let fit = known.in_ok-fit.field-0 in
+    let rows = known.in_ok-sparse_rows.field-0 in
+    let answer = known.fit-fit.ensures.value in
+    let is = known.in_ok-fit.is in
+    let open-ended : fit.settled ≡ false = let a = known.settled.ensures.value in let b = known.if-not-settled.is in grind only (a, b) in
+    let found : descent.sparse_ridge_answer known.args.self.now.estimator rows known.args.y.now
+          ≡ Ok (record { weights = descent.all_weights_of fit.model; rounds = fit.rounds; settled = false; }) =
+      grind only (answer, is, open-ended) in
+    inr ( known.in_ok-schema.field-0
+        , known.fit_unscaled-schema.ensures.learned known.in_ok-schema.field-0 known.in_ok-schema.is
+        , inr (rows, ridge-rows known, inr (refl, fit.model, fit.rounds, found)) )
+
+pub pipeline-impl-SparsePipeline-SparseRidge-fit-returns-clause-told : goal.pipeline-impl-SparsePipeline-SparseRidge-fit-returns-clause-told-goal
+pipeline-impl-SparsePipeline-SparseRidge-fit-returns-clause-told known =
+    let fit = known.in_ok-fit.field-0 in
+    let rows = known.in_ok-sparse_rows.field-0 in
+    let answer = known.fit-fit.ensures.value in
+    let is = known.in_ok-fit.is in
+    let sized = known.sparse_rows.ensures.sized rows known.in_ok-sparse_rows.is in
+    let settled : fit.settled ≡ true = let a = known.settled.ensures.value in let b = known.if-not-settled.is in grind only (a, b) in
+    let found : descent.sparse_ridge_answer known.args.self.now.estimator rows known.args.y.now
+          ≡ Ok (record { weights = descent.all_weights_of fit.model; rounds = fit.rounds; settled = true; }) =
+      grind only (answer, is, settled) in
+    ( record { estimator = fit.model; schema = known.in_ok-schema.field-0; }
+    , ( known.fit_unscaled-schema.ensures.learned known.in_ok-schema.field-0 known.in_ok-schema.is
+    , rows, (sized.0, sized.1, known.sparse_rows.ensures.rows rows known.in_ok-sparse_rows.is)
+    , (known.fit-fit.ensures.width fit is, fit.rounds, found, known.fit-fit.ensures.settled fit is settled) ) )
+
+pub pipeline-impl-SparsePipeline-LogisticRegression-fit-returns-clause-told : goal.pipeline-impl-SparsePipeline-LogisticRegression-fit-returns-clause-told-goal
+pipeline-impl-SparsePipeline-LogisticRegression-fit-returns-clause-told known =
+    let model = known.in_ok-estimator.field-0 in
+    let rows = known.in_ok-sparse_rows.field-0 in
+    let sized = known.sparse_rows.ensures.sized rows known.in_ok-sparse_rows.is in
+    let (clean, (low, high, rounds, settled, two, classes, training, long, found, near)) = known.fit_sparse-estimator.ensures.fitted model known.in_ok-estimator.is in
+    ( record { estimator = model; schema = known.in_ok-schema.field-0; }
+    , ( known.fit_unscaled-schema.ensures.learned known.in_ok-schema.field-0 known.in_ok-schema.is
+    , rows, (sized.0, sized.1, known.sparse_rows.ensures.rows rows known.in_ok-sparse_rows.is)
+    , (clean, (low, high, rounds, settled, two, classes, training, long, found, near)) ) )
+
+-- An answer is there, or the last step says why not.
+answered : {A : Type 0} (result : Result A Error) (Gives : A → Type 0) (Stops : Option Error → Type 0) (Whole : Option Error → Type 0)
+    → ((it : A) → result ≡ Ok it → Gives it) → meaning.Told Stops result
+    → (((it : A) × Gives it) → Whole None) → ((error : Error) → Stops (Some error) → Whole (Some error)) → meaning.Told Whole result
+answered (Ok it) Gives Stops Whole gives told good bad = good (it, gives it refl)
+answered (Err error) Gives Stops Whole gives told good bad = bad error told
+
+pub pipeline-impl-FittedMixed-RidgeModel-predict_sparse-returns-clause-told : goal.pipeline-impl-FittedMixed-RidgeModel-predict_sparse-returns-clause-told-goal
+pipeline-impl-FittedMixed-RidgeModel-predict_sparse-returns-clause-told known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let rows = known.in_ok-sparse_rows.field-0 in
+    let sized = known.sparse_rows.ensures.sized rows known.in_ok-sparse_rows.is in
+    let of : specs.SparseOf self.schema x rows = (sized.0, sized.1, known.sparse_rows.ensures.rows rows known.in_ok-sparse_rows.is) in
+    answered known.predict_sparse.result (specs.RidgePredicts self.estimator rows) (specs.RidgeStops self.estimator rows)
+      (specs.SparseUnforetold specs.RidgePredicts specs.RidgeStops self x)
+      (λ it is. (known.predict_sparse.ensures.rows it is, known.predict_sparse.ensures.scores it is))
+      known.predict_sparse.ensures.told (λ found. (found.0, (rows, of, found.1))) (λ error stop. inr (rows, of, stop))
+
+pub pipeline-impl-FittedMixed-LogisticModel-predict_sparse-returns-clause-told : goal.pipeline-impl-FittedMixed-LogisticModel-predict_sparse-returns-clause-told-goal
+pipeline-impl-FittedMixed-LogisticModel-predict_sparse-returns-clause-told known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let rows = known.in_ok-sparse_rows.field-0 in
+    let sized = known.sparse_rows.ensures.sized rows known.in_ok-sparse_rows.is in
+    let of : specs.SparseOf self.schema x rows = (sized.0, sized.1, known.sparse_rows.ensures.rows rows known.in_ok-sparse_rows.is) in
+    answered known.predict_sparse.result (specs.LogisticPredicts self.estimator rows) (specs.LogisticStops self.estimator rows)
+      (specs.SparseUnforetold specs.LogisticPredicts specs.LogisticStops self x)
+      (λ it is. (known.predict_sparse.ensures.rows it is, known.predict_sparse.ensures.labels it is))
+      known.predict_sparse.ensures.told (λ found. (found.0, (rows, of, found.1))) (λ error stop. inr (rows, of, stop))
+
+-- ---- Searches as estimators
+
+told-after : {A B : Type 0} (answer : Result A Error) (stop : Option Error → Type 0) (gives : B → Type 0) (rest : B → Option Error → Type 0) (value : B)
+    → stop None → gives value → meaning.Told (rest value) answer → meaning.Told (Next stop gives rest) answer
+told-after (Err error) stop gives rest value clear given old = inr (value, clear, given, old)
+told-after (Ok it) stop gives rest value clear given old = inr (value, clear, given, old)
+
+pub nested-impl-Refit-Table-usize-for-Tuned-S-E-refit-returns : ⦃the-string-String-read : string-String-read-Hidden⦄ → goal.nested-impl-Refit-Table-usize-for-Tuned-S-E-refit-returns-goal
+nested-impl-Refit-Table-usize-for-Tuned-S-E-refit-returns generics known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let refit = generics.E-Refit in
+    let plan = known.in_ok-plan.field-0 in
+    let dealt : meaning.Dealt y self.folds self.seed plan =
+      let rows = known.stratified-plan.ensures.rows plan known.in_ok-plan.is in
+      let count = known.stratified-plan.ensures.count plan known.in_ok-plan.is ∙ known.folds.ensures.value in
+      let order = known.stratified-plan.ensures.dealt plan known.in_ok-plan.is in
+      (rows, count, subst (λ it. folds.Stratified y self.folds it plan.rows) known.seed.ensures.value
+        (subst (λ it. folds.Stratified y it known.seed.result plan.rows) known.folds.ensures.value order)) in
+    let clear : folds.folds_fault (length y) self.folds ≡ None =
+      subst (λ it. folds.folds_fault (length y) it ≡ None) known.folds.ensures.value
+        (says-ok (λ fault. folds.folds_fault (length y) known.folds.result ≡ fault) known.stratified-plan.result plan known.in_ok-plan.is
+          known.stratified-plan.ensures.told) in
+    let list = known.candidates.ensures.value in
+    let found = known.search_folds.ensures in
+    record {
+      fitted = λ it is.
+        ( plan, dealt
+        , (let winner = found.winner it is in
+            (winner.0 ∙ ap length list, winner.1, rw (sym list) (found.ranked it is), λ candidate at. found.fitted it candidate is (ap (λ all. get_elem? all it.best_index) list ∙ at))) );
+      told = told-after known.search_folds.result (meaning.Undealt (length y) self.folds) (meaning.Dealt y self.folds self.seed)
+        (λ plan. meaning.Unsearched true
+          (λ candidate.
+            meaning.Unevaluated specs.Rows specs.Picked specs.Unpicked (meaning.Through refit.fits refit.predicts)
+              (meaning.Thwarted refit.fits refit.refuses refit.stops) meaning.NoShare candidate x y plan)
+          (λ candidate found. meaning.Evaluated specs.Picked (meaning.Through refit.fits refit.predicts) generics.S-ClassifierScore.scored candidate x y plan found)
+          (λ found. found.scores) (λ candidate. refit.refuses candidate x y) self.candidates)
+        plan clear dealt (rw (sym list) found.told);
+    }
+
+pub nested-impl-Refit-Table-f64-for-Tuned-L-E-refit-returns : ⦃the-string-String-read : string-String-read-Hidden⦄ → goal.nested-impl-Refit-Table-f64-for-Tuned-L-E-refit-returns-goal
+nested-impl-Refit-Table-f64-for-Tuned-L-E-refit-returns generics known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let refit = generics.E-Refit in
+    let plan = known.in_ok-plan.field-0 in
+    let long : known.len.result ≡ length y = known.len.ensures.value in
+    let dealt : meaning.Shuffled (length y) self.folds self.seed plan =
+      subst (λ it. meaning.Shuffled it self.folds self.seed plan) long
+        (subst (λ it. meaning.Shuffled known.len.result self.folds it plan) known.seed.ensures.value
+          (subst (λ it. meaning.Shuffled known.len.result it known.seed.result plan) known.folds.ensures.value
+            (known.shuffled-plan.ensures.plan plan known.in_ok-plan.is))) in
+    let clear : folds.folds_fault (length y) self.folds ≡ None =
+      subst (λ it. folds.folds_fault it self.folds ≡ None) long
+        (subst (λ it. folds.folds_fault known.len.result it ≡ None) known.folds.ensures.value
+          (says-ok (λ fault. folds.folds_fault known.len.result known.folds.result ≡ fault) known.shuffled-plan.result plan known.in_ok-plan.is
+            known.shuffled-plan.ensures.told)) in
+    let list = known.candidates.ensures.value in
+    let found = known.search_folds.ensures in
+    record {
+      fitted = λ it is.
+        ( plan, dealt
+        , (let winner = found.winner it is in
+            (winner.0 ∙ ap length list, winner.1, rw (sym list) (found.ranked it is), λ candidate at. found.fitted it candidate is (ap (λ all. get_elem? all it.best_index) list ∙ at))) );
+      told = told-after known.search_folds.result (meaning.Undealt (length y) self.folds) (meaning.Shuffled (length y) self.folds self.seed)
+        (λ plan. meaning.Unsearched false
+          (λ candidate.
+            meaning.Unevaluated specs.Rows specs.Picked specs.Unpicked (meaning.Through refit.fits refit.predicts)
+              (meaning.Thwarted refit.fits refit.refuses refit.stops) generics.L-RegressorLoss.unscored candidate x y plan)
+          (λ candidate found. meaning.Evaluated specs.Picked (meaning.Through refit.fits refit.predicts) generics.L-RegressorLoss.scored candidate x y plan found)
+          (λ found. found.scores) (λ candidate. refit.refuses candidate x y) self.candidates)
+        plan clear dealt (rw (sym list) found.told);
+    }

@@ -171,6 +171,8 @@ let fit = SparseRidge::new(0.01).fit(&rows, &costs).unwrap();
 
 `schema.bind_ridge` then saves the weights together with the zone names. See
 [the sparse calls](../API.md#fit-sparse-rows) and the [timings](../benches/sparse.md).
+`SparsePipeline` does these steps in one call and
+[works in searches](../API.md#sparse-pipelines).
 
 ## When one class is rare
 
@@ -265,6 +267,28 @@ For numeric targets, `mixed::search_regressor` chooses the lowest mean
 squared error. Both calls use a `FoldPlan`. With a `TimePlan`, use
 `mixed::search_time_classifier` or `mixed::search_time_regressor` as in
 the [daily orders example](#forecast-with-a-reporting-delay).
+
+### Score the choice itself
+
+The best score in a search is a little too good, because the same rows
+picked the winner. Run `./run examples/choose_family.rt` on `main`. The
+[example](../examples/choose_family.rt) compares two ridge penalties on
+sparse rows with a nearest-neighbor model:
+
+```rust
+let choices = vec![
+    OneOf::First(SparsePipeline::new(SparseRidge::new(10.0)).ignore_unknown()),
+    OneOf::First(SparsePipeline::new(SparseRidge::new(0.1)).ignore_unknown()),
+    OneOf::Second(MixedPipeline::new(KNeighborsRegressor::new(2)).ignore_unknown()),
+];
+let recipe = Tuned::<AbsoluteError, _>::new(choices.clone(), 2, 7);
+let honest = mixed::cross_validate_regressor::<AbsoluteError, _>(&recipe, &table, &sales, &outer).unwrap();
+```
+
+Each outer fold runs the whole search again on its own training days. The
+mean errors of the three candidates are 7.221, 1.048 and 9.667, as in
+scikit-learn 1.8.0. Every fold picks the smaller penalty here, so the outer
+score comes to 1.05 as well.
 
 ### Choose a classifier score
 

@@ -5,7 +5,7 @@ from Rattle.core.specs.Numbers.F64 use abs
 from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite
 use Rattle.counting.specs as counts
 use Rattle.model_selection.specs as specs
-from Rattle.model_selection.types use folds-FoldPlan, scoring-TimeValidation, scoring-Validation, time-Window, time-TimePlan
+from Rattle.model_selection.types use Ordered, folds-FoldPlan, search-SearchResult, scoring-TimeValidation, scoring-Validation, time-Window, time-TimePlan
 use Rattle.numeric.specs as numbers
 use Rattle.scores.specs as measures
 from Rattle.scores.types use ClassScores
@@ -219,3 +219,23 @@ abbrev pub Leads : Bool → List Float → ℕ → Float → Type 0
 Leads maximize scores best top =
     ((i : ℕ) (score : Float) → get_elem? scores i ≡ Some score → is_nan score ≡ false)
       × ((scores ≡ []) ⊎ (Winner maximize scores best × (top ≡ numbers.item scores best)))
+
+-- ---- A search as an estimator
+
+-- What a search returns: the first of the best candidates by mean score, as
+-- it was fitted on all rows.
+abbrev pub Searched : {E M V : Type 0} → Bool → (E → V → Type 0) → (V → List Float) → (E → M → Type 0) → List E → search-SearchResult M → Type 0
+Searched {E} maximize Valid scores fits candidates it =
+    (length it.mean_scores ≡ length candidates) × Winner maximize it.mean_scores it.best_index × Ranked Valid scores candidates it.mean_scores
+      × ((candidate : E) → get_elem? candidates it.best_index ≡ Some candidate → fits candidate it.model)
+
+abbrev pub Undealt : (rows count : ℕ) → Option Error → Type 0
+Undealt rows count fault = specs.folds_fault rows count ≡ fault
+
+-- The rows are dealt to the folds class by class.
+abbrev pub Dealt : List ℕ → (count seed : ℕ) → folds-FoldPlan → Type 0
+Dealt y count seed plan = (specs.size plan.rows ≡ length y) × (plan.count ≡ count) × specs.Stratified y count seed plan.rows
+
+-- The folds are blocks of the shuffled rows.
+abbrev pub Shuffled : (rows count seed : ℕ) → folds-FoldPlan → Type 0
+Shuffled rows count seed plan = (plan.rows ≡ Ordered (counts.shuffled rows seed (counts.counting 0 rows))) × (plan.count ≡ count)

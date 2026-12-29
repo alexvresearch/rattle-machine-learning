@@ -2,7 +2,7 @@
 
 use crate::{backtest, evaluate};
 use crate::{Accuracy, ClassifierScore, FoldPlan, Judge, RegressorLoss, Samples, SquaredError, TimePlan};
-use tables::{Classifier, Error, Matrix, Regressor};
+use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
 
 ghost { from Prim.Native.Nat use ◌<◌ };
 ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
@@ -55,35 +55,48 @@ impl Race {
     }
 }
 
-/// Fit the selected candidate on the original input, including any preprocessing.
+/// Fits on a table, including any preprocessing, and predicts from what it fitted.
 pub trait Refit<X, T> {
     type Fitted: Drop;
     ghost fits: { Self → X → List T → Self-Fitted → Type 0 };
     ghost refuses: { Self → X → List T → Option tables_types.Error → Type 0 };
+    /// What a fitted model answers for other rows.
+    ghost predicts: { Self-Fitted → X → List T → Type 0 };
+    /// Which error it gives for them, or none when it answers.
+    ghost stops: { Self-Fitted → X → Option tables_types.Error → Type 0 };
 
     fn refit(&self, x: &X, y: &[T]) -> Result<Self::Fitted, Error>
         ensures fitted { (it : _) → result ≡ Ok it → fits self.now x.now y.now it }
         ensures told { meaning.Told (refuses self.now x.now y.now) result };
+    fn answer(fitted: &Self::Fitted, x: &X) -> Result<Vec<T>, Error>
+        ensures predicted { (it : _) → result ≡ Ok it → predicts fitted.now x.now it }
+        ensures told { meaning.Told (stops fitted.now x.now) result };
 }
 
 impl<E: Classifier> Refit<Matrix, usize> for E {
     type Fitted = E::Model;
     ghost fits = { E-Classifier.fits };
     ghost refuses = { E-Classifier.refuses };
+    ghost predicts = { E-Model-ClassifierModel.predicts };
+    ghost stops = { E-Model-ClassifierModel.refuses };
 
     fn refit(&self, x: &Matrix, y: &[usize]) -> Result<Self::Fitted, Error> {
         self.fit(x, y)
     }
+    fn answer(fitted: &E::Model, x: &Matrix) -> Result<Vec<usize>, Error> { fitted.predict(x) }
 }
 
 impl<E: Regressor> Refit<Matrix, f64> for E {
     type Fitted = E::Model;
     ghost fits = { E-Regressor.fits };
     ghost refuses = { E-Regressor.refuses };
+    ghost predicts = { E-Model-RegressorModel.predicts };
+    ghost stops = { E-Model-RegressorModel.refuses };
 
     fn refit(&self, x: &Matrix, y: &[f64]) -> Result<Self::Fitted, Error> {
         self.fit(x, y)
     }
+    fn answer(fitted: &E::Model, x: &Matrix) -> Result<Vec<f64>, Error> { fitted.predict(x) }
 }
 
 /// Rank candidates by mean fold score and refit the first winner on all rows.

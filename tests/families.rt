@@ -1,0 +1,134 @@
+use learning::{Classifier, ClassifierModel, Error, Matrix, Pipeline, Regressor, RegressorModel};
+use learning::linear::{LogisticRegression, Ridge};
+use learning::mixed::{self, Column, FittedMixed, MixedPipeline, Table};
+use learning::neighbors::KNeighborsClassifier;
+use learning::persistence::Snapshot;
+use learning::selection::*;
+use learning::tree::{DecisionTreeClassifier, DecisionTreeRegressor};
+
+type Either = OneOf<Pipeline<LogisticRegression>, OneOf<DecisionTreeClassifier, KNeighborsClassifier>>;
+
+fn candidates() -> Vec<Either> {
+    vec![
+        OneOf::First(Pipeline::new(LogisticRegression::new(0.1)).standardize()),
+        OneOf::First(Pipeline::new(LogisticRegression::new(10.0)).standardize()),
+        OneOf::Second(OneOf::First(DecisionTreeClassifier::new(3))),
+        OneOf::Second(OneOf::Second(KNeighborsClassifier::new(3))),
+    ]
+}
+
+// The label is whether both signs agree, which no line separates.
+fn quadrants(rows: usize) -> (Matrix, Vec<usize>) {
+    let mut cells = Vec::new();
+    let mut y = Vec::new();
+    let mut state = 7u64;
+    for _ in 0..rows {
+        let mut pair = [0.0f64; 2];
+        for cell in pair.iter_mut() {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            *cell = ((state >> 40) % 2000) as f64 / 1000.0 - 1.0;
+        }
+        cells.extend(pair);
+        y.push(if (pair[0] > 0.0) == (pair[1] > 0.0) { 1 } else { 0 });
+    }
+    (Matrix::new(rows, 2, cells).unwrap(), y)
+}
+
+fn main() {
+    let (x, y) = quadrants(120);
+    let plan = FoldPlan::stratified(&y, 4, 3).unwrap();
+    let list = candidates();
+
+    // Each candidate scores as it does alone.
+    let found = search_classifier(&list, &x, &y, &plan).unwrap();
+    let alone = [
+        cross_validate_classifier(&Pipeline::new(LogisticRegression::new(0.1)).standardize(), &x, &y, &plan).unwrap().mean_score(),
+        cross_validate_classifier(&Pipeline::new(LogisticRegression::new(10.0)).standardize(), &x, &y, &plan).unwrap().mean_score(),
+        cross_validate_classifier(&DecisionTreeClassifier::new(3), &x, &y, &plan).unwrap().mean_score(),
+        cross_validate_classifier(&KNeighborsClassifier::new(3), &x, &y, &plan).unwrap().mean_score(),
+    ];
+    assert_eq!(found.mean_scores, alone);
+    assert!(found.best_index >= 2);
+    assert_eq!(found.model.predict(&x).unwrap().len(), 120);
+
+    // A saved winner loads as the same kind.
+    type Saved = OneOf<<Pipeline<LogisticRegression> as Classifier>::Model, OneOf<<DecisionTreeClassifier as Classifier>::Model, <KNeighborsClassifier as Classifier>::Model>>;
+    for it in &list {
+        let model = it.fit(&x, &y).unwrap();
+        let bytes = model.to_bytes();
+        let again = Saved::from_bytes(&bytes).unwrap();
+        assert_eq!(again.to_bytes(), bytes);
+        assert_eq!(again.input_width(), 2);
+        assert_eq!(again.predict(&x).unwrap(), model.predict(&x).unwrap());
+        for len in 0..bytes.len() { assert_eq!(Saved::from_bytes(&bytes[..len]).unwrap_err(), Error::InvalidModel); }
+        let mut other = bytes.clone();
+        other[4] = 3;
+        assert_eq!(Saved::from_bytes(&other).unwrap_err(), Error::InvalidModel);
+    }
+
+    // The search as an estimator does what the search does.
+    let tuned = Tuned::<Accuracy, _>::new(candidates(), 4, 3);
+    let same = tuned.fit(&x, &y).unwrap();
+    assert_eq!(same.best_index, found.best_index);
+    assert_eq!(same.mean_scores, found.mean_scores);
+    assert_eq!(same.model.to_bytes(), found.model.to_bytes());
+
+    // Each outer fold's score is that of a search on the other rows.
+    let outer = FoldPlan::stratified(&y, 5, 11).unwrap();
+    let nested = cross_validate_classifier(&tuned, &x, &y, &outer).unwrap();
+    for i in 0..5 {
+        let split = outer.fold(i).unwrap();
+        let labels: Vec<usize> = split.train().iter().map(|&row| y[row]).collect();
+        let seen = x.select(split.train()).unwrap();
+        let inner = tuned.fit(&seen, &labels).unwrap();
+        let guesses = inner.predict(&x.select(split.test()).unwrap()).unwrap();
+        for (j, &row) in split.test().iter().enumerate() { assert_eq!(nested.predictions[row], guesses[j]); }
+
+        // Other labels in the outer fold change neither the choice nor the model.
+        let mut changed = y.clone();
+        for &row in split.test() { changed[row] = 1 - changed[row]; }
+        let labels: Vec<usize> = split.train().iter().map(|&row| changed[row]).collect();
+        let blind = tuned.fit(&seen, &labels).unwrap();
+        assert_eq!(blind.best_index, inner.best_index);
+        assert_eq!(blind.model.to_bytes(), inner.model.to_bytes());
+    }
+
+    // Ties go to the first candidate, whatever its kind.
+    let tied: Vec<OneOf<DecisionTreeClassifier, DecisionTreeClassifier>> =
+        vec![OneOf::Second(DecisionTreeClassifier::new(3)), OneOf::First(DecisionTreeClassifier::new(3))];
+    assert_eq!(search_classifier(&tied, &x, &y, &plan).unwrap().best_index, 0);
+
+    // Too few folds, no candidates, and labels that do not fit.
+    assert_eq!(Tuned::<Accuracy, _>::new(candidates(), 1, 0).fit(&x, &y).unwrap_err(), Error::InvalidSplit);
+    assert_eq!(Tuned::<Accuracy, Either>::new(vec![], 3, 0).fit(&x, &y).unwrap_err(), Error::Empty);
+    assert_eq!(Tuned::<Accuracy, _>::new(candidates(), 3, 0).fit(&x, &y[1..]).unwrap_err(), Error::LengthMismatch);
+
+    // Numeric targets.
+    let targets: Vec<f64> = (0..120).map(|i| x.row(i)[0] * x.row(i)[1]).collect();
+    let list: Vec<OneOf<Ridge, DecisionTreeRegressor>> = vec![OneOf::First(Ridge::new(1.0)), OneOf::Second(DecisionTreeRegressor::new(5))];
+    let tuned = Tuned::<AbsoluteError, _>::new(list.clone(), 4, 9);
+    let model = tuned.fit(&x, &targets).unwrap();
+    let direct = search_regressor_with::<AbsoluteError, _>(&list, &x, &targets, &FoldPlan::shuffled(120, 4, 9).unwrap()).unwrap();
+    assert_eq!(model.best_index, 1);
+    assert_eq!(model.mean_scores, direct.mean_scores);
+    assert_eq!(model.predict(&x).unwrap(), direct.model.predict(&x).unwrap());
+    let nested = cross_validate_regressor_with::<AbsoluteError, _>(&tuned, &x, &targets, &FoldPlan::k_fold(120, 3).unwrap()).unwrap();
+    assert_eq!(nested.scores.len(), 3);
+
+    // Both kinds on named columns, each with its own steps.
+    let sides: Vec<&str> = (0..120).map(|i| if x.row(i)[1] > 0.0 { "up" } else { "down" }).collect();
+    let table = Table::new(vec![
+        ("side", Column::categorical(&sides)),
+        ("shift", Column::Numeric((0..120).map(|i| x.row(i)[0]).collect())),
+    ]).unwrap();
+    let list: Vec<MixedPipeline<OneOf<LogisticRegression, DecisionTreeClassifier>>> = vec![
+        MixedPipeline::new(OneOf::First(LogisticRegression::new(0.1))).standardize(),
+        MixedPipeline::new(OneOf::Second(DecisionTreeClassifier::new(3))),
+    ];
+    let best = mixed::search_classifier(&list, &table, &y, &plan).unwrap();
+    assert_eq!(best.best_index, 1);
+    let bytes = best.model.to_bytes();
+    let again = FittedMixed::<OneOf<<LogisticRegression as Classifier>::Model, <DecisionTreeClassifier as Classifier>::Model>>::from_bytes(&bytes).unwrap();
+    assert_eq!(again.predict_classifier(&table).unwrap(), best.model.predict_classifier(&table).unwrap());
+    println!("family tests passed");
+}

@@ -1,0 +1,50 @@
+-- One of two kinds of model saves to bytes that load as the same kind.
+from RattleGenerated.Prelude use None, Some, ThisTarget
+mod Families {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.pipelines.crate.needs {𝓁} as goal
+use Rattle.pipelines.specs as specs
+from Rattle.core.specs.Lemmas.Auto use auto
+from Prim.Native.Nat use ℕ
+from Rattle.pipelines.types use First, Second
+from std.List use List, append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+read : (kind : ℕ) (own bytes : List ℕ) → bytes ≡ specs.kind_name ++ kind ∷ own → specs.next_kind bytes ≡ Some (kind, own)
+read kind own bytes is = ap specs.next_kind is
+
+pub families-impl-Snapshot-for-OneOf-A-B-to_bytes-returns : goal.families-impl-Snapshot-for-OneOf-A-B-to_bytes-returns-goal
+families-impl-Snapshot-for-OneOf-A-B-to_bytes-returns generics known =
+    let bytes = known.match-self.value in
+    let one = generics.A-Snapshot in
+    let two = generics.B-Snapshot in
+    elim known.match-self.branch [
+      | inl way ↦
+          let own = way.to_bytes.result in
+          let is : bytes ≡ specs.kind_name ++ 1 ∷ own = grind (auto, append-nil, append_assoc) in
+          let kind = way.in-First.is in
+          record {
+            saved = subst (λ it. specs.EitherSaves one.saves two.saves it bytes) (sym kind) (own, way.to_bytes.ensures.saved, is);
+            again = λ whole.
+              let (none, (model, saves, loads, like, takes)) =
+                    way.to_bytes.ensures.again (subst (specs.EitherWhole one.whole two.whole) kind whole) in
+              ( subst (λ it. specs.KindUnloaded one.refuses two.refuses it None) (sym (read 1 own bytes is)) (inl (refl, none))
+              , ( First model, (own, saves, is), (own, read 1 own bytes is, loads)
+                , subst (λ it. specs.EitherLike one.like two.like it (First model)) (sym kind) like
+                , λ width at. takes width (subst (λ it. specs.EitherIs one.takes two.takes it width) kind at) ));
+          }
+      | inr way ↦
+          let own = way.to_bytes-in-Second.result in
+          let is : bytes ≡ specs.kind_name ++ 2 ∷ own = grind (auto, append-nil, append_assoc) in
+          let kind = way.in-Second.is in
+          record {
+            saved = subst (λ it. specs.EitherSaves one.saves two.saves it bytes) (sym kind) (own, way.to_bytes-in-Second.ensures.saved, is);
+            again = λ whole.
+              let (none, (model, saves, loads, like, takes)) =
+                    way.to_bytes-in-Second.ensures.again (subst (specs.EitherWhole one.whole two.whole) kind whole) in
+              ( subst (λ it. specs.KindUnloaded one.refuses two.refuses it None) (sym (read 2 own bytes is)) (inr (inl (refl, none)))
+              , ( Second model, (own, saves, is), (own, read 2 own bytes is, loads)
+                , subst (λ it. specs.EitherLike one.like two.like it (Second model)) (sym kind) like
+                , λ width at. takes width (subst (λ it. specs.EitherIs one.takes two.takes it width) kind at) ));
+          }
+      ]

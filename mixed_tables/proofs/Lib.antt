@@ -14,6 +14,8 @@ from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.core.specs.Traits.Clone use all_equal, IsEquality
 pub mod Again
 pub mod Gaps
+pub mod Sparsely
+pub mod Dense
 pub mod Stored
 pub mod Layout
 pub mod Sums
@@ -44,6 +46,7 @@ from Rattle.core.specs.Numbers.F64.Plain use is_finite, is_infinite
 from Rattle.core.specs.Lemmas.Traits.Hash use same_text
 from Rattle.core.specs.Traits.Cmp use list_eq, text_eq
 from Rattle.counting.specs.Names use same-name
+from Rattle.mixed_tables.crate.proofs.Dense use dense-same
 from Rattle.mixed_tables.crate.proofs.Gaps use filling-done, filling-next, paired-from, spoken-next
 from Rattle.mixed_tables.crate.proofs.Sums use
     cell, clones-long, Each, each-snoc, height-is, numerics-few, numerics-next, row-long, snoc-long, spread-next, take-all
@@ -3084,3 +3087,26 @@ table-impl-Table-gather-invariant_of-result known =
 pub table-impl-Table-gather-returns-clause-kept : goal.table-impl-Table-gather-returns-clause-kept-goal
 table-impl-Table-gather-returns-clause-kept known it is =
     subst (specs.Gathering known.args.names known.args.self.now) (ok-is is) (refl, (gathered known).1)
+
+absent-from : {A : Type 0} (given : Option (RefValue A)) (from : Option A) → from ≡ elim given [ Some it ↦ Some it.now | None ↦ None ]
+    → is_some given ≡ false → from ≡ None
+absent-from None from is none-there = is
+absent-from (Some it) from is none-there = absurd (grind only none-there)
+
+pub schema-impl-MixedSchema-2-sparse_rows-returns-clause-dense : goal.schema-impl-MixedSchema-2-sparse_rows-returns-clause-dense-goal
+schema-impl-MixedSchema-2-sparse_rows-returns-clause-dense known = λ it out is laid wide i j below small.
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let kinds = known.check_input.ensures.kinds known.in_ok-check_input.field-0 known.in_ok-check_input.is in
+    let no-fill : self.steps.imputer ≡ None =
+      let gives = known.imputer.ensures.value in let test = known.is_some.ensures.value in let branch = known.if-is_some.is in
+      absent-from known.imputer.result self.steps.imputer gives (grind only (test, branch)) in
+    let no-scale : self.steps.scaler ≡ None =
+      let gives = known.scaler.ensures.value in let test = known.is_some-else-is_some.ensures.value in let branch = known.if-is_some-else-is_some.is in
+      absent-from known.scaler.result self.steps.scaler gives (grind only (test, branch)) in
+    let end = known.loop-i-test in
+    let all = known.rows.ensures.value in
+    let row = known.loop-i.invariant.done i (omega only (below, end, all)) in
+    let same : it ≡ known.loop-i.out = sym (grind only is) in
+    rw same (rw row.2 (dense-same self x out i j row.0 no-fill no-scale known.ranges.self-invariant.ordered kinds known.ranges.x-invariant.even
+      row.1 laid below (subst (λ it. j < it) known.ranges.self-invariant.total small)))

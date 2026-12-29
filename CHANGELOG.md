@@ -4,6 +4,16 @@
 
 ## Unreleased
 
+- [Search on named tables without dense rows](API.md#sparse-pipelines).
+  `SparsePipeline` fits ridge or logistic regression on sparse rows and
+  works in every fold, window and search in `learning::mixed`. It's proved
+  that those rows hold the same numbers as the dense table.
+
+- [Compare two kinds of estimator](API.md#mix-kinds-and-nest-searches) in
+  one search with `OneOf`, and score a whole search on rows it never saw
+  with `Tuned`. `mixed::cross_validate_regressor` and its siblings score
+  any candidate on a named table.
+
 - [Score DataFrame batches by column name](docs/README.md#score-a-dataframe-by-column-name).
   `MixedSchema::arrange` finds the training columns in any table, and
   `Table::pick` leaves out the target. `Column::numbers`, `integers` and

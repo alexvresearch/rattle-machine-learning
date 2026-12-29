@@ -2,7 +2,7 @@ pub mod Again
 from Prim.Native.Nat use ℕ, ◌<◌
 use Rattle.linear_models.specs as linear
 from Rattle.linear_models.types use LogisticModel, RidgeModel
-from Rattle.pipelines.types use FittedPipeline, steps-Steps
+from Rattle.pipelines.types use families-OneOf as OneOf, First, Second, FittedPipeline, steps-Steps
 from Rattle.scaling.specs use fill_fault, Filled, FillKept, imputer_fault, imputer_parts_fault, ImputerOf, scale_fault, Scaled, ScaleKept, scaler_fault, scaler_parts_fault, ScalerOf
 from Rattle.tables.specs use After, needs, Next
 from Rattle.scaling.types use MeanImputer, StandardScaler
@@ -14,6 +14,7 @@ from native.Bool use eqb
 from native.List use get_or, length
 from std.Bool use Bool, cond, false, not, true, ◌||◌
 from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
 -- What a step that may be left out makes of a table.
@@ -262,3 +263,58 @@ ScaleHolds (Some step) = ScaleKept step
 
 abbrev pub Kept : steps-Steps → Type 0
 Kept steps = FillHolds steps.imputer × ScaleHolds steps.scaler
+
+-- ---- One of two kinds
+
+abbrev pub EitherFits : {A B M N X T : Type 0} → (A → X → T → M → Type 0) → (B → X → T → N → Type 0) → OneOf A B → X → T → OneOf M N → Type 0
+EitherFits one two (First it) x y (First model) = one it x y model
+EitherFits one two (Second it) x y (Second model) = two it x y model
+EitherFits one two (First _) x y (Second _) = ⊥
+EitherFits one two (Second _) x y (First _) = ⊥
+
+abbrev pub EitherTakes : {A B X T P : Type 0} → (A → X → T → P → Type 0) → (B → X → T → P → Type 0) → OneOf A B → X → T → P → Type 0
+EitherTakes one two (First it) = one it
+EitherTakes one two (Second it) = two it
+
+abbrev pub EitherGives : {A B X P : Type 0} → (A → X → P → Type 0) → (B → X → P → Type 0) → OneOf A B → X → P → Type 0
+EitherGives one two (First it) = one it
+EitherGives one two (Second it) = two it
+
+abbrev pub EitherIs : {A B P : Type 0} → (A → P → Type 0) → (B → P → Type 0) → OneOf A B → P → Type 0
+EitherIs one two (First it) = one it
+EitherIs one two (Second it) = two it
+
+abbrev pub EitherWhole : {A B : Type 0} → (A → Type 0) → (B → Type 0) → OneOf A B → Type 0
+EitherWhole one two (First it) = one it
+EitherWhole one two (Second it) = two it
+
+abbrev pub EitherLike : {A B : Type 0} → (A → A → Type 0) → (B → B → Type 0) → OneOf A B → OneOf A B → Type 0
+EitherLike one two (First it) (First other) = one it other
+EitherLike one two (Second it) (Second other) = two it other
+EitherLike one two (First _) (Second _) = ⊥
+EitherLike one two (Second _) (First _) = ⊥
+
+-- `R M O 1`, the kind, and then the model's own bytes.
+abbrev pub kind_name : List ℕ
+kind_name = 82 ∷ 77 ∷ 79 ∷ 49 ∷ []
+
+abbrev pub EitherSaves : {A B : Type 0} → (A → List ℕ → Type 0) → (B → List ℕ → Type 0) → OneOf A B → List ℕ → Type 0
+EitherSaves one two (First it) bytes = (own : List ℕ) × one it own × (bytes ≡ kind_name ++ 1 ∷ own)
+EitherSaves one two (Second it) bytes = (own : List ℕ) × two it own × (bytes ≡ kind_name ++ 2 ∷ own)
+
+-- The kind, and the model's own bytes.
+abbrev pub next_kind : List ℕ → wire.Parsed ℕ
+next_kind bytes = wire.and_then (wire.next_exact kind_name bytes) wire.next_byte
+
+abbrev pub EitherLoads : {A B : Type 0} → (List ℕ → A → Type 0) → (List ℕ → B → Type 0) → List ℕ → OneOf A B → Type 0
+EitherLoads one two bytes (First it) = (own : List ℕ) × (next_kind bytes ≡ Some (1, own)) × one own it
+EitherLoads one two bytes (Second it) = (own : List ℕ) × (next_kind bytes ≡ Some (2, own)) × two own it
+
+-- Another name or another kind is refused. Otherwise the model's own bytes decide.
+abbrev pub KindUnloaded : (List ℕ → Option Error → Type 0) → (List ℕ → Option Error → Type 0) → wire.Parsed ℕ → Option Error → Type 0
+KindUnloaded one two None fault = fault ≡ Some InvalidModel
+KindUnloaded one two (Some it) fault =
+    ((it.0 ≡ 1) × one it.1 fault) ⊎ (((it.0 ≡ 2) × two it.1 fault) ⊎ ((it.0 ≡ 1 → ⊥) × (it.0 ≡ 2 → ⊥) × (fault ≡ Some InvalidModel)))
+
+abbrev pub EitherUnloaded : (List ℕ → Option Error → Type 0) → (List ℕ → Option Error → Type 0) → List ℕ → Option Error → Type 0
+EitherUnloaded one two bytes = KindUnloaded one two (next_kind bytes)

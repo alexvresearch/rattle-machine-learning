@@ -4,15 +4,18 @@ from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌, ◌+◌, ◌*◌, ◌<◌, ◌^◌
 from Rattle.core.specs.Text.Str use is_utf8
 use Rattle.counting.specs as texts
+use Rattle.linear_models.specs as linear
+use Rattle.linear_models.specs.Descent as descent
+from Rattle.linear_models.types use iterative-SparseRidge as SparseRidge, LogisticModel, LogisticRegression, RidgeModel
 use Rattle.numeric.specs as numbers
 use Rattle.pipelines.specs as pipelines
 use Rattle.scaling.specs as scaling
 use Rattle.wire.specs as wire
 from Rattle.pipelines.types use steps-Steps
-from Rattle.tables.specs use After, finite_fault, infinite_fault, needs, Next, or_next, outside_fault
-from Rattle.tables.types use InvalidSplit, NonFinite, Empty, Error, FeatureMismatch, InvalidModel, InvalidParameter, LengthMismatch, Matrix, Shape, UnknownCategory
-from Rattle.mixed_tables.types use fitting-FittedMixed as FittedMixed, fitting-MixedPipeline, schema-MixedSchema, table-Column, table-Table, Numeric, Categorical
-from RattleGenerated.Prelude use None, Option, Some, ⊤
+from Rattle.tables.specs use After, finite_fault, infinite_fault, needs, Next, or_next, outside_fault, sparse_row
+from Rattle.tables.types use InvalidSplit, NonFinite, Empty, Error, FeatureMismatch, InvalidModel, InvalidParameter, InvalidLabel, LengthMismatch, Matrix, NoConvergence, Shape, sparse-SparseRows as SparseRows, UnknownCategory
+from Rattle.mixed_tables.types use fitting-FittedMixed as FittedMixed, fitting-MixedPipeline, pipeline-SparsePipeline, schema-MixedSchema, table-Column, table-Table, Numeric, Categorical
+from RattleGenerated.Prelude use Err, None, Ok, Option, Some, ⊤
 from RattleIeee.Compare use eq
 from RattleIeee.Float use Float, binary64, is_nan
 from RattleIeee.Convert use of_int
@@ -421,6 +424,10 @@ Apart {M = M} fits predicts pipeline train labels test outputs =
       × Fitted pipeline.fill pipeline.scale pipeline.ignore_unknown train schema features × fits pipeline.estimator features labels model
       × Laid-out schema test cells × predicts model cells outputs
 
+-- What a fitted pipeline predicts for a table.
+abbrev pub Foretold : {M T : Type 0} → (M → Matrix → List T → Type 0) → FittedMixed M → table-Table → List T → Type 0
+Foretold predicts it test outputs = (cells : Matrix) × Laid-out it.schema test cells × predicts it.estimator cells outputs
+
 -- ---- Saved models
 
 -- A text as its length and its bytes.
@@ -625,3 +632,115 @@ abbrev pub stored : Entries → List (ℕ × Float)
 stored [] = []
 stored (None ∷ fields) = stored fields
 stored (Some pair ∷ fields) = cond (eq pair.1 numbers.zero) (stored fields) (pair ∷ stored fields)
+
+-- The number at feature `j` of a sparse row. Features that it lacks are zero.
+abbrev pub expanded : List (ℕ × Float) → ℕ → Float
+expanded [] j = numbers.zero
+expanded (pair ∷ rest) j = cond (eqb pair.0 j) pair.1 (expanded rest j)
+
+-- The same number, except that a sparse row doesn't keep the sign of a zero.
+abbrev pub SameCell : Float → Float → Type 0
+SameCell dense sparse = (dense ≡ sparse) ⊎ ((eq dense numbers.zero ≡ true) × (sparse ≡ numbers.zero))
+
+-- ---- Fits on sparse rows
+
+-- These are the sparse rows of a table, laid out by a schema.
+abbrev pub SparseOf : schema-MixedSchema → table-Table → SparseRows → Type 0
+SparseOf schema x rows =
+    (rows.width ≡ schema.width) × (length rows.starts ≡ height x.columns + 1)
+      × ((i : ℕ) → i < height x.columns → (fields : Entries) × Fields schema x i fields × (sparse_row rows i ≡ stored fields))
+
+abbrev pub Unscaled : Bool → table-Table → schema-MixedSchema → Type 0
+Unscaled ignore x it =
+    (it.names ≡ x.names) × (it.ignore_unknown ≡ ignore) × (it.steps.imputer ≡ None) × (it.steps.scaler ≡ None)
+      × Vocabularies x.columns it.vocabularies
+
+-- Why no labels are learned.
+abbrev pub Unscalable : table-Table → Error → Type 0
+Unscalable x error =
+    ((height x.columns ≡ 0) × (error ≡ Empty))
+      ⊎ ((words : _) × Vocabularies x.columns words × Unsound x.names words (None, None) (Some error))
+
+-- Why a table has no sparse rows.
+abbrev pub Unlisted : schema-MixedSchema → table-Table → Error → Type 0
+Unlisted schema x error =
+    ((error ≡ FeatureMismatch) × (x.names ≡ schema.names → same_kinds x.columns schema.vocabularies ≡ true → ⊥))
+      ⊎ (((error ≡ InvalidParameter) × (schema.steps.imputer ≡ None → schema.steps.scaler ≡ None → ⊥))
+      ⊎ ((i : ℕ) × (c : ℕ) × (column : table-Column) × (word : Option (List texts.Text)) × (i < height x.columns)
+          × (get_elem? x.columns c ≡ Some column) × (get_elem? schema.vocabularies c ≡ Some word)
+          × SparseFault column word i schema.ignore_unknown error))
+
+-- The labels and the model come from these rows alone.
+abbrev pub SparseTrained : {E M T : Type 0} → (E → SparseRows → List T → M → Type 0) → pipeline-SparsePipeline E → table-Table → List T
+    → FittedMixed M → Type 0
+SparseTrained fits self x y it =
+    Unscaled self.ignore_unknown x it.schema × (rows : SparseRows) × SparseOf it.schema x rows × fits self.estimator rows y it.estimator
+
+-- The labels, the sparse rows and the model fail in turn.
+abbrev pub SparseUntrained : {E M T : Type 0} → (E → SparseRows → List T → M → Type 0) → (E → SparseRows → List T → Error → Type 0)
+    → pipeline-SparsePipeline E → table-Table → List T → Option Error → Type 0
+SparseUntrained {M = M} fits refuses self x y None = (it : FittedMixed M) × SparseTrained fits self x y it
+SparseUntrained fits refuses self x y (Some error) =
+    Unscalable x error
+      ⊎ ((schema : schema-MixedSchema) × Unscaled self.ignore_unknown x schema
+          × (Unlisted schema x error ⊎ ((rows : SparseRows) × SparseOf schema x rows × refuses self.estimator rows y error)))
+
+abbrev pub SparseForetold : {M T : Type 0} → (M → SparseRows → List T → Type 0) → FittedMixed M → table-Table → List T → Type 0
+SparseForetold predicts it x out = (rows : SparseRows) × SparseOf it.schema x rows × predicts it.estimator rows out
+
+abbrev pub SparseUnforetold : {M T : Type 0} → (M → SparseRows → List T → Type 0) → (M → SparseRows → Option Error → Type 0)
+    → FittedMixed M → table-Table → Option Error → Type 0
+SparseUnforetold {T = T} predicts stops it x None = (out : List T) × SparseForetold predicts it x out
+SparseUnforetold predicts stops it x (Some error) =
+    Unlisted it.schema x error ⊎ ((rows : SparseRows) × SparseOf it.schema x rows × stops it.estimator rows (Some error))
+
+-- The solver settled at these weights.
+abbrev pub RidgeFits : SparseRidge → SparseRows → List Float → RidgeModel → Type 0
+RidgeFits self rows y model =
+    (length model.coefficients ≡ rows.width)
+      × (rounds : ℕ) × (descent.sparse_ridge_answer self rows y
+          ≡ Ok (record { weights = descent.all_weights_of model; rounds = rounds; settled = true; }))
+      × (descent.within
+          (descent.slope rows (descent.numbers_goal y) (numbers.number self.alpha) (descent.all_weights_of model) (descent.height rows))
+          (descent.ridge_limit self rows y) ≡ true)
+
+abbrev pub RidgeRefuses : SparseRidge → SparseRows → List Float → Error → Type 0
+RidgeRefuses self rows y error =
+    (descent.sparse_ridge_answer self rows y ≡ Err error)
+      ⊎ ((error ≡ NoConvergence) × (model : RidgeModel) × (rounds : ℕ)
+          × (descent.sparse_ridge_answer self rows y ≡ Ok (record { weights = descent.all_weights_of model; rounds = rounds; settled = false; })))
+
+abbrev pub LogisticFits : LogisticRegression → SparseRows → List ℕ → LogisticModel → Type 0
+LogisticFits self rows y it =
+    (descent.sparse_logistic_checks self rows y ≡ None)
+      × ((low : ℕ) × (high : ℕ) × (rounds : ℕ) × (settled : Bool) × linear.TwoLabels y low high
+        × (it.classes ≡ low ∷ high ∷ []) × (it.training ≡ Some (rounds, settled)) × (length it.linear.coefficients ≡ rows.width)
+        × (descent.sparse_logistic_answer self rows y high
+            ≡ Ok (record { weights = descent.all_weights_of it.linear; rounds = rounds; settled = settled; }))
+        × (settled ≡ true
+            → descent.within
+                (descent.slope rows (descent.labels_goal self y high) (numbers.number self.alpha) (descent.all_weights_of it.linear)
+                  (descent.height rows))
+                (numbers.number self.tolerance) ≡ true))
+
+abbrev pub LogisticRefuses : LogisticRegression → SparseRows → List ℕ → Error → Type 0
+LogisticRefuses self rows y error =
+    (descent.sparse_logistic_checks self rows y ≡ Some error)
+      ⊎ (((error ≡ InvalidLabel) × ((low high : ℕ) → linear.TwoLabels y low high → ⊥))
+      ⊎ ((low : ℕ) × (high : ℕ) × linear.TwoLabels y low high × (descent.sparse_logistic_answer self rows y high ≡ Err error)))
+
+abbrev pub RidgePredicts : RidgeModel → SparseRows → List Float → Type 0
+RidgePredicts self rows out =
+    (length out ≡ descent.height rows)
+      × ((i : ℕ) → i < descent.height rows → numbers.number (get_or out i numbers.zero) ≡ descent.sparse_score self rows i)
+
+abbrev pub RidgeStops : RidgeModel → SparseRows → Option Error → Type 0
+RidgeStops self rows fault = descent.sparse_scores_fault self rows ≡ fault
+
+abbrev pub LogisticPredicts : LogisticModel → SparseRows → List ℕ → Type 0
+LogisticPredicts self rows out =
+    (length out ≡ descent.height rows)
+      × ((i : ℕ) → i < descent.height rows → get_or out i 0 ≡ linear.label self.classes (descent.sparse_score self.linear rows i))
+
+abbrev pub LogisticStops : LogisticModel → SparseRows → Option Error → Type 0
+LogisticStops self rows fault = descent.sparse_scores_fault self.linear rows ≡ fault

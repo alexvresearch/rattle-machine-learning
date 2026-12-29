@@ -1,0 +1,117 @@
+use learning::{Classifier, Error};
+use learning::linear::{LogisticModel, LogisticRegression, Ridge, RidgeModel, SparseRidge};
+use learning::mixed::{self, Column, FittedMixed, MixedPipeline, SparsePipeline, Table};
+use learning::persistence::Snapshot;
+use learning::selection::{AbsoluteError, Accuracy, FoldPlan, MacroF1, OneOf, SquaredError, TimePlan, Tuned};
+use learning::tree::DecisionTreeClassifier;
+
+#[derive(Drop)]
+struct Data { table: Table, costs: Vec<f64>, late: Vec<usize> }
+
+fn data(rows: usize, zones: usize) -> Data {
+    let mut names = Vec::new();
+    let mut weight = Vec::new();
+    let mut costs = Vec::new();
+    let mut late = Vec::new();
+    let mut state = 5u64;
+    for _ in 0..rows {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let zone = (state >> 33) as usize % zones;
+        let size = ((state >> 45) % 100) as f64 / 10.0;
+        names.push(format!("zone {:05}", zone));
+        weight.push(size);
+        costs.push(3.0 + 2.0 * size + (zone % 7) as f64 + ((state >> 20) % 10) as f64 / 10.0);
+        late.push(if size + (zone % 7) as f64 > 8.0 { 1 } else { 0 });
+    }
+    let table = Table::new(vec![("zone", Column::Categorical(names)), ("weight", Column::Numeric(weight))]).unwrap();
+    Data { table, costs, late }
+}
+
+fn close(a: &[f64], b: &[f64], by: f64) {
+    assert_eq!(a.len(), b.len());
+    for i in 0..a.len() { assert!((a[i] - b[i]).abs() < by, "{} {} {}", i, a[i], b[i]); }
+}
+
+fn kib(name: &str) -> usize {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix(name) { return rest.trim().trim_end_matches(" kB").parse().unwrap(); }
+    }
+    panic!("no such line")
+}
+
+fn main() {
+    // Folds match dense folds, with labels that some training folds lack.
+    let d = data(90, 12);
+    let plan = FoldPlan::shuffled(90, 5, 3).unwrap();
+    let dense = MixedPipeline::new(Ridge::new(0.5)).ignore_unknown();
+    let sparse = SparsePipeline::new(SparseRidge::new(0.5)).ignore_unknown();
+    let a = mixed::cross_validate_regressor::<SquaredError, _>(&dense, &d.table, &d.costs, &plan).unwrap();
+    let b = mixed::cross_validate_regressor::<SquaredError, _>(&sparse, &d.table, &d.costs, &plan).unwrap();
+    close(&a.predictions, &b.predictions, 1e-4);
+    close(&a.scores, &b.scores, 1e-3);
+    assert_eq!(a.predictions, dense.cross_validate_regressor(&d.table, &d.costs, &plan).unwrap().predictions);
+
+    let dense = MixedPipeline::new(LogisticRegression::new(0.1)).ignore_unknown();
+    let logistic = SparsePipeline::new(LogisticRegression::new(0.1)).ignore_unknown();
+    let a = mixed::cross_validate_classifier::<Accuracy, _>(&dense, &d.table, &d.late, &plan).unwrap();
+    let b = mixed::cross_validate_classifier::<Accuracy, _>(&logistic, &d.table, &d.late, &plan).unwrap();
+    assert_eq!(a.predictions, b.predictions);
+    assert_eq!(a.scores, b.scores);
+
+    // Later windows, and a search over penalties.
+    let days: Vec<usize> = (0..90).collect();
+    let windows = TimePlan::new(&days, 3, 10, 0, None).unwrap();
+    let past = mixed::backtest_regressor::<AbsoluteError, _>(&sparse, &d.table, &d.costs, &windows).unwrap();
+    assert_eq!(past.indices.len(), past.predictions.len());
+    let labels = mixed::backtest_classifier::<MacroF1, _>(&logistic, &d.table, &d.late, &windows).unwrap();
+    assert_eq!(labels.indices, past.indices);
+    let choices = vec![SparsePipeline::new(SparseRidge::new(100.0)).ignore_unknown(), sparse.clone()];
+    let best = mixed::search_regressor(&choices, &d.table, &d.costs, &plan).unwrap();
+    assert_eq!(best.best_index, 1);
+    let bytes = best.model.to_bytes();
+    let again = FittedMixed::<RidgeModel>::from_bytes(&bytes).unwrap();
+    assert_eq!(again.predict_sparse(&d.table).unwrap(), best.model.predict_sparse(&d.table).unwrap());
+    close(&again.predict_sparse(&d.table).unwrap(), &again.predict_regressor(&d.table).unwrap(), 1e-9);
+
+    // Sparse and dense kinds in one search, and that search scored on outer folds.
+    let kinds: Vec<OneOf<SparsePipeline<LogisticRegression>, MixedPipeline<DecisionTreeClassifier>>> = vec![
+        OneOf::First(logistic.clone()),
+        OneOf::Second(MixedPipeline::new(DecisionTreeClassifier::new(4)).ignore_unknown()),
+    ];
+    let found = mixed::search_classifier(&kinds, &d.table, &d.late, &plan).unwrap();
+    assert_eq!(found.mean_scores[0], b.mean_score());
+    let bytes = found.model.to_bytes();
+    let again = OneOf::<FittedMixed<LogisticModel>, FittedMixed<<DecisionTreeClassifier as Classifier>::Model>>::from_bytes(&bytes).unwrap();
+    assert_eq!(again.to_bytes(), bytes);
+    let tuned = Tuned::<Accuracy, _>::new(kinds, 3, 8);
+    let outer = mixed::cross_validate_classifier::<Accuracy, _>(&tuned, &d.table, &d.late, &plan).unwrap();
+    assert_eq!(outer.scores.len(), 5);
+    assert_eq!(outer.predictions.len(), 90);
+    let list = Tuned::<SquaredError, _>::new(choices, 3, 8);
+    assert_eq!(mixed::cross_validate_regressor::<SquaredError, _>(&list, &d.table, &d.costs, &plan).unwrap().scores.len(), 5);
+
+    // Refusals.
+    let strict = SparsePipeline::new(SparseRidge::new(0.5));
+    let model = strict.fit(&d.table, &d.costs).unwrap();
+    let other = Table::new(vec![("zone", Column::categorical(&["moon"])), ("weight", Column::Numeric(vec![1.0]))]).unwrap();
+    assert_eq!(model.predict_sparse(&other).unwrap_err(), Error::UnknownCategory);
+    let gap = Table::new(vec![("zone", Column::categorical(&["zone 00001"])), ("weight", Column::Numeric(vec![f64::NAN]))]).unwrap();
+    assert_eq!(model.predict_sparse(&gap).unwrap_err(), Error::NonFinite);
+    assert_eq!(strict.fit(&d.table, &d.costs[1..]).unwrap_err(), Error::LengthMismatch);
+    let rushed = SparsePipeline::new(SparseRidge::new(0.5).with_solver(1, 1e-300));
+    assert_eq!(rushed.fit(&d.table, &d.costs).unwrap_err(), Error::NoConvergence);
+    assert_eq!(logistic.fit(&d.table, &d.late).unwrap().estimator().converged(), Some(true));
+    assert_eq!(logistic.fit(&d.table, &vec![1; 90]).unwrap_err(), Error::InvalidLabel);
+
+    // Many labels. Dense folds would need about 2.6 GB for each table.
+    let d = data(20000, 20000);
+    let before = kib("VmHWM:");
+    let plan = FoldPlan::shuffled(20000, 2, 1).unwrap();
+    let wide = mixed::cross_validate_regressor::<SquaredError, _>(&sparse, &d.table, &d.costs, &plan).unwrap();
+    assert_eq!(wide.predictions.len(), 20000);
+    let grown = (kib("VmHWM:") - before) / 1024;
+    println!("peak memory grew by {} MB", grown);
+    assert!(grown < 60);
+    println!("sparse fold tests passed");
+}

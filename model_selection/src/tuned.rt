@@ -1,0 +1,127 @@
+//! A search that is itself an estimator, for scoring the search on rows that
+//! it never saw.
+
+use crate::{search_classifier_with, search_regressor_with, ClassifierScore, FoldPlan, RegressorLoss, SearchResult};
+use std::marker::PhantomData;
+use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
+
+ghost { use Rattle.model_selection.specs.Scoring as meaning };
+ghost { from Rattle.model_selection.types use folds-FoldPlan as folds_FoldPlan };
+ghost { from Rattle.tables.specs use Next };
+ghost { from native.List use length };
+ghost { from std.Bool use false, true };
+ghost { from std.Path use ◌≡◌ };
+
+/// Each fit splits its own rows into `folds` folds, picks the candidate with
+/// the best mean score `S`, and refits it on all of its rows. Cross-validating
+/// this scores the whole procedure: the rows that an outer fold tests take no
+/// part in choosing or in fitting.
+#[derive(Clone, Debug, Drop)]
+pub struct Tuned<S, E> {
+    candidates: Vec<E>,
+    folds: usize,
+    seed: u64,
+    score: PhantomData<S>,
+}
+
+impl<S, E> Tuned<S, E> {
+    /// Labels are dealt to folds class by class. Numeric targets are shuffled.
+    pub fn new(candidates: Vec<E>, folds: usize, seed: u64) -> Self
+        ensures { (result.candidates ≡ candidates) × (result.folds ≡ folds) × (result.seed ≡ seed) }
+    {
+        Tuned { candidates, folds, seed, score: PhantomData }
+    }
+
+    pub fn candidates(&self) -> &[E]
+        ensures { result.now ≡ self.now.candidates }
+    { &self.candidates }
+
+    pub fn folds(&self) -> usize
+        ensures { result ≡ self.now.folds }
+    { self.folds }
+
+    pub fn seed(&self) -> u64
+        ensures { result ≡ self.now.seed }
+    { self.seed }
+}
+
+impl<S: ClassifierScore, E: Classifier> Classifier for Tuned<S, E> {
+    type Model = SearchResult<E::Model>;
+    ghost fits = {
+        λ self x y it.
+          (plan : folds_FoldPlan) × meaning.Dealt y self.folds self.seed plan
+            × meaning.Searched true
+                (λ candidate found.
+                  meaning.Evaluated meaning.Copied (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts) S-ClassifierScore.scored
+                    candidate x y plan found)
+                (λ found. found.scores) (λ candidate. E-Classifier.fits candidate x y) self.candidates it
+    };
+    ghost refuses = {
+        λ self x y.
+          Next (meaning.Undealt (length y) self.folds) (meaning.Dealt y self.folds self.seed) (λ plan.
+            meaning.Unsearched true
+              (λ candidate.
+                meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
+                  (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts)
+                  (meaning.Thwarted E-Classifier.fits E-Classifier.refuses E-Model-ClassifierModel.refuses) meaning.NoShare candidate x y plan)
+              (λ candidate found.
+                meaning.Evaluated meaning.Copied (meaning.Through E-Classifier.fits E-Model-ClassifierModel.predicts) S-ClassifierScore.scored
+                  candidate x y plan found)
+              (λ found. found.scores) (λ candidate. E-Classifier.refuses candidate x y) self.candidates)
+    };
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<Self::Model, Error>
+        panics_only_if { ⊤ }
+    {
+        let plan = FoldPlan::stratified(y, self.folds, self.seed)?;
+        search_classifier_with::<S, _>(&self.candidates, x, y, &plan)
+    }
+}
+
+impl<L: RegressorLoss, E: Regressor> Regressor for Tuned<L, E> {
+    type Model = SearchResult<E::Model>;
+    ghost fits = {
+        λ self x y it.
+          (plan : folds_FoldPlan) × meaning.Shuffled (length y) self.folds self.seed plan
+            × meaning.Searched false
+                (λ candidate found.
+                  meaning.Evaluated meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) L-RegressorLoss.scored
+                    candidate x y plan found)
+                (λ found. found.scores) (λ candidate. E-Regressor.fits candidate x y) self.candidates it
+    };
+    ghost refuses = {
+        λ self x y.
+          Next (meaning.Undealt (length y) self.folds) (meaning.Shuffled (length y) self.folds self.seed) (λ plan.
+            meaning.Unsearched false
+              (λ candidate.
+                meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied
+                  (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts)
+                  (meaning.Thwarted E-Regressor.fits E-Regressor.refuses E-Model-RegressorModel.refuses) L-RegressorLoss.unscored candidate x y plan)
+              (λ candidate found.
+                meaning.Evaluated meaning.Copied (meaning.Through E-Regressor.fits E-Model-RegressorModel.predicts) L-RegressorLoss.scored
+                  candidate x y plan found)
+              (λ found. found.scores) (λ candidate. E-Regressor.refuses candidate x y) self.candidates)
+    };
+
+    fn fit(&self, x: &Matrix, y: &[f64]) -> Result<Self::Model, Error>
+        panics_only_if { ⊤ }
+    {
+        let plan = FoldPlan::shuffled(y.len(), self.folds, self.seed)?;
+        search_regressor_with::<L, _>(&self.candidates, x, y, &plan)
+    }
+}
+
+/// Predicts with the refitted winner.
+impl<M: ClassifierModel> ClassifierModel for SearchResult<M> {
+    ghost predicts = { λ self. M-ClassifierModel.predicts self.model };
+    ghost refuses = { λ self. M-ClassifierModel.refuses self.model };
+
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> { self.model.predict(x) }
+}
+
+impl<M: RegressorModel> RegressorModel for SearchResult<M> {
+    ghost predicts = { λ self. M-RegressorModel.predicts self.model };
+    ghost refuses = { λ self. M-RegressorModel.refuses self.model };
+
+    fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> { self.model.predict(x) }
+}

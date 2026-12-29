@@ -39,7 +39,7 @@ from Rattle.model_selection.crate.proofs.Strata use arranged-climbs, balanced, b
 from Rattle.model_selection.specs use turning
 from Rattle.core.specs.Sequences.Sort use IsStable
 from Rattle.tables.specs.Faults use says-err, says-ok, told-err, told-ok
-from Rattle.tables.specs use After, InTurn, needs
+from Rattle.tables.specs use After, InTurn, needs, Next
 from Rattle.tables.types use Error, InvalidSplit
 from Rattle.model_selection.crate.proofs.Blocks use block-at, is, one-fold, one-place, positions-at, put-other, put-same, weighs, weighs-perm
 from Rattle.model_selection.crate.proofs.Lists use
@@ -2422,3 +2422,41 @@ time-impl-TimePlan-grouped_prefix-returns-in_err-checked-clause-exact generics k
             known.args.max_train windows plan.windows stop count (known.new-plan.ensures.count plan done) fixed planned grouped in
       bad.1 (subst (λ xs. specs.GroupedTime plan.rows plan.windows xs) (sym known.index-2.ensures.value)
         (subst (λ n. specs.GroupedTime n plan.windows ids) (sym rows) valid)))
+
+-- ---- A search as an estimator
+
+told-after : {A B : Type 0} (answer : Result A Error) (stop : Option Error → Type 0) (gives : B → Type 0) (rest : B → Option Error → Type 0) (value : B)
+    → stop None → gives value → meaning.Told (rest value) answer → meaning.Told (Next stop gives rest) answer
+told-after (Err error) stop gives rest value clear given old = inr (value, clear, given, old)
+told-after (Ok it) stop gives rest value clear given old = inr (value, clear, given, old)
+
+pub tuned-impl-Regressor-for-Tuned-L-E-fit-returns : goal.tuned-impl-Regressor-for-Tuned-L-E-fit-returns-goal
+tuned-impl-Regressor-for-Tuned-L-E-fit-returns generics known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let fits = generics.E-Regressor.fits in
+    let predicts = generics.E-Model-RegressorModel.predicts in
+    let plan = known.in_ok-plan.field-0 in
+    let rows : known.len.result ≡ length y = known.len.ensures.value in
+    let dealt : meaning.Shuffled (length y) self.folds self.seed plan =
+      subst (λ it. meaning.Shuffled it self.folds self.seed plan) rows (known.shuffled-plan.ensures.plan plan known.in_ok-plan.is) in
+    let clear : specs.folds_fault (length y) self.folds ≡ None =
+      subst (λ it. specs.folds_fault it self.folds ≡ None) rows
+        (says-ok (λ fault. specs.folds_fault known.len.result self.folds ≡ fault) known.shuffled-plan.result plan known.in_ok-plan.is
+          known.shuffled-plan.ensures.told) in
+    let list = known.deref.ensures.value in
+    let found = known.search_regressor_with.ensures in
+    record {
+      fitted = λ it is.
+        ( plan, dealt
+        , (let winner = found.winner it is in (winner.0 ∙ ap length list, winner.1, rw (sym list) (found.ranked it is), λ candidate at. found.fitted it candidate is (ap (λ all. get_elem? all it.best_index) list ∙ at))) );
+      told = told-after known.search_regressor_with.result (meaning.Undealt (length y) self.folds) (meaning.Shuffled (length y) self.folds self.seed)
+        (λ plan. meaning.Unsearched false
+          (λ candidate.
+            meaning.Unevaluated meaning.Height meaning.Copied meaning.NotCopied (meaning.Through fits predicts)
+              (meaning.Thwarted fits generics.E-Regressor.refuses generics.E-Model-RegressorModel.refuses) generics.L-RegressorLoss.unscored candidate x y plan)
+          (λ candidate found. meaning.Evaluated meaning.Copied (meaning.Through fits predicts) generics.L-RegressorLoss.scored candidate x y plan found)
+          (λ found. found.scores) (λ candidate. generics.E-Regressor.refuses candidate x y) self.candidates)
+        plan clear dealt (rw (sym list) found.told);
+    }

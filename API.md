@@ -116,11 +116,14 @@ work with [reloaded models](tests/mixed_snapshot.rt).
 | `predict_classifier(table)`, `predict_regressor(table)` | Apply the fitted schema and predict. Input names, order and types must match training. |
 
 On `main`, the search functions in `learning::mixed` take a slice of
-`MixedPipeline` candidates of one type, the raw table, targets and a plan.
+candidates of one type, the raw table, targets and a plan. A candidate is
+a `MixedPipeline`, a [`SparsePipeline`](#sparse-pipelines) or a
+[mix of kinds](#mix-kinds-and-nest-searches).
 
 | Call | Plan | Objective |
 | --- | --- | --- |
 | `search_classifier(candidates, table, y, plan)` | `FoldPlan` | Highest mean accuracy |
+| `search_classifier_with::<S, _>(candidates, table, y, plan)` | `FoldPlan` | Highest mean [classifier score](#classifier-scores) |
 | `search_regressor(candidates, table, y, plan)` | `FoldPlan` | Lowest mean squared error |
 | `search_regressor_with::<L, _>(candidates, table, y, plan)` | `FoldPlan` | Lowest mean [regression loss](#regression-losses) |
 | `search_time_classifier(candidates, table, y, plan)` | `TimePlan` | Highest mean accuracy |
@@ -133,9 +136,14 @@ Each fold or [time window](#time-windows) has equal weight. A category
 seen only in a gap or outside the training window is unknown at prediction
 time. Use `ignore_unknown()` on that candidate to allow it.
 The returned `SearchResult` has `mean_scores` in input order, the first
-best index and a `FittedMixed` model refitted on all supplied rows.
+best index and the winning model refitted on all supplied rows.
 An empty slice returns `Error::Empty`. The first evaluation error, a
 nonfinite mean or a failed refit stops the search.
+
+To score one candidate, pass it to `mixed::cross_validate_classifier::<S, _>`
+or `mixed::cross_validate_regressor::<L, _>` with a `FoldPlan`, or to
+`mixed::backtest_classifier::<S, _>` or `mixed::backtest_regressor::<L, _>`
+with a `TimePlan`.
 
 `FittedMixed` exposes `schema()`, `estimator()` and `transform(table)`.
 The `MixedSchema` can also `transform(table)` independently. Its `names()`
@@ -174,8 +182,9 @@ The [scoring example](examples/sparse_mixed.rt) skips absent entries and
 numeric zeros to build compressed sparse row arrays. Schema fitting stores
 vocabularies and temporary labels for one column at a time. Row export
 allocates one slot per input field and uses binary search for each label.
-Neither step allocates a rows-by-expanded-width buffer. Existing
-`MixedPipeline` estimator fits still use dense matrices.
+Neither step allocates a rows-by-expanded-width buffer. `MixedPipeline`
+fits use dense matrices. Use a [`SparsePipeline`](#sparse-pipelines) to
+avoid them.
 
 ### Sparse linear scoring
 
@@ -242,6 +251,30 @@ A run that overflows returns `Error::NonFinite`.
 `predict_proba_sparse` gives the probability of the larger label. The
 [delivery example](examples/sparse_fit.rt) fits named columns, saves the
 model with its schema and scores new orders.
+
+### Sparse pipelines
+
+On `main`, `SparsePipeline` learns the labels and fits on sparse rows in
+one call. Import it from `learning::mixed`.
+
+| Call | Result |
+| --- | --- |
+| `SparsePipeline::new(estimator)` | Takes a `SparseRidge` or a `LogisticRegression`. |
+| `ignore_unknown()` | Gives a label that training lacked no feature. The default returns `Error::UnknownCategory`. |
+| `fit(&table, &y)` | A `FittedMixed` model, with the same snapshot format as a dense fit |
+| `model.predict_sparse(&table)` | One prediction per row without a dense table |
+
+Numbers go in unscaled, and a missing one returns `Error::NonFinite`. A
+ridge fit that runs out of rounds returns `Error::NoConvergence`. A logistic
+fit returns its model, so check `converged()`.
+
+Pass sparse pipelines to any search or score in `learning::mixed`. Each
+training fold learns its own labels. In [the test](tests/sparse_folds.rt),
+two folds over 20,000 rows and 20,000 labels raise peak memory by less than
+60 MB. A dense table for that data would take over 2 GB.
+
+It's proved that the sparse rows hold the same numbers as the table that
+`schema.transform` gives, apart from the sign of a zero.
 
 ## Estimators
 
@@ -537,6 +570,30 @@ row order. A seed determines the permutation for reproducible comparisons.
 folds equally. `SearchResult` contains `best_index`, `mean_scores` and the
 refitted `model`. Search stops on error and resolves ties by input order.
 
+### Mix kinds and nest searches
+
+On `main`, a search can hold two kinds of estimator, and a whole search
+can be scored on rows that it never saw. Both types are in
+`learning::selection`.
+
+| Type | Use |
+| --- | --- |
+| `OneOf::First(a)`, `OneOf::Second(b)` | One candidate list for two kinds. Nest it for a third, as in `OneOf<A, OneOf<B, C>>`. The fitted model is a `OneOf` too and [saves its kind](#persistence). |
+| `Tuned::<S, _>::new(candidates, folds, seed)` | An estimator that searches by the score or loss `S` on its own training rows, then refits the winner on them. Its model is a `SearchResult`. |
+
+`Tuned` deals its inner folds itself. They are stratified for classes and
+shuffled for numbers. Cross-validating a `Tuned` estimator is nested
+cross-validation: each outer fold runs its own search, and its test rows
+take no part in it. So the outer score covers the choice as well as the fit.
+
+Both work on a `Matrix` with the functions above and on a named table with
+the ones in [`learning::mixed`](#mixed-columns). See the
+[sales example](examples/choose_family.rt).
+
+To search with your own estimator on another kind of table, implement
+[`Refit`](model_selection/src/search.rt). `refit` fits and `answer`
+predicts. Every `Classifier` and `Regressor` has it for matrices.
+
 ### Classifier scores
 
 On `main` after 0.6.0, pass a score type from `learning::selection`.
@@ -715,6 +772,7 @@ features after encoding.
 | `RidgeModel`, `LogisticModel` | `RML1` | Coefficients, intercept and logistic class IDs. Solver history is omitted. |
 | `FittedPipeline<M>` | `RMP1` | Numeric transforms and a nested snapshot of `M`. |
 | [`FittedMixed<M>`](mixed_tables/src/saved.rt) | `RMC1` | Names, column order, string vocabularies, unknown handling, numeric transforms and estimator. |
+| [`OneOf<A, B>`](pipelines/src/families.rt) | `RMO1` | Which kind it is, then a nested snapshot of that model. |
 | [`ClassificationTree`, `RegressionTree`](tree_models/src/saved.rt) | `RMT1` | Breadth-first nodes, feature importances, split thresholds and leaf values or class probabilities. |
 | [`ClassificationForest`, `RegressionForest`](tree_models/src/saved.rt) | `RFC1`, `RFR1` | Trees in prediction order. Importances are recomputed on load. |
 | [`KMeansModel`](cluster_models/src/saved.rt) | `RKM1` | Centers, training assignments, inertia, iteration count and convergence. |
@@ -735,6 +793,7 @@ wrote and give the same model back:
 | Linear, clustering and neighbor models | Always. Solver history isn't stored. |
 | `FittedPipeline<M>` | When `M` does and each step has as many columns as the estimator. |
 | `FittedMixed<M>` | When `M` does and the estimator takes the width that the schema lays out. |
+| `OneOf<A, B>` | When the model it holds does. |
 | Trees and forests | When each tree passes the loader's own checks: rising classes, finite numbers, shares that sum to one within rounding, and splits that leave every leaf reachable. |
 
 It isn't proved that every fit meets the conditions for pipelines, trees

@@ -1,0 +1,100 @@
+//! Fits on named columns that never build a dense table.
+
+use crate::{FittedMixed, MixedSchema, Table};
+use linear_models::{LogisticModel, LogisticRegression, RidgeModel, SparseRidge};
+use model_selection::Refit;
+use tables::Error;
+
+ghost { use Rattle.linear_models.specs as linear };
+ghost { use Rattle.linear_models.specs.Descent as descent };
+ghost { use Rattle.model_selection.specs.Scoring as meaning };
+ghost { from RattleGenerated.Prelude use Ok };
+ghost { from native.List use length };
+
+/// Learns labels from the training rows and fits on their sparse rows.
+/// Numbers go in unscaled and none may be missing. Memory grows with rows
+/// times input columns, not with the number of labels.
+#[derive(Clone, Debug, Drop)]
+pub struct SparsePipeline<E> {
+    estimator: E,
+    ignore_unknown: bool,
+}
+
+impl<E> SparsePipeline<E> {
+    pub fn new(estimator: E) -> Self
+        ensures { (result.estimator ≡ estimator) × (result.ignore_unknown ≡ false) }
+    { SparsePipeline { estimator, ignore_unknown: false } }
+
+    /// Give a label that the training rows lack no feature at all.
+    pub fn ignore_unknown(mut self) -> Self
+        ensures { (result.estimator ≡ self.estimator) × (result.ignore_unknown ≡ true) }
+    {
+        self.ignore_unknown = true;
+        self
+    }
+}
+
+impl SparsePipeline<SparseRidge> {
+    /// A fit that does not settle gives `NoConvergence`.
+    pub fn fit(&self, x: &Table, y: &[f64]) -> Result<FittedMixed<RidgeModel>, Error>
+        ensures fitted { (it : _) → result ≡ Ok it → specs.SparseTrained specs.RidgeFits self.now x.now y.now it }
+        ensures told { meaning.Told (specs.SparseUntrained specs.RidgeFits specs.RidgeRefuses self.now x.now y.now) result }
+    {
+        let schema = MixedSchema::fit_unscaled(x, self.ignore_unknown)?;
+        let fit = self.estimator.fit(&schema.sparse_rows(x)?, y)?;
+        if !fit.settled() { return Err(Error::NoConvergence); }
+        Ok(FittedMixed { estimator: fit.into_model(), schema })
+    }
+}
+
+impl SparsePipeline<LogisticRegression> {
+    /// Check `converged()` on the model, as after a dense fit.
+    pub fn fit(&self, x: &Table, y: &[usize]) -> Result<FittedMixed<LogisticModel>, Error>
+        ensures fitted { (it : _) → result ≡ Ok it → specs.SparseTrained specs.LogisticFits self.now x.now y.now it }
+        ensures told { meaning.Told (specs.SparseUntrained specs.LogisticFits specs.LogisticRefuses self.now x.now y.now) result }
+    {
+        let schema = MixedSchema::fit_unscaled(x, self.ignore_unknown)?;
+        let estimator = self.estimator.fit_sparse(&schema.sparse_rows(x)?, y)?;
+        Ok(FittedMixed { estimator, schema })
+    }
+}
+
+impl FittedMixed<RidgeModel> {
+    /// One prediction for each row, without a dense table.
+    pub fn predict_sparse(&self, x: &Table) -> Result<Vec<f64>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ specs.height x.now.columns }
+        ensures predicted { (it : _) → result ≡ Ok it → specs.SparseForetold specs.RidgePredicts self.now x.now it }
+        ensures told { meaning.Told (specs.SparseUnforetold specs.RidgePredicts specs.RidgeStops self.now x.now) result }
+    { self.estimator.predict_sparse(&self.schema.sparse_rows(x)?) }
+}
+
+impl FittedMixed<LogisticModel> {
+    /// One label for each row, without a dense table.
+    pub fn predict_sparse(&self, x: &Table) -> Result<Vec<usize>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ specs.height x.now.columns }
+        ensures predicted { (it : _) → result ≡ Ok it → specs.SparseForetold specs.LogisticPredicts self.now x.now it }
+        ensures told { meaning.Told (specs.SparseUnforetold specs.LogisticPredicts specs.LogisticStops self.now x.now) result }
+    { self.estimator.predict_sparse(&self.schema.sparse_rows(x)?) }
+}
+
+impl Refit<Table, f64> for SparsePipeline<SparseRidge> {
+    type Fitted = FittedMixed<RidgeModel>;
+    ghost fits = { specs.SparseTrained specs.RidgeFits };
+    ghost refuses = { specs.SparseUntrained specs.RidgeFits specs.RidgeRefuses };
+    ghost predicts = { specs.SparseForetold specs.RidgePredicts };
+    ghost stops = { specs.SparseUnforetold specs.RidgePredicts specs.RidgeStops };
+
+    fn refit(&self, x: &Table, y: &[f64]) -> Result<Self::Fitted, Error> { self.fit(x, y) }
+    fn answer(fitted: &Self::Fitted, x: &Table) -> Result<Vec<f64>, Error> { fitted.predict_sparse(x) }
+}
+
+impl Refit<Table, usize> for SparsePipeline<LogisticRegression> {
+    type Fitted = FittedMixed<LogisticModel>;
+    ghost fits = { specs.SparseTrained specs.LogisticFits };
+    ghost refuses = { specs.SparseUntrained specs.LogisticFits specs.LogisticRefuses };
+    ghost predicts = { specs.SparseForetold specs.LogisticPredicts };
+    ghost stops = { specs.SparseUnforetold specs.LogisticPredicts specs.LogisticStops };
+
+    fn refit(&self, x: &Table, y: &[usize]) -> Result<Self::Fitted, Error> { self.fit(x, y) }
+    fn answer(fitted: &Self::Fitted, x: &Table) -> Result<Vec<usize>, Error> { fitted.predict_sparse(x) }
+}
