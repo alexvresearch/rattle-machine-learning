@@ -7,6 +7,7 @@ from Rattle.wire.specs.Saved use joined
 from Rattle.tree_models.crate.proofs.Loading use all_enough, stacked, walked
 use Rattle.tables.specs as faults
 use Rattle.tree_models.types as types
+from Rattle.tables.types use Matrix
 use Rattle.numeric.specs as numbers
 from Rattle.core.specs.Traits.Cmp use IsAtMost
 from RattleIeee.Float use Float, is_nan
@@ -693,10 +694,23 @@ boosting-impl-RegressorModel-for-GradientBoostingModel-predict = record {
   };
 }
 
+-- The first rows each have a vote.
+abbrev Voted : {A : Type 0} → (List Float → A → Type 0) → Matrix → ℕ → List (Option A) → Type 0
+Voted {A} Says x n votes = (i : ℕ) → i < n → (vote : A) × (get_or votes i None ≡ Some vote) × Says (numbers.row_of x.width x.values i) vote
+
 abbrev pub forest-omitted : goal.forest-omitted-given {0}
 forest-omitted = record {
   loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.votes ≡ now.i)
-    × specs.Oob now.x.now now.tree.now.tree.nodes now.rows.now 0 now.i now.votes;
-  loop-j = λ now. (now.j ≤ length now.rows.now) × (length now.votes ≡ now.x.now.height)
-    × specs.Oob now.x.now now.tree.now.tree.nodes now.rows.now now.j now.x.now.height now.votes;
+    × Voted (specs.Reached now.tree.now.tree.nodes) now.x.now now.i now.votes;
+}
+
+abbrev pub forest-omitted_labels : goal.forest-omitted_labels-given {0}
+forest-omitted_labels = record {
+  loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.votes ≡ now.i) × Voted (specs.Labelled now.tree.now) now.x.now now.i now.votes;
+}
+
+abbrev pub forest-forget : (T : _) → goal.forest-forget-given {0} T
+forest-forget T = record {
+  loop-j = λ now. (now.j ≤ length now.rows.now) × (length now.votes ≡ length now.args.votes)
+    × specs.Forgotten now.args.votes now.rows.now now.j now.votes;
 }

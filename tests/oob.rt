@@ -1,6 +1,6 @@
-use learning::forest::RandomForestRegressor;
+use learning::forest::{RandomForestClassifier, RandomForestRegressor};
 use learning::persistence::Snapshot;
-use learning::{Error, Matrix, Regressor, RegressorModel};
+use learning::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
 
 fn main() {
     let one = Matrix::new(1, 1, vec![2.0]).unwrap();
@@ -53,4 +53,39 @@ fn main() {
     assert_eq!(full.fit_tree_oob(&x, &y, 1).unwrap_err(), Error::InvalidParameter);
     assert_eq!(full.fit_tree_oob(&x, &[], 0).unwrap_err(), Error::LengthMismatch);
     assert_eq!(full.fit_tree_oob(&one, &[f64::INFINITY], 0).unwrap_err(), Error::NonFinite);
+
+    // A depth-zero leaf names the most drawn label. The classes stay complete
+    // even where a sample misses one, and equal counts take the smaller label.
+    let labels = [30usize, 10, 10, 20, 10, 30, 30, 20];
+    for depth in [0usize, 3] {
+        let config = RandomForestClassifier::new(4).with_seed(42).with_max_depth(depth);
+        let serial = config.fit(&x, &labels).unwrap();
+        let mut jobs = Vec::new();
+        let mut counts = vec![0usize; 8];
+        for t in (0..4).rev() {
+            let (job, votes) = config.fit_tree_oob(&x, &labels, t).unwrap();
+            let expected = serial.trees()[t].predict(&x).unwrap();
+            let mut drawn = [0usize; 3];
+            for &row in &draws[t] { drawn[labels[row] / 10 - 1] += 1; }
+            let mut most = 0;
+            for c in 1..3 { if drawn[c] > drawn[most] { most = c; } }
+            assert_eq!(votes.len(), 8);
+            for i in 0..8 {
+                if draws[t].contains(&i) {
+                    assert_eq!(votes[i], None);
+                } else {
+                    assert_eq!(votes[i], Some(expected[i]));
+                    if depth == 0 { assert_eq!(expected[i], (most + 1) * 10); }
+                    counts[i] += 1;
+                }
+            }
+            jobs.push(Ok(job));
+        }
+        assert_eq!(counts, vec![1, 0, 1, 2, 1, 0, 1, 1]);
+        assert_eq!(config.assemble(jobs).unwrap().to_bytes(), serial.to_bytes());
+    }
+    let full = RandomForestClassifier::new(1).with_bootstrap(false);
+    assert_eq!(full.fit_tree_oob(&x, &labels, 0).unwrap().1, vec![None; 8]);
+    assert_eq!(full.fit_tree_oob(&x, &labels, 1).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(full.fit_tree_oob(&x, &[], 0).unwrap_err(), Error::LengthMismatch);
 }

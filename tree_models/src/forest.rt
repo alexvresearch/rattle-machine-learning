@@ -215,6 +215,32 @@ impl RandomForestClassifier {
         Ok(IndexedTree { options: self.options, index, tree })
     }
 
+    /// Fit one indexed member and label the training rows that its draws
+    /// omitted. A sampled row has no vote, even when drawn several times.
+    pub fn fit_tree_oob(&self, x: &Matrix, y: &[usize], index: usize)
+        -> Result<(IndexedTree<ClassificationTree>, Vec<Option<usize>>), Error>
+        ensures placed { (it : _) → result ≡ Ok it → (it.0.options ≡ self.now.options) × (it.0.index ≡ index) × (index < self.now.options.n) }
+        ensures votes {
+            (it : _) → result ≡ Ok it → (length it.1 ≡ x.now.height)
+              × (codes : List ℕ) × specs.Coded it.0.tree.classes codes y.now
+              × (rows : List ℕ) × (tried : ℕ) × (state : ℕ) × (0 < self.now.options.leaf)
+              × specs.Drawn self.now.options.bootstrap x.now.height (specs.tree_state self.now.options.seed index) rows state
+              × specs.Tries (specs.IsRoot x.now.width) self.now.options.features tried
+              × specs.VotingTree x.now.width x.now.values self.now.options.depth self.now.options.leaf tried
+                  it.0.tree.classes codes rows state it.0.tree.tree
+              × specs.Oob (specs.Labelled it.0.tree) x.now rows it.1
+        }
+        ensures told { elim result [ Err error ↦ faults.or_next (faults.fit_fault (length y.now) x.now) (specs.member_fault self.now.options x.now.width index) ≡ Some error | Ok _ ↦ faults.or_next (faults.fit_fault (length y.now) x.now) (specs.member_fault self.now.options x.now.width index) ≡ None ] }
+    {
+        x.check_fit(y.len())?;
+        let sample = self.options.sample(x, index, root(x.cols()))?;
+        let rows = sample.rows.clone();
+        let tree = DecisionTreeClassifier::new(self.options.depth)
+            .with_min_samples_leaf(self.options.leaf).fit_sample(x, &Labels::new(y), sample, &mut Orders::single());
+        let votes = omitted_labels(&tree, x, &rows);
+        Ok((IndexedTree { options: self.options, index, tree }, votes))
+    }
+
     /// Assemble one matching job per tree index, in any completion order.
     pub fn assemble(&self, jobs: Vec<Result<IndexedTree<ClassificationTree>, Error>>)
         -> Result<ClassificationForest, Error>
@@ -501,7 +527,7 @@ impl RandomForestRegressor {
               × specs.Drawn self.now.options.bootstrap x.now.height (specs.tree_state self.now.options.seed index) rows state
               × specs.Tries (λ n. n ≡ x.now.width) self.now.options.features tried
               × specs.MeanTree x.now.width x.now.values self.now.options.depth self.now.options.leaf tried y.now rows state it.0.tree.tree
-              × specs.Oob x.now it.0.tree.tree.nodes rows (length rows) x.now.height it.1
+              × specs.Oob (specs.Reached it.0.tree.tree.nodes) x.now rows it.1
         }
         ensures told {
             elim result [
@@ -643,12 +669,27 @@ impl RegressorModel for RegressionForest {
     }
 }
 
-/// First predict each row, then clear every sampled position in linear time.
+/// Clear the votes of these rows, which may repeat.
+fn forget<T: Drop>(votes: Vec<Option<T>>, rows: &[usize]) -> Vec<Option<T>>
+    requires inside { specs.Below (length votes) rows.now }
+    ensures long { length result ≡ length votes }
+    ensures cleared { specs.Forgotten votes rows.now (length rows.now) result }
+{
+    let mut votes = votes;
+    let mut j = 0usize;
+    while j < rows.len() {
+        votes[rows[j]] = None;
+        j += 1;
+    }
+    votes
+}
+
+/// The value that each row reaches, but for the sampled rows.
 fn omitted(tree: &RegressionTree, x: &Matrix, rows: &[usize]) -> Vec<Option<f64>>
     requires wide { x.now.width ≡ length tree.now.tree.importances }
     requires inside { specs.Below x.now.height rows.now }
     ensures long { length result ≡ x.now.height }
-    ensures votes { specs.Oob x.now tree.now.tree.nodes rows.now (length rows.now) x.now.height result }
+    ensures votes { specs.Oob (specs.Reached tree.now.tree.nodes) x.now rows.now result }
 {
     let mut votes = Vec::with_capacity(x.rows());
     let mut i = 0usize;
@@ -656,10 +697,21 @@ fn omitted(tree: &RegressionTree, x: &Matrix, rows: &[usize]) -> Vec<Option<f64>
         votes.push(Some(tree.value(x.row(i))));
         i += 1;
     }
-    let mut j = 0usize;
-    while j < rows.len() {
-        votes[rows[j]] = None;
-        j += 1;
+    forget(votes, rows)
+}
+
+/// The label that each row reaches, but for the sampled rows.
+fn omitted_labels(tree: &ClassificationTree, x: &Matrix, rows: &[usize]) -> Vec<Option<usize>>
+    requires wide { x.now.width ≡ length tree.now.tree.importances }
+    requires inside { specs.Below x.now.height rows.now }
+    ensures long { length result ≡ x.now.height }
+    ensures votes { specs.Oob (specs.Labelled tree.now) x.now rows.now result }
+{
+    let mut votes = Vec::with_capacity(x.rows());
+    let mut i = 0usize;
+    while i < x.rows() {
+        votes.push(Some(tree.label(x.row(i))));
+        i += 1;
     }
-    votes
+    forget(votes, rows)
 }

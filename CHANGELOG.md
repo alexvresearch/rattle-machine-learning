@@ -9,6 +9,9 @@
   mixed pipelines around them. Trees and forests load again when they pass
   the loader's checks, which `Snapshot` now states.
 
+- `RandomForestClassifier::fit_tree_oob` returns each tree's label for the
+  rows it wasn't trained on. See [out-of-bag votes](API.md#out-of-bag-votes).
+
 - `StandardScaler::from_parts` and `MeanImputer::from_parts` refuse
   missing and infinite numbers.
 
@@ -31,7 +34,7 @@
   `MixedSchema::fit_unscaled` and `sparse_row`. Keep numeric values
   and one-hot feature indices in dense feature order.
 
-- Collect [out-of-bag regression predictions](API.md#out-of-bag-regression)
+- Collect [out-of-bag regression predictions](API.md#out-of-bag-votes)
   with `RandomForestRegressor::fit_tree_oob`. Reuse each fitted tree to
   assemble the final forest.
 

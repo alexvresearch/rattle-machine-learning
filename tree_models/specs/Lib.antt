@@ -1190,11 +1190,21 @@ abbrev pub TreesLike : {M : Type 0} → (M → M → Type 0) → List M → List
 TreesLike like [] others = others ≡ []
 TreesLike {M} like (tree ∷ rest) others = (one : M) × (more : List M) × like tree one × TreesLike like rest more × (others ≡ one ∷ more)
 
--- After clearing the first n draws, every sampled row is absent. Every
--- other row has the value of the leaf it reaches in this same tree.
-abbrev pub Oob : Matrix → List (Node Float) → List ℕ → ℕ → ℕ → List (Option Float) → Type 0
-Oob x nodes rows n height votes =
-    (i : ℕ) → i < height →
-      (((k : ℕ) → k < n → get_elem? rows k ≡ Some i → ⊥)
-        → (v : Float) × (get_or votes i None ≡ Some v) × Reached nodes (numbers.row_of x.width x.values i) v)
-      × ((k : ℕ) → k < n → get_elem? rows k ≡ Some i → get_or votes i None ≡ None)
+-- The first `n` draws clear their rows. Every other row keeps its vote.
+abbrev pub Forgotten : {A : Type 0} → List (Option A) → List ℕ → ℕ → List (Option A) → Type 0
+Forgotten old rows n votes =
+    (i : ℕ) → i < length old →
+      (((k : ℕ) → k < n → get_elem? rows k ≡ Some i → ⊥) → get_or votes i None ≡ get_or old i None)
+        × ((k : ℕ) → k < n → get_elem? rows k ≡ Some i → get_or votes i None ≡ None)
+
+-- Every sampled row is absent. Every other row has what this same tree says of it.
+abbrev pub Oob : {A : Type 0} → (List Float → A → Type 0) → Matrix → List ℕ → List (Option A) → Type 0
+Oob {A} Says x rows votes =
+    (i : ℕ) → i < x.height →
+      (((k : ℕ) → get_elem? rows k ≡ Some i → ⊥)
+        → (vote : A) × (get_or votes i None ≡ Some vote) × Says (numbers.row_of x.width x.values i) vote)
+      × ((k : ℕ) → get_elem? rows k ≡ Some i → get_or votes i None ≡ None)
+
+-- The class with the most training rows in the leaf that the row reaches.
+abbrev pub Labelled : classifier-ClassificationTree → List Float → ℕ → Type 0
+Labelled tree row label = (leaf : classifier-Vote) × Reached tree.tree.nodes row leaf × (get_elem? tree.classes leaf.winner ≡ Some label)

@@ -52,6 +52,7 @@ from Rattle.tree_models.crate.proofs.Buckets use
 use Rattle.numeric.specs as numbers
 use Rattle.draws.specs as specs-draws
 use Rattle.numeric.types as numbers-types
+use Rattle.tables.types as types-tables
 from Rattle.tree_models.types use Set, Visit
 from Rattle.numeric.types use Leaf, Split
 from Rattle.tree_models.crate.proofs.Trees use
@@ -5652,36 +5653,79 @@ boosting-impl-RegressorModel-for-GradientBoostingModel-predict-returns known =
       told = after-clean {rest = specs.prediction_status model x} _ None clean (values, predicted);
     }
 
--- Before clearing the sampled positions, every row has a tree answer.
+-- One more row has its vote.
+voted-next : {A : Type 0} (Says : List Float → A → Type 0) (x : types-tables.Matrix) (n up : ℕ) (votes : List (Option A)) (vote : A)
+    → length votes ≡ n → up ≡ n + 1
+    → ((i : ℕ) → i < n → (vote : A) × (get_or votes i None ≡ Some vote) × Says (numbers.row_of x.width x.values i) vote)
+    → Says (numbers.row_of x.width x.values n) vote
+    → (i : ℕ) → i < up → (it : A) × (get_or (votes ++ [ Some vote ]) i None ≡ Some it) × Says (numbers.row_of x.width x.values i) it
+voted-next Says x n up votes vote long next before here i less = elim (last-or i n (subst (λ it. i < it) next less)) [
+    | inl old ↦ let one = before i old in (one.0, get-early votes _ i None (omega only (old, long)) ∙ one.1, one.2)
+    | inr last ↦ (vote, get-last votes _ i None (last ∙ sym long), subst (λ i. Says (numbers.row_of x.width x.values i) vote) (sym last) here)
+    ]
+
+-- Votes for all rows, once the sampled rows are cleared.
+oob-made : {A : Type 0} (Says : List Float → A → Type 0) (x : types-tables.Matrix) (rows : List ℕ) (votes cleared : List (Option A))
+    → length votes ≡ x.height
+    → ((i : ℕ) → i < x.height → (vote : A) × (get_or votes i None ≡ Some vote) × Says (numbers.row_of x.width x.values i) vote)
+    → specs.Forgotten votes rows (length rows) cleared → specs.Oob Says x rows cleared
+oob-made Says x rows votes cleared long each kept i less =
+    let way = kept i (subst (λ n. i < n) (sym long) less) in
+    let vote = each i less in
+    ( (λ absent. (vote.0, way.0 (λ k _. absent k) ∙ vote.1, vote.2))
+    , λ k at. way.1 k (at_bound rows k at) at )
+
 pub forest-omitted-loop-i-preserved : goal.forest-omitted-loop-i-preserved-goal
 forest-omitted-loop-i-preserved known =
     let before = known.loop-i.invariant in
     let pushed = known.push.ensures.value in
-    let values = known.loop-i.votes in
     let next = known.i.is in
     let test = known.loop-i-test.is in
     let height = known.rows-2.ensures.value in
-    let nodes = known.args.tree.now.tree.nodes in
-    let rows = numbers.row_of known.args.x.now.width known.args.x.now.values in
     ( omega only (next, test, height)
-    , ap length pushed ∙ snoc-long values _ ∙ ap (λ it. it + 1) before.1 ∙ sym next
-    , λ i less.
-        ( (λ absent. elim (last-or i known.loop-i.i (subst (λ it. i < it) next less)) [
-          | inl old ↦
-              let long = before.1 in
-              let yes = (before.2 i old).0 absent in
-              ( yes.0, ap (λ it. get_or it i None) pushed ∙ get-early values _ i None (omega only (old, long)) ∙ yes.1, yes.2 )
-          | inr here ↦
-              ( known.value.result
-              , ap (λ it. get_or it i None) pushed ∙ get-last values _ i None (here ∙ sym before.1)
-              , subst (λ row. specs.Reached nodes row known.value.result)
-                  (known.row.ensures.value ∙ ap rows (sym here)) known.value.ensures.value )
-          ])
-        , λ k under at. absurd (omega only under) ) )
+    , ap length pushed ∙ snoc-long known.loop-i.votes _ ∙ ap (λ it. it + 1) before.1 ∙ sym next
+    , subst (λ votes. (i : ℕ) → i < known.i.result → (vote : Float) × (get_or votes i None ≡ Some vote)
+          × specs.Reached known.args.tree.now.tree.nodes (numbers.row_of known.args.x.now.width known.args.x.now.values i) vote) (sym pushed)
+        (voted-next (specs.Reached known.args.tree.now.tree.nodes) known.args.x.now known.loop-i.i known.i.result known.loop-i.votes known.value.result before.1 next before.2
+          (subst (λ row. specs.Reached known.args.tree.now.tree.nodes row known.value.result) known.row.ensures.value known.value.ensures.value)) )
+
+pub forest-omitted-returns-clause-votes : goal.forest-omitted-returns-clause-votes-goal
+forest-omitted-returns-clause-votes known =
+    let end = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let height = known.rows-2.ensures.value in
+    let most = end.0 in
+    let all : known.loop-i.i ≡ known.args.x.now.height = omega only (test, height, most) in
+    oob-made (specs.Reached known.args.tree.now.tree.nodes) known.args.x.now known.args.rows.now known.loop-i.votes known.forget.result
+      (end.1 ∙ all) (λ i less. end.2 i (subst (λ n. i < n) (sym all) less)) known.forget.ensures.cleared
+
+pub forest-omitted_labels-loop-i-preserved : goal.forest-omitted_labels-loop-i-preserved-goal
+forest-omitted_labels-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let pushed = known.push.ensures.value in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let height = known.rows-2.ensures.value in
+    ( omega only (next, test, height)
+    , ap length pushed ∙ snoc-long known.loop-i.votes _ ∙ ap (λ it. it + 1) before.1 ∙ sym next
+    , subst (λ votes. (i : ℕ) → i < known.i.result → (vote : ℕ) × (get_or votes i None ≡ Some vote)
+          × specs.Labelled known.args.tree.now (numbers.row_of known.args.x.now.width known.args.x.now.values i) vote) (sym pushed)
+        (voted-next (specs.Labelled known.args.tree.now) known.args.x.now known.loop-i.i known.i.result known.loop-i.votes known.label.result before.1 next before.2
+          (subst (λ row. specs.Labelled known.args.tree.now row known.label.result) known.row.ensures.value known.label.ensures.value)) )
+
+pub forest-omitted_labels-returns-clause-votes : goal.forest-omitted_labels-returns-clause-votes-goal
+forest-omitted_labels-returns-clause-votes known =
+    let end = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let height = known.rows-2.ensures.value in
+    let most = end.0 in
+    let all : known.loop-i.i ≡ known.args.x.now.height = omega only (test, height, most) in
+    oob-made (specs.Labelled known.args.tree.now) known.args.x.now known.args.rows.now known.loop-i.votes known.forget.result
+      (end.1 ∙ all) (λ i less. end.2 i (subst (λ n. i < n) (sym all) less)) known.forget.ensures.cleared
 
 -- Duplicates clear the same position. Every other position is unchanged.
-pub forest-omitted-loop-j-preserved : goal.forest-omitted-loop-j-preserved-goal
-forest-omitted-loop-j-preserved known =
+pub forest-forget-loop-j-preserved : goal.forest-forget-loop-j-preserved-goal
+forest-forget-loop-j-preserved generics known =
     let before = known.loop-j.invariant in
     let j = known.loop-j.j in
     let next = known.j.is in
@@ -5703,9 +5747,7 @@ forest-omitted-loop-j-preserved known =
       | inr apart ↦
           let unchanged = ap (λ it. get_or it i None) put ∙ get_or-set-ne votes r i None None apart in
           let old = before.2 i less in
-          ( (λ absent.
-              let yes = old.0 (λ k under. absent k (omega only (under, next))) in
-              (yes.0, unchanged ∙ yes.1, yes.2))
+          ( (λ absent. unchanged ∙ old.0 (λ k under. absent k (omega only (under, next))))
           , λ k under seen. unchanged ∙ elim (last-or k j (subst (λ it. k < it) next under)) [
               | inl prior ↦ old.1 k prior seen
               | inr here ↦
@@ -5713,6 +5755,14 @@ forest-omitted-loop-j-preserved known =
                   absurd (apart (grind only clash))
               ] )
       ] )
+
+pub classifier-impl-ClassificationTree-label-in_bounds-value : goal.classifier-impl-ClassificationTree-label-in_bounds-value-goal
+classifier-impl-ClassificationTree-label-in_bounds-value known =
+    let tree = known.args.self.now in
+    let way = known.lookup.ensures.reached in
+    let fit = reached {fits = λ it. (it.winner < length tree.classes) × specs.Labels (length tree.classes) it.probabilities}
+      tree.tree.nodes known.args.row.now way.0 0 known.lookup.result.now way.1 known.ranges.self-invariant.named in
+    subst (λ it. known.lookup.result.now.winner < length it) (sym known.deref.ensures.value) fit.0
 
 -- Use a single sample witness for both the fitted tree and the omissions.
 pub forest-impl-RandomForestRegressor-fit_tree_oob-returns-clause-votes :
@@ -5734,6 +5784,29 @@ forest-impl-RandomForestRegressor-fit_tree_oob-returns-clause-votes known it is 
         known.cols.ensures.value (facts.tried sample there)
     , rw (set.0, known.new.ensures.value.0, set.1, tree) at known.fit_sample-tree.ensures.grown
     , rw (rows, tree, votes) at known.omitted-votes.ensures.votes )
+
+pub forest-impl-RandomForestClassifier-fit_tree_oob-returns-clause-votes :
+    goal.forest-impl-RandomForestClassifier-fit_tree_oob-returns-clause-votes-goal
+forest-impl-RandomForestClassifier-fit_tree_oob-returns-clause-votes known it is =
+    let x = known.args.x.now in
+    let self = known.args.self.now in
+    let sample = known.in_ok-sample.field-0 in
+    let there = known.in_ok-sample.is in
+    let facts = known.sample-sample.ensures in
+    let set = known.with_min_samples_leaf.ensures.value in
+    let labels = known.new-2.result in
+    let tree : known.fit_sample-tree.result ≡ it.0.tree = grind only is in
+    let votes : known.omitted_labels-votes.result ≡ it.1 = grind only is in
+    let rows : known.deref.result.now ≡ sample.rows =
+      known.deref.ensures.value ∙ all_equal same-number _ _ known.clone-rows.ensures.value in
+    let classes : labels.classes ≡ it.0.tree.classes = sym known.fit_sample-tree.ensures.classes ∙ ap (λ tree. tree.classes) tree in
+    ( ap length (sym votes) ∙ known.omitted_labels-votes.ensures.long
+    , labels.encoded, subst (λ it. specs.Coded it labels.encoded known.args.y.now) classes known.new-2.ensures.coded
+    , sample.rows, sample.max_features, sample.draws.field-0
+    , (facts.set sample there).0, facts.drawn sample there
+    , tried-root self.options.features x.width known.cols.result known.root.result sample.max_features known.cols.ensures.value known.root.ensures.value (facts.tried sample there)
+    , rw (set.0, known.new.ensures.value.0, set.1, classes, tree) at known.fit_sample-tree.ensures.grown
+    , rw (rows, tree, votes) at known.omitted_labels-votes.ensures.votes )
 
 -- ---- Saved trees and forests load again
 
