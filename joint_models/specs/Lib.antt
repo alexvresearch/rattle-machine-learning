@@ -1,0 +1,414 @@
+-- Multinomial logistic regression over dense or sparse rows.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, min
+use Rattle.core.specs as core
+use Rattle.counting.specs as counting
+use Rattle.numeric.specs as numbers
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.joint_models.types use MultinomialLogistic, MultinomialLogisticModel
+from Rattle.joint_models.types use rows-Rows as Rows, weighing-ClassWeights as ClassWeights
+from Rattle.joint_models.types.rows-Rows use Dense, Sparse
+from Rattle.joint_models.types.weighing-ClassWeights use Balanced, Equal, Fixed
+use Rattle.newton_steps.specs as steps
+from Rattle.newton_steps.types use Answer
+from Rattle.numeric.specs use item, number, row_of
+from Rattle.numeric.specs use zero as nought
+from Rattle.tables.specs use finite_fault, first_fault, needs, new_fault, or_next, sparse_row
+use Rattle.tables.specs as tables
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types use sparse-SparseRows as SparseRows
+from Rattle.tables.types.Error use Empty, FeatureMismatch, InvalidLabel, InvalidModel, InvalidParameter, LengthMismatch, NonFinite, Shape
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Bits use of_bits
+from RattleIeee.Compare use le, lt
+from RattleIeee.Float use Float, binary64, neg
+from RattleOwnership.References use RefValue
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, replicate, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌
+from std.Path use ◌≡◌
+
+-- ---- Rows
+
+abbrev pub dense : RefValue Matrix → Rows
+dense x = Dense x
+
+abbrev pub sparse : RefValue SparseRows → Rows
+sparse x = Sparse x
+
+abbrev pub height : Rows → ℕ
+height (Dense x) = x.now.height
+height (Sparse x) = length x.now.starts - 1
+
+abbrev pub width : Rows → ℕ
+width (Dense x) = x.now.width
+width (Sparse x) = x.now.width
+
+-- Each stored feature with its value.
+abbrev pub Entries : Type 0
+Entries = List (ℕ × Float)
+
+abbrev pub numbered : ℕ → List Float → Entries
+numbered from [] = []
+numbered from (cell ∷ rest) = (from, cell) ∷ numbered (suc from) rest
+
+abbrev pub entries : Rows → ℕ → Entries
+entries (Dense x) i = numbered 0 (row_of x.now.width x.now.values i)
+entries (Sparse x) i = sparse_row x.now i
+
+-- ---- Tables of `k` numbers a row. Row 0 holds the intercepts, and row
+-- `j + 1` belongs to feature `j`.
+
+abbrev pub line : ℕ → List Float → ℕ → List Float
+line k w j = take k (drop (j * k) w)
+
+-- Row `j` replaced.
+abbrev pub written : ℕ → List Float → ℕ → List Float → List Float
+written k out j new = take (j * k) out ++ new ++ drop (j * k + k) out
+
+abbrev pub bumped : ℕ → List Float → ℕ → Float → List Float → List Float
+bumped k out j t by = written k out j (steps.moved (line k out j) t by k)
+
+abbrev pub FourLong : ℕ → List (RefValue (List Float)) → Type 0
+FourLong k by = (i : ℕ) (it : RefValue (List Float)) → native.List.get_elem? by i ≡ Some it → length it.now ≡ k
+
+-- Four steps in a row, each adding a number times a list.
+abbrev pub four_moved : List Float → List Float → List (RefValue (List Float)) → ℕ → List Float
+four_moved out (ta ∷ tb ∷ tc ∷ td ∷ []) (a ∷ b ∷ c ∷ d ∷ []) k =
+    steps.moved (steps.moved (steps.moved (steps.moved out ta a.now k) tb b.now k) tc c.now k) td d.now k
+four_moved out _ _ k = out
+
+abbrev pub added : ℕ → List Float → Entries → List Float → List Float
+added k z [] w = z
+added k z (e ∷ row) w = added k (steps.moved z (number e.1) (line k w (e.0 + 1)) k) row w
+
+-- One score per class: the intercepts, plus each feature times its row.
+abbrev pub scored : ℕ → Entries → List Float → List Float
+scored k row w = added k (take k w) row w
+
+abbrev pub powered : Bool → Float → Float
+powered squared value = cond squared (mul binary64 (number value) (number value)) (number value)
+
+abbrev pub pushed : ℕ → Bool → List Float → Entries → List Float → List Float
+pushed k squared out [] t = out
+pushed k squared out (e ∷ row) t = pushed k squared (bumped k out (e.0 + 1) (powered squared e.1) t) row t
+
+abbrev pub spread : ℕ → Bool → List Float → Entries → List Float → List Float
+spread k squared out row t = pushed k squared (bumped k out 0 (steps.float 1) t) row t
+
+-- ---- The softmax of one row
+
+abbrev pub peak : Float → List Float → Float
+peak best [] = best
+peak best (x ∷ rest) = peak (cond (lt best x) x best) rest
+
+abbrev pub top : List Float → Float
+top scores = peak (item scores 0) (drop 1 scores)
+
+abbrev pub exp_of : Float → Float
+exp_of x = core.exp_model.exp64 x
+
+abbrev pub ln_of : Float → Float
+ln_of x = core.log_model.ln64 x
+
+abbrev pub summed : List Float → ℕ → Float
+summed values zero = nought
+summed values (suc n) = add binary64 (summed values n) (item values n)
+
+abbrev pub lifted : List Float → Float → ℕ → List Float
+lifted scores most zero = []
+lifted scores most (suc c) = lifted scores most c ++ [ exp_of (sub binary64 (item scores c) most) ]
+
+abbrev pub divided : List Float → Float → ℕ → List Float
+divided parts total zero = []
+divided parts total (suc c) = divided parts total c ++ [ div binary64 (item parts c) total ]
+
+abbrev pub parts : List Float → List Float
+parts scores = lifted scores (top scores) (length scores)
+
+-- The probabilities.
+abbrev pub shares : List Float → List Float
+shares scores = divided (parts scores) (summed (parts scores) (length (parts scores))) (length (parts scores))
+
+abbrev pub log_sum : List Float → Float
+log_sum scores = add binary64 (top scores) (ln_of (summed (parts scores) (length (parts scores))))
+
+-- Weight times the label, one or zero, less the probability.
+abbrev pub aimed : List Float → Float → ℕ → ℕ → List Float
+aimed shares weight place zero = []
+aimed shares weight place (suc c) =
+    aimed shares weight place c ++ [ mul binary64 weight (sub binary64 (cond (eqb c place) (steps.float 1) nought) (item shares c)) ]
+
+abbrev pub turned : List Float → Float → List Float → ℕ → List Float
+turned change weight shares zero = []
+turned change weight shares (suc c) =
+    turned change weight shares c
+      ++ [ mul binary64 (mul binary64 weight (item shares c)) (sub binary64 (item change c) (steps.inner shares change (length shares))) ]
+
+abbrev pub leaned : Float → List Float → ℕ → List Float
+leaned weight shares zero = []
+leaned weight shares (suc c) =
+    leaned weight shares c ++ [ mul binary64 (mul binary64 weight (item shares c)) (sub binary64 (steps.float 1) (item shares c)) ]
+
+-- ---- The loss of all rows. Each of these covers the first `n` rows.
+
+-- The penalty leaves the first `free` weights alone.
+abbrev pub damped : Float → ℕ → List Float → ℕ → List Float
+damped alpha free w zero = []
+damped alpha free w (suc j) = damped alpha free w j ++ [ cond (ltb j free) nought (mul binary64 alpha (item w j)) ]
+
+abbrev pub leveled : List Float → ℕ → List Float
+leveled block zero = []
+leveled block (suc c) =
+    leveled block c ++ [ sub binary64 (item block c) (div binary64 (summed block (length block)) (steps.float (length block))) ]
+
+mod _ (rows : Rows) (k : ℕ) (places : List ℕ) (weights : List Float) (alpha : Float) where
+  abbrev pub scores : List Float → ℕ → List Float
+  scores w i = scored k (entries rows i) w
+
+  abbrev pub losses : List Float → ℕ → Float
+  losses w zero = mul binary64 (number steps.half) (steps.inner (damped alpha k w (length w)) w (length (damped alpha k w (length w))))
+  losses w (suc n) =
+      add binary64 (losses w n)
+        (mul binary64 (item weights n) (sub binary64 (log_sum (scores w n)) (item (scores w n) (get_or places n 0))))
+
+  abbrev pub slopes : List Float → ℕ → List Float
+  slopes w zero = damped (number (neg alpha)) k w (length w)
+  slopes w (suc n) = spread k false (slopes w n) (entries rows n) (aimed (shares (scores w n)) (item weights n) (get_or places n 0) k)
+
+  -- The probabilities of each row, one row after another.
+  abbrev pub curves : List Float → ℕ → List Float
+  curves w zero = []
+  curves w (suc n) = curves w n ++ shares (scores w n)
+
+  abbrev pub bent : List Float → List Float → ℕ → List Float
+  bent curve p zero = damped alpha k p (length p)
+  bent curve p (suc n) = spread k false (bent curve p n) (entries rows n) (turned (scores p n) (item weights n) (line k curve n) k)
+
+  abbrev pub diagonals : List Float → ℕ → List Float
+  diagonals curve zero = damped alpha k (steps.filled ((width rows + 1) * k) (steps.float 1)) ((width rows + 1) * k)
+  diagonals curve (suc n) = spread k true (diagonals curve n) (entries rows n) (leaned (item weights n) (line k curve n) k)
+
+  -- The first `j` rows of weights, each less its average.
+  abbrev pub settled : List Float → ℕ → List Float
+  settled step zero = step
+  settled step (suc j) = written k (settled step j) j (leveled (line k (settled step j) j) k)
+
+  abbrev pub problem : steps.Problem
+  problem = record {
+      size = (width rows + 1) * k;
+      terms = min (height rows + (width rows + 1) * k) (2 ^ 64 - 1);
+      loss = λ w. losses w (height rows);
+      slope = λ w. slopes w (height rows);
+      curve = λ w. curves w (height rows);
+      fits = λ curve. length curve ≡ height rows * k;
+      bend = λ curve p. bent curve p (height rows);
+      diagonal = λ curve. diagonals curve (height rows);
+      settle = λ step. settled step (width rows + 1);
+    }
+
+-- ---- What each row counts for
+
+abbrev pub equal : ClassWeights
+equal = Equal
+
+abbrev pub balanced : ClassWeights
+balanced = Balanced
+
+abbrev pub fixed : List Float → ClassWeights
+fixed each = Fixed each
+
+abbrev pub counts : Option ℕ → ℕ → Bool
+counts None place = true
+counts (Some c) place = eqb place c
+
+abbrev pub weight_of : List ℕ → List Float → Option ℕ → ℕ → Float
+weight_of places sample class zero = nought
+weight_of places sample class (suc i) =
+    cond (counts class (get_or places i 0)) (add binary64 (weight_of places sample class i) (number (item sample i))) (weight_of places sample class i)
+
+abbrev pub positive : Float → Bool
+positive value = is_finite value && lt nought value
+
+abbrev pub fixed_fits : ClassWeights → ℕ → Bool
+fixed_fits Equal k = true
+fixed_fits Balanced k = true
+fixed_fits (Fixed each) k = eqb (length each) k
+
+abbrev pub class_weight : ClassWeights → ℕ → (total own : Float) → ℕ → Float
+class_weight Equal k total own c = steps.float 1
+class_weight Balanced k total own c = div binary64 total (mul binary64 (steps.float k) own)
+class_weight (Fixed each) k total own c = number (item each c)
+
+abbrev pub if_so : Bool → Float → Option Float
+if_so fine value = cond fine (Some value) None
+
+abbrev pub factor : ClassWeights → List ℕ → List Float → ℕ → Float → ℕ → Option Float
+factor weights places sample k total c =
+    let own = weight_of places sample (Some c) (length sample) in
+    if_so (positive own && positive (class_weight weights k total own c)) (class_weight weights k total own c)
+
+-- The first `n` values, unless one is missing.
+abbrev pub joined : Option (List Float) → Option Float → Option (List Float)
+joined None _ = None
+joined (Some all) None = None
+joined (Some all) (Some it) = Some (all ++ [ it ])
+
+abbrev pub gathered : (ℕ → Option Float) → ℕ → Option (List Float)
+gathered each zero = Some []
+gathered each (suc n) = joined (gathered each n) (each n)
+
+abbrev pub row_weight : Float → Float → Option Float
+row_weight sample factor =
+    if_so (is_finite sample && not (lt sample nought) && is_finite (mul binary64 (number sample) factor)) (mul binary64 (number sample) factor)
+
+abbrev pub all_rows : List ℕ → List Float → Option (List Float) → Option (List Float)
+all_rows places sample None = None
+all_rows places sample (Some factors) = gathered (λ i. row_weight (item sample i) (item factors (get_or places i 0))) (length sample)
+
+abbrev pub row_weights : ClassWeights → List ℕ → List Float → ℕ → Option (List Float)
+row_weights weights places sample k =
+    cond (fixed_fits weights k)
+      (all_rows places sample (gathered (factor weights places sample k (weight_of places sample None (length sample))) k)) None
+
+-- ---- Fits
+
+-- One part in a hundred million, as the nearest number.
+abbrev pub usual_tolerance : Float
+usual_tolerance = div binary64 (steps.float 1) (steps.float 100000000)
+
+abbrev pub one : Float
+one = of_bits binary64 4607182418800017408
+
+-- 0.1, as the nearest number.
+abbrev pub tenth : Float
+tenth = of_bits binary64 4591870180066957722
+
+abbrev pub ones : ℕ → List Float
+ones n = replicate n one
+
+abbrev pub fit_fault : Rows → ℕ → Option Error
+fit_fault (Dense x) len = tables.fit_fault len x.now
+fit_fault (Sparse x) len =
+    cond (eqb (length x.now.starts - 1) 0) (Some Empty) (cond (eqb (length x.now.starts - 1) len) None (Some LengthMismatch))
+
+abbrev pub settings_fine : MultinomialLogistic → Bool
+settings_fine self =
+    is_finite self.alpha && not (lt self.alpha nought) && not (eqb self.max_iter 0) && is_finite self.tolerance && not (le self.tolerance nought)
+
+abbrev pub size_fault : Rows → ℕ → Option Error
+size_fault rows k = needs (ltb (height rows * k) (2 ^ 64) && ltb (width rows + 1) (2 ^ 64) && ltb ((width rows + 1) * k) (2 ^ 64)) Shape
+
+abbrev pub fit_checks : MultinomialLogistic → Rows → List ℕ → List Float → ℕ → Option Error
+fit_checks self rows y sample k =
+    or_next (fit_fault rows (length y))
+      (or_next (needs (eqb (length sample) (length y)) LengthMismatch)
+        (or_next (needs (settings_fine self) InvalidParameter)
+          (or_next (needs (ltb 1 k) InvalidLabel) (size_fault rows k))))
+
+abbrev pub numbers_of : List Float → List Float
+numbers_of [] = []
+numbers_of (value ∷ values) = number value ∷ numbers_of values
+
+abbrev pub checked : Option Error → Result Answer Error → Result Answer Error
+checked None rest = rest
+checked (Some error) _ = Err error
+
+abbrev pub usable : Result Answer Error → Result Answer Error
+usable (Err error) = Err error
+usable (Ok answer) = checked (finite_fault answer.weights) (Ok answer)
+
+abbrev pub solved : MultinomialLogistic → Rows → ℕ → List ℕ → Option (List Float) → Result Answer Error
+solved self rows k places None = Err InvalidParameter
+solved self rows k places (Some weights) =
+    usable (steps.descended (problem rows k places weights (number self.alpha)) (steps.filled ((width rows + 1) * k) nought)
+      (number self.tolerance) (number tenth) self.max_iter)
+
+-- The checks, then Newton steps from zero.
+abbrev pub answer : MultinomialLogistic → Rows → List ℕ → List Float → ℕ → List ℕ → Result Answer Error
+answer self rows y sample k places =
+    checked (fit_checks self rows y sample k) (solved self rows k places (row_weights self.weights places sample k))
+
+-- The labels in ascending order, and the place of each row's label there.
+abbrev pub Encoded : List ℕ → List ℕ → List ℕ → Type 0
+Encoded classes places y =
+    counting.Ascending classes × ((label : ℕ) → counting.Among label classes ↔ counting.Among label y) × counting.Decodes classes places y
+
+-- The gradient is within the tolerance in every component.
+abbrev pub Settled : MultinomialLogistic → Rows → ℕ → List ℕ → List Float → List Float → Type 0
+Settled self rows k places sample w =
+    (weights : List Float) → row_weights self.weights places sample k ≡ Some weights
+      → steps.within (slopes rows k places weights (number self.alpha) w (height rows)) (number self.tolerance) ≡ true
+
+abbrev pub Fitted : MultinomialLogistic → Rows → List ℕ → List Float → MultinomialLogisticModel → Type 0
+Fitted self rows y sample model =
+    (places : List ℕ) × (rounds : ℕ) × (settled : Bool)
+      × Encoded model.classes places y × (model.width ≡ width rows) × (model.training ≡ Some (rounds, settled))
+      × (answer self rows y sample (length model.classes) places
+          ≡ Ok (record { weights = numbers_of model.weights; rounds = rounds; settled = settled; }))
+      × (settled ≡ true → Settled self rows (length model.classes) places sample (numbers_of model.weights))
+
+abbrev pub fault_of : Result Answer Error → Option Error
+fault_of (Ok _) = None
+fault_of (Err error) = Some error
+
+abbrev pub Refused : MultinomialLogistic → Rows → List ℕ → List Float → Option Error → Type 0
+Refused self rows y sample fault =
+    (classes : List ℕ) × (places : List ℕ) × Encoded classes places y
+      × (fault_of (answer self rows y sample (length classes) places) ≡ fault)
+
+-- ---- Models
+
+abbrev pub rises : ℕ → List ℕ → Bool
+rises before [] = true
+rises before (label ∷ rest) = ltb before label && rises label rest
+
+abbrev pub rising : List ℕ → Bool
+rising [] = true
+rising (label ∷ rest) = rises label rest
+
+abbrev pub clean : List Float → Bool
+clean values = tables.all_finite values
+
+abbrev pub parts_fault : List ℕ → List Float → List Float → Option Error
+parts_fault classes intercepts coefficients =
+    let k = length classes in
+    needs (ltb 1 k && eqb (length intercepts) k && not (eqb (length coefficients) 0) && eqb (length coefficients % k) 0
+        && rising classes && clean intercepts && clean coefficients) InvalidModel
+
+abbrev pub width_fault : ℕ → Rows → Option Error
+width_fault expected (Dense x) = tables.width_fault expected x.now
+width_fault expected (Sparse x) = needs (eqb x.now.width expected) FeatureMismatch
+
+abbrev pub model_scores : MultinomialLogisticModel → Rows → ℕ → List Float
+model_scores model rows i = scored (length model.classes) (entries rows i) (numbers_of model.weights)
+
+abbrev pub score_fault : MultinomialLogisticModel → Rows → ℕ → Option Error
+score_fault model rows i = needs (steps.sound (model_scores model rows i)) NonFinite
+
+abbrev pub model_fault : MultinomialLogisticModel → Rows → Option Error
+model_fault model rows = or_next (width_fault model.width rows) (first_fault (score_fault model rows) 0 (height rows))
+
+-- The first of the largest scores decides.
+abbrev pub label : MultinomialLogisticModel → Rows → ℕ → ℕ
+label model rows i = get_or model.classes (numbers.pick numbers.smaller (item (model_scores model rows i)) (length model.classes)) 0
+
+abbrev pub Labels : MultinomialLogisticModel → Rows → List ℕ → Type 0
+Labels model rows labels = (length labels ≡ height rows) × ((i : ℕ) → i < height rows → get_or labels i 0 ≡ label model rows i)
+
+abbrev pub probabilities : MultinomialLogisticModel → Rows → ℕ → List Float
+probabilities model rows zero = []
+probabilities model rows (suc n) = probabilities model rows n ++ shares (model_scores model rows n)
+
+abbrev pub Spread : MultinomialLogisticModel → Rows → Matrix → Type 0
+Spread model rows it =
+    (it.height ≡ height rows) × (it.width ≡ length model.classes) × (numbers_of it.values ≡ probabilities model rows (height rows))
+
+abbrev pub proba_fault : MultinomialLogisticModel → Rows → Option Error
+proba_fault model rows =
+    or_next (width_fault model.width rows)
+      (or_next (needs (ltb (height rows * length model.classes) (2 ^ 64)) Shape)
+        (or_next (first_fault (score_fault model rows) 0 (height rows))
+          (new_fault (height rows) (length model.classes) (probabilities model rows (height rows)))))

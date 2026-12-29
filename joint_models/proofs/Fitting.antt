@@ -1,0 +1,106 @@
+-- What the checks before a fit establish, and small facts about lists.
+mod Fitting where
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
+use Rattle.counting.specs as counting
+use Rattle.joint_models.specs as specs
+from Rattle.joint_models.types.rows-Rows use Dense, Sparse
+use Rattle.tables.specs as faults
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from Rattle.tables.types use Error
+from Rattle.tables.types.Error use Shape
+from RattleIeee.Float use Float, fin, inf, nan
+from native.Bool use eqb
+from native.Nat use div-add-mod
+from native.List use get_elem?, get_or, length
+from std.Bool use cond, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+there : (l : List ℕ) (i : ℕ) → i < length l → get_elem? l i ≡ Some (get_or l i 0)
+there [] i less = absurd (omega only less)
+there (x ∷ l) zero less = refl
+there (x ∷ l) (suc i) less = there l i (omega only less)
+
+within : (l : List ℕ) (i x : ℕ) → get_elem? l i ≡ Some x → (i < length l) × (x ≡ get_or l i 0)
+within [] i x is = absurd (grind only is)
+within (y ∷ l) zero x is = (omega, grind only is)
+within (y ∷ l) (suc i) x is = let more = within l i x is in (omega only (more.0), more.1)
+
+-- Every row's place names a class.
+pub placed : (classes places y : List ℕ) → counting.Decodes classes places y → (i : ℕ) → i < length places → get_or places i 0 < length classes
+placed classes places y decodes i less =
+  let long = decodes.0 in
+  let it = decodes.1 i (get_or y i 0) (there y i (omega only (long, less))) in
+  let place = within places i it.0 it.1 in let inside = within classes it.0 (get_or y i 0) it.2 in
+  omega only (place.1, inside.0)
+
+pub fit-height : (rows : _) (n : ℕ) → specs.fit_fault rows n ≡ None → specs.height rows ≡ n
+fit-height (Dense x) n fine = grind only fine
+fit-height (Sparse x) n fine = grind only fine
+
+pub small : (rows : _) (k : ℕ) → specs.size_fault rows k ≡ None → ((specs.width rows + 1) * k < 2 ^ 64) × (specs.height rows * k < 2 ^ 64)
+small rows k fine = (grind only fine, grind only fine)
+
+pub divides : (n k lines : ℕ) → 0 < k → lines ≡ n / k → n % k ≡ 0 → n ≡ lines * k
+divides n k lines some is left =
+  let whole = div-add-mod n k in let turn : k * (n / k) ≡ n / k * k = omega in
+  (let it : n ≡ n / k * k = omega only (whole, turn, left) in it) ∙ ap (λ l. l * k) (sym is)
+
+pub positive-lines : (n k lines : ℕ) → n ≡ lines * k → n ≢ 0 → 0 < lines
+positive-lines n k zero is some = absurd (some (is ∙ (let it : 0 * k ≡ 0 = omega in it)))
+positive-lines n k (suc lines) is some = omega
+
+pub finite-append : (a b : List Float) → faults.finite_fault a ≡ None → faults.finite_fault b ≡ None → faults.finite_fault (a ++ b) ≡ None
+finite-append [] b fa fb = fb
+finite-append (x ∷ a) b fa fb = let more = finite-append a b (grind only fa) fb in grind only (fa, more)
+
+pub rising-ascending : (classes : List ℕ) → specs.rising classes ≡ true → counting.Ascending classes
+rising-ascending [] up i j x y before a b = absurd (grind only a)
+rising-ascending (label ∷ rest) up i j x y before a b = ordered label rest up i j x y before a b
+  where
+    above : (low : ℕ) (rest : List ℕ) → specs.rises low rest ≡ true → (j y : ℕ) → get_elem? rest j ≡ Some y → low < y
+    above low [] up j y is = absurd (grind only is)
+    above low (label ∷ rest) up zero y is = grind only (up, is)
+    above low (label ∷ rest) up (suc j) y is =
+      let first : low < label = grind only up in let more = above label rest (grind only up) j y is in omega only (first, more)
+    ordered : (label : ℕ) (rest : List ℕ) → specs.rises label rest ≡ true → counting.Ascending (label ∷ rest)
+    ordered label rest up i zero x y before a b = absurd (omega only before)
+    ordered label rest up zero (suc j) x y before a b = let it = above label rest up j y b in grind only (it, a)
+    ordered label [] up (suc i) (suc j) x y before a b = absurd (grind only b)
+    ordered label (next ∷ rest) up (suc i) (suc j) x y before a b = ordered next rest (grind only up) i j x y (omega only before) a b
+
+pub answers-next : (says : ℕ → ℕ) (out : List ℕ) (i next : ℕ) → length out ≡ i → next ≡ i + 1 → ((j : ℕ) → j < i → get_or out j 0 ≡ says j)
+  → (j : ℕ) → j < next → get_or (out ++ [ says i ]) j 0 ≡ says j
+answers-next says out i next long step old j less =
+  let cases : (j < i) ⊎ (j ≡ i) = omega only (step, less) in
+  elim cases [ inl before ↦ kept out (says i) j (omega only (before, long)) ∙ old j before | inr same ↦ ap (λ j. get_or (out ++ [ says i ]) j 0) (same ∙ sym long) ∙ last out (says i) ∙ ap says (sym same) ]
+  where
+    kept : (out : List ℕ) (x j : ℕ) → j < length out → get_or (out ++ [ x ]) j 0 ≡ get_or out j 0
+    kept [] x j less = absurd (omega only less)
+    kept (y ∷ out) x zero less = refl
+    kept (y ∷ out) x (suc j) less = kept out x j (omega only less)
+    last : (out : List ℕ) (x : ℕ) → get_or (out ++ [ x ]) (length out) 0 ≡ x
+    last [] x = refl
+    last (y ∷ out) x = last out x
+
+pub numbers-long : (values : List Float) → length (specs.numbers_of values) ≡ length values
+numbers-long [] = refl
+numbers-long (x ∷ values) = ap suc (numbers-long values)
+
+numbers-infinite : (values : List Float) → faults.infinite_fault (specs.numbers_of values) ≡ faults.infinite_fault values
+numbers-infinite [] = refl
+numbers-infinite (fin _ _ _ ∷ values) = numbers-infinite values
+numbers-infinite (inf _ ∷ values) = refl
+numbers-infinite (nan _ _ _ ∷ values) = numbers-infinite values
+
+pub numbers-new : (rows cols : ℕ) (values : List Float) → faults.new_fault rows cols (specs.numbers_of values) ≡ faults.new_fault rows cols values
+numbers-new rows cols values =
+  ap₂ (λ n fault. cond (eqb cols 0) (Some Shape) (cond (eqb (rows * cols) n) fault (Some Shape))) (numbers-long values) (numbers-infinite values)
+
+pub answers-as : (says : ℕ → ℕ) {out new : List ℕ} {n : ℕ} → new ≡ out → ((j : ℕ) → j < n → get_or out j 0 ≡ says j) → (j : ℕ) → j < n → get_or new j 0 ≡ says j
+answers-as says same each j less = ap (λ l. get_or l j 0) same ∙ each j less
+
+pub told-as : {A : Type 0} {a b : Option Error} {result : Result A Error} → a ≡ b
+  → elim result [ Err error ↦ a ≡ Some error | Ok _ ↦ a ≡ None ] → elim result [ Err error ↦ b ≡ Some error | Ok _ ↦ b ≡ None ]
+told-as {A} {a} {b} {result} same told = subst (λ fault. elim result [ Err error ↦ fault ≡ Some error | Ok _ ↦ fault ≡ None ]) same told

@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- [Fit one logistic model for all classes](API.md#one-logistic-model-for-all-classes)
+  with `MultinomialLogistic`. It takes dense or sparse rows, sample weights
+  and class weights, and matches scikit-learn's coefficients.
+
 - [Search on named tables without dense rows](API.md#sparse-pipelines).
   `SparsePipeline` fits ridge or logistic regression on sparse rows and
   works in every fold, window and search in `learning::mixed`. It's proved

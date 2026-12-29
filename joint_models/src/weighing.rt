@@ -1,0 +1,89 @@
+//! What each row counts for: its own weight times the weight of its class.
+
+use newton_steps::{Float, count, float};
+use numeric::plain;
+
+ghost { use Rattle.joint_models.specs as specs };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from native.List use get_or, length };
+ghost { from std.Path use ◌≡◌ };
+
+#[derive(Clone, Debug, Drop)]
+pub enum ClassWeights {
+    Equal,
+    Balanced,
+    Fixed(Vec<f64>),
+}
+
+/// The weight of all rows, or of the rows of one class.
+fn weight_of(places: &[usize], sample: &[f64], class: Option<usize>) -> Float
+    requires paired { length places.now ≡ length sample.now }
+    ensures { result ≡ specs.weight_of places.now sample.now class (length sample.now) }
+{
+    let mut total = float(0.0);
+    let mut i = 0usize;
+    while i < sample.len() {
+        let counts = match class { Some(c) => places[i] == c, None => true };
+        if counts { total = total + float(sample[i]); }
+        i += 1;
+    }
+    total
+}
+
+fn positive(value: Float) -> bool
+    ensures { result ≡ specs.positive value }
+{
+    plain(value).is_finite() && value > float(0.0)
+}
+
+/// The weight of one class, or `None` when it wouldn't be positive and finite.
+fn factor(weights: &ClassWeights, places: &[usize], sample: &[f64], k: usize, total: Float, c: usize) -> Option<Float>
+    requires paired { length places.now ≡ length sample.now }
+    requires inside { specs.fixed_fits weights.now k ≡ true }
+    requires class { c < k }
+    ensures { result ≡ specs.factor weights.now places.now sample.now k total c }
+{
+    let own = weight_of(places, sample, Some(c));
+    if !positive(own) { return None; }
+    let it = match weights {
+        ClassWeights::Equal => float(1.0),
+        ClassWeights::Balanced => total / (count(k) * own),
+        ClassWeights::Fixed(each) => float(each[c]),
+    };
+    if positive(it) { Some(it) } else { None }
+}
+
+/// The weight of each row, or `None` if a sample weight is negative or not
+/// finite, or if a class has no weight.
+pub fn row_weights(weights: &ClassWeights, places: &[usize], sample: &[f64], k: usize) -> Option<Vec<Float>>
+    requires paired { length places.now ≡ length sample.now }
+    requires placed { (i : ℕ) → i < length places.now → get_or places.now i 0 < k }
+    ensures { result ≡ specs.row_weights weights.now places.now sample.now k }
+    ensures long { (it : _) → result ≡ Some it → length it ≡ length sample.now }
+{
+    if let ClassWeights::Fixed(each) = weights {
+        if each.len() != k { return None; }
+    }
+    let total = weight_of(places, sample, None);
+    let mut factors = Vec::with_capacity(k);
+    let mut c = 0usize;
+    while c < k {
+        factors.push(factor(weights, places, sample, k, total, c)?);
+        c += 1;
+    }
+    let mut out = Vec::with_capacity(sample.len());
+    let mut i = 0usize;
+    while i < sample.len() {
+        out.push(row_weight(sample[i], factors[places[i]])?);
+        i += 1;
+    }
+    Some(out)
+}
+
+fn row_weight(sample: f64, factor: Float) -> Option<Float>
+    ensures { result ≡ specs.row_weight sample factor }
+{
+    let all = float(sample) * factor;
+    if sample.is_finite() && !(sample < 0.0) && plain(all).is_finite() { Some(all) } else { None }
+}

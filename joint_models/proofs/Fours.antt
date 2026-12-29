@@ -1,0 +1,85 @@
+-- Four steps in one pass give what four passes give.
+mod Fours where
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.joint_models.specs as specs
+use Rattle.newton_steps.specs as steps
+from Rattle.numeric.specs use item
+from RattleGenerated.Prelude use Some
+from RattleIeee.Arithmetic use add, mul
+from RattleIeee.Float use Float, binary64
+from RattleOwnership.References use RefValue
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, length-append
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌≡◌, ◌∙◌
+
+pub moved-long : (a : List Float) (t : Float) (b : List Float) (n : ℕ) → length (steps.moved a t b n) ≡ n
+moved-long a t b zero = refl
+moved-long a t b (suc n) = length-append (steps.moved a t b n) _ ∙ (let it = moved-long a t b n in omega only it)
+
+before : (a : List Float) (v : Float) (j : ℕ) → j < length a → item (a ++ [ v ]) j ≡ item a j
+before [] v j less = absurd (omega only less)
+before (x ∷ a) v zero less = refl
+before (x ∷ a) v (suc j) less = before a v j (omega only less)
+
+here : (a : List Float) (v : Float) → item (a ++ [ v ]) (length a) ≡ v
+here [] v = refl
+here (x ∷ a) v = here a v
+
+cut : (a : List Float) (v t : Float) (b : List Float) (n : ℕ) → n ≤ length a → steps.moved (a ++ [ v ]) t b n ≡ steps.moved a t b n
+cut a v t b zero few = refl
+cut a v t b (suc n) few = ap₂ (λ done x. done ++ [ add binary64 x (mul binary64 t (item b n)) ]) (cut a v t b n (omega only few)) (before a v n (omega only few))
+
+step : (a : List Float) (v t : Float) (b : List Float) (n : ℕ) → length a ≡ n
+  → steps.moved (a ++ [ v ]) t b (suc n) ≡ steps.moved a t b n ++ [ add binary64 v (mul binary64 t (item b n)) ]
+step a v t b n long = ap₂ (λ done x. done ++ [ add binary64 x (mul binary64 t (item b n)) ]) (cut a v t b n (omega only long))
+  (ap (item (a ++ [ v ])) (sym long) ∙ here a v)
+
+four : (old : List Float) (ta tb tc td : Float) (a b c d : List Float) (n : ℕ)
+  → steps.moved (steps.moved (steps.moved (steps.moved old ta a (suc n)) tb b (suc n)) tc c (suc n)) td d (suc n)
+    ≡ steps.moved (steps.moved (steps.moved (steps.moved old ta a n) tb b n) tc c n) td d n
+      ++ [ add binary64 (add binary64 (add binary64 (add binary64 (item old n) (mul binary64 ta (item a n))) (mul binary64 tb (item b n))) (mul binary64 tc (item c n)))
+             (mul binary64 td (item d n)) ]
+four old ta tb tc td a b c d n =
+  ap (λ l. steps.moved (steps.moved l tc c (suc n)) td d (suc n)) (step (steps.moved old ta a n) _ tb b n (moved-long old ta a n))
+    ∙ ap (λ l. steps.moved l td d (suc n)) (step (steps.moved (steps.moved old ta a n) tb b n) _ tc c n (moved-long _ tb b n))
+    ∙ step (steps.moved (steps.moved (steps.moved old ta a n) tb b n) tc c n) _ td d n (moved-long _ tc c n)
+
+shape : {A : Type 0} (t : List A) (a b c d : A) → length t ≡ 4 → get_elem? t 0 ≡ Some a → get_elem? t 1 ≡ Some b → get_elem? t 2 ≡ Some c → get_elem? t 3 ≡ Some d
+  → t ≡ a ∷ b ∷ c ∷ d ∷ []
+shape [] a b c d long ia ib ic id = absurd (omega only long)
+shape (x ∷ []) a b c d long ia ib ic id = absurd (omega only long)
+shape (x ∷ y ∷ []) a b c d long ia ib ic id = absurd (omega only long)
+shape (x ∷ y ∷ z ∷ []) a b c d long ia ib ic id = absurd (omega only long)
+shape (x ∷ y ∷ z ∷ u ∷ []) a b c d long ia ib ic id = grind only (ia, ib, ic, id)
+shape (x ∷ y ∷ z ∷ u ∷ v ∷ more) a b c d long ia ib ic id = absurd (omega only long)
+
+found : (a : List Float) (n : ℕ) (x : Float) → get_elem? a n ≡ Some x → item a n ≡ x
+found [] n x is = absurd (grind only is)
+found (y ∷ a) zero x is = grind only is
+found (y ∷ a) (suc n) x is = found a n x is
+
+at : (n : ℕ) (a : RefValue (List Float)) (x : Float) → get_elem? a.now n ≡ Some x → item a.now n ≡ x
+at n a x is = found a.now n x is
+
+mod _ (old : List Float) (n : ℕ) (v : Float) (same : v ≡ item old n) where
+  pub next : (t : List Float) (by : List (RefValue (List Float))) → length t ≡ 4 → length by ≡ 4 → (ta tb tc td : Float) (a b c d : RefValue (List Float))
+      (xa xb xc xd : Float)
+    → get_elem? t 0 ≡ Some ta → get_elem? t 1 ≡ Some tb → get_elem? t 2 ≡ Some tc → get_elem? t 3 ≡ Some td
+    → get_elem? by 0 ≡ Some a → get_elem? by 1 ≡ Some b → get_elem? by 2 ≡ Some c → get_elem? by 3 ≡ Some d
+    → get_elem? a.now n ≡ Some xa → get_elem? b.now n ≡ Some xb → get_elem? c.now n ≡ Some xc → get_elem? d.now n ≡ Some xd
+    → specs.four_moved old t by (suc n)
+      ≡ specs.four_moved old t by n
+        ++ [ add binary64 (add binary64 (add binary64 (add binary64 v (mul binary64 ta xa)) (mul binary64 tb xb)) (mul binary64 tc xc)) (mul binary64 td xd) ]
+  next t by lt lb ta tb tc td a b c d xa xb xc xd ita itb itc itd ia ib ic id isa isb isc isd =
+    let st = shape t ta tb tc td lt ita itb itc itd in let sb = shape by a b c d lb ia ib ic id in
+    ap₂ (λ t by. specs.four_moved old t by (suc n)) st sb
+      ∙ four old ta tb tc td a.now b.now c.now d.now n
+      ∙ ap₂ (λ l x. l ++ [ x ]) (sym (ap₂ (λ t by. specs.four_moved old t by n) st sb))
+          (ap₂ (λ y m. add binary64 y m)
+            (ap₂ (λ y m. add binary64 y m)
+              (ap₂ (λ y m. add binary64 y m)
+                (ap₂ (λ y m. add binary64 y m) (sym same) (ap (mul binary64 ta) (at n a xa isa)))
+                (ap (mul binary64 tb) (at n b xb isb)))
+              (ap (mul binary64 tc) (at n c xc isc)))
+            (ap (mul binary64 td) (at n d xd isd)))

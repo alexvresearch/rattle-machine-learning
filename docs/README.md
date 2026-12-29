@@ -124,10 +124,12 @@ let probabilities = model.predict_proba(&query).unwrap();
 The model trains one binary classifier for each class and divides its
 probability by the sum for that row. It scales the probabilities in log
 space first, so even very negative scores can be compared. This is
-one-vs-rest logistic regression. Multinomial logistic regression fits a
-different objective. For class predictions the model compares the scores
-directly, because distinct large scores can both produce a probability
-that rounds to one.
+one-vs-rest logistic regression. On `main`,
+[`MultinomialLogistic`](../API.md#one-logistic-model-for-all-classes) fits
+all classes together instead, and takes sample weights. Its
+[example](../examples/multinomial.rt) counts one order five times. For class
+predictions the model compares the scores directly, because distinct large
+scores can both produce a probability that rounds to one.
 
 During cross-validation, each fit sees only its training labels.
 A missing class has no column and cannot win a prediction in that fold.

@@ -1,0 +1,400 @@
+//! Multinomial logistic regression: one penalized fit for all classes together.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod rows;
+mod softmax;
+mod weighing;
+
+use newton_steps::{Answer, Float, descend, filled, float, sound};
+use numeric::plain;
+use rows::Rows;
+use softmax::{Softmax, share};
+use tables::{Classifier, ClassifierModel, Error, Matrix, SparseRows};
+use weighing::{ClassWeights, row_weights};
+
+ghost { use Rattle.newton_steps.specs as steps };
+ghost { use Rattle.joint_models.specs as specs };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.counting.specs as counts };
+ghost { use Rattle.tables.specs as faults };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use drop, get_or, length, take };
+ghost { from std.List use ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// Logistic regression over all classes at once, with an L2 penalty on the slopes.
+#[derive(Clone, Debug, Drop)]
+pub struct MultinomialLogistic {
+    alpha: f64,
+    max_iter: usize,
+    tolerance: f64,
+    weights: ClassWeights,
+}
+
+impl MultinomialLogistic {
+    /// Minimize summed log loss plus alpha/2 times the squared slopes of all classes.
+    pub fn new(alpha: f64) -> Self
+        ensures { (result.alpha ≡ alpha) × (result.max_iter ≡ 100) × (result.tolerance ≡ specs.usual_tolerance) × (result.weights ≡ specs.equal) }
+    {
+        Self { alpha, max_iter: 100, tolerance: 1e-8, weights: ClassWeights::Equal }
+    }
+
+    /// Stop when every component of the gradient is within tolerance.
+    pub fn with_solver(mut self, max_iter: usize, tolerance: f64) -> Self
+        ensures { (result.alpha ≡ self.alpha) × (result.max_iter ≡ max_iter) × (result.tolerance ≡ tolerance) × (result.weights ≡ self.weights) }
+    {
+        self.max_iter = max_iter;
+        self.tolerance = tolerance;
+        self
+    }
+
+    /// Give every class the same total weight. Without sample weights that is
+    /// rows / (classes * rows of the class) for each row.
+    pub fn with_balanced_class_weights(mut self) -> Self
+        ensures { (result.alpha ≡ self.alpha) × (result.max_iter ≡ self.max_iter) × (result.tolerance ≡ self.tolerance) × (result.weights ≡ specs.balanced) }
+    {
+        self.weights = ClassWeights::Balanced;
+        self
+    }
+
+    /// One positive, finite weight per class, in ascending label order.
+    pub fn with_class_weights(mut self, weights: Vec<f64>) -> Self
+        ensures { (result.alpha ≡ self.alpha) × (result.max_iter ≡ self.max_iter) × (result.tolerance ≡ self.tolerance) × (result.weights ≡ specs.fixed weights) }
+    {
+        self.weights = ClassWeights::Fixed(weights);
+        self
+    }
+
+    /// Fit with one weight per row. A weight of zero leaves the row out, but
+    /// every class needs some weight.
+    pub fn fit_weighted(&self, x: &Matrix, y: &[usize], weights: &[f64]) -> Result<MultinomialLogisticModel, Error>
+        ensures fitted { (it : _) → result ≡ Ok it → specs.Fitted self.now (specs.dense x) y.now weights.now it }
+        ensures told { elim result [ Err error ↦ specs.Refused self.now (specs.dense x) y.now weights.now (Some error) | Ok _ ↦ specs.Refused self.now (specs.dense x) y.now weights.now None ] }
+    {
+        self.fit_rows(Rows::Dense(x), y, weights)
+    }
+
+    /// The same fit on sparse rows. Zeros cost nothing.
+    pub fn fit_sparse(&self, x: &SparseRows, y: &[usize]) -> Result<MultinomialLogisticModel, Error>
+        ensures fitted { (it : _) → result ≡ Ok it → specs.Fitted self.now (specs.sparse x) y.now (specs.ones (length y.now)) it }
+        ensures told { elim result [ Err error ↦ specs.Refused self.now (specs.sparse x) y.now (specs.ones (length y.now)) (Some error) | Ok _ ↦ specs.Refused self.now (specs.sparse x) y.now (specs.ones (length y.now)) None ] }
+    {
+        self.fit_rows(Rows::Sparse(x), y, &ones(y.len()))
+    }
+
+    pub fn fit_sparse_weighted(&self, x: &SparseRows, y: &[usize], weights: &[f64]) -> Result<MultinomialLogisticModel, Error>
+        ensures fitted { (it : _) → result ≡ Ok it → specs.Fitted self.now (specs.sparse x) y.now weights.now it }
+        ensures told { elim result [ Err error ↦ specs.Refused self.now (specs.sparse x) y.now weights.now (Some error) | Ok _ ↦ specs.Refused self.now (specs.sparse x) y.now weights.now None ] }
+    {
+        self.fit_rows(Rows::Sparse(x), y, weights)
+    }
+
+    fn settings_fine(&self) -> bool
+        ensures { result ≡ specs.settings_fine self.now }
+    {
+        self.alpha.is_finite() && !(self.alpha < 0.0) && self.max_iter != 0 && self.tolerance.is_finite() && !(self.tolerance <= 0.0)
+    }
+
+    fn fit_rows(&self, rows: Rows, y: &[usize], sample: &[f64]) -> Result<MultinomialLogisticModel, Error>
+        ensures fitted { (it : _) → result ≡ Ok it → specs.Fitted self.now rows y.now sample.now it }
+        ensures told { elim result [ Err error ↦ specs.Refused self.now rows y.now sample.now (Some error) | Ok _ ↦ specs.Refused self.now rows y.now sample.now None ] }
+    {
+        let (classes, places) = counting::encode(y);
+        let k = classes.len();
+        check_fit(rows, y.len())?;
+        if sample.len() != y.len() { return Err(Error::LengthMismatch); }
+        if !self.settings_fine() { return Err(Error::InvalidParameter); }
+        if k < 2 { return Err(Error::InvalidLabel); }
+        let size = sizes(rows, k)?;
+        let Some(weights) = row_weights(&self.weights, &places, sample, k) else { return Err(Error::InvalidParameter); };
+        let problem = Softmax { rows, classes: k, places: &places, weights, alpha: float(self.alpha) };
+        let Answer { weights, rounds, settled } =
+            descend(&problem, filled(size, float(0.0)), float(self.tolerance), float(0.1), self.max_iter)?;
+        let weights = finished(&weights)?;
+        Ok(MultinomialLogisticModel { classes, width: rows.width(), weights, training: Some((rounds, settled)) })
+    }
+}
+
+fn ones(n: usize) -> Vec<f64>
+    ensures { result ≡ specs.ones n }
+{
+    vec![1.0; n]
+}
+
+fn check_fit(rows: Rows, len: usize) -> Result<(), Error>
+    ensures told { elim result [ Err error ↦ specs.fit_fault rows len ≡ Some error | Ok _ ↦ specs.fit_fault rows len ≡ None ] }
+{
+    match rows {
+        Rows::Dense(x) => x.check_fit(len),
+        Rows::Sparse(x) => {
+            if x.rows() == 0 { return Err(Error::Empty); }
+            if x.rows() != len { return Err(Error::LengthMismatch); }
+            Ok(())
+        }
+    }
+}
+
+/// The number of weights, unless a table of weights or of probabilities
+/// would be too large to count.
+fn sizes(rows: Rows, k: usize) -> Result<usize, Error>
+    ensures size { (it : _) → result ≡ Ok it → it ≡ (specs.width rows + 1) * k }
+    ensures told { elim result [ Err error ↦ specs.size_fault rows k ≡ Some error | Ok _ ↦ specs.size_fault rows k ≡ None ] }
+{
+    if rows.height().checked_mul(k).is_none() { return Err(Error::Shape); }
+    let Some(lines) = rows.width().checked_add(1) else { return Err(Error::Shape); };
+    match lines.checked_mul(k) {
+        Some(size) => Ok(size),
+        None => Err(Error::Shape),
+    }
+}
+
+/// Plain numbers, unless one isn't finite.
+fn finished(w: &[Float]) -> Result<Vec<f64>, Error>
+    ensures told {
+        elim result [
+          | Err error ↦ faults.finite_fault w.now ≡ Some error
+          | Ok it ↦ (faults.finite_fault w.now ≡ None) × (specs.numbers_of it ≡ w.now) × (faults.finite_fault it ≡ None)
+          ]
+    }
+{
+    let mut out = Vec::with_capacity(w.len());
+    let mut j = 0usize;
+    while j < w.len() {
+        let value = plain(w[j]);
+        if !value.is_finite() { return Err(Error::NonFinite); }
+        out.push(value);
+        j += 1;
+    }
+    Ok(out)
+}
+
+impl Classifier for MultinomialLogistic {
+    type Model = MultinomialLogisticModel;
+    ghost fits = { λ self x y model. specs.Fitted self (specs.dense (record { now = x })) y (specs.ones (length y)) model };
+    ghost refuses = { λ self x y fault. specs.Refused self (specs.dense (record { now = x })) y (specs.ones (length y)) fault };
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<MultinomialLogisticModel, Error> {
+        self.fit_rows(Rows::Dense(x), y, &ones(y.len()))
+    }
+}
+
+/// One intercept per class, and one coefficient per feature and class.
+#[derive(Clone, Debug, Drop)]
+pub struct MultinomialLogisticModel {
+    classes: Vec<usize>,
+    width: usize,
+    weights: Vec<f64>,
+    training: Option<(usize, bool)>,
+    ghost many: { 1 < length classes },
+    ghost ascending: { counts.Ascending classes },
+    ghost sized: { length weights ≡ (width + 1) * length classes },
+    ghost finite: { faults.finite_fault weights ≡ None },
+}
+
+impl MultinomialLogisticModel {
+    /// Original labels, in increasing order.
+    pub fn classes(&self) -> &[usize]
+        ensures { result.now ≡ self.now.classes }
+    { &self.classes }
+
+    pub fn input_width(&self) -> usize
+        ensures { result ≡ self.now.width }
+    { self.width }
+
+    /// One intercept per class, in `classes()` order.
+    pub fn intercepts(&self) -> &[f64]
+        ensures { result.now ≡ take (length self.now.classes) self.now.weights }
+        ensures long { length result.now ≡ length self.now.classes }
+    { &self.weights[..self.classes.len()] }
+
+    /// One row per feature and one column per class.
+    pub fn coefficients(&self) -> &[f64]
+        ensures { result.now ≡ drop (length self.now.classes) self.now.weights }
+        ensures long { length result.now ≡ self.now.width * length self.now.classes }
+    { &self.weights[self.classes.len()..] }
+
+    /// Newton steps taken. Imported models have no training history.
+    pub fn iterations(&self) -> Option<usize>
+        ensures none { self.now.training ≡ None → result ≡ None }
+        ensures some { (it : _) → self.now.training ≡ Some it → result ≡ Some it.0 }
+    {
+        match self.training {
+            Some((rounds, _)) => Some(rounds),
+            None => None,
+        }
+    }
+
+    /// Whether the gradient came within the tolerance.
+    pub fn converged(&self) -> Option<bool>
+        ensures none { self.now.training ≡ None → result ≡ None }
+        ensures some { (it : _) → self.now.training ≡ Some it → result ≡ Some it.1 }
+    {
+        match self.training {
+            Some((_, settled)) => Some(settled),
+            None => None,
+        }
+    }
+
+    /// Rebuild a model from the parts that the methods above return.
+    pub fn from_parts(classes: Vec<usize>, intercepts: &[f64], coefficients: &[f64]) -> Result<Self, Error>
+        ensures kept {
+            (it : _) → result ≡ Ok it
+              → (it.classes ≡ classes) × (it.weights ≡ intercepts.now ++ coefficients.now) × (it.training ≡ None)
+        }
+        ensures told { elim result [ Err error ↦ specs.parts_fault classes intercepts.now coefficients.now ≡ Some error | Ok _ ↦ specs.parts_fault classes intercepts.now coefficients.now ≡ None ] }
+    {
+        let k = classes.len();
+        if k < 2 || intercepts.len() != k || coefficients.is_empty() || coefficients.len() % k != 0 { return Err(Error::InvalidModel); }
+        if !rising(&classes) || !all_finite(intercepts) || !all_finite(coefficients) { return Err(Error::InvalidModel); }
+        let width = coefficients.len() / k;
+        let mut weights = intercepts.to_vec();
+        weights.extend_from_slice(coefficients);
+        Ok(Self { classes, width, weights, training: None })
+    }
+
+    /// One probability per class, in `classes()` order, for each row.
+    pub fn predict_proba(&self, x: &Matrix) -> Result<Matrix, Error>
+        ensures exact { (it : _) → result ≡ Ok it → specs.Spread self.now (specs.dense x) it }
+        ensures told { elim result [ Err error ↦ specs.proba_fault self.now (specs.dense x) ≡ Some error | Ok _ ↦ specs.proba_fault self.now (specs.dense x) ≡ None ] }
+    {
+        self.proba_rows(Rows::Dense(x))
+    }
+
+    pub fn predict_proba_sparse(&self, x: &SparseRows) -> Result<Matrix, Error>
+        ensures exact { (it : _) → result ≡ Ok it → specs.Spread self.now (specs.sparse x) it }
+        ensures told { elim result [ Err error ↦ specs.proba_fault self.now (specs.sparse x) ≡ Some error | Ok _ ↦ specs.proba_fault self.now (specs.sparse x) ≡ None ] }
+    {
+        self.proba_rows(Rows::Sparse(x))
+    }
+
+    /// The label with the largest score in each row. Ties go to the smallest label.
+    pub fn predict_sparse(&self, x: &SparseRows) -> Result<Vec<usize>, Error>
+        ensures labels { (it : _) → result ≡ Ok it → specs.Labels self.now (specs.sparse x) it }
+        ensures told { elim result [ Err error ↦ specs.model_fault self.now (specs.sparse x) ≡ Some error | Ok _ ↦ specs.model_fault self.now (specs.sparse x) ≡ None ] }
+    {
+        self.label_rows(Rows::Sparse(x))
+    }
+
+    fn check(&self, rows: Rows) -> Result<(), Error>
+        ensures same { result ≡ Ok tt → specs.width rows ≡ self.now.width }
+        ensures told { elim result [ Err error ↦ specs.width_fault self.now.width rows ≡ Some error | Ok _ ↦ specs.width_fault self.now.width rows ≡ None ] }
+    {
+        match rows {
+            Rows::Dense(x) => x.check_width(self.width),
+            Rows::Sparse(x) => if x.cols() == self.width { Ok(()) } else { Err(Error::FeatureMismatch) },
+        }
+    }
+
+    fn label_rows(&self, rows: Rows) -> Result<Vec<usize>, Error>
+        ensures labels { (it : _) → result ≡ Ok it → specs.Labels self.now rows it }
+        ensures told { elim result [ Err error ↦ specs.model_fault self.now rows ≡ Some error | Ok _ ↦ specs.model_fault self.now rows ≡ None ] }
+    {
+        self.check(rows)?;
+        let w = floats(&self.weights);
+        let mut z = filled(self.classes.len(), float(0.0));
+        let mut out = Vec::with_capacity(rows.height());
+        let mut i = 0usize;
+        while i < rows.height() {
+            rows.score(i, &w, &mut z);
+            if !sound(&z) { return Err(Error::NonFinite); }
+            out.push(self.classes[best(&z)]);
+            i += 1;
+        }
+        Ok(out)
+    }
+
+    fn proba_rows(&self, rows: Rows) -> Result<Matrix, Error>
+        ensures exact { (it : _) → result ≡ Ok it → specs.Spread self.now rows it }
+        ensures told { elim result [ Err error ↦ specs.proba_fault self.now rows ≡ Some error | Ok _ ↦ specs.proba_fault self.now rows ≡ None ] }
+    {
+        self.check(rows)?;
+        let k = self.classes.len();
+        let Some(cells) = rows.height().checked_mul(k) else { return Err(Error::Shape); };
+        let w = floats(&self.weights);
+        let mut z = filled(k, float(0.0));
+        let mut out = Vec::with_capacity(cells);
+        let mut i = 0usize;
+        while i < rows.height() {
+            rows.score(i, &w, &mut z);
+            if !sound(&z) { return Err(Error::NonFinite); }
+            share(&mut z);
+            pour(&mut out, &z);
+            i += 1;
+        }
+        Matrix::new(rows.height(), k, out)
+    }
+}
+
+impl ClassifierModel for MultinomialLogisticModel {
+    ghost predicts = { λ self x labels. specs.Labels self (specs.dense (record { now = x })) labels };
+    ghost refuses = { λ self x fault. specs.model_fault self (specs.dense (record { now = x })) ≡ fault };
+
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
+        self.label_rows(Rows::Dense(x))
+    }
+}
+
+fn floats(values: &[f64]) -> Vec<Float>
+    ensures { result ≡ specs.numbers_of values.now }
+    ensures long { length result ≡ length values.now }
+{
+    let mut out = Vec::with_capacity(values.len());
+    let mut j = 0usize;
+    while j < values.len() {
+        out.push(float(values[j]));
+        j += 1;
+    }
+    out
+}
+
+fn pour(out: &mut Vec<f64>, values: &[Float])
+    ensures { specs.numbers_of out.new ≡ specs.numbers_of out.old ++ values.now }
+    ensures long { length out.new ≡ length out.old + length values.now }
+{
+    let mut j = 0usize;
+    while j < values.len() {
+        out.push(plain(values[j]));
+        j += 1;
+    }
+}
+
+/// The first of the largest scores.
+fn best(scores: &[Float]) -> usize
+    requires some { 0 < length scores.now }
+    ensures inside { result < length scores.now }
+    ensures { result ≡ numbers.pick numbers.smaller (numbers.item scores.now) (length scores.now) }
+{
+    let mut best = 0usize;
+    let mut c = 1usize;
+    while c < scores.len() {
+        if scores[c] > scores[best] { best = c; }
+        c += 1;
+    }
+    best
+}
+
+fn all_finite(values: &[f64]) -> bool
+    ensures { faults.finite_fault values.now ≡ faults.finite_when result }
+{
+    let mut j = 0usize;
+    while j < values.len() {
+        if !values[j].is_finite() { return false; }
+        j += 1;
+    }
+    true
+}
+
+/// Whether each label is larger than the one before it.
+fn rising(labels: &[usize]) -> bool
+    ensures { result ≡ specs.rising labels.now }
+{
+    let mut i = 1usize;
+    while i < labels.len() {
+        if labels[i - 1] >= labels[i] { return false; }
+        i += 1;
+    }
+    true
+}

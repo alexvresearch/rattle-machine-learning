@@ -1,0 +1,142 @@
+-- Rows of a table of weights, and what one feature adds.
+from RattleGenerated.Prelude use ThisTarget
+mod Tables {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+use Rattle.joint_models.crate.proofs.Places as places
+use Rattle.joint_models.specs as specs
+use Rattle.newton_steps.specs as steps
+from Rattle.numeric.specs use item, number
+from RattleIeee.Float use Float
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length, length-append, length-drop, length-take_of_le, take
+from Rattle.tables.specs use row_fault
+from RattleGenerated.Prelude use None, Some
+from RattleOwnership.References use RefValue
+from native.Nat use mul-le-mul_right
+from std.Logic use inl, inr, ◌⊎◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- A row before the last one ends inside the table.
+pub fits : (j lines k : ℕ) → j < lines → j * k + k ≤ lines * k
+fits j lines k less = let far : (j + 1) * k ≤ lines * k = mul-le-mul_right k (let it : j + 1 ≤ lines = omega only less in it) in
+  let next : (j + 1) * k ≡ j * k + k = omega in omega only (far, next)
+
+none : (n : ℕ) → take {A = Float} n [] ≡ []
+none zero = refl
+none (suc n) = refl
+
+pub window : (w : List Float) (a k : ℕ) → drop a (take (a + k) w) ≡ take k (drop a w)
+window w zero k = ap (λ m. take m w) (let it : 0 + k ≡ k = omega in it)
+window [] (suc a) k = ap (drop (suc a)) (none (suc a + k)) ∙ sym (none k)
+window (x ∷ w) (suc a) k = ap (λ m. drop (suc a) (take m (x ∷ w))) (let it : suc a + k ≡ suc (a + k) = omega in it) ∙ window w a k
+
+pub short : (w : List Float) (a k : ℕ) → take a (take (a + k) w) ≡ take a w
+short w zero k = refl
+short [] (suc a) k = ap (take (suc a)) (none (suc a + k))
+short (x ∷ w) (suc a) k = ap (λ m. take (suc a) (take m (x ∷ w))) (let it : suc a + k ≡ suc (a + k) = omega in it) ∙ ap (λ more. x ∷ more) (short w a k)
+
+pub next-line : (w : List Float) (j k : ℕ) → drop k (drop (j * k) w) ≡ drop ((j + 1) * k) w
+next-line w j k = places.drops w (j * k) k ∙ ap (λ m. drop m w) (let it : j * k + k ≡ (j + 1) * k = omega in it)
+
+pub ahead : (row : List Float) (j : ℕ) → j < length row → drop j row ≡ item row j ∷ drop (j + 1) row
+ahead [] j less = absurd (omega only less)
+ahead (x ∷ row) zero less = refl
+ahead (x ∷ row) (suc j) less = ahead row j (omega only less) ∙ ap (λ m. item row j ∷ drop m (x ∷ row)) (let it : suc (j + 1) ≡ suc j + 1 = omega in it)
+
+numbers-next : (row : List Float) (j : ℕ) → j < length row
+  → specs.numbered j (drop j row) ≡ (j, item row j) ∷ specs.numbered (j + 1) (drop (j + 1) row)
+numbers-next row j less = ap (specs.numbered j) (ahead row j less) ∙ ap (λ m. (j, item row j) ∷ specs.numbered m (drop (j + 1) row)) (let it : suc j ≡ j + 1 = omega in it)
+
+pub one-more : (k : ℕ) (z w row : List Float) (j : ℕ) → j < length row
+  → specs.added k z (specs.numbered j (drop j row)) w
+    ≡ specs.added k (steps.moved z (number (item row j)) (specs.line k w (j + 1)) k) (specs.numbered (j + 1) (drop (j + 1) row)) w
+one-more k z w row j less = ap (λ row. specs.added k z row w) (numbers-next row j less)
+
+pub push-more : (k : ℕ) (squared : _) (out t row : List Float) (j : ℕ) → j < length row
+  → specs.pushed k squared out (specs.numbered j (drop j row)) t
+    ≡ specs.pushed k squared (specs.bumped k out (j + 1) (specs.powered squared (item row j)) t) (specs.numbered (j + 1) (drop (j + 1) row)) t
+push-more k squared out t row j less = ap (λ row. specs.pushed k squared out row t) (numbers-next row j less)
+
+pub four-more : (k : ℕ) (z w row : List Float) (j : ℕ) → j + 4 ≤ length row
+  → specs.added k z (specs.numbered j (drop j row)) w
+    ≡ specs.added k
+        (steps.moved (steps.moved (steps.moved (steps.moved z (number (item row j)) (specs.line k w (j + 1)) k) (number (item row (j + 1))) (specs.line k w (j + 1 + 1)) k)
+          (number (item row (j + 1 + 1))) (specs.line k w (j + 1 + 1 + 1)) k) (number (item row (j + 1 + 1 + 1))) (specs.line k w (j + 1 + 1 + 1 + 1)) k)
+        (specs.numbered (j + 1 + 1 + 1 + 1) (drop (j + 1 + 1 + 1 + 1) row)) w
+four-more k z w row j less =
+  one-more k z w row j (omega only less) ∙ one-more k _ w row (j + 1) (omega only less)
+    ∙ one-more k _ w row (j + 1 + 1) (omega only less) ∙ one-more k _ w row (j + 1 + 1 + 1) (omega only less)
+
+pub line-long : (k : ℕ) (w : List Float) (j : ℕ) → j * k + k ≤ length w → length (specs.line k w j) ≡ k
+line-long k w j room = length-take_of_le k (drop (j * k) w) (let rest = length-drop (j * k) w in omega only (rest, room))
+
+pub kept : {A : Type 0} (row : List A) (c : ℕ) (e : A) → get_elem? row c ≡ Some e → drop c row ≡ e ∷ drop (c + 1) row
+kept [] c e is = absurd (grind only is)
+kept (x ∷ row) zero e is = grind only is
+kept (x ∷ row) (suc c) e is = kept row c e is ∙ ap (λ m. e ∷ drop m (x ∷ row)) (let it : suc (c + 1) ≡ suc c + 1 = omega in it)
+
+moved-same : {z z' : List Float} {t t' : Float} {b b' : List Float} {k k' : ℕ} → z ≡ z' → t ≡ t' → b ≡ b' → k ≡ k' → steps.moved z t b k ≡ steps.moved z' t' b' k'
+moved-same {z' = z'} {t' = t'} {b = b} {k = k} zs ts bs ks = ap₂ (λ z t. steps.moved z t b k) zs ts ∙ ap₂ (λ b k. steps.moved z' t' b k) bs ks
+
+pub four-same : {z : List Float} {k k' : ℕ} {ta tb tc td ta' tb' tc' td' : Float} {a b c d a' b' c' d' : List Float}
+  → k ≡ k' → ta ≡ ta' → tb ≡ tb' → tc ≡ tc' → td ≡ td' → a ≡ a' → b ≡ b' → c ≡ c' → d ≡ d'
+  → steps.moved (steps.moved (steps.moved (steps.moved z ta a k) tb b k) tc c k) td d k
+    ≡ steps.moved (steps.moved (steps.moved (steps.moved z ta' a' k') tb' b' k') tc' c' k') td' d' k'
+four-same ks ta tb tc td a b c d = moved-same (moved-same (moved-same (moved-same refl ta a ks) tb b ks) tc c ks) td d ks
+
+-- Row `j + 1` lies inside a table with a row for the intercepts and one per feature.
+pub room : (w : List Float) (width k j : ℕ) → length w ≡ (width + 1) * k → j < width → k ≤ length (drop ((j + 1) * k) w)
+room w width k j long less =
+  let rest = length-drop ((j + 1) * k) w in
+  let end : (j + 1) * k + k ≤ (width + 1) * k = fits (j + 1) (width + 1) k (omega only less) in
+  omega only (rest, end, long)
+
+pub whole : (w : List Float) (k : ℕ) → k ≤ length w → length (take k w) ≡ k
+whole w k room = length-take_of_le k w room
+
+pub four-long : (k : ℕ) (a b c d : RefValue (List Float)) → length a.now ≡ k → length b.now ≡ k → length c.now ≡ k → length d.now ≡ k
+  → specs.FourLong k (a ∷ b ∷ c ∷ d ∷ [])
+four-long k a b c d la lb lc ld zero it is = grind only (is, la)
+four-long k a b c d la lb lc ld (suc zero) it is = grind only (is, lb)
+four-long k a b c d la lb lc ld (suc (suc zero)) it is = grind only (is, lc)
+four-long k a b c d la lb lc ld (suc (suc (suc zero))) it is = grind only (is, ld)
+four-long k a b c d la lb lc ld (suc (suc (suc (suc i)))) it is = absurd (grind only is)
+
+-- Every column of a kept row lies inside the table.
+pub row-inside : (low width : ℕ) (row : List (ℕ × Float)) → row_fault low width row ≡ None
+  → (c : ℕ) (e : ℕ × Float) → get_elem? row c ≡ Some e → e.0 < width
+row-inside low width [] fine c e is = absurd (grind only is)
+row-inside low width (x ∷ row) fine zero e is = grind only (is, fine)
+row-inside low width (x ∷ row) fine (suc c) e is = row-inside (x.0 + 1) width row (grind only fine) c e (grind only is)
+
+pub inside-line : (w : List Float) (width k j : ℕ) → length w ≡ (width + 1) * k → j < width → length (specs.line k w (j + 1)) ≡ k
+inside-line w width k j long less =
+  line-long k w (j + 1) (let end : (j + 1) * k + k ≤ (width + 1) * k = fits (j + 1) (width + 1) k (omega only less) in omega only (end, long))
+
+pub taller : {long shares k next : ℕ} (i : ℕ) → next ≡ suc i → long ≡ i * k → shares ≡ k → long + shares ≡ next * k
+taller {long} {shares} {k} {next} i is before new = omega only (before, new, ap (λ n. n * k) is)
+
+pub found-cell : (a : List Float) (n : ℕ) (x : Float) → get_elem? a n ≡ Some x → x ≡ item a n
+found-cell [] n x is = absurd (grind only is)
+found-cell (y ∷ a) zero x is = grind only is
+found-cell (y ∷ a) (suc n) x is = found-cell a n x is
+
+pub found-place : (a : List ℕ) (n x : ℕ) → get_elem? a n ≡ Some x → x ≡ get_or a n 0
+found-place [] n x is = absurd (grind only is)
+found-place (y ∷ a) zero x is = grind only is
+found-place (y ∷ a) (suc n) x is = found-place a n x is
+
+pub lines-fit : (lines k : ℕ) → 0 < k → lines ≤ lines * k
+lines-fit zero k some = omega
+lines-fit (suc lines) k some = let more = lines-fit lines k some in let next : suc lines * k ≡ lines * k + k = omega in omega only (more, next, some)
+
+pub aimed-long : (shares : List Float) (weight : Float) (place n : ℕ) → length (specs.aimed shares weight place n) ≡ n
+aimed-long shares weight place zero = refl
+aimed-long shares weight place (suc n) =
+  length-append (specs.aimed shares weight place n) _ ∙ (let it = aimed-long shares weight place n in omega only it)
+
+pub each-next : (P : ℕ → Type 0) (i next : ℕ) → next ≡ i + 1 → ((j : ℕ) → j < i → P j) → P i → (j : ℕ) → j < next → P j
+each-next P i next step before now j less =
+  let cases : (j < i) ⊎ (j ≡ i) = omega only (step, less) in
+  elim cases [ inl old ↦ before j old | inr same ↦ subst P (sym same) now ]

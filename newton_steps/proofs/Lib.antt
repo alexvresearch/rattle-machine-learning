@@ -1,0 +1,166 @@
+from RattleGenerated.Prelude use Err, Ok, ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.newton_steps.crate.needs {𝓁} as goal
+use Rattle.newton_steps.specs as specs
+use Rattle.numeric.specs as numbers
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌<◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite
+from Rattle.tables.specs.Faults use number-finite
+from Rattle.tables.types.Error use NonFinite
+from RattleIeee.Arithmetic use mul
+from RattleIeee.Float use Float, binary64
+from native.List use drop_of_length-le, get_elem?-eq-get_or, length
+from std.Bool use false, true
+from std.List use List, append-nil, append_assoc
+from std.Path use ap, ap₂, sym, ◌≡◌, ◌∙◌
+
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le)
+pub ruleset stepping = (auto, drop_next, drop_of_length-le, get_elem?-eq-get_or, append-nil, append_assoc)
+
+pub eased-loop-j-preserved : goal.eased-loop-j-preserved-goal
+eased-loop-j-preserved known = record { inside = grind auto; long = grind stepping; done = grind stepping; }
+
+pub inner-loop-j-preserved : goal.inner-loop-j-preserved-goal
+inner-loop-j-preserved known = record { inside = grind auto; done = grind stepping; }
+
+pub moved-loop-j-preserved : goal.moved-loop-j-preserved-goal
+moved-loop-j-preserved known = record { inside = grind auto; long = grind stepping; done = grind stepping; }
+
+pub sound-returns : goal.sound-returns-goal
+sound-returns known = let same = number-finite known.plain.result in grind (auto, same)
+
+pub accepted-returns : goal.accepted-returns-goal
+accepted-returns known = let same = number-finite known.plain.result in grind (auto, same)
+
+pub propose-returns-clause-weights : goal.propose-returns-clause-weights-goal
+propose-returns-clause-weights generics known =
+  let it = generics.O-Objective.means known.args.problem.now in
+  let g = known.requires.pull.0 in
+  let curve = known.requires.curve.0 in
+  let near : known.max-near.result ≡ greatest (mul binary64 (numbers.number specs.half) known.args.limit)
+        (mul binary64 known.args.ease (specs.largest numbers.zero (it.slope known.args.w.now))) = grind (auto, g) in
+  let bound : known.bound.result ≡ specs.allowed it.terms known.args.objective = grind auto in
+  let step : known.conjugate.result ≡ specs.conjugate it (it.curve known.args.w.now) (it.slope known.args.w.now)
+        (greatest (mul binary64 (numbers.number specs.half) known.args.limit) (mul binary64 known.args.ease (specs.largest numbers.zero (it.slope known.args.w.now)))) 1000 =
+        known.conjugate.ensures.value ∙ ap₂ (λ c g. specs.conjugate it c g known.max-near.result 1000) curve g
+          ∙ ap (λ n. specs.conjugate it (it.curve known.args.w.now) (it.slope known.args.w.now) n 1000) near in
+  known.search-candidate.ensures.value
+    ∙ ap₂ (λ s b. specs.searched it known.args.w.now s b) (known.deref.ensures.value ∙ known.settle-step.ensures.value ∙ ap it.settle step) bound
+
+-- ---- The outer loop
+
+mod _ (it : specs.Problem) (limit ease : Float) (rounds : ℕ) (w : List Float) (objective : Float) where
+  walk-bad : (left : ℕ) → specs.sound (it.slope w) ≡ false → specs.walk it limit ease left rounds w objective ≡ Err NonFinite
+  walk-bad zero bad = grind only bad
+  walk-bad (suc left) bad = grind only bad
+
+  walk-done : (left : ℕ) → specs.sound (it.slope w) ≡ true → specs.within (it.slope w) limit ≡ true
+    → specs.walk it limit ease left rounds w objective ≡ Ok (record { weights = w; rounds = rounds; settled = true; })
+  walk-done zero good near = grind only (good, near)
+  walk-done (suc left) good near = grind only (good, near)
+
+  walk-out : specs.sound (it.slope w) ≡ true → specs.within (it.slope w) limit ≡ false
+    → specs.walk it limit ease 0 rounds w objective ≡ Ok (record { weights = w; rounds = rounds; settled = false; })
+  walk-out good far = grind only (good, far)
+
+  mod _ (left : ℕ) (next : List Float) (cost : Float) (left? : 0 < left)
+      (good : specs.sound (it.slope w) ≡ true) (far : specs.within (it.slope w) limit ≡ false)
+      (is : next ≡ specs.proposed it limit ease w objective) (costs : cost ≡ it.loss next) where
+    whole : cost ≡ it.loss (specs.proposed it limit ease w objective)
+    whole = costs ∙ ap it.loss is
+
+    walk-over : is_finite cost ≡ false → specs.walk it limit ease left rounds w objective ≡ Err NonFinite
+    walk-over bad = go left left?
+      where
+        go : (left : ℕ) → 0 < left → specs.walk it limit ease left rounds w objective ≡ Err NonFinite
+        go zero left? = absurd (omega only left?)
+        go (suc left) left? = let bad' = ap is_finite (sym whole) ∙ bad in grind only (good, far, bad')
+
+    walk-stop : is_finite cost ≡ true → specs.accepted cost (specs.allowed it.terms objective) ≡ false
+      → specs.walk it limit ease left rounds w objective ≡ Ok (record { weights = w; rounds = rounds; settled = false; })
+    walk-stop fine worse = go left left?
+      where
+        go : (left : ℕ) → 0 < left → specs.walk it limit ease left rounds w objective ≡ Ok (record { weights = w; rounds = rounds; settled = false; })
+        go zero left? = absurd (omega only left?)
+        go (suc left) left? =
+          let fine' = ap is_finite (sym whole) ∙ fine in
+          let worse' = ap (λ c. specs.accepted c (specs.allowed it.terms objective)) (sym whole) ∙ worse in grind only (good, far, fine', worse')
+
+    before : (left : ℕ) → left ≡ suc left - 1
+    before left = omega
+
+    walk-on : is_finite cost ≡ true → specs.accepted cost (specs.allowed it.terms objective) ≡ true
+      → specs.walk it limit ease left rounds w objective ≡ specs.walk it limit ease (left - 1) (rounds + 1) next cost
+    walk-on fine better = go left left?
+      where
+        go : (left : ℕ) → 0 < left → specs.walk it limit ease left rounds w objective ≡ specs.walk it limit ease (left - 1) (rounds + 1) next cost
+        go zero left? = absurd (omega only left?)
+        go (suc left) left? =
+          let fine' = ap is_finite (sym whole) ∙ fine in
+          let better' = ap (λ c. specs.accepted c (specs.allowed it.terms objective)) (sym whole) ∙ better in
+          let here : specs.walk it limit ease (suc left) rounds w objective
+                ≡ specs.walk it limit ease left (rounds + 1) (specs.proposed it limit ease w objective) (it.loss (specs.proposed it limit ease w objective)) =
+                grind only (good, far, fine', better') in
+          here ∙ ap (λ l. specs.walk it limit ease l (rounds + 1) (specs.proposed it limit ease w objective) (it.loss (specs.proposed it limit ease w objective))) (before left)
+            ∙ ap₂ (λ w c. specs.walk it limit ease (suc left - 1) (rounds + 1) w c) (sym is) (sym whole)
+
+positive : (n : ℕ) → (n ≡ 0 → ⊥) → 0 < n
+positive n some = omega only some
+
+pub descend-returns-then-not-sound : goal.descend-returns-then-not-sound-goal
+descend-returns-then-not-sound generics known =
+  let it = generics.O-Objective.means known.args.problem.now in
+  let bad = walk-bad it known.args.limit known.args.ease known.loop-pull.rounds known.loop-pull.w known.loop-pull.objective known.loop-pull.left (grind auto) in
+  sym bad ∙ known.loop-pull.invariant.done
+
+pub descend-returns-then-within : goal.descend-returns-then-within-goal
+descend-returns-then-within generics known =
+  let it = generics.O-Objective.means known.args.problem.now in
+  let done = walk-done it known.args.limit known.args.ease known.loop-pull.rounds known.loop-pull.w known.loop-pull.objective known.loop-pull.left (grind auto) (grind auto) in
+  sym done ∙ known.loop-pull.invariant.done
+
+pub descend-returns-then-not-is_finite : goal.descend-returns-then-not-is_finite-goal
+descend-returns-then-not-is_finite generics known =
+  let it = generics.O-Objective.means known.args.problem.now in
+  let here : known.slope-pull.result.0 ≡ it.slope known.loop-pull.w = known.slope-pull.ensures.pull ∙ ap it.slope known.deref-2.ensures.value in
+  let same = number-finite known.plain.result in
+  let good : specs.sound (it.slope known.loop-pull.w) ≡ true =
+        ap specs.sound (sym (known.deref-3.ensures.value ∙ here)) ∙ sym known.sound.ensures.value ∙ known.if-not-sound.is in
+  let far : specs.within (it.slope known.loop-pull.w) known.args.limit ≡ false =
+        ap (λ g. specs.within g known.args.limit) (sym (known.deref-4.ensures.value ∙ here)) ∙ sym known.within.ensures.value ∙ known.if-within.is in
+  let is : known.propose-candidate.result.0 ≡ specs.proposed it known.args.limit known.args.ease known.loop-pull.w known.loop-pull.objective =
+        known.propose-candidate.ensures.weights ∙ ap (λ w. specs.proposed it known.args.limit known.args.ease w known.loop-pull.objective) known.deref-5.ensures.value in
+  sym (walk-over it known.args.limit known.args.ease known.loop-pull.rounds known.loop-pull.w known.loop-pull.objective known.loop-pull.left known.propose-candidate.result.0 known.propose-candidate.result.1 (positive known.loop-pull.left known.if-left-eq0.is) good far is known.propose-candidate.ensures.cost (grind (auto, same))) ∙ known.loop-pull.invariant.done
+
+pub descend-returns-then-not-good : goal.descend-returns-then-not-good-goal
+descend-returns-then-not-good generics known =
+  let it = generics.O-Objective.means known.args.problem.now in
+  let here : known.slope-pull.result.0 ≡ it.slope known.loop-pull.w = known.slope-pull.ensures.pull ∙ ap it.slope known.deref-2.ensures.value in
+  let same = number-finite known.plain.result in
+  let good : specs.sound (it.slope known.loop-pull.w) ≡ true =
+        ap specs.sound (sym (known.deref-3.ensures.value ∙ here)) ∙ sym known.sound.ensures.value ∙ known.if-not-sound.is in
+  let far : specs.within (it.slope known.loop-pull.w) known.args.limit ≡ false =
+        ap (λ g. specs.within g known.args.limit) (sym (known.deref-4.ensures.value ∙ here)) ∙ sym known.within.ensures.value ∙ known.if-within.is in
+  let is : known.propose-candidate.result.0 ≡ specs.proposed it known.args.limit known.args.ease known.loop-pull.w known.loop-pull.objective =
+        known.propose-candidate.ensures.weights ∙ ap (λ w. specs.proposed it known.args.limit known.args.ease w known.loop-pull.objective) known.deref-5.ensures.value in
+  sym (walk-stop it known.args.limit known.args.ease known.loop-pull.rounds known.loop-pull.w known.loop-pull.objective known.loop-pull.left known.propose-candidate.result.0 known.propose-candidate.result.1 (positive known.loop-pull.left known.if-left-eq0.is) good far is known.propose-candidate.ensures.cost (grind (auto, same)) (grind auto)) ∙ known.loop-pull.invariant.done
+
+pub descend-loop-pull-preserved : goal.descend-loop-pull-preserved-goal
+descend-loop-pull-preserved generics known =
+  let it = generics.O-Objective.means known.args.problem.now in
+  let here : known.slope-pull.result.0 ≡ it.slope known.loop-pull.w = known.slope-pull.ensures.pull ∙ ap it.slope known.deref-2.ensures.value in
+  let same = number-finite known.plain.result in
+  let good : specs.sound (it.slope known.loop-pull.w) ≡ true =
+        ap specs.sound (sym (known.deref-3.ensures.value ∙ here)) ∙ sym known.sound.ensures.value ∙ known.if-not-sound.is in
+  let far : specs.within (it.slope known.loop-pull.w) known.args.limit ≡ false =
+        ap (λ g. specs.within g known.args.limit) (sym (known.deref-4.ensures.value ∙ here)) ∙ sym known.within.ensures.value ∙ known.if-within.is in
+  let is : known.propose-candidate.result.0 ≡ specs.proposed it known.args.limit known.args.ease known.loop-pull.w known.loop-pull.objective =
+        known.propose-candidate.ensures.weights ∙ ap (λ w. specs.proposed it known.args.limit known.args.ease w known.loop-pull.objective) known.deref-5.ensures.value in
+  record {
+    long = grind auto;
+    count = grind auto;
+    done = ap₂ (λ l r. specs.walk it known.args.limit known.args.ease l r known.propose-candidate.result.0 known.propose-candidate.result.1) known.left.is known.rounds.is
+      ∙ sym (walk-on it known.args.limit known.args.ease known.loop-pull.rounds known.loop-pull.w known.loop-pull.objective known.loop-pull.left known.propose-candidate.result.0 known.propose-candidate.result.1 (positive known.loop-pull.left known.if-left-eq0.is) good far is known.propose-candidate.ensures.cost (grind (auto, same)) (grind auto)) ∙ known.loop-pull.invariant.done;
+  }

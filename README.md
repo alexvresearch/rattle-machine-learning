@@ -93,6 +93,7 @@ fn main() {
 | Fit and save a model on sparse one-hot rows (main) | [sparse_fit.rt](examples/sparse_fit.rt) | [Fit sparse rows](API.md#fit-sparse-rows) |
 | Compare sparse and dense models and score the whole search (main) | [choose_family.rt](examples/choose_family.rt) | [Score the choice itself](docs/README.md#score-the-choice-itself) |
 | Reload a sparse regression predictor (main) | [sparse_linear.rt](examples/sparse_linear.rt) | [Sparse linear scoring](API.md#sparse-linear-scoring) |
+| Fit three products together and weight some orders (main) | [multinomial.rt](examples/multinomial.rt) | [One logistic model for all classes](API.md#one-logistic-model-for-all-classes) |
 | Route tickets from token counts (main) | [naive_bayes.rt](examples/naive_bayes.rt) | [Multinomial naive Bayes](API.md#multinomial-naive-bayes) |
 | Classify parts by continuous measurements (main) | [gaussian.rt](examples/gaussian.rt) | [Gaussian naive Bayes](API.md#gaussian-naive-bayes) |
 | Replace four columns with two | [reduce.rt](examples/reduce.rt) | [Fewer columns](API.md#fewer-columns) |

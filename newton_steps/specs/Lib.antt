@@ -1,0 +1,144 @@
+-- Newton steps by conjugate gradients, for any loss.
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌
+from Rattle.core.specs.Numbers.F64 use abs
+from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite
+from Rattle.numeric.specs use item, number
+from Rattle.numeric.specs use zero as nought
+from Rattle.newton_steps.types use Answer
+from Rattle.tables.types use Error
+from Rattle.tables.types.Error use NonFinite
+from RattleGenerated.Prelude use Err, Ok, Result
+from RattleIeee.Arithmetic use add, div, mul
+from RattleIeee.Bits use of_bits
+from RattleIeee.Compare use le, lt
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64, neg
+from RattleIntegers.Integer use pos
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub float : ℕ → Float
+float n = of_int binary64 (pos n)
+
+abbrev pub half : Float
+half = of_bits binary64 4602678819172646912
+
+abbrev pub two : Float
+two = of_bits binary64 4611686018427387904
+
+-- The gap between one and the next float, 2^-52.
+abbrev pub epsilon : Float
+epsilon = of_bits binary64 4372995238176751616
+
+-- A loss over a list of `size` weights. `slope` is the negated gradient,
+-- `curve` is what the curvature matrix needs to know about a point, and `fits`
+-- is what `bend` and `diagonal` ask of it.
+abbrev pub Problem : Type 1
+Problem = record {
+    size : ℕ;
+    terms : ℕ;
+    loss : List Float → Float;
+    slope : List Float → List Float;
+    curve : List Float → List Float;
+    fits : List Float → Type 0;
+    bend : List Float → List Float → List Float;
+    diagonal : List Float → List Float;
+    settle : List Float → List Float;
+  }
+
+-- ---- Vectors
+
+abbrev pub filled : ℕ → Float → List Float
+filled zero value = []
+filled (suc n) value = filled n value ++ [ value ]
+
+abbrev pub eased : List Float → List Float → ℕ → List Float
+eased r scale zero = []
+eased r scale (suc j) = eased r scale j ++ [ cond (lt nought (item scale j)) (div binary64 (item r j) (item scale j)) (item r j) ]
+
+abbrev pub inner : List Float → List Float → ℕ → Float
+inner a b zero = nought
+inner a b (suc j) = add binary64 (inner a b j) (mul binary64 (item a j) (item b j))
+
+abbrev pub moved : List Float → Float → List Float → ℕ → List Float
+moved a t b zero = []
+moved a t b (suc j) = moved a t b j ++ [ add binary64 (item a j) (mul binary64 t (item b j)) ]
+
+abbrev pub within : List Float → Float → Bool
+within [] limit = true
+within (value ∷ values) limit = le (abs value) limit && within values limit
+
+abbrev pub largest : Float → List Float → Float
+largest best [] = best
+largest best (value ∷ values) = largest (cond (lt best (abs value)) (abs value) best) values
+
+-- Every number is finite.
+abbrev pub sound : List Float → Bool
+sound g = is_finite (largest nought g) && within g (largest nought g)
+
+abbrev pub accepted : Float → Float → Bool
+accepted next bound = is_finite next && le next bound
+
+-- The largest loss that still counts as an improvement.
+abbrev pub allowed : ℕ → Float → Float
+allowed terms objective =
+    add binary64 objective (mul binary64 (mul binary64 (mul binary64 (number two) (number epsilon)) (float terms)) objective)
+
+mod _ (it : Problem) where
+  -- ---- Conjugate gradients for the curvature matrix
+
+  -- From the answer so far, the residual, the direction, and the residual's eased length.
+  abbrev pub climb : (curve scale : List Float) → (limit : Float) → ℕ → (w r p : List Float) → (size : Float) → List Float
+  climb curve scale limit zero w r p size = w
+  climb curve scale limit (suc left) w r p size =
+      cond (within r limit) w
+        (let bent = it.bend curve p in
+         let along = inner p bent (length p) in
+         cond (lt nought along)
+           (let t = div binary64 size along in
+            let r' = moved r (number (neg t)) bent (length r) in
+            let z = eased r' scale (length r') in
+            let next = inner r' z (length r') in
+            climb curve scale limit left (moved w t p (length w)) r' (moved z (div binary64 next size) p (length z)) next)
+           w)
+
+  abbrev pub conjugate : (curve goal : List Float) → Float → ℕ → List Float
+  conjugate curve goal limit most =
+      let scale = it.diagonal curve in
+      let p = eased goal scale (length goal) in
+      climb curve scale limit most (filled (length goal) nought) goal p (inner goal p (length goal))
+
+  -- ---- Newton steps
+
+  -- The step times `t`, then half of that, until the loss is within the bound.
+  abbrev pub tried : (w step : List Float) → (bound : Float) → ℕ → (t : Float) → (candidate : List Float) → List Float
+  tried w step bound zero t candidate = candidate
+  tried w step bound (suc left) t candidate =
+      cond (accepted (it.loss candidate) bound) candidate
+        (tried w step bound left (mul binary64 (number half) t) (moved w (mul binary64 (number half) t) step (length w)))
+
+  abbrev pub searched : (w step : List Float) → (bound : Float) → List Float
+  searched w step bound = tried w step bound 40 (float 1) (moved w (float 1) step (length w))
+
+  abbrev pub proposed : (limit ease : Float) → (w : List Float) → (objective : Float) → List Float
+  proposed limit ease w objective =
+      let near = greatest (mul binary64 (number half) limit) (mul binary64 ease (largest nought (it.slope w))) in
+      searched w (it.settle (conjugate (it.curve w) (it.slope w) near 1000)) (allowed it.terms objective)
+
+  abbrev pub walk : (limit ease : Float) → (left rounds : ℕ) → (w : List Float) → (objective : Float) → Result Answer Error
+  walk limit ease zero rounds w objective =
+      cond (sound (it.slope w)) (Ok (record { weights = w; rounds = rounds; settled = within (it.slope w) limit; })) (Err NonFinite)
+  walk limit ease (suc left) rounds w objective =
+      cond (sound (it.slope w))
+        (cond (within (it.slope w) limit) (Ok (record { weights = w; rounds = rounds; settled = true; }))
+          (let next = proposed limit ease w objective in
+           let cost = it.loss next in
+           cond (is_finite cost)
+             (cond (accepted cost (allowed it.terms objective)) (walk limit ease left (rounds + 1) next cost)
+               (Ok (record { weights = w; rounds = rounds; settled = false; })))
+             (Err NonFinite)))
+        (Err NonFinite)
+
+  abbrev pub descended : (start : List Float) → (limit ease : Float) → (most : ℕ) → Result Answer Error
+  descended start limit ease most = walk limit ease most 0 start (it.loss start)

@@ -1,0 +1,691 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Places
+pub mod Tables
+pub mod Fours
+pub mod Fitting
+use Rattle.joint_models.crate.proofs.Fitting as fitting
+use Rattle.joint_models.crate.proofs.Fours as fours
+use Rattle.joint_models.crate.proofs.Tables {𝓁} as tables
+use Rattle.joint_models.crate.needs {𝓁} as goal
+use Rattle.joint_models.crate.proofs.Places as places
+use Rattle.joint_models.specs as specs
+use Rattle.newton_steps.specs as steps
+use Rattle.numeric.specs as numbers
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from native.List use drop_of_length-le, get_elem?-eq-get_or, length, length-append, length-drop, length-set, drop
+from Prim.Native.Nat use ◌<◌, ◌+◌
+from Rattle.core.specs.Numbers.Elementary.Models.Exp use exp64
+from Rattle.core.specs.Numbers.Elementary.Models.Log use ln64
+from Rattle.core.specs.Numbers.F64 use is_nan
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.tables.specs.Faults use all-clean, number-finite, one-broken
+from Rattle.tables.specs use or_next
+from Rattle.tables.types.Error use NonFinite, Shape
+from Rattle.tables.types use Error
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from RattleLanguage.Target use address_space
+from RattleIeee.Arithmetic use add
+from RattleIeee.Float use binary64
+use Rattle.tables.specs as faults
+from std.Bool use cond, true, false
+from std.Logic use inl, inr, ◌≢◌
+from Prim.Native.Nat use ◌/◌, ◌%◌
+from RattleGenerated.Prelude use Err, Ok
+from Rattle.core.specs.Lemmas.Auto use with_exact_clones
+from native.Bool use eqb, ltb
+from RattleIeee.Float use Float, fin, inf, nan
+from Prim.Native.Nat use ◌-◌, ◌^◌, ◌*◌, ◌≤◌, ℕ, suc, zero
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use get_elem?, get_or
+from std.List use List, []
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+from native.List use take
+from std.List use ◌++◌, ◌∷◌, append-nil, append_assoc
+
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, length-append, length-drop, length-set, get_elem?-eq-get_or, append-nil, append_assoc)
+
+pub rows-climb-loop-c-preserved : goal.rows-climb-loop-c-preserved-goal
+rows-climb-loop-c-preserved known =
+  let old = known.args.out.old in let now = known.loop-c.out in let c = known.loop-c.c in
+  let inside : c < length old = grind auto in
+  let cell = places.cell now (steps.moved old known.args.t known.args.by.now c) old c known.loop-c.invariant.done known.loop-c.invariant.long inside in
+  let change = places.change now (steps.moved old known.args.t known.args.by.now c) old c known.loop-c.invariant.done known.loop-c.invariant.long inside in
+  record { inside = grind auto; long = grind (auto, length-set); done = change _ ∙ grind (auto, get_elem?-eq-get_or, cell); }
+
+pub rows-climb_four-loop-i-preserved : goal.rows-climb_four-loop-i-preserved-goal
+rows-climb_four-loop-i-preserved known =
+  let old = known.args.out.old in let now = known.loop-i.out in let c = known.loop-i.i in
+  let inside : c < length old = grind auto in
+  let cell = places.cell now (specs.four_moved old known.args.t known.args.by c) old c known.loop-i.invariant.done known.loop-i.invariant.long inside in
+  let change = places.change now (specs.four_moved old known.args.t known.args.by c) old c known.loop-i.invariant.done known.loop-i.invariant.long inside in
+  let v = known.element-out.value in
+  let same : v ≡ numbers.item old c = grind (auto, get_elem?-eq-get_or, cell) in
+  let next = fours.next old c v same known.args.t known.args.by known.ranges.t-length known.ranges.by-length _ _ _ _ _ _ _ _ _ _ _ _
+      known.element-t.is known.element-t-2.is known.element-t-3.is known.element-t-4.is
+      known.element-by.is known.element-by-2.is known.element-by-3.is known.element-by-4.is
+      known.element-a.is known.element-b.is known.element-c.is known.element-d.is in
+  record { inside = grind auto; long = grind (auto, length-set); done = change _ ∙ ap (λ l. l ++ drop (c + 1) old) (sym next)
+      ∙ ap₂ (λ m n. specs.four_moved old known.args.t known.args.by m ++ drop n old) (let it : suc c ≡ known.i.result = grind auto in it) (let it : c + 1 ≡ known.i.result = grind auto in it); }
+
+pub softmax-lift-loop-c-preserved : goal.softmax-lift-loop-c-preserved-goal
+softmax-lift-loop-c-preserved known =
+  let old = known.args.scores.old in let now = known.loop-c.scores in let c = known.loop-c.c in
+  let inside : c < length old = grind auto in
+  let cell = places.cell now (specs.lifted old known.args.top c) old c known.loop-c.invariant.done known.loop-c.invariant.long inside in
+  let change = places.change now (specs.lifted old known.args.top c) old c known.loop-c.invariant.done known.loop-c.invariant.long inside in
+  record { inside = grind auto; long = grind (auto, length-set); done = change _ ∙ grind (auto, get_elem?-eq-get_or, cell); }
+
+pub softmax-divide-loop-c-preserved : goal.softmax-divide-loop-c-preserved-goal
+softmax-divide-loop-c-preserved known =
+  let old = known.args.parts.old in let now = known.loop-c.parts in let c = known.loop-c.c in
+  let inside : c < length old = grind auto in
+  let cell = places.cell now (specs.divided old known.args.total c) old c known.loop-c.invariant.done known.loop-c.invariant.long inside in
+  let change = places.change now (specs.divided old known.args.total c) old c known.loop-c.invariant.done known.loop-c.invariant.long inside in
+  record { inside = grind auto; long = grind (auto, length-set); done = change _ ∙ grind (auto, get_elem?-eq-get_or, cell); }
+
+pub softmax-aim-loop-c-preserved : goal.softmax-aim-loop-c-preserved-goal
+softmax-aim-loop-c-preserved known =
+  let old = known.args.shares.old in let now = known.loop-c.shares in let c = known.loop-c.c in
+  let inside : c < length old = grind auto in
+  let cell = places.cell now (specs.aimed old known.args.weight known.args.place c) old c known.loop-c.invariant.done known.loop-c.invariant.long inside in
+  let hit : known.float-hit.result ≡ cond (eqb c known.args.place) (steps.float 1) numbers.zero = elim known.if-c-place.branch [
+    | inl way ↦ known.float-hit.ensures.value ∙ ap numbers.number way.value-is ∙ ap (λ b. cond b (steps.float 1) numbers.zero) (let it : true ≡ eqb c known.args.place = grind only way.if-c-place.is in it)
+    | inr way ↦ known.float-hit.ensures.value ∙ ap numbers.number way.value-is ∙ ap (λ b. cond b (steps.float 1) numbers.zero) (let it : false ≡ eqb c known.args.place = grind only way.if-c-place.is in it)
+  ] in
+  let change = places.change now (specs.aimed old known.args.weight known.args.place c) old c known.loop-c.invariant.done known.loop-c.invariant.long inside in
+  record { inside = grind auto; long = grind (auto, length-set); done = grind (auto, get_elem?-eq-get_or, cell, hit); }
+
+pub softmax-turn-loop-c-preserved : goal.softmax-turn-loop-c-preserved-goal
+softmax-turn-loop-c-preserved known =
+  let old = known.args.change.old in let now = known.loop-c.change in let c = known.loop-c.c in
+  let inside : c < length old = grind auto in
+  let cell = places.cell now (specs.turned old known.args.weight known.args.shares.now c) old c known.loop-c.invariant.done known.loop-c.invariant.long inside in
+  let change = places.change now (specs.turned old known.args.weight known.args.shares.now c) old c known.loop-c.invariant.done known.loop-c.invariant.long inside in
+  record { inside = grind auto; long = grind (auto, length-set); done = change _ ∙ grind (auto, get_elem?-eq-get_or, cell); }
+
+pub softmax-level-loop-c-preserved : goal.softmax-level-loop-c-preserved-goal
+softmax-level-loop-c-preserved known =
+  let old = known.args.block.old in let now = known.loop-c.block in let c = known.loop-c.c in
+  let inside : c < length old = grind auto in
+  let cell = places.cell now (specs.leveled old c) old c known.loop-c.invariant.done known.loop-c.invariant.long inside in
+  let change = places.change now (specs.leveled old c) old c known.loop-c.invariant.done known.loop-c.invariant.long inside in
+  record { inside = grind auto; long = grind (auto, length-set); done = change _ ∙ grind (auto, get_elem?-eq-get_or, cell); }
+
+-- ---- One softmax
+
+same-power : (x : Float) → exp64 x ≡ exp64 (numbers.number x)
+unfolding exp64
+same-power (fin _ _ _) = refl
+same-power (inf _) = refl
+same-power (nan _ _ _) = refl
+
+pub softmax-exp-returns : goal.softmax-exp-returns-goal
+softmax-exp-returns known =
+    known.float.ensures.value ∙ known.exp.ensures.same ∙ same-power known.plain.result ∙ ap exp64 known.plain.ensures.value
+
+no-log : (x : Float) → is_nan x ≡ true → numbers.number x ≡ ln64 (numbers.number x)
+unfolding ln64 Rattle.core.specs.Numbers.Elementary.Models.Log.ln_outside
+no-log (fin _ _ _) is = absurd (grind only is)
+no-log (inf _) is = absurd (grind only is)
+no-log (nan _ _ _) is = refl
+
+same-log : (x : Float) → is_nan x ≡ false → ln64 x ≡ ln64 (numbers.number x)
+same-log (fin _ _ _) is = refl
+same-log (inf _) is = refl
+same-log (nan _ _ _) is = absurd (grind only is)
+
+pub softmax-ln-returns-then-is_nan : goal.softmax-ln-returns-then-is_nan-goal
+softmax-ln-returns-then-is_nan known =
+  let bare : numbers.number known.plain-bare.result ≡ known.args.x = known.plain-bare.ensures.value in
+  sym bare ∙ no-log known.plain-bare.result (sym known.is_nan.ensures.value ∙ known.if-is_nan.is) ∙ ap ln64 bare
+
+pub softmax-ln-returns : goal.softmax-ln-returns-goal
+softmax-ln-returns known =
+  known.float.ensures.value ∙ known.ln.ensures.same ∙ same-log known.plain-bare.result (sym known.is_nan.ensures.value ∙ known.if-is_nan.is) ∙ ap ln64 known.plain-bare.ensures.value
+
+-- ---- Rows
+
+pub rows-bump-returns : goal.rows-bump-returns-goal
+rows-bump-returns known =
+  let k = length known.args.by.now in let old = known.args.out.old in let at = known.args.j * k in
+  let start : known.at.result ≡ at = grind auto in
+  let end : known.at.result + known.len-2.result ≡ at + k = grind auto in
+  let part : known.index.result.old ≡ specs.line k old known.args.j =
+    known.index.ensures.value.0 ∙ ap₂ (λ a b. drop a (take b old)) start end ∙ tables.window old at k in
+  let long : length known.index.result.old ≡ k = ap length part ∙ tables.line-long k old known.args.j known.requires.inside in
+  let whole = known.index.ensures.value.1 ∙ ap₂ (λ a b. (take a (take b old) ++ known.index.result.new) ++ drop b old) start end in
+  known.end-out ∙ whole ∙ ap (λ l. (l ++ known.index.result.new) ++ drop (at + k) old) (tables.short old at k)
+    ∙ ap (λ new. (take at old ++ new) ++ drop (at + k) old)
+        (known.end-value ∙ known.climb.ensures.value ∙ ap₂ (λ old n. steps.moved old known.args.t known.args.by.now n) part long)
+
+pub rows-impl-Rows-score-loop-row-preserved : goal.rows-impl-Rows-score-loop-row-preserved-goal
+rows-impl-Rows-score-loop-row-preserved known =
+  let k = known.len-k.result in let w = known.args.w.now in let row = known.row-row.result.now in let j = known.loop-row.j in
+  let old = known.loop-row.invariant in
+  let ra : known.split_at-a.result.1.now ≡ drop ((j + 1 + 1) * k) w =
+    known.split_at-a.ensures.rest ∙ ap (drop k) old.left ∙ tables.next-line w (j + 1) k in
+  let rb : known.split_at-b.result.1.now ≡ drop ((j + 1 + 1 + 1) * k) w =
+    known.split_at-b.ensures.rest ∙ ap (drop k) ra ∙ tables.next-line w (j + 1 + 1) k in
+  let rc : known.split_at-c.result.1.now ≡ drop ((j + 1 + 1 + 1 + 1) * k) w =
+    known.split_at-c.ensures.rest ∙ ap (drop k) rb ∙ tables.next-line w (j + 1 + 1 + 1) k in
+  let rd : known.split_at-d.result.1.now ≡ drop ((j + 1 + 1 + 1 + 1 + 1) * k) w =
+    known.split_at-d.ensures.rest ∙ ap (drop k) rc ∙ tables.next-line w (j + 1 + 1 + 1 + 1) k in
+  let four : known.j.result ≡ j + 1 + 1 + 1 + 1 = grind auto in
+  let less : j + 4 ≤ length row = grind auto in
+  let ta : known.float.result ≡ numbers.number (numbers.item row j) = grind (auto, get_elem?-eq-get_or) in
+  let tb : known.float-in-Dense.result ≡ numbers.number (numbers.item row (j + 1)) = grind (auto, get_elem?-eq-get_or) in
+  let tc : known.float-in-Dense-2.result ≡ numbers.number (numbers.item row (j + 1 + 1)) = grind (auto, get_elem?-eq-get_or) in
+  let td : known.float-in-Dense-3.result ≡ numbers.number (numbers.item row (j + 1 + 1 + 1)) = grind (auto, get_elem?-eq-get_or) in
+  let a = known.split_at-a.ensures.front ∙ ap (take k) old.left in
+  let b = known.split_at-b.ensures.front ∙ ap (take k) ra in
+  let c = known.split_at-c.ensures.front ∙ ap (take k) rb in
+  let d = known.split_at-d.ensures.front ∙ ap (take k) rc in
+  let stepped = tables.four-same old.long ta tb tc td a b c d in
+  record {
+    inside = grind auto;
+    long = known.climb_four.ensures.long ∙ old.long;
+    left = rd ∙ ap (λ j. drop ((j + 1) * k) w) (sym four);
+    done = ap₂ (λ z j. specs.added k z (specs.numbered j (drop j row)) w) (known.climb_four.ensures.value ∙ stepped) four
+      ∙ sym (tables.four-more k known.loop-row.out w row j less) ∙ old.done;
+  }
+
+pub rows-impl-Rows-score-loop-j-preserved : goal.rows-impl-Rows-score-loop-j-preserved-goal
+rows-impl-Rows-score-loop-j-preserved known =
+  let k = known.len-k.result in let w = known.args.w.now in let row = known.row-row.result.now in let j = known.loop-j.j in
+  let old = known.loop-j.invariant in
+  let less : j < length row = grind auto in
+  let one : known.j.result ≡ j + 1 = grind auto in
+  let value : known.float-in-Dense-4.result ≡ numbers.number (numbers.item row j) = grind (auto, get_elem?-eq-get_or) in
+  let line : known.split_at-a-in-Dense.result.0.now ≡ specs.line k w (j + 1) = known.split_at-a-in-Dense.ensures.front ∙ ap (take k) old.left in
+  let new : known.borrow-climb.new ≡ steps.moved known.loop-j.out (numbers.number (numbers.item row j)) (specs.line k w (j + 1)) k =
+    known.climb.ensures.value ∙ ap (λ n. steps.moved known.loop-j.out known.float-in-Dense-4.result known.split_at-a-in-Dense.result.0.now n) old.long
+      ∙ ap₂ (λ t by. steps.moved known.loop-j.out t by k) value line in
+  record {
+    inside = grind auto;
+    long = known.climb.ensures.long ∙ old.long;
+    left = known.split_at-a-in-Dense.ensures.rest ∙ ap (drop k) old.left ∙ tables.next-line w (j + 1) k ∙ ap (λ j. drop ((j + 1) * k) w) (sym one);
+    done = ap₂ (λ z j. specs.added k z (specs.numbered j (drop j row)) w) new one ∙ sym (tables.one-more k known.loop-j.out w row j less) ∙ old.done;
+  }
+
+pub rows-impl-Rows-score-loop-c-preserved : goal.rows-impl-Rows-score-loop-c-preserved-goal
+rows-impl-Rows-score-loop-c-preserved known =
+  let k = known.len-k.result in let w = known.args.w.now in let row = known.row-row-in-Sparse.result.now in let c = known.loop-c.c in
+  let old = known.loop-c.invariant in let e = known.element-row.value in
+  let next : drop c row ≡ e ∷ drop (c + 1) row = tables.kept row c e known.element-row.is in
+  let one : known.c.result ≡ c + 1 = grind auto in
+  let start : known.at.result ≡ (e.0 + 1) * k = grind auto in
+  let line : known.index.result.now ≡ specs.line k w (e.0 + 1) =
+    known.index.ensures.value ∙ ap (λ a. drop a (take (a + k) w)) start ∙ tables.window w ((e.0 + 1) * k) k in
+  let value : known.float-in-Sparse.result ≡ numbers.number e.1 = grind auto in
+  let new : known.borrow-climb-in-Sparse.new ≡ steps.moved known.loop-c.out (numbers.number e.1) (specs.line k w (e.0 + 1)) k =
+    known.climb-in-Sparse.ensures.value ∙ ap (λ n. steps.moved known.loop-c.out known.float-in-Sparse.result known.index.result.now n) old.long
+      ∙ ap₂ (λ t by. steps.moved known.loop-c.out t by k) value line in
+  record {
+    long = known.climb-in-Sparse.ensures.long ∙ old.long;
+    done = ap₂ (λ z c. specs.added k z (drop c row) w) new one ∙ sym (ap (λ row. specs.added k known.loop-c.out row w) next) ∙ old.done;
+  }
+
+-- What the lengths of `w` and `out` say about one row of the table.
+pub rows-impl-Rows-score-split_at-d-requires : goal.rows-impl-Rows-score-split_at-d-requires-goal
+rows-impl-Rows-score-split_at-d-requires known =
+  let k = known.len-k.result in let w = known.args.w.now in let j = known.loop-row.j in
+  let ra = known.split_at-a.ensures.rest ∙ ap (drop k) known.loop-row.invariant.left ∙ tables.next-line w (j + 1) k in
+  let rb = known.split_at-b.ensures.rest ∙ ap (drop k) ra ∙ tables.next-line w (j + 1 + 1) k in
+  let rc : known.split_at-c.result.1.now ≡ drop ((j + 1 + 1 + 1 + 1) * k) w =
+    known.split_at-c.ensures.rest ∙ ap (drop k) rb ∙ tables.next-line w (j + 1 + 1 + 1) k in
+  let wide : length w ≡ (specs.width known.args.self.now + 1) * k = grind auto in
+  let less : j + 1 + 1 + 1 < specs.width known.args.self.now = grind auto in
+  let long = ap length rc in
+  let room = tables.room w (specs.width known.args.self.now) k (j + 1 + 1 + 1) wide less in
+  omega only (long, room)
+
+pub rows-impl-Rows-score-climb_four-requires-clause-paired : goal.rows-impl-Rows-score-climb_four-requires-clause-paired-goal
+rows-impl-Rows-score-climb_four-requires-clause-paired known =
+  let k = known.len-k.result in let w = known.args.w.now in let j = known.loop-row.j in let wide = specs.width known.args.self.now in
+  let out : k ≡ length known.loop-row.out = sym known.loop-row.invariant.long in
+  let ra = known.split_at-a.ensures.rest ∙ ap (drop k) known.loop-row.invariant.left ∙ tables.next-line w (j + 1) k in
+  let rb = known.split_at-b.ensures.rest ∙ ap (drop k) ra ∙ tables.next-line w (j + 1 + 1) k in
+  let rc = known.split_at-c.ensures.rest ∙ ap (drop k) rb ∙ tables.next-line w (j + 1 + 1 + 1) k in
+  let sized : length w ≡ (wide + 1) * k = grind auto in
+  let less : j + 1 + 1 + 1 < wide = grind auto in
+  tables.four-long (length known.loop-row.out) known.split_at-a.result.0 known.split_at-b.result.0 known.split_at-c.result.0 known.split_at-d.result.0
+    (ap length (known.split_at-a.ensures.front ∙ ap (take k) known.loop-row.invariant.left) ∙ tables.inside-line w wide k j sized (omega only less) ∙ out)
+    (ap length (known.split_at-b.ensures.front ∙ ap (take k) ra) ∙ tables.inside-line w wide k (j + 1) sized (omega only less) ∙ out)
+    (ap length (known.split_at-c.ensures.front ∙ ap (take k) rb) ∙ tables.inside-line w wide k (j + 1 + 1) sized (omega only less) ∙ out)
+    (ap length (known.split_at-d.ensures.front ∙ ap (take k) rc) ∙ tables.inside-line w wide k (j + 1 + 1 + 1) sized (omega only less) ∙ out)
+
+pub rows-impl-Rows-score-overflow_add-at : goal.rows-impl-Rows-score-overflow_add-at-goal
+rows-impl-Rows-score-overflow_add-at known =
+  let x = known.in-Sparse.field-0.now in
+  let less : known.element-row.value.0 < x.width =
+    tables.row-inside 0 x.width known.row-row-in-Sparse.result.now known.row-row-in-Sparse.ensures.clean known.loop-c.c known.element-row.value known.element-row.is in
+  let wide : length known.args.w.now ≡ (x.width + 1) * length known.args.out.old = grind auto in
+  let far = tables.lines-fit (x.width + 1) (length known.args.out.old) known.requires.some in let room = known.ranges.w-length in omega only (less, far, wide, room)
+
+pub rows-impl-Rows-score-overflow_mul-at : goal.rows-impl-Rows-score-overflow_mul-at-goal
+rows-impl-Rows-score-overflow_mul-at known =
+  let x = known.in-Sparse.field-0.now in let k = known.len-k.result in
+  let less : known.element-row.value.0 < x.width =
+    tables.row-inside 0 x.width known.row-row-in-Sparse.result.now known.row-row-in-Sparse.ensures.clean known.loop-c.c known.element-row.value known.element-row.is in
+  let wide : length known.args.w.now ≡ (x.width + 1) * k = grind auto in
+  let end = tables.fits (known.element-row.value.0 + 1) (x.width + 1) k (omega only less) in
+  let room = known.ranges.w-length in omega only (end, wide, room)
+
+pub rows-impl-Rows-score-overflow_add-at-in-Sparse : goal.rows-impl-Rows-score-overflow_add-at-in-Sparse-goal
+rows-impl-Rows-score-overflow_add-at-in-Sparse known =
+  let x = known.in-Sparse.field-0.now in let k = known.len-k.result in
+  let less : known.element-row.value.0 < x.width =
+    tables.row-inside 0 x.width known.row-row-in-Sparse.result.now known.row-row-in-Sparse.ensures.clean known.loop-c.c known.element-row.value known.element-row.is in
+  let wide : length known.args.w.now ≡ (x.width + 1) * k = grind auto in
+  let end = tables.fits (known.element-row.value.0 + 1) (x.width + 1) k (omega only less) in
+  let room = known.ranges.w-length in let start : known.at.result ≡ (known.element-row.value.0 + 1) * k = grind only known.at.is in omega only (end, wide, room, start)
+
+pub rows-impl-Rows-score-index-requires : goal.rows-impl-Rows-score-index-requires-goal
+rows-impl-Rows-score-index-requires known =
+  let x = known.in-Sparse.field-0.now in let k = known.len-k.result in
+  let less : known.element-row.value.0 < x.width =
+    tables.row-inside 0 x.width known.row-row-in-Sparse.result.now known.row-row-in-Sparse.ensures.clean known.loop-c.c known.element-row.value known.element-row.is in
+  let wide : length known.args.w.now ≡ (x.width + 1) * k = grind auto in
+  let end = tables.fits (known.element-row.value.0 + 1) (x.width + 1) k (omega only less) in
+  grind auto
+
+pub rows-impl-Rows-score-climb-in-Sparse-requires-clause-paired : goal.rows-impl-Rows-score-climb-in-Sparse-requires-clause-paired-goal
+rows-impl-Rows-score-climb-in-Sparse-requires-clause-paired known =
+  let x = known.in-Sparse.field-0.now in let k = known.len-k.result in let at = (known.element-row.value.0 + 1) * k in
+  let less : known.element-row.value.0 < x.width =
+    tables.row-inside 0 x.width known.row-row-in-Sparse.result.now known.row-row-in-Sparse.ensures.clean known.loop-c.c known.element-row.value known.element-row.is in
+  let wide : length known.args.w.now ≡ (x.width + 1) * k = grind auto in
+  let start : known.at.result ≡ at = grind auto in
+  ap length (known.index.ensures.value ∙ ap (λ a. drop a (take (a + k) known.args.w.now)) start ∙ tables.window known.args.w.now at k)
+    ∙ tables.line-long k known.args.w.now (known.element-row.value.0 + 1) (let end = tables.fits (known.element-row.value.0 + 1) (x.width + 1) k (omega only less) in omega only (end, wide))
+    ∙ sym known.loop-c.invariant.long
+
+pub rows-impl-Rows-spread-overflow_add-row : goal.rows-impl-Rows-spread-overflow_add-row-goal
+rows-impl-Rows-spread-overflow_add-row known =
+  let x = known.in-Sparse.field-0.now in
+  let less : known.element-row.value.0 < x.width =
+    tables.row-inside 0 x.width known.row-row-in-Sparse.result.now known.row-row-in-Sparse.ensures.clean known.loop-c.c known.element-row.value known.element-row.is in
+  let wide : length known.args.out.old ≡ (x.width + 1) * length known.args.t.now = grind auto in
+  let far = tables.lines-fit (x.width + 1) (length known.args.t.now) known.requires.some in let room = known.ranges.out-length in omega only (less, far, wide, room)
+
+pub rows-impl-Rows-spread-bump-in-Sparse-requires-clause-inside : goal.rows-impl-Rows-spread-bump-in-Sparse-requires-clause-inside-goal
+rows-impl-Rows-spread-bump-in-Sparse-requires-clause-inside known =
+  let x = known.in-Sparse.field-0.now in let k = length known.args.t.now in
+  let less : known.element-row.value.0 < x.width =
+    tables.row-inside 0 x.width known.row-row-in-Sparse.result.now known.row-row-in-Sparse.ensures.clean known.loop-c.c known.element-row.value known.element-row.is in
+  let wide : length known.loop-c.out ≡ (x.width + 1) * k = grind auto in
+  let end = tables.fits (known.element-row.value.0 + 1) (x.width + 1) k (omega only less) in
+  omega only (end, wide)
+
+-- ---- The loss of all rows
+
+pub softmax-impl-Objective-for-Softmax-loss-loop-i-preserved : goal.softmax-impl-Objective-for-Softmax-loss-loop-i-preserved-goal
+softmax-impl-Objective-for-Softmax-loss-loop-i-preserved known =
+  let me = known.args.self.now in let k = me.classes in let i = known.loop-i.i in let row = specs.entries me.rows i in
+  let place = get_or me.places.now i 0 in let weight = numbers.item me.weights i in
+  let next : known.i.result ≡ suc i = grind auto in
+  let w = known.args.w.now in let old = known.loop-i.invariant in let z = specs.scored k row w in
+  let losses = specs.losses me.rows k me.places.now me.weights me.alpha w in
+  let score : known.borrow-deref_mut.new ≡ z = grind (auto, old.long) in
+  let here : known.element-self-places.value ≡ place = grind (auto, get_elem?-eq-get_or) in
+  let own : known.element-value.value ≡ numbers.item z place = grind (auto, get_elem?-eq-get_or, here, score) in
+  let much : known.element-value-2.value ≡ weight = grind (auto, get_elem?-eq-get_or) in
+  let cost : known.share.result ≡ specs.log_sum z = grind (auto, score) in
+  record {
+    inside = grind auto;
+    long = grind (auto, old.long);
+    done = grind (auto, old.done, own, much, cost) ∙ ap losses (sym next);
+  }
+
+pub softmax-impl-Objective-for-Softmax-slope-loop-i-preserved : goal.softmax-impl-Objective-for-Softmax-slope-loop-i-preserved-goal
+softmax-impl-Objective-for-Softmax-slope-loop-i-preserved known =
+  let me = known.args.self.now in let k = me.classes in let i = known.loop-i.i in let row = specs.entries me.rows i in
+  let place = get_or me.places.now i 0 in let weight = numbers.item me.weights i in
+  let next : known.i.result ≡ suc i = grind auto in
+  let w = known.args.w.now in let old = known.loop-i.invariant in let z = specs.scored k row w in
+  let slopes = specs.slopes me.rows k me.places.now me.weights me.alpha w in
+  let curves = specs.curves me.rows k me.places.now me.weights me.alpha w in
+  let score : known.borrow-deref_mut.new ≡ z = grind (auto, old.long) in
+  let share : known.borrow-deref_mut-2.new ≡ specs.shares z = grind (auto, score) in
+  let wide : length (specs.shares z) ≡ k = grind (auto, old.long, share) in
+  let here : known.element-self-places.value ≡ place = grind (auto, get_elem?-eq-get_or) in
+  let much : known.element-value.value ≡ weight = grind (auto, get_elem?-eq-get_or) in
+  let aim : known.borrow-deref_mut-3.new ≡ specs.aimed (specs.shares z) weight place k =
+    sym known.deref_mut-3.ensures.after ∙ known.aim.ensures.value
+      ∙ ap (λ l. specs.aimed l known.element-value.value known.element-self-places.value (length l)) (known.deref_mut-3.ensures.before ∙ share)
+      ∙ ap₂ (λ m p. specs.aimed (specs.shares z) m p (length (specs.shares z))) much here ∙ ap (specs.aimed (specs.shares z) weight place) wide in
+  let kept : known.borrow-extend_from_slice.new ≡ known.loop-i.curve ++ specs.shares z =
+    (let ext = known.extend_from_slice.ensures.value in
+      ext.2 ∙ ap (λ more. known.loop-i.curve ++ more) (equal_clones known.deref.result.now ext.0 ext.1 ∙ known.deref.ensures.value ∙ share)) in
+  let out : known.borrow-deref_mut-4.new ≡ specs.spread k false known.loop-i.out row (specs.aimed (specs.shares z) weight place k) =
+    sym known.deref_mut-4.ensures.after ∙ known.spread.ensures.value
+      ∙ ap₂ (λ t o. specs.spread (length t) false o row t) (known.deref-3.ensures.value ∙ aim) known.deref_mut-4.ensures.before
+      ∙ ap (λ n. specs.spread n false known.loop-i.out row (specs.aimed (specs.shares z) weight place k)) (tables.aimed-long (specs.shares z) weight place k) in
+  record {
+    inside = grind auto;
+    long = grind (auto, old.long);
+    wide = grind (auto, old.wide);
+    tall = ap length kept ∙ length-append known.loop-i.curve (specs.shares z) ∙ tables.taller i next old.tall wide;
+    done = out ∙ ap (λ o. specs.spread k false o row (specs.aimed (specs.shares z) weight place k)) old.done ∙ ap slopes (sym next);
+    curved = kept ∙ ap (λ c. c ++ specs.shares z) old.curved ∙ ap curves (sym next);
+  }
+
+pub softmax-impl-Objective-for-Softmax-bend-loop-i-preserved : goal.softmax-impl-Objective-for-Softmax-bend-loop-i-preserved-goal
+softmax-impl-Objective-for-Softmax-bend-loop-i-preserved known =
+  let me = known.args.self.now in let k = me.classes in let i = known.loop-i.i in let row = specs.entries me.rows i in
+  let place = get_or me.places.now i 0 in let weight = numbers.item me.weights i in
+  let next : known.i.result ≡ suc i = grind auto in
+  let p = known.args.p.now in let curve = known.args.curve.now in let old = known.loop-i.invariant in let z = specs.scored k row p in
+  let bent = specs.bent me.rows k me.places.now me.weights me.alpha curve p in
+  let shares = specs.line k curve i in
+  let part : known.split_at-shares.result.0.now ≡ shares = known.split_at-shares.ensures.front ∙ ap (take k) old.left in
+  let score : known.borrow-deref_mut.new ≡ z = grind (auto, old.long) in
+  let much : known.element-value.value ≡ weight = grind (auto, get_elem?-eq-get_or) in
+  let turn : known.borrow-deref_mut-2.new ≡ specs.turned z weight shares k = grind (auto, score, much, part, old.long) in
+  let out : known.borrow-deref_mut-3.new ≡ specs.spread k false known.loop-i.out row (specs.turned z weight shares k) = grind (auto, turn) in
+  record {
+    inside = grind auto;
+    long = grind (auto, old.long);
+    wide = grind (auto, old.wide);
+    left = known.split_at-shares.ensures.rest ∙ ap (drop k) old.left ∙ tables.next-line curve i k ∙ ap (λ i. drop (i * k) curve) (let it : i + 1 ≡ known.i.result = grind auto in it);
+    done = out ∙ ap (λ o. specs.spread k false o row (specs.turned z weight shares k)) old.done ∙ ap bent (sym next);
+  }
+
+pub softmax-impl-Objective-for-Softmax-diagonal-loop-i-preserved : goal.softmax-impl-Objective-for-Softmax-diagonal-loop-i-preserved-goal
+softmax-impl-Objective-for-Softmax-diagonal-loop-i-preserved known =
+  let me = known.args.self.now in let k = me.classes in let i = known.loop-i.i in let row = specs.entries me.rows i in
+  let place = get_or me.places.now i 0 in let weight = numbers.item me.weights i in
+  let next : known.i.result ≡ suc i = grind auto in
+  let curve = known.args.curve.now in let old = known.loop-i.invariant in
+  let diagonals = specs.diagonals me.rows k me.places.now me.weights me.alpha curve in
+  let shares = specs.line k curve i in
+  let part : known.split_at-shares.result.0.now ≡ shares = known.split_at-shares.ensures.front ∙ ap (take k) old.left in
+  let much : known.element-value.value ≡ weight = grind (auto, get_elem?-eq-get_or) in
+  let less : i < specs.height me.rows = grind auto in
+  let sized : length curve ≡ specs.height me.rows * k = grind auto in
+  let wide : length shares ≡ k = tables.line-long k curve i (let end = tables.fits i (specs.height me.rows) k less in omega only (end, sized)) in
+  let lean : known.lean.result ≡ specs.leaned weight shares k = grind (auto, much, part, wide) in
+  let out : known.borrow-deref_mut.new ≡ specs.spread k true known.loop-i.out row (specs.leaned weight shares k) = grind (auto, lean) in
+  record {
+    inside = grind auto;
+    wide = grind (auto, old.wide);
+    left = known.split_at-shares.ensures.rest ∙ ap (drop k) old.left ∙ tables.next-line curve i k ∙ ap (λ i. drop (i * k) curve) (let it : i + 1 ≡ known.i.result = grind auto in it);
+    done = out ∙ ap (λ o. specs.spread k true o row (specs.leaned weight shares k)) old.done ∙ ap diagonals (sym next);
+  }
+
+pub softmax-impl-Objective-for-Softmax-settle-loop-j-preserved : goal.softmax-impl-Objective-for-Softmax-settle-loop-j-preserved-goal
+softmax-impl-Objective-for-Softmax-settle-loop-j-preserved known =
+  let me = known.args.self.now in let k = me.classes in let j = known.loop-j.j in let wide = specs.width me.rows in
+  let old = known.loop-j.invariant in let now = known.loop-j.out in let at = j * k in
+  let next : known.j.result ≡ suc j = grind auto in
+  let less : j < wide + 1 = grind auto in
+  let start : known.at.result ≡ at = grind auto in
+  let mine : known.deref_mut.result.old ≡ now = grind auto in
+  let part : known.index.result.old ≡ specs.line k now j =
+    known.index.ensures.value.0 ∙ ap₂ (λ a now. drop a (take (a + k) now)) start mine ∙ tables.window now at k in
+  let long : length known.index.result.old ≡ k =
+    ap length part ∙ tables.line-long k now j (let end = tables.fits j (wide + 1) k less in let all = old.wide in omega only (end, all)) in
+  let block : known.index.result.new ≡ specs.leveled (specs.line k now j) k =
+    known.end-value ∙ known.level.ensures.value ∙ ap₂ specs.leveled part long in
+  let whole : known.borrow-deref_mut.new ≡ specs.written k now j (specs.leveled (specs.line k now j) k) =
+    sym known.deref_mut.ensures.after ∙ known.index.ensures.value.1
+      ∙ ap₂ (λ a now. (take a (take (a + k) now) ++ known.index.result.new) ++ drop (a + k) now) start mine
+      ∙ ap₂ (λ l new. (l ++ new) ++ drop (at + k) now) (tables.short now at k) block in
+  let settled = specs.settled me.rows k me.places.now me.weights me.alpha known.args.step in
+  record {
+    inside = grind auto;
+    wide = grind (auto, old.wide);
+    done = whole ∙ ap (λ o. specs.written k o j (specs.leveled (specs.line k o j) k)) old.done ∙ ap settled (sym next);
+  }
+
+-- ---- Weights of rows
+
+pub weighing-weight_of-loop-i-preserved : goal.weighing-weight_of-loop-i-preserved-goal
+weighing-weight_of-loop-i-preserved known =
+  let i = known.loop-i.i in let places = known.args.places.now in let sample = known.args.sample.now in let class = known.args.class in
+  let so-far = specs.weight_of places sample class in
+  let more = add binary64 (so-far i) (numbers.number (numbers.item sample i)) in
+  let next : suc i ≡ known.i.result = grind auto in
+  let old = known.loop-i.invariant.done in
+  let counts : known.match-class.counts ≡ specs.counts class (get_or places i 0) = elim known.match-class.branch [
+    | inl some ↦ some.counts-is ∙ some.counts.is
+        ∙ ap (λ p. eqb p some.in-Some.field-0) (tables.found-place places i some.element-places.value some.element-places.is)
+        ∙ sym (ap (λ class. specs.counts class (get_or places i 0)) some.in-Some.is)
+    | inr none ↦ none.counts-is ∙ sym (ap (λ class. specs.counts class (get_or places i 0)) none.in-None.is)
+  ] in
+  record {
+    inside = grind auto;
+    done = elim known.if-counts.branch [
+      | inl way ↦ way.total-is ∙ way.total.is
+          ∙ ap₂ (add binary64) old (way.float.ensures.value ∙ ap numbers.number (tables.found-cell sample i way.element-sample.value way.element-sample.is))
+          ∙ ap (λ b. cond b more (so-far i)) (sym (sym counts ∙ way.if-counts.is)) ∙ ap so-far next
+      | inr way ↦ way.total-is ∙ old ∙ ap (λ b. cond b more (so-far i)) (sym (sym counts ∙ way.if-counts.is)) ∙ ap so-far next
+    ];
+  }
+
+joined-short : (each : ℕ → Option Float) (c : ℕ) → each c ≡ None → specs.gathered each (suc c) ≡ None
+joined-short each c is = ap (specs.joined (specs.gathered each c)) is ∙ short (specs.gathered each c)
+  where
+    short : (all : Option (List Float)) → specs.joined all None ≡ None
+    short None = refl
+    short (Some all) = refl
+
+-- One missing value anywhere leaves no list.
+missing : (each : ℕ → Option Float) (c more : ℕ) → each c ≡ None → specs.gathered each (suc c + more) ≡ None
+missing each c zero is = ap (specs.gathered each) (let it : suc c + 0 ≡ suc c = omega in it) ∙ joined-short each c is
+missing each c (suc more) is =
+  ap (specs.gathered each) (let it : suc c + suc more ≡ suc (suc c + more) = omega in it) ∙ ap (λ all. specs.joined all (each (suc c + more))) (missing each c more is)
+
+pub missing-by : (each : ℕ → Option Float) (c n : ℕ) → c < n → each c ≡ None → specs.gathered each n ≡ None
+missing-by each c n less is = ap (specs.gathered each) (let it : n ≡ suc c + (n - suc c) = omega only less in it) ∙ missing each c (n - suc c) is
+
+pub weighing-row_weights-returns-in_err-factor : goal.weighing-row_weights-returns-in_err-factor-goal
+weighing-row_weights-returns-in_err-factor known =
+  let k = known.args.k in let weights = known.args.weights.now in let places = known.args.places.now in let sample = known.args.sample.now in
+  let fits : specs.fixed_fits weights k ≡ true = elim known.after-match-weights.branch [
+    | inl own ↦ ap (λ w. specs.fixed_fits w k) own.in-Fixed.is ∙ (let long = own.len.ensures.value in let same = own.if-len-k.is in grind only (long, same))
+    | inr rest ↦ elim rest.in_default.is [
+        | inl it ↦ ap (λ w. specs.fixed_fits w k) it.is
+        | inr it ↦ ap (λ w. specs.fixed_fits w k) it.is
+      ]
+  ] in
+  let each = specs.factor weights places sample k known.weight_of-total.result in
+  let gone : specs.gathered each k ≡ None =
+    missing-by each known.loop-c.c k (grind auto) (sym known.factor.ensures.value ∙ known.in_err-factor.is) in
+  let total : known.weight_of-total.result ≡ specs.weight_of places sample None (length sample) = known.weight_of-total.ensures.value in
+  let gone' = ap (λ total. specs.gathered (specs.factor weights places sample k total) k) (sym total) ∙ gone in
+  sym (ap (λ b. cond b (specs.all_rows places sample (specs.gathered (specs.factor weights places sample k (specs.weight_of places sample None (length sample))) k)) None) fits
+    ∙ ap (specs.all_rows places sample) gone')
+
+pub weighing-row_weights-returns-in_err-row_weight : goal.weighing-row_weights-returns-in_err-row_weight-goal
+weighing-row_weights-returns-in_err-row_weight known =
+  let k = known.args.k in let weights = known.args.weights.now in let places = known.args.places.now in let sample = known.args.sample.now in
+  let fits : specs.fixed_fits weights k ≡ true = elim known.after-match-weights.branch [
+    | inl own ↦ ap (λ w. specs.fixed_fits w k) own.in-Fixed.is ∙ (let long = own.len.ensures.value in let same = own.if-len-k.is in grind only (long, same))
+    | inr rest ↦ elim rest.in_default.is [
+        | inl it ↦ ap (λ w. specs.fixed_fits w k) it.is
+        | inr it ↦ ap (λ w. specs.fixed_fits w k) it.is
+      ]
+  ] in
+  let i = known.loop-i.i in let factors = known.loop-c.factors in
+  let done : known.loop-c.c ≡ k = grind auto in
+  let total : known.weight_of-total.result ≡ specs.weight_of places sample None (length sample) = known.weight_of-total.ensures.value in
+  let all : specs.gathered (specs.factor weights places sample k (specs.weight_of places sample None (length sample))) k ≡ Some factors =
+    sym (ap₂ (λ total c. specs.gathered (specs.factor weights places sample k total) c) total done) ∙ known.loop-c.invariant.done in
+  let place = tables.found-place places i known.element-places.value known.element-places.is in
+  let one : specs.row_weight (numbers.item sample i) (numbers.item factors (get_or places i 0)) ≡ None =
+    sym (known.row_weight.ensures.value ∙ ap₂ specs.row_weight (tables.found-cell sample i known.element-sample.value known.element-sample.is)
+      (tables.found-cell factors known.element-places.value known.element-value.value (ap (λ l. get_elem? l known.element-places.value) (sym known.deref.ensures.value) ∙ known.element-value.is) ∙ ap (numbers.item factors) place)) ∙ known.in_err-row_weight.is in
+  sym (ap (λ b. cond b (specs.all_rows places sample (specs.gathered (specs.factor weights places sample k (specs.weight_of places sample None (length sample))) k)) None) fits
+    ∙ ap (specs.all_rows places sample) all ∙ missing-by _ i (length sample) (grind auto) one)
+
+-- ---- Models
+
+numbers-snoc : (out : List Float) (x : Float) → specs.numbers_of (out ++ [ x ]) ≡ specs.numbers_of out ++ [ numbers.number x ]
+numbers-snoc [] x = refl
+numbers-snoc (y ∷ out) x = ap (λ more. numbers.number y ∷ more) (numbers-snoc out x)
+
+clean-snoc : (out : List Float) (x : Float) → faults.finite_fault out ≡ None → is_finite x ≡ true → faults.finite_fault (out ++ [ x ]) ≡ None
+clean-snoc [] x clean is = grind only is
+clean-snoc (y ∷ out) x clean is = let more = clean-snoc out x (grind only clean) is in grind only (clean, more)
+
+pub finished-loop-j-preserved : goal.finished-loop-j-preserved-goal
+finished-loop-j-preserved known =
+  let w = known.args.w.now in let j = known.loop-j.j in let out = known.loop-j.out in let x = known.plain-value.result in
+  let less : j < length w = grind auto in
+  let next : j + 1 ≡ known.j.result = grind auto in
+  let value : numbers.number x ≡ numbers.item w j = known.plain-value.ensures.value ∙ tables.found-cell w j known.element-w.value known.element-w.is in
+  let fine : is_finite x ≡ true = sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is in
+  let ahead = tables.ahead w j less in
+  let pushed : known.borrow-push.new ≡ out ++ [ x ] = grind auto in
+  record {
+    inside = grind auto;
+    done = ap (λ out. specs.numbers_of out ++ drop known.j.result w) pushed
+      ∙ ap₂ (λ l n. l ++ drop n w) (numbers-snoc out x) (sym next)
+      ∙ append_assoc (specs.numbers_of out) [ numbers.number x ] (drop (j + 1) w)
+      ∙ ap (λ v. specs.numbers_of out ++ (v ∷ drop (j + 1) w)) value ∙ ap (λ l. specs.numbers_of out ++ l) (sym ahead) ∙ known.loop-j.invariant.done;
+    clean = ap faults.finite_fault pushed ∙ clean-snoc out x known.loop-j.invariant.clean fine;
+    ahead = ap (λ n. faults.finite_fault (drop n w)) (sym next)
+      ∙ (let same = sym (number-finite x) ∙ ap is_finite value in grind only (same, fine, ahead)) ∙ known.loop-j.invariant.ahead;
+  }
+
+pub pour-loop-j-preserved : goal.pour-loop-j-preserved-goal
+pour-loop-j-preserved known =
+  let w = known.args.values.now in let j = known.loop-j.j in let out = known.loop-j.out in let x = known.plain.result in
+  let less : j < length w = grind auto in
+  let next : j + 1 ≡ known.j.result = grind auto in
+  let value : numbers.number x ≡ numbers.item w j = known.plain.ensures.value ∙ tables.found-cell w j known.element-values.value known.element-values.is in
+  let pushed : known.borrow-push.new ≡ out ++ [ x ] = grind auto in
+  record {
+    inside = grind auto;
+    long = grind (auto, length-append);
+    done = ap (λ out. specs.numbers_of out ++ drop known.j.result w) pushed
+      ∙ ap₂ (λ l n. l ++ drop n w) (numbers-snoc out x) (sym next)
+      ∙ append_assoc (specs.numbers_of out) [ numbers.number x ] (drop (j + 1) w)
+      ∙ ap (λ v. specs.numbers_of out ++ (v ∷ drop (j + 1) w)) value ∙ ap (λ l. specs.numbers_of out ++ l) (sym (tables.ahead w j less)) ∙ known.loop-j.invariant.done;
+  }
+
+pub impl-MultinomialLogistic-fit_rows-row_weights-weights-requires-clause-placed : goal.impl-MultinomialLogistic-fit_rows-row_weights-weights-requires-clause-placed-goal
+impl-MultinomialLogistic-fit_rows-row_weights-weights-requires-clause-placed known i less =
+  let classes = known.encode-classes.result.0 in let places = known.encode-classes.result.1 in
+  let same : known.deref.result.now ≡ places = known.deref.ensures.value in
+  ap< same (fitting.placed classes places known.args.y.now known.encode-classes.ensures.decodes i (let long = ap length same in omega only (long, less))) (grind auto)
+  where
+    ap< : {a b c : List ℕ} {i k : ℕ} → a ≡ b → get_or b i 0 < length c → length c ≡ k → get_or a i 0 < k
+    ap< {a} {b} {c} {i} {k} same less long = let it = ap (λ l. get_or l i 0) same in omega only (it, less, long)
+
+pub impl-MultinomialLogistic-fit_rows-invariant_of-problem : goal.impl-MultinomialLogistic-fit_rows-invariant_of-problem-goal
+impl-MultinomialLogistic-fit_rows-invariant_of-problem known =
+  let classes = known.encode-classes.result.0 in let places = known.encode-classes.result.1 in
+  let same : known.deref-2.result.now ≡ places = known.deref-2.ensures.value in
+  let tall : specs.height known.args.rows ≡ length known.args.y.now = fitting.fit-height known.args.rows (length known.args.y.now) (grind auto) in
+  let k : known.len-k.result ≡ length classes = grind auto in
+  record {
+    some = grind auto;
+    placed = subst (λ l. (length l ≡ specs.height known.args.rows) × ((i : ℕ) → i < length l → get_or l i 0 < known.len-k.result)) (sym same)
+      (known.encode-classes.ensures.decodes.0 ∙ sym tall,
+       λ i less. let it = fitting.placed classes places known.args.y.now known.encode-classes.ensures.decodes i less in omega only (it, k));
+    weighed = grind (auto, tall);
+    small = fitting.small known.args.rows known.len-k.result (grind auto);
+  }
+
+pub impl-MultinomialLogistic-fit_rows-invariant_of-result : goal.impl-MultinomialLogistic-fit_rows-invariant_of-result-goal
+impl-MultinomialLogistic-fit_rows-invariant_of-result known =
+  let it = known.in_ok-weights-2.field-0 in
+  let told = known.finished-weights.ensures.told in let is = known.in_ok-weights-2.is in
+  let same : specs.numbers_of it ≡ known.deref-3.result.now = grind only (told, is) in
+  let size : length known.in_ok-weights.field-0.weights ≡ (specs.width known.args.rows + 1) * known.len-k.result = grind auto in
+  record {
+    many = grind auto;
+    ascending = known.encode-classes.ensures.ascending;
+    sized = sym (fitting.numbers-long it) ∙ ap length same ∙ ap length known.deref-3.ensures.value ∙ size
+      ∙ ap₂ (λ m n. (m + 1) * n) (sym known.width.ensures.value) known.len-k.ensures.value;
+    finite = grind only (told, is);
+  }
+
+pub impl-MultinomialLogisticModel-from_parts-invariant_of-result : goal.impl-MultinomialLogisticModel-from_parts-invariant_of-result-goal
+impl-MultinomialLogisticModel-from_parts-invariant_of-result known =
+  let a = known.args.intercepts.now in let b = known.args.coefficients.now in let k = known.len-k.result in
+  let whole : known.borrow-extend_from_slice.new ≡ a ++ b = grind (auto, with_exact_clones) in
+  let left : length b % k ≡ 0 = grind auto in
+  let some : 0 < k = grind auto in
+  let lines : known.width.result ≡ length b / k = grind auto in
+  let long : length b ≡ known.width.result * k = fitting.divides (length b) k known.width.result some lines left in
+  record {
+    many = grind auto;
+    ascending = fitting.rising-ascending known.args.classes (grind auto);
+    sized = ap length whole ∙ length-append a b ∙ (let first : length a ≡ k = grind auto in let same : k ≡ length known.args.classes = grind auto in
+      ap₂ (λ m n. m + n) first long ∙ (let it : k + known.width.result * k ≡ (known.width.result + 1) * k = omega in it) ∙ ap (λ k. (known.width.result + 1) * k) same);
+    finite = ap faults.finite_fault whole ∙ fitting.finite-append a b (grind auto) (grind auto);
+  }
+
+-- A sound row is no fault.
+pub impl-MultinomialLogisticModel-label_rows-loop-i-preserved : goal.impl-MultinomialLogisticModel-label_rows-loop-i-preserved-goal
+impl-MultinomialLogisticModel-label_rows-loop-i-preserved known =
+  let me = known.args.self.now in let rows = known.args.rows in let i = known.loop-i.i in let old = known.loop-i.invariant in
+  let k = length me.classes in let z = specs.model_scores me rows i in
+  let step : known.i.result ≡ i + 1 = grind auto in
+  let score : known.borrow-deref_mut.new ≡ z = grind (auto, old.wide) in
+  let fine : steps.sound z ≡ true = grind (auto, score) in
+  let long : length z ≡ k = grind (auto, score, old.wide) in
+  let label : known.element-value.value ≡ specs.label me rows i = grind (auto, get_elem?-eq-get_or, score, long) in
+  let pushed : known.borrow-push.new ≡ known.loop-i.out ++ [ specs.label me rows i ] = grind (auto, label) in
+  record {
+    inside = grind auto;
+    wide = grind (auto, old.wide);
+    long = grind (auto, length-append, old.long);
+    clean = tables.each-next (λ j. steps.sound (specs.model_scores me rows j) ≡ true) i known.i.result step old.clean fine;
+    done = fitting.answers-as (specs.label me rows) pushed (fitting.answers-next (specs.label me rows) known.loop-i.out i known.i.result old.long step old.done);
+  }
+
+pub impl-MultinomialLogisticModel-label_rows-returns-then-not-sound-clause-told : goal.impl-MultinomialLogisticModel-label_rows-returns-then-not-sound-clause-told-goal
+impl-MultinomialLogisticModel-label_rows-returns-then-not-sound-clause-told known =
+  let me = known.args.self.now in let rows = known.args.rows in let i = known.loop-i.i in let old = known.loop-i.invariant in
+  let score : known.borrow-deref_mut.new ≡ specs.model_scores me rows i = grind (auto, old.wide) in
+  let bad : steps.sound (specs.model_scores me rows i) ≡ false = grind (auto, score) in
+  let width : specs.width_fault me.width rows ≡ None = grind auto in
+  ap (λ first. or_next first (faults.first_fault (specs.score_fault me rows) 0 (specs.height rows))) width
+    ∙ one-broken (specs.score_fault me rows) NonFinite (specs.height rows) i (grind auto) (λ j less. ap (λ b. faults.needs b NonFinite) (old.clean j less))
+        (ap (λ b. faults.needs b NonFinite) bad)
+
+pub impl-MultinomialLogisticModel-label_rows-returns-clause-told : goal.impl-MultinomialLogisticModel-label_rows-returns-clause-told-goal
+impl-MultinomialLogisticModel-label_rows-returns-clause-told known =
+  let me = known.args.self.now in let rows = known.args.rows in let i = known.loop-i.i in let old = known.loop-i.invariant in
+  let width : specs.width_fault me.width rows ≡ None = grind auto in
+  ap (λ first. or_next first (faults.first_fault (specs.score_fault me rows) 0 (specs.height rows))) width
+    ∙ all-clean (specs.score_fault me rows) (specs.height rows) i (grind auto) (λ j less. ap (λ b. faults.needs b NonFinite) (old.clean j less))
+
+pub impl-MultinomialLogisticModel-proba_rows-returns-then-not-sound-clause-told : goal.impl-MultinomialLogisticModel-proba_rows-returns-then-not-sound-clause-told-goal
+impl-MultinomialLogisticModel-proba_rows-returns-then-not-sound-clause-told known =
+  let me = known.args.self.now in let rows = known.args.rows in let i = known.loop-i.i in let old = known.loop-i.invariant in
+  let k = length me.classes in
+  let score : known.borrow-deref_mut.new ≡ specs.model_scores me rows i = grind (auto, old.wide) in
+  let bad : steps.sound (specs.model_scores me rows i) ≡ false = grind (auto, score) in
+  let width : specs.width_fault me.width rows ≡ None = grind auto in
+  let small : ltb (specs.height rows * k) (2 ^ 64) ≡ true = grind auto in
+  let after = faults.new_fault (specs.height rows) k (specs.probabilities me rows (specs.height rows)) in
+  let tail : Option Error → Option Error = λ first. or_next first after in
+  ap (λ first. or_next first (or_next (faults.needs (ltb (specs.height rows * k) (2 ^ 64)) Shape) (tail (faults.first_fault (specs.score_fault me rows) 0 (specs.height rows))))) width
+    ∙ ap (λ b. or_next (faults.needs b Shape) (tail (faults.first_fault (specs.score_fault me rows) 0 (specs.height rows)))) small
+    ∙ ap tail (one-broken (specs.score_fault me rows) NonFinite (specs.height rows) i (grind auto) (λ j less. ap (λ b. faults.needs b NonFinite) (old.clean j less))
+        (ap (λ b. faults.needs b NonFinite) bad))
+
+pub impl-MultinomialLogisticModel-proba_rows-returns-clause-told : goal.impl-MultinomialLogisticModel-proba_rows-returns-clause-told-goal
+impl-MultinomialLogisticModel-proba_rows-returns-clause-told known =
+  let me = known.args.self.now in let rows = known.args.rows in let i = known.loop-i.i in let old = known.loop-i.invariant in
+  let k = length me.classes in let h = specs.height rows in
+  let width : specs.width_fault me.width rows ≡ None = grind auto in
+  let small : ltb (h * k) (2 ^ 64) ≡ true = grind auto in
+  let done : i ≡ h = grind auto in
+  let last : faults.new_fault h k (specs.probabilities me rows h) ≡ faults.new_fault h k known.loop-i.out =
+    ap (faults.new_fault h k) (sym (old.done ∙ ap (specs.probabilities me rows) done)) ∙ fitting.numbers-new h k known.loop-i.out in
+  let sound : faults.first_fault (specs.score_fault me rows) 0 h ≡ None =
+    all-clean (specs.score_fault me rows) h i (grind auto) (λ j less. ap (λ b. faults.needs b NonFinite) (old.clean j less)) in
+  let whole : specs.proba_fault me rows ≡ faults.new_fault h k known.loop-i.out =
+    ap (λ first. or_next first (or_next (faults.needs (ltb (h * k) (2 ^ 64)) Shape)
+          (or_next (faults.first_fault (specs.score_fault me rows) 0 h) (faults.new_fault h k (specs.probabilities me rows h))))) width
+      ∙ ap (λ b. or_next (faults.needs b Shape) (or_next (faults.first_fault (specs.score_fault me rows) 0 h) (faults.new_fault h k (specs.probabilities me rows h)))) small
+      ∙ ap₂ or_next sound last in
+  fitting.told-as (ap₂ (λ h k. faults.new_fault h k known.loop-i.out) (known.height-3.ensures.value) (known.len-k.ensures.value) ∙ sym whole) known.new.ensures.told

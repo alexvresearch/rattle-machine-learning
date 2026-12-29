@@ -1,0 +1,157 @@
+//! Feature rows, dense or sparse, times a table of weights.
+
+use newton_steps::{Float, float};
+use tables::{Matrix, SparseRows};
+
+ghost { use Rattle.newton_steps.specs as steps };
+ghost { use Rattle.joint_models.specs as specs };
+ghost { from Prim.Native.Nat use ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+
+// Weights come in rows of one number per class. Row 0 holds the intercepts,
+// and row `j + 1` belongs to feature `j`.
+
+#[derive(Clone, Copy, Drop)]
+pub enum Rows<'a> {
+    Dense(&'a Matrix),
+    Sparse(&'a SparseRows),
+}
+
+/// Add `t` times `by`, place by place.
+#[inline]
+fn climb(out: &mut [Float], t: Float, by: &[Float])
+    requires paired { length by.now ≡ length out.old }
+    ensures { out.new ≡ steps.moved out.old t by.now (length out.old) }
+    ensures long { length out.new ≡ length out.old }
+{
+    let mut c = 0usize;
+    while c < out.len() {
+        out[c] = out[c] + t * by[c];
+        c += 1;
+    }
+}
+
+/// Four such steps in one pass, which saves reading and writing `out`.
+#[inline]
+fn climb_four(out: &mut [Float], t: [Float; 4], by: [&[Float]; 4])
+    requires paired { specs.FourLong (length out.old) by }
+    ensures { out.new ≡ specs.four_moved out.old t by (length out.old) }
+    ensures long { length out.new ≡ length out.old }
+{
+    let [ta, tb, tc, td] = t;
+    let [a, b, c, d] = by;
+    let mut i = 0usize;
+    while i < out.len() {
+        out[i] = (((out[i] + ta * a[i]) + tb * b[i]) + tc * c[i]) + td * d[i];
+        i += 1;
+    }
+}
+
+/// Add `t` times `by` to row `j` of the table.
+#[inline]
+fn bump(out: &mut [Float], j: usize, t: Float, by: &[Float])
+    requires inside { j * length by.now + length by.now ≤ length out.old }
+    ensures { out.new ≡ specs.bumped (length by.now) out.old j t by.now }
+    ensures long { length out.new ≡ length out.old }
+{
+    let at = j * by.len();
+    climb(&mut out[at..at + by.len()], t, by);
+}
+
+impl Rows<'_> {
+    pub fn height(&self) -> usize
+        ensures { result ≡ specs.height self.now }
+    {
+        match self { Rows::Dense(x) => x.rows(), Rows::Sparse(x) => x.rows() }
+    }
+
+    pub fn width(&self) -> usize
+        ensures { result ≡ specs.width self.now }
+    {
+        match self { Rows::Dense(x) => x.cols(), Rows::Sparse(x) => x.cols() }
+    }
+
+    /// One score per class for row `i`, written to `out`.
+    pub fn score(&self, i: usize, w: &[Float], out: &mut [Float])
+        requires inside { i < specs.height self.now }
+        requires sized { length w.now ≡ (specs.width self.now + 1) * length out.old }
+        requires some { 0 < length out.old }
+        ensures { out.new ≡ specs.scored (length out.old) (specs.entries self.now i) w.now }
+        ensures long { length out.new ≡ length out.old }
+    {
+        let k = out.len();
+        let (first, more) = w.split_at(k);
+        out.copy_from_slice(first);
+        match self {
+            Rows::Dense(x) => {
+                let row = x.row(i);
+                let mut rest = more;
+                let mut j = 0usize;
+                while row.len() - j >= 4 {
+                    let (a, after) = rest.split_at(k);
+                    let (b, after) = after.split_at(k);
+                    let (c, after) = after.split_at(k);
+                    let (d, after) = after.split_at(k);
+                    let t = [float(row[j]), float(row[j + 1]), float(row[j + 2]), float(row[j + 3])];
+                    climb_four(out, t, [a, b, c, d]);
+                    rest = after;
+                    j += 4;
+                }
+                while j < row.len() {
+                    let (a, after) = rest.split_at(k);
+                    climb(out, float(row[j]), a);
+                    rest = after;
+                    j += 1;
+                }
+            }
+            Rows::Sparse(x) => {
+                let row = x.row(i);
+                let mut c = 0usize;
+                while c < row.len() {
+                    let at = (row[c].0 + 1) * k;
+                    climb(out, float(row[c].1), &w[at..at + k]);
+                    c += 1;
+                }
+            }
+        }
+    }
+
+    /// Add each feature of row `i` times `t`, and `t` itself for the intercepts.
+    /// With `squared`, each feature is squared first.
+    pub fn spread(&self, i: usize, t: &[Float], out: &mut [Float], squared: bool)
+        requires inside { i < specs.height self.now }
+        requires sized { length out.old ≡ (specs.width self.now + 1) * length t.now }
+        requires some { 0 < length t.now }
+        ensures { out.new ≡ specs.spread (length t.now) squared out.old (specs.entries self.now i) t.now }
+        ensures long { length out.new ≡ length out.old }
+    {
+        bump(out, 0, float(1.0), t);
+        match self {
+            Rows::Dense(x) => {
+                let row = x.row(i);
+                let mut j = 0usize;
+                while j < row.len() {
+                    bump(out, j + 1, powered(squared, row[j]), t);
+                    j += 1;
+                }
+            }
+            Rows::Sparse(x) => {
+                let row = x.row(i);
+                let mut c = 0usize;
+                while c < row.len() {
+                    bump(out, row[c].0 + 1, powered(squared, row[c].1), t);
+                    c += 1;
+                }
+            }
+        }
+    }
+}
+
+#[inline]
+fn powered(squared: bool, value: f64) -> Float
+    ensures { result ≡ specs.powered squared value }
+{
+    let it = float(value);
+    if squared { it * it } else { it }
+}

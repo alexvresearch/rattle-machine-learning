@@ -5,8 +5,10 @@ counting holdout
 numeric
 tables counting
 wire tables
+newton_steps numeric,tables
 scaling counting,numeric,tables
 linear_models counting,numeric,tables,wire,matrices,squares
+joint_models counting,newton_steps,numeric,tables,wire
 reductions numeric,scaling,tables,matrices,spectra
 scores counting,numeric,tables
 neighbor_models counting,numeric,tables,wire

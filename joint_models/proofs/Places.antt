@@ -1,0 +1,43 @@
+-- Loops that change a list in place, one cell at a time.
+mod Places where
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.numeric.specs use item
+from Rattle.numeric.specs use zero as nought
+from RattleIeee.Float use Float
+from native.List use drop, get_or, length, length-append, length-drop, set
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+at-start : (done old : List Float) (v : Float) → 0 < length old → set (done ++ old) (length done) v ≡ (done ++ [ v ]) ++ drop 1 old
+at-start [] [] v some = absurd (omega only some)
+at-start [] (x ∷ old) v some = refl
+at-start (d ∷ done) old v some = ap (λ rest. d ∷ rest) (at-start done old v some)
+
+seen : (done old : List Float) → item (done ++ old) (length done) ≡ item old 0
+seen [] old = refl
+seen (d ∷ done) old = seen done old
+
+pub empty : (n : ℕ) → drop {A = Float} n [] ≡ []
+empty zero = refl
+empty (suc n) = refl
+
+pub drops : (old : List Float) (c n : ℕ) → drop n (drop c old) ≡ drop (c + n) old
+drops old zero n = ap (λ m. drop m old) (let it : n ≡ 0 + n = omega in it)
+drops [] (suc c) n = empty n ∙ sym (empty (suc c + n))
+drops (x ∷ old) (suc c) n = drops old c n ∙ ap (λ m. drop m (x ∷ old)) (let it : suc (c + n) ≡ suc c + n = omega in it)
+
+first : (old : List Float) (c : ℕ) → item (drop c old) 0 ≡ item old c
+first old zero = refl
+first [] (suc c) = refl
+first (x ∷ old) (suc c) = first old c
+
+mod _ (out done old : List Float) (c : ℕ) (is : out ≡ done ++ drop c old) (long : length out ≡ length old) (inside : c < length old) where
+  count : length done ≡ c
+  count = let whole = ap length is ∙ length-append done (drop c old) in let rest = length-drop c old in omega only (whole, rest, long, inside)
+
+  pub cell : item out c ≡ item old c
+  cell = ap (λ l. item l c) is ∙ ap (item (done ++ drop c old)) (sym count) ∙ seen done (drop c old) ∙ first old c
+
+  pub change : (v : Float) → set out c v ≡ (done ++ [ v ]) ++ drop (c + 1) old
+  change v = ap (λ l. set l c v) is ∙ ap (λ n. set (done ++ drop c old) n v) (sym count)
+    ∙ at-start done (drop c old) v (let rest = length-drop c old in omega only (rest, inside)) ∙ ap (λ l. (done ++ [ v ]) ++ l) (drops old c 1)

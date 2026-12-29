@@ -1,0 +1,251 @@
+//! Penalized log loss of the softmax of one score per class.
+
+use crate::rows::Rows;
+use newton_steps::{Float, Objective, count, filled, float, inner};
+use numeric::plain;
+
+ghost { use Rattle.newton_steps.specs as steps };
+ghost { use Rattle.joint_models.specs as specs };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from native.List use get_or, length };
+ghost { from std.Path use ◌≡◌ };
+
+/// The largest score.
+fn peak(scores: &[Float]) -> Float
+    requires some { 0 < length scores.now }
+    ensures { result ≡ specs.top scores.now }
+{
+    let mut best = scores[0];
+    let mut c = 1usize;
+    while c < scores.len() {
+        if scores[c] > best { best = scores[c]; }
+        c += 1;
+    }
+    best
+}
+
+fn exp(x: Float) -> Float
+    ensures { result ≡ specs.exp_of x }
+{
+    float(plain(x).exp())
+}
+
+fn ln(x: Float) -> Float
+    ensures { result ≡ specs.ln_of x }
+{
+    let bare = plain(x);
+    // Every NaN gives the one plain NaN, whatever its bits.
+    if bare.is_nan() { return x; }
+    float(bare.ln())
+}
+
+pub fn sum(values: &[Float]) -> Float
+    ensures { result ≡ specs.summed values.now (length values.now) }
+{
+    let mut total = float(0.0);
+    let mut c = 0usize;
+    while c < values.len() {
+        total = total + values[c];
+        c += 1;
+    }
+    total
+}
+
+/// The exponential of each score less `top`.
+fn lift(scores: &mut [Float], top: Float)
+    ensures { scores.new ≡ specs.lifted scores.old top (length scores.old) }
+    ensures long { length scores.new ≡ length scores.old }
+{
+    let mut c = 0usize;
+    while c < scores.len() {
+        scores[c] = exp(scores[c] - top);
+        c += 1;
+    }
+}
+
+fn divide(parts: &mut [Float], total: Float)
+    ensures { parts.new ≡ specs.divided parts.old total (length parts.old) }
+    ensures long { length parts.new ≡ length parts.old }
+{
+    let mut c = 0usize;
+    while c < parts.len() {
+        parts[c] = parts[c] / total;
+        c += 1;
+    }
+}
+
+/// Turn scores into probabilities, and return the logarithm of the sum of
+/// their exponentials. The largest score comes off first, so nothing overflows.
+pub fn share(scores: &mut [Float]) -> Float
+    requires some { 0 < length scores.old }
+    ensures { scores.new ≡ specs.shares scores.old }
+    ensures sum { result ≡ specs.log_sum scores.old }
+    ensures long { length scores.new ≡ length scores.old }
+{
+    let top = peak(scores);
+    lift(scores, top);
+    let total = sum(scores);
+    divide(scores, total);
+    top + ln(total)
+}
+
+/// Weighted label minus probability, from the probabilities.
+fn aim(shares: &mut [Float], weight: Float, place: usize)
+    ensures { shares.new ≡ specs.aimed shares.old weight place (length shares.old) }
+    ensures long { length shares.new ≡ length shares.old }
+{
+    let mut c = 0usize;
+    while c < shares.len() {
+        let hit = float(if c == place { 1.0 } else { 0.0 });
+        shares[c] = weight * (hit - shares[c]);
+        c += 1;
+    }
+}
+
+/// The curvature of one row's loss, times a change of its scores.
+fn turn(change: &mut [Float], weight: Float, shares: &[Float])
+    requires paired { length shares.now ≡ length change.old }
+    ensures { change.new ≡ specs.turned change.old weight shares.now (length change.old) }
+    ensures long { length change.new ≡ length change.old }
+{
+    let mean = inner(shares, change);
+    let mut c = 0usize;
+    while c < change.len() {
+        change[c] = (weight * shares[c]) * (change[c] - mean);
+        c += 1;
+    }
+}
+
+/// The diagonal of that curvature.
+fn lean(weight: Float, shares: &[Float]) -> Vec<Float>
+    ensures { result ≡ specs.leaned weight shares.now (length shares.now) }
+    ensures long { length result ≡ length shares.now }
+{
+    let mut out = Vec::with_capacity(shares.len());
+    let mut c = 0usize;
+    while c < shares.len() {
+        out.push((weight * shares[c]) * (float(1.0) - shares[c]));
+        c += 1;
+    }
+    out
+}
+
+/// `alpha` times each weight. The first `free` have no penalty.
+fn damped(alpha: Float, free: usize, w: &[Float]) -> Vec<Float>
+    ensures { result ≡ specs.damped alpha free w.now (length w.now) }
+    ensures long { length result ≡ length w.now }
+{
+    let mut out = Vec::with_capacity(w.len());
+    let mut j = 0usize;
+    while j < w.len() {
+        out.push(if j < free { float(0.0) } else { alpha * w[j] });
+        j += 1;
+    }
+    out
+}
+
+/// Subtract the average.
+fn level(block: &mut [Float])
+    ensures { block.new ≡ specs.leveled block.old (length block.old) }
+    ensures long { length block.new ≡ length block.old }
+{
+    let mean = sum(block) / count(block.len());
+    let mut c = 0usize;
+    while c < block.len() {
+        block[c] = block[c] - mean;
+        c += 1;
+    }
+}
+
+/// One loss for all classes. `places` holds each row's class.
+#[derive(Drop)]
+pub struct Softmax<'a> {
+    pub rows: Rows<'a>,
+    pub classes: usize,
+    pub places: &'a [usize],
+    pub weights: Vec<Float>,
+    pub alpha: Float,
+    ghost some: { 0 < classes },
+    ghost placed: { (length places.now ≡ specs.height rows) × ((i : ℕ) → i < length places.now → get_or places.now i 0 < classes) },
+    ghost weighed: { length weights ≡ specs.height rows },
+    ghost small: { ((specs.width rows + 1) * classes < 2 ^ 64) × (specs.height rows * classes < 2 ^ 64) },
+}
+
+impl Objective for Softmax<'_> {
+    ghost means = { λ self. specs.problem self.rows self.classes self.places.now self.weights self.alpha };
+
+    fn terms(&self) -> usize { self.rows.height().saturating_add((self.rows.width() + 1) * self.classes) }
+
+    fn loss(&self, w: &[Float]) -> Float {
+        let mut total = float(0.5) * inner(&damped(self.alpha, self.classes, w), w);
+        let mut z = filled(self.classes, float(0.0));
+        let mut i = 0usize;
+        while i < self.rows.height() {
+            self.rows.score(i, w, &mut z);
+            let own = z[self.places[i]];
+            total = total + self.weights[i] * (share(&mut z) - own);
+            i += 1;
+        }
+        total
+    }
+
+    fn slope(&self, w: &[Float]) -> (Vec<Float>, Vec<Float>) {
+        let mut out = damped(-self.alpha, self.classes, w);
+        let mut curve = Vec::with_capacity(self.rows.height() * self.classes);
+        let mut z = filled(self.classes, float(0.0));
+        let mut i = 0usize;
+        while i < self.rows.height() {
+            self.rows.score(i, w, &mut z);
+            share(&mut z);
+            curve.extend_from_slice(&z);
+            aim(&mut z, self.weights[i], self.places[i]);
+            self.rows.spread(i, &z, &mut out, false);
+            i += 1;
+        }
+        (out, curve)
+    }
+
+    fn bend(&self, curve: &[Float], p: &[Float]) -> Vec<Float> {
+        let mut out = damped(self.alpha, self.classes, p);
+        let mut z = filled(self.classes, float(0.0));
+        let mut rest = curve;
+        let mut i = 0usize;
+        while i < self.rows.height() {
+            let (shares, more) = rest.split_at(self.classes);
+            self.rows.score(i, p, &mut z);
+            turn(&mut z, self.weights[i], shares);
+            self.rows.spread(i, &z, &mut out, false);
+            rest = more;
+            i += 1;
+        }
+        out
+    }
+
+    fn diagonal(&self, curve: &[Float]) -> Vec<Float> {
+        let ones = filled((self.rows.width() + 1) * self.classes, float(1.0));
+        let mut out = damped(self.alpha, self.classes, &ones);
+        let mut rest = curve;
+        let mut i = 0usize;
+        while i < self.rows.height() {
+            let (shares, more) = rest.split_at(self.classes);
+            self.rows.spread(i, &lean(self.weights[i], shares), &mut out, true);
+            rest = more;
+            i += 1;
+        }
+        out
+    }
+
+    // Adding one number to every class's score changes no probability, so
+    // take each row of weights to an average of zero.
+    fn settle(&self, step: Vec<Float>) -> Vec<Float> {
+        let k = self.classes;
+        let mut out = step;
+        let mut j = 0usize;
+        while j < self.rows.width() + 1 {
+            let at = j * k;
+            level(&mut out[at..at + k]);
+            j += 1;
+        }
+        out
+    }
+}

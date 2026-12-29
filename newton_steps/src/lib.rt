@@ -1,0 +1,280 @@
+//! Newton steps by conjugate gradients, for any loss that knows its slope and
+//! curvature. Weights are one flat list. A contract names the exact sequence
+//! of 64-bit operations.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use numeric::plain;
+use std::num::MaybeNan;
+use std::num::casts::FloatCast;
+use tables::Error;
+
+ghost { use Rattle.newton_steps.specs as specs };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Ok };
+ghost { from native.List use length };
+ghost { from std.Bool use true };
+ghost { from std.Path use ◌≡◌ };
+
+pub type Float = MaybeNan<f64>;
+
+pub fn float(value: f64) -> Float
+    ensures { result ≡ numbers.number value }
+{ MaybeNan::new(value) }
+
+pub fn count(value: usize) -> Float
+    ensures { result ≡ specs.float value }
+{
+    FloatCast::cast(value)
+}
+
+/// A loss over a flat list of weights. `means` says what each method computes.
+pub trait Objective {
+    ghost means: { Self → specs.Problem };
+
+    /// The most terms that one sum of the loss adds up.
+    fn terms(&self) -> usize
+        ensures { result ≡ (means self.now).terms };
+
+    fn loss(&self, w: &[Float]) -> Float
+        requires sized { length w.now ≡ (means self.now).size }
+        ensures { result ≡ (means self.now).loss w.now };
+
+    /// The negated gradient, and what `bend` needs to know about this point.
+    fn slope(&self, w: &[Float]) -> (Vec<Float>, Vec<Float>)
+        requires sized { length w.now ≡ (means self.now).size }
+        ensures pull { result.0 ≡ (means self.now).slope w.now }
+        ensures curve { result.1 ≡ (means self.now).curve w.now }
+        ensures long { length result.0 ≡ (means self.now).size }
+        ensures fits { (means self.now).fits result.1 };
+
+    /// The curvature matrix times `p`, where `curve` came from `slope` at `w`.
+    fn bend(&self, curve: &[Float], p: &[Float]) -> Vec<Float>
+        requires fits { (means self.now).fits curve.now }
+        requires sized { length p.now ≡ (means self.now).size }
+        ensures { result ≡ (means self.now).bend curve.now p.now }
+        ensures long { length result ≡ (means self.now).size };
+
+    /// The diagonal of the curvature matrix.
+    fn diagonal(&self, curve: &[Float]) -> Vec<Float>
+        requires fits { (means self.now).fits curve.now }
+        ensures { result ≡ (means self.now).diagonal curve.now }
+        ensures long { length result ≡ (means self.now).size };
+
+    /// Take out of a step what doesn't change any prediction.
+    fn settle(&self, step: Vec<Float>) -> Vec<Float>
+        requires sized { length step ≡ (means self.now).size }
+        ensures { result ≡ (means self.now).settle step }
+        ensures long { length result ≡ (means self.now).size };
+}
+
+pub fn filled(n: usize, value: Float) -> Vec<Float>
+    ensures { result ≡ specs.filled n value }
+    ensures long { length result ≡ n }
+{
+    let mut out = Vec::with_capacity(n);
+    let mut j = 0usize;
+    while j < n {
+        out.push(value);
+        j += 1;
+    }
+    out
+}
+
+/// Each number over its diagonal entry, or as it is where that entry isn't positive.
+pub fn eased(r: &[Float], diagonal: &[Float]) -> Vec<Float>
+    requires paired { length r.now ≡ length diagonal.now }
+    ensures { result ≡ specs.eased r.now diagonal.now (length r.now) }
+    ensures long { length result ≡ length r.now }
+{
+    let mut out = Vec::with_capacity(r.len());
+    let mut j = 0usize;
+    while j < r.len() {
+        out.push(if diagonal[j] > float(0.0) { r[j] / diagonal[j] } else { r[j] });
+        j += 1;
+    }
+    out
+}
+
+pub fn inner(a: &[Float], b: &[Float]) -> Float
+    requires paired { length a.now ≡ length b.now }
+    ensures { result ≡ specs.inner a.now b.now (length a.now) }
+{
+    let mut total = float(0.0);
+    let mut j = 0usize;
+    while j < a.len() {
+        total = total + a[j] * b[j];
+        j += 1;
+    }
+    total
+}
+
+/// Each `a + t * b`.
+pub fn moved(a: &[Float], t: Float, b: &[Float]) -> Vec<Float>
+    requires paired { length a.now ≡ length b.now }
+    ensures { result ≡ specs.moved a.now t b.now (length a.now) }
+    ensures long { length result ≡ length a.now }
+{
+    let mut out = Vec::with_capacity(a.len());
+    let mut j = 0usize;
+    while j < a.len() {
+        out.push(a[j] + t * b[j]);
+        j += 1;
+    }
+    out
+}
+
+/// Whether every number is within `limit` of zero. A NaN isn't.
+pub fn within(values: &[Float], limit: Float) -> bool
+    ensures { result ≡ specs.within values.now limit }
+{
+    let mut j = 0usize;
+    while j < values.len() {
+        if !(values[j].abs() <= limit) { return false; }
+        j += 1;
+    }
+    true
+}
+
+/// The largest distance from zero.
+pub fn largest(values: &[Float]) -> Float
+    ensures { result ≡ specs.largest numbers.zero values.now }
+{
+    let mut best = float(0.0);
+    let mut j = 0usize;
+    while j < values.len() {
+        let size = values[j].abs();
+        if size > best { best = size; }
+        j += 1;
+    }
+    best
+}
+
+pub fn accepted(next: Float, bound: Float) -> bool
+    ensures { result ≡ specs.accepted next bound }
+{
+    plain(next).is_finite() && next <= bound
+}
+
+/// Whether every part of the gradient is finite.
+pub fn sound(pull: &[Float]) -> bool
+    ensures { result ≡ specs.sound pull.now }
+{
+    let size = largest(pull);
+    plain(size).is_finite() && within(pull, size)
+}
+
+/// Preconditioned conjugate gradients from zero. It stops when the residual
+/// is within `limit`, when the matrix bends the wrong way, or after `most` steps.
+fn conjugate<O: Objective>(problem: &O, curve: &[Float], goal: &[Float], limit: Float, most: usize) -> Vec<Float>
+    requires fits { (O-Objective.means problem.now).fits curve.now }
+    requires sized { length goal.now ≡ (O-Objective.means problem.now).size }
+    ensures { result ≡ specs.conjugate (O-Objective.means problem.now) curve.now goal.now limit most }
+    ensures long { length result ≡ (O-Objective.means problem.now).size }
+{
+    let scale = problem.diagonal(curve);
+    let mut w = filled(goal.len(), float(0.0));
+    let mut r = goal.to_vec();
+    let mut p = eased(&r, &scale);
+    let mut size = inner(&r, &p);
+    let mut left = most;
+    while left > 0 {
+        if within(&r, limit) { break; }
+        let bent = problem.bend(curve, &p);
+        let along = inner(&p, &bent);
+        if !(along > float(0.0)) { break; }
+        let t = size / along;
+        w = moved(&w, t, &p);
+        r = moved(&r, -t, &bent);
+        let z = eased(&r, &scale);
+        let next = inner(&r, &z);
+        p = moved(&z, next / size, &p);
+        size = next;
+        left -= 1;
+    }
+    w
+}
+
+/// Try the whole step, then half of it, and so on until the loss is within
+/// the bound, at most 40 times.
+fn search<O: Objective>(problem: &O, w: &[Float], step: &[Float], bound: Float) -> (Vec<Float>, Float)
+    requires sized { length w.now ≡ (O-Objective.means problem.now).size }
+    requires step { length step.now ≡ length w.now }
+    ensures { result.0 ≡ specs.searched (O-Objective.means problem.now) w.now step.now bound }
+    ensures cost { result.1 ≡ (O-Objective.means problem.now).loss result.0 }
+    ensures long { length result.0 ≡ (O-Objective.means problem.now).size }
+{
+    let mut t = float(1.0);
+    let mut candidate = moved(w, t, step);
+    let mut next = problem.loss(&candidate);
+    let mut left = 40usize;
+    while left > 0 {
+        if accepted(next, bound) { break; }
+        t = float(0.5) * t;
+        candidate = moved(w, t, step);
+        next = problem.loss(&candidate);
+        left -= 1;
+    }
+    (candidate, next)
+}
+
+/// Solve for one Newton step and search along it. The answer holds the new
+/// weights, their loss, and whether that loss is low enough.
+fn propose<O: Objective>(problem: &O, limit: Float, ease: Float, w: &[Float], objective: Float, pull: &[Float], curve: &[Float]) -> (Vec<Float>, Float, bool)
+    requires sized { length w.now ≡ (O-Objective.means problem.now).size }
+    requires pull { (pull.now ≡ (O-Objective.means problem.now).slope w.now) × (length pull.now ≡ (O-Objective.means problem.now).size) }
+    requires curve { (curve.now ≡ (O-Objective.means problem.now).curve w.now) × (O-Objective.means problem.now).fits curve.now }
+    ensures weights { result.0 ≡ specs.proposed (O-Objective.means problem.now) limit ease w.now objective }
+    ensures cost { result.1 ≡ (O-Objective.means problem.now).loss result.0 }
+    ensures good { result.2 ≡ specs.accepted result.1 (specs.allowed (O-Objective.means problem.now).terms objective) }
+    ensures long { length result.0 ≡ (O-Objective.means problem.now).size }
+{
+    let near = (float(0.5) * limit).max(ease * largest(pull));
+    let step = problem.settle(conjugate(problem, curve, pull, near, 1000));
+    // Adding one term per row can hide a tiny improvement at the optimum, so
+    // leave room for rounding.
+    let bound = objective + float(2.0) * float(f64::EPSILON) * count(problem.terms()) * objective;
+    let (candidate, next) = search(problem, w, &step, bound);
+    (candidate, next, accepted(next, bound))
+}
+
+/// Where the steps ended, how many there were, and whether the gradient is
+/// within the limit there.
+#[derive(Drop)]
+pub struct Answer {
+    pub weights: Vec<Float>,
+    pub rounds: usize,
+    pub settled: bool,
+}
+
+/// Newton steps from `start` until every component of the gradient is within
+/// `limit`, for at most `most` steps.
+pub fn descend<O: Objective>(problem: &O, start: Vec<Float>, limit: Float, ease: Float, most: usize) -> Result<Answer, Error>
+    requires sized { length start ≡ (O-Objective.means problem.now).size }
+    ensures { result ≡ specs.descended (O-Objective.means problem.now) start limit ease most }
+    ensures long { (it : _) → result ≡ Ok it → length it.weights ≡ (O-Objective.means problem.now).size }
+    ensures settled {
+        (it : _) → result ≡ Ok it → it.settled ≡ true
+        → specs.within ((O-Objective.means problem.now).slope it.weights) limit ≡ true
+    }
+{
+    let mut w = start;
+    let mut objective = problem.loss(&w);
+    let mut rounds = 0usize;
+    let mut left = most;
+    loop {
+        let (pull, curve) = problem.slope(&w);
+        if !sound(&pull) { return Err(Error::NonFinite); }
+        if within(&pull, limit) { return Ok(Answer { weights: w, rounds, settled: true }); }
+        if left == 0 { return Ok(Answer { weights: w, rounds, settled: false }); }
+        let (candidate, next, good) = propose(problem, limit, ease, &w, objective, &pull, &curve);
+        if !plain(next).is_finite() { return Err(Error::NonFinite); }
+        if !good { return Ok(Answer { weights: w, rounds, settled: false }); }
+        w = candidate;
+        objective = next;
+        rounds += 1;
+        left -= 1;
+    }
+}

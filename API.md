@@ -335,6 +335,43 @@ nonnegative penalty. Each ridge or binary logistic fit exposes
   Inconsistent parts return `Error::InvalidModel`. Keep the class list
   alongside the individual [binary snapshots](#persistence).
 
+#### One logistic model for all classes
+
+On `main`, `learning::linear::MultinomialLogistic::new(alpha)` fits all
+classes together. It minimizes summed softmax log loss plus
+`alpha / 2 * sum(weight²)`, with no penalty on the intercepts. This is
+scikit-learn's `LogisticRegression` with `C = 1 / alpha`. One-vs-rest fits
+separate binary models instead, so the two give different probabilities.
+
+- `fit(&x, &y)` works in every fold and search, like the other classifiers.
+  `fit_sparse(&rows, &y)` takes [sparse rows](#fit-sparse-rows). It needs two or
+  more distinct labels. Otherwise it returns `Error::InvalidLabel`.
+- `fit_weighted(&x, &y, &sample)` and `fit_sparse_weighted` multiply each
+  row's loss by its weight. A weight of two counts a row twice, and zero
+  leaves it out. Weights must be finite and nonnegative.
+- `with_class_weights(vec![..])` takes one positive weight per class, in
+  label order. `with_balanced_class_weights()` gives a class whose rows
+  weigh `s` the weight `total / (classes * s)`. Both multiply the row
+  weights. If a class has no weight at all, or a list has the wrong length,
+  the fit returns `Error::InvalidParameter`.
+- `with_solver(max_iter, tolerance)` limits the Newton steps and the largest
+  absolute gradient component. Defaults are 100 and `1e-8`. Read
+  `converged()` and `iterations()` afterwards.
+- `classes()` gives ascending labels. `intercepts()` has one number per
+  class. `coefficients()` has one row per feature and one column per class.
+  Each of those rows adds up to about zero.
+- `predict(&x)` and `predict_sparse(&rows)` choose the largest score. Ties go
+  to the smallest label. `predict_proba` and `predict_proba_sparse` return
+  one row per input and one column per class. A score that isn't finite
+  returns `Error::NonFinite`.
+- `MultinomialLogisticModel::from_parts(classes, intercepts, coefficients)`
+  rebuilds a model from those parts. There is no snapshot for it yet.
+
+It's proved that a fit returns the exact result of the solver's steps in
+binary64, that a model reported as converged has every gradient component
+within the tolerance, and which error each input gives. The proof doesn't
+bound rounding error or promise that a fit converges.
+
 ### Multinomial naive Bayes
 
 On `main`, use `learning::linear::MultinomialNB::new(alpha)` for counts
