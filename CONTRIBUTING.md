@@ -114,8 +114,9 @@ These have runtime tests only:
 - How good a clustering is. The contracts say which rows k-means starts from
   and that it keeps the first start with the lowest inertia, not that no
   better clustering exists.
-- That a file from a fitted model [loads again](tests/linear_reload.rt). The contracts say which bytes
-  load, and that a loaded model saves as the same bytes.
+- That a file from a fitted tree or forest [loads again](tests/tree_snapshots.rt). The contracts say
+  which bytes load, and that a loaded model saves as the same bytes. The
+  other models are [proved to load again](API.md#persistence).
 - That a fit, a transform or a load finishes. Only the `#![total]` crates are
   proved to.
 
