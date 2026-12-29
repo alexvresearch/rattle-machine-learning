@@ -4,8 +4,10 @@ pub mod Places
 pub mod Tables
 pub mod Fours
 pub mod Fitting
+pub mod Lines
 use Rattle.joint_models.crate.proofs.Fitting as fitting
 use Rattle.joint_models.crate.proofs.Fours as fours
+use Rattle.joint_models.crate.proofs.Lines {𝓁} as lines
 use Rattle.joint_models.crate.proofs.Tables {𝓁} as tables
 use Rattle.joint_models.crate.needs {𝓁} as goal
 use Rattle.joint_models.crate.proofs.Places as places
@@ -24,10 +26,12 @@ from Rattle.tables.specs.Faults use all-clean, number-finite, one-broken
 from Rattle.tables.specs use or_next
 from Rattle.tables.types.Error use NonFinite, Shape
 from Rattle.tables.types use Error
+from Rattle.newton_steps.types use Answer
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from RattleLanguage.Target use address_space
-from RattleIeee.Arithmetic use add
-from RattleIeee.Float use binary64
+from RattleIeee.Arithmetic use add, mul
+from RattleIeee.Compare use lt
+from RattleIeee.Float use binary64, neg
 use Rattle.tables.specs as faults
 from std.Bool use cond, true, false
 from std.Logic use inl, inr, ◌≢◌
@@ -689,3 +693,383 @@ impl-MultinomialLogisticModel-proba_rows-returns-clause-told known =
       ∙ ap (λ b. or_next (faults.needs b Shape) (or_next (faults.first_fault (specs.score_fault me rows) 0 h) (faults.new_fault h k (specs.probabilities me rows h)))) small
       ∙ ap₂ or_next sound last in
   fitting.told-as (ap₂ (λ h k. faults.new_fault h k known.loop-i.out) (known.height-3.ensures.value) (known.len-k.ensures.value) ∙ sym whole) known.new.ensures.told
+
+pub margin-impl-Objective-for-Margin-loss-loop-i-preserved : goal.margin-impl-Objective-for-Margin-loss-loop-i-preserved-goal
+margin-impl-Objective-for-Margin-loss-loop-i-preserved known =
+  let me = known.args.self.now in let i = known.loop-i.i in let row = specs.entries me.rows i in let w = known.args.w.now in
+  let old = known.loop-i.invariant in
+  let losses = specs.margin_losses me.rows me.places.now me.own me.weights.now me.alpha w in
+  let next : known.i.result ≡ suc i = grind auto in
+  let score : known.borrow-deref_mut.new ≡ specs.scored 1 row w = grind (auto, old.long) in
+  let cell : known.element-value.value ≡ numbers.item (specs.scored 1 row w) 0 = grind (auto, get_elem?-eq-get_or, score) in
+  let here : known.element-self-places.value ≡ get_or me.places.now i 0 = tables.found-place me.places.now i known.element-self-places.value known.element-self-places.is in
+  let much : known.element-self-weights.value ≡ numbers.item me.weights.now i = tables.found-cell me.weights.now i known.element-self-weights.value known.element-self-weights.is in
+  let gap : known.short_of-gap.result ≡ specs.gap_of me.rows me.places.now me.own me.weights.now me.alpha w i =
+    known.short_of-gap.ensures.value ∙ ap₂ (λ place cell. specs.short_of (eqb place me.own) cell) here cell in
+  record {
+    inside = grind auto;
+    long = grind (auto, old.long);
+    done = grind (auto, old.done, much, gap) ∙ ap losses (sym next);
+  }
+
+one-cell : (z : List Float) (v : Float) → length z ≡ 1 → native.List.set z 0 v ≡ [ v ]
+one-cell [] v long = absurd (omega only long)
+one-cell (x ∷ []) v long = refl
+one-cell (x ∷ y ∷ z) v long = absurd (omega only long)
+
+pub margin-impl-Objective-for-Margin-slope-loop-i-preserved : goal.margin-impl-Objective-for-Margin-slope-loop-i-preserved-goal
+margin-impl-Objective-for-Margin-slope-loop-i-preserved known =
+  let me = known.args.self.now in let i = known.loop-i.i in let row = specs.entries me.rows i in let w = known.args.w.now in
+  let old = known.loop-i.invariant in
+  let places = me.places.now in let weights = me.weights.now in
+  let slopes = specs.margin_slopes me.rows places me.own weights me.alpha w in
+  let curves = specs.margin_curves me.rows places me.own weights me.alpha w in
+  let gap = specs.gap_of me.rows places me.own weights me.alpha w i in
+  let twice = specs.twice me.rows places me.own weights me.alpha i in
+  let pull = specs.pull_of me.rows places me.own weights me.alpha w i in
+  let above = eqb (get_or places i 0) me.own in
+  let next : known.i.result ≡ suc i = grind auto in
+  let score : known.borrow-deref_mut.new ≡ specs.scored 1 row w = grind (auto, old.long) in
+  let scored : length known.borrow-deref_mut.new ≡ 1 = grind (auto, old.long) in
+  let cell : known.element-value.value ≡ numbers.item (specs.scored 1 row w) 0 = grind (auto, get_elem?-eq-get_or, score) in
+  let own : known.own.result ≡ above = known.own.is ∙ ap (λ place. eqb place me.own) (tables.found-place places i known.element-self-places.value known.element-self-places.is) in
+  let much : known.element-self-weights.value ≡ numbers.item weights i = tables.found-cell weights i known.element-self-weights.value known.element-self-weights.is in
+  let gap-is : known.short_of-gap.result ≡ gap = known.short_of-gap.ensures.value ∙ ap₂ specs.short_of own cell in
+  let twice-is : known.twice.result ≡ twice = grind (auto, much) in
+  let test : lt known.float-3.result known.short_of-gap.result ≡ lt numbers.zero gap = ap₂ lt known.float-3.ensures.value gap-is in
+  elim known.if-gap-float.branch [
+    | inl way ↦
+      let inside : lt numbers.zero gap ≡ true = sym test ∙ way.if-gap-float.is in
+      let pull-is : way.if-own.value ≡ pull = elim way.if-own.branch [
+        | inl mine ↦ mine.value-is ∙ ap₂ (mul binary64) twice-is gap-is
+            ∙ ap (λ b. cond b (mul binary64 twice gap) (numbers.number (neg (mul binary64 twice gap)))) (sym (sym own ∙ mine.if-own.is))
+        | inr other ↦ other.value-is ∙ ap₂ (λ t g. numbers.number (neg (mul binary64 t g))) twice-is gap-is
+            ∙ ap (λ b. cond b (mul binary64 twice gap) (numbers.number (neg (mul binary64 twice gap)))) (sym (sym own ∙ other.if-own.is))
+      ] in
+      let z : way.borrow-deref_mut-then-gap-float.new ≡ [ pull ] =
+        sym way.deref_mut-then-gap-float.ensures.after ∙ way.end-value
+          ∙ ap₂ (λ z v. native.List.set z 0 v) way.deref_mut-then-gap-float.ensures.before pull-is ∙ one-cell known.borrow-deref_mut.new pull scored in
+      let out : way.borrow-deref_mut-then-gap-float-2.new ≡ specs.spread 1 false known.loop-i.out row [ pull ] =
+        sym way.deref_mut-then-gap-float-2.ensures.after ∙ way.spread.ensures.value
+          ∙ ap₂ (λ t o. specs.spread (length t) false o row t) (way.deref-then-gap-float.ensures.value ∙ z) way.deref_mut-then-gap-float-2.ensures.before in
+      let same : length way.borrow-deref_mut-then-gap-float-2.new ≡ length known.loop-i.out =
+        ap length (sym way.deref_mut-then-gap-float-2.ensures.after) ∙ way.spread.ensures.long ∙ ap length way.deref_mut-then-gap-float-2.ensures.before in
+      let kept : way.borrow-push.new ≡ known.loop-i.curve ++ [ known.twice.result ] = grind auto in
+      record {
+        inside = grind auto;
+        long = ap length way.z-is ∙ ap length z;
+        wide = ap length way.out-is ∙ same ∙ old.wide;
+        tall = ap length (way.curve-is ∙ kept) ∙ length-append known.loop-i.curve [ known.twice.result ] ∙ (let it = old.tall in omega only (it, next));
+        done = way.out-is ∙ out ∙ ap (λ o. specs.spread 1 false o row [ pull ]) old.done
+          ∙ ap (λ b. cond b (specs.spread 1 false (slopes i) row [ pull ]) (slopes i)) (sym inside) ∙ ap slopes (sym next);
+        curved = way.curve-is ∙ kept ∙ ap₂ (λ c v. c ++ [ v ]) old.curved twice-is
+          ∙ ap (λ b. curves i ++ [ cond b twice numbers.zero ]) (sym inside) ∙ ap curves (sym next);
+      }
+    | inr way ↦
+      let past : lt numbers.zero gap ≡ false = sym test ∙ way.if-gap-float.is in
+      let kept : way.borrow-push-else-gap-float.new ≡ known.loop-i.curve ++ [ numbers.zero ] = grind auto in
+      record {
+        inside = grind auto;
+        long = ap length way.z-is ∙ scored;
+        wide = ap length way.out-is ∙ old.wide;
+        tall = ap length (way.curve-is ∙ kept) ∙ length-append known.loop-i.curve [ numbers.zero ] ∙ (let it = old.tall in omega only (it, next));
+        done = way.out-is ∙ old.done ∙ ap (λ b. cond b (specs.spread 1 false (slopes i) row [ pull ]) (slopes i)) (sym past) ∙ ap slopes (sym next);
+        curved = way.curve-is ∙ kept ∙ ap (λ c. c ++ [ numbers.zero ]) old.curved
+          ∙ ap (λ b. curves i ++ [ cond b twice numbers.zero ]) (sym past) ∙ ap curves (sym next);
+      }
+  ]
+
+pub margin-impl-Objective-for-Margin-bend-loop-i-preserved : goal.margin-impl-Objective-for-Margin-bend-loop-i-preserved-goal
+margin-impl-Objective-for-Margin-bend-loop-i-preserved known =
+  let me = known.args.self.now in let i = known.loop-i.i in let row = specs.entries me.rows i in let p = known.args.p.now in
+  let curve = known.args.curve.now in let old = known.loop-i.invariant in
+  let bent = specs.margin_bent me.rows me.places.now me.own me.weights.now me.alpha curve p in
+  let c = numbers.item curve i in let pull = mul binary64 c (numbers.item (specs.scored 1 row p) 0) in
+  let next : known.i.result ≡ suc i = grind auto in
+  let much : known.element-curve.value ≡ c = tables.found-cell curve i known.element-curve.value known.element-curve.is in
+  let test : lt known.float-2.result known.element-curve.value ≡ lt numbers.zero c = ap₂ lt known.float-2.ensures.value much in
+  elim known.if-curve-float.branch [
+    | inl way ↦
+      let bends : lt numbers.zero c ≡ true = sym test ∙ way.if-curve-float.is in
+      let score : way.borrow-deref_mut.new ≡ specs.scored 1 row p = grind (auto, old.long) in
+      let scored : length way.borrow-deref_mut.new ≡ 1 = grind (auto, old.long) in
+      let cell : way.element-value.value ≡ numbers.item (specs.scored 1 row p) 0 = grind (auto, get_elem?-eq-get_or, score) in
+      let z : way.borrow-deref_mut-then-curve-float.new ≡ [ pull ] =
+        sym way.deref_mut-then-curve-float.ensures.after ∙ way.end-value
+          ∙ ap₂ (λ z v. native.List.set z 0 v) way.deref_mut-then-curve-float.ensures.before (ap₂ (mul binary64) much cell) ∙ one-cell way.borrow-deref_mut.new pull scored in
+      let out : way.borrow-deref_mut-then-curve-float-2.new ≡ specs.spread 1 false known.loop-i.out row [ pull ] =
+        sym way.deref_mut-then-curve-float-2.ensures.after ∙ way.spread.ensures.value
+          ∙ ap₂ (λ t o. specs.spread (length t) false o row t) (way.deref-then-curve-float.ensures.value ∙ z) way.deref_mut-then-curve-float-2.ensures.before in
+      let same : length way.borrow-deref_mut-then-curve-float-2.new ≡ length known.loop-i.out =
+        ap length (sym way.deref_mut-then-curve-float-2.ensures.after) ∙ way.spread.ensures.long ∙ ap length way.deref_mut-then-curve-float-2.ensures.before in
+      record {
+        inside = grind auto;
+        long = ap length way.z-is ∙ ap length z;
+        wide = ap length way.out-is ∙ same ∙ old.wide;
+        done = way.out-is ∙ out ∙ ap (λ o. specs.spread 1 false o row [ pull ]) old.done
+          ∙ ap (λ b. cond b (specs.spread 1 false (bent i) row [ pull ]) (bent i)) (sym bends) ∙ ap bent (sym next);
+      }
+    | inr way ↦
+      let flat : lt numbers.zero c ≡ false = sym test ∙ way.if-curve-float.is in
+      record {
+        inside = grind auto;
+        long = ap length way.z-is ∙ old.long;
+        wide = ap length way.out-is ∙ old.wide;
+        done = way.out-is ∙ old.done ∙ ap (λ b. cond b (specs.spread 1 false (bent i) row [ pull ]) (bent i)) (sym flat) ∙ ap bent (sym next);
+      }
+  ]
+
+pub margin-impl-Objective-for-Margin-diagonal-loop-i-preserved : goal.margin-impl-Objective-for-Margin-diagonal-loop-i-preserved-goal
+margin-impl-Objective-for-Margin-diagonal-loop-i-preserved known =
+  let me = known.args.self.now in let i = known.loop-i.i in let row = specs.entries me.rows i in
+  let curve = known.args.curve.now in let old = known.loop-i.invariant in
+  let diagonals = specs.margin_diagonals me.rows me.places.now me.own me.weights.now me.alpha curve in
+  let c = numbers.item curve i in
+  let next : known.i.result ≡ suc i = grind auto in
+  let much : known.element-curve.value ≡ c = tables.found-cell curve i known.element-curve.value known.element-curve.is in
+  let test : lt known.float-3.result known.element-curve.value ≡ lt numbers.zero c = ap₂ lt known.float-3.ensures.value much in
+  elim known.if-curve-float.branch [
+    | inl way ↦
+      let bends : lt numbers.zero c ≡ true = sym test ∙ way.if-curve-float.is in
+      let z : way.borrow-deref_mut.new ≡ [ c ] =
+        sym way.deref_mut.ensures.after ∙ way.end-value
+          ∙ ap₂ (λ z v. native.List.set z 0 v) way.deref_mut.ensures.before much ∙ one-cell known.loop-i.z c old.long in
+      let out : way.borrow-deref_mut-then-curve-float.new ≡ specs.spread 1 true known.loop-i.out row [ c ] =
+        sym way.deref_mut-then-curve-float.ensures.after ∙ way.spread.ensures.value
+          ∙ ap₂ (λ t o. specs.spread (length t) true o row t) (way.deref-then-curve-float.ensures.value ∙ z) way.deref_mut-then-curve-float.ensures.before in
+      let same : length way.borrow-deref_mut-then-curve-float.new ≡ length known.loop-i.out =
+        ap length (sym way.deref_mut-then-curve-float.ensures.after) ∙ way.spread.ensures.long ∙ ap length way.deref_mut-then-curve-float.ensures.before in
+      record {
+        inside = grind auto;
+        long = ap length way.z-is ∙ ap length z;
+        wide = ap length way.out-is ∙ same ∙ old.wide;
+        done = way.out-is ∙ out ∙ ap (λ o. specs.spread 1 true o row [ c ]) old.done
+          ∙ ap (λ b. cond b (specs.spread 1 true (diagonals i) row [ c ]) (diagonals i)) (sym bends) ∙ ap diagonals (sym next);
+      }
+    | inr way ↦
+      let flat : lt numbers.zero c ≡ false = sym test ∙ way.if-curve-float.is in
+      record {
+        inside = grind auto;
+        long = ap length way.z-is ∙ old.long;
+        wide = ap length way.out-is ∙ old.wide;
+        done = way.out-is ∙ old.done ∙ ap (λ b. cond b (specs.spread 1 true (diagonals i) row [ c ]) (diagonals i)) (sym flat) ∙ ap diagonals (sym next);
+      }
+  ]
+
+-- ---- Linear support vector machines
+
+pub machine-impl-LinearSvm-fit_rows-row_weights-weights-requires-clause-placed : goal.machine-impl-LinearSvm-fit_rows-row_weights-weights-requires-clause-placed-goal
+machine-impl-LinearSvm-fit_rows-row_weights-weights-requires-clause-placed known i less =
+  let classes = known.encode-classes.result.0 in let places = known.encode-classes.result.1 in
+  let same : known.deref.result.now ≡ places = known.deref.ensures.value in
+  let inside = fitting.placed classes places known.args.y.now known.encode-classes.ensures.decodes i (let long = ap length same in omega only (long, less)) in
+  let there = ap (λ l. get_or l i 0) same in let k = known.len-k.ensures.value in omega only (there, inside, k)
+
+pub machine-impl-LinearSvm-fit_rows-loop-c-preserved : goal.machine-impl-LinearSvm-fit_rows-loop-c-preserved-goal
+machine-impl-LinearSvm-fit_rows-loop-c-preserved known =
+  let me = known.args.self.now in let rows = known.args.rows in let k = known.len-k.result in let c = known.loop-c.c in
+  let places = known.encode-classes.result.1 in let weights = known.in-Some.field-0 in
+  let all = known.loop-c.invariant.0 in let old = known.loop-c.invariant.1 in
+  let it = known.in_ok-line.field-0 in let column = known.in_ok-finished.field-0 in
+  let next : known.c.result ≡ suc c = grind auto in
+  let own : known.if-k-eq2.own ≡ specs.own_of k c = grind auto in
+  let begin : known.filled.result ≡ steps.filled (specs.width rows + 1) numbers.zero = grind auto in
+  let descent : steps.descended (specs.line_problem me rows k places weights c) (steps.filled (specs.width rows + 1) numbers.zero) (numbers.number me.tolerance) (numbers.number specs.tenth) me.max_iter ≡ Ok it =
+    sym (known.descend-line.ensures.value
+      ∙ lines.same-descent rows known.deref-2.ensures.value own known.deref-3.ensures.value known.float.ensures.value me.max_iter begin known.float-3.ensures.value known.float-4.ensures.value) ∙ known.in_ok-line.is in
+  let told : (faults.finite_fault known.deref-4.result.now ≡ None) × (specs.numbers_of column ≡ known.deref-4.result.now) × (faults.finite_fault column ≡ None) =
+    (let all = known.finished.ensures.told in let is = known.in_ok-finished.is in grind only (all, is)) in
+  let clean : faults.finite_fault it.weights ≡ None = ap faults.finite_fault (sym known.deref-4.ensures.value) ∙ told.0 in
+  let same : specs.numbers_of column ≡ it.weights = told.1 ∙ known.deref-4.ensures.value in
+  let answer : specs.line_answer me rows k places weights c ≡ Ok it =
+    ap specs.usable descent ∙ ap (λ fault. specs.checked fault (Ok it)) clean in
+  let long : length column ≡ specs.width rows + 1 =
+    sym (fitting.numbers-long column) ∙ ap length same ∙ known.descend-line.ensures.long it known.in_ok-line.is in
+  let settles : it.settled ≡ true → steps.within (specs.margin_slopes rows places (specs.own_of k c) weights (numbers.number me.alpha) it.weights (specs.height rows)) (numbers.number me.tolerance) ≡ true =
+    λ yes. sym (lines.same-slopes rows known.deref-2.ensures.value own known.deref-3.ensures.value known.float.ensures.value it.weights (specs.height rows) known.float-3.ensures.value)
+      ∙ known.descend-line.ensures.settled it known.in_ok-line.is yes in
+  let Fine : ℕ → Answer → Type 0 = λ c one. one.settled ≡ true
+    → steps.within (specs.margin_slopes rows places (specs.own_of k c) weights (numbers.number me.alpha) one.weights (specs.height rows)) (numbers.number me.tolerance) ≡ true in
+  (all ++ [ it ], record {
+    inside = grind auto;
+    long = length-append all [ it ] ∙ (let was = old.long in omega only (was, next));
+    answers = ap (specs.line_answers me rows k places weights) next ∙ lines.adds me rows k places weights c all it old.answers answer;
+    held = subst (λ columns. specs.Held (specs.width rows + 1) columns (all ++ [ it ])) (sym (let it : known.borrow-push.new ≡ known.loop-c.columns ++ [ column ] = grind auto in it))
+      (lines.held-snoc (specs.width rows + 1) known.loop-c.columns all column it old.held same long told.2);
+    told = (let it : known.borrow-push-2.new ≡ known.loop-c.training ++ [ (it.rounds, it.settled) ] = grind auto in it)
+      ∙ ap (λ l. l ++ [ (it.rounds, it.settled) ]) old.told ∙ sym (lines.endings-snoc all it);
+    settled = lines.each-snoc Fine all it old.settled (subst (λ c. Fine c it) (sym old.long) settles);
+  })
+
+pub machine-impl-LinearSvm-fit_rows-returns-in_err-line-clause-told : goal.machine-impl-LinearSvm-fit_rows-returns-in_err-line-clause-told-goal
+machine-impl-LinearSvm-fit_rows-returns-in_err-line-clause-told known =
+  let me = known.args.self.now in let rows = known.args.rows in let k = known.len-k.result in let c = known.loop-c.c in
+  let classes = known.encode-classes.result.0 in let places = known.encode-classes.result.1 in let weights = known.in-Some.field-0 in
+  let all = known.loop-c.invariant.0 in let old = known.loop-c.invariant.1 in let e = known.in_err-line.field-0 in
+  let own : known.if-k-eq2.own ≡ specs.own_of k c = grind auto in
+  let begin : known.filled.result ≡ steps.filled (specs.width rows + 1) numbers.zero = grind auto in
+  let answer : specs.line_answer me rows k places weights c ≡ Err e = ap specs.usable
+    (sym (known.descend-line.ensures.value
+      ∙ lines.same-descent rows known.deref-2.ensures.value own known.deref-3.ensures.value known.float.ensures.value me.max_iter begin known.float-3.ensures.value known.float-4.ensures.value) ∙ known.in_err-line.is) in
+  let less : c < specs.lines_for k = grind auto in
+  let checks : specs.fit_checks (specs.solver_fine me.alpha me.max_iter me.tolerance) rows known.args.y.now known.args.sample.now k ≡ None = grind auto in
+  let weighed : specs.row_weights me.weights places known.args.sample.now k ≡ Some weights = grind auto in
+  let whole : specs.svm_answers me rows known.args.y.now known.args.sample.now k places ≡ Err e =
+    ap₂ specs.checked_all checks (ap (specs.svm_solved me rows k places) weighed)
+      ∙ lines.fails-by me rows k places weights c (specs.lines_for k) all e less old.answers answer in
+  (classes, places, (known.encode-classes.ensures.ascending, known.encode-classes.ensures.same, known.encode-classes.ensures.decodes),
+    ap (λ k. specs.fault_of_all (specs.svm_answers me rows known.args.y.now known.args.sample.now k places)) (sym known.len-k.ensures.value) ∙ ap specs.fault_of_all whole)
+
+pub machine-impl-LinearSvm-fit_rows-returns-in_err-finished-clause-told : goal.machine-impl-LinearSvm-fit_rows-returns-in_err-finished-clause-told-goal
+machine-impl-LinearSvm-fit_rows-returns-in_err-finished-clause-told known =
+  let me = known.args.self.now in let rows = known.args.rows in let k = known.len-k.result in let c = known.loop-c.c in
+  let classes = known.encode-classes.result.0 in let places = known.encode-classes.result.1 in let weights = known.in-Some.field-0 in
+  let all = known.loop-c.invariant.0 in let old = known.loop-c.invariant.1 in let e = known.in_err-finished.field-0 in let it = known.in_ok-line.field-0 in
+  let own : known.if-k-eq2.own ≡ specs.own_of k c = grind auto in
+  let begin : known.filled.result ≡ steps.filled (specs.width rows + 1) numbers.zero = grind auto in
+  let broken : faults.finite_fault known.deref-4.result.now ≡ Some e = (let told = known.finished.ensures.told in let is = known.in_err-finished.is in grind only (told, is)) in
+  let answer : specs.line_answer me rows k places weights c ≡ Err e = ap specs.usable
+    (sym (known.descend-line.ensures.value
+      ∙ lines.same-descent rows known.deref-2.ensures.value own known.deref-3.ensures.value known.float.ensures.value me.max_iter begin known.float-3.ensures.value known.float-4.ensures.value) ∙ known.in_ok-line.is)
+      ∙ ap (λ fault. specs.checked fault (Ok it)) (ap faults.finite_fault (sym known.deref-4.ensures.value) ∙ broken) in
+  let less : c < specs.lines_for k = grind auto in
+  let checks : specs.fit_checks (specs.solver_fine me.alpha me.max_iter me.tolerance) rows known.args.y.now known.args.sample.now k ≡ None = grind auto in
+  let weighed : specs.row_weights me.weights places known.args.sample.now k ≡ Some weights = grind auto in
+  let whole : specs.svm_answers me rows known.args.y.now known.args.sample.now k places ≡ Err e =
+    ap₂ specs.checked_all checks (ap (specs.svm_solved me rows k places) weighed)
+      ∙ lines.fails-by me rows k places weights c (specs.lines_for k) all e less old.answers answer in
+  (classes, places, (known.encode-classes.ensures.ascending, known.encode-classes.ensures.same, known.encode-classes.ensures.decodes),
+    ap (λ k. specs.fault_of_all (specs.svm_answers me rows known.args.y.now known.args.sample.now k places)) (sym known.len-k.ensures.value) ∙ ap specs.fault_of_all whole)
+
+pub machine-impl-LinearSvm-fit_rows-side_by_side-requires-clause-each : goal.machine-impl-LinearSvm-fit_rows-side_by_side-requires-clause-each-goal
+machine-impl-LinearSvm-fit_rows-side_by_side-requires-clause-each known c column is =
+  lines.held-each (specs.width known.args.rows + 1) known.loop-c.columns known.loop-c.invariant.0 known.loop-c.invariant.1.held c column
+      (ap (λ l. get_elem? l c) (sym known.deref-5.ensures.value) ∙ is)
+    ∙ ap (λ n. n + 1) (sym known.width-3.ensures.value)
+
+pub machine-impl-LinearSvm-fit_rows-invariant_of-result : goal.machine-impl-LinearSvm-fit_rows-invariant_of-result-goal
+machine-impl-LinearSvm-fit_rows-invariant_of-result known =
+  let rows = known.args.rows in let k = known.len-k.result in
+  let all = known.loop-c.invariant.0 in let old = known.loop-c.invariant.1 in let columns = known.loop-c.columns in
+  let stored : known.side_by_side.result ≡ specs.laid columns (specs.width rows + 1) =
+    known.side_by_side.ensures.value ∙ ap₂ (λ l n. specs.laid l (n + 1)) known.deref-5.ensures.value known.width-3.ensures.value in
+  let many : length columns ≡ specs.lines_for (length known.encode-classes.result.0) =
+    lines.held-count (specs.width rows + 1) columns all old.held ∙ old.long ∙ (let it : known.loop-c.c ≡ specs.lines_for k = grind auto in it) ∙ ap specs.lines_for known.len-k.ensures.value in
+  record {
+    many = grind auto;
+    ascending = known.encode-classes.ensures.ascending;
+    sized = ap length stored ∙ lines.laid-long columns (specs.width rows + 1) ∙ ap₂ (λ m n. (m + 1) * n) (sym known.width-2.ensures.value) many;
+    finite = ap faults.finite_fault stored ∙ lines.laid-clean (specs.width rows + 1) columns all old.held (specs.width rows + 1);
+  }
+
+pub machine-impl-LinearSvm-fit_rows-returns-clause-fitted : goal.machine-impl-LinearSvm-fit_rows-returns-clause-fitted-goal
+machine-impl-LinearSvm-fit_rows-returns-clause-fitted known =
+  let me = known.args.self.now in let rows = known.args.rows in let k = known.len-k.result in
+  let classes = known.encode-classes.result.0 in let places = known.encode-classes.result.1 in let weights = known.in-Some.field-0 in
+  let y = known.args.y.now in let sample = known.args.sample.now in
+  let all = known.loop-c.invariant.0 in let old = known.loop-c.invariant.1 in let columns = known.loop-c.columns in
+  let size : k ≡ length classes = known.len-k.ensures.value in
+  let done : known.loop-c.c ≡ specs.lines_for k = grind auto in
+  let checks : specs.fit_checks (specs.solver_fine me.alpha me.max_iter me.tolerance) rows y sample k ≡ None = grind auto in
+  let weighed : specs.row_weights me.weights places sample k ≡ Some weights = grind auto in
+  let whole : specs.svm_answers me rows y sample k places ≡ Ok all =
+    ap₂ specs.checked_all checks (ap (specs.svm_solved me rows k places) weighed) ∙ ap (specs.line_answers me rows k places weights) (sym done) ∙ old.answers in
+  let stored : known.side_by_side.result ≡ specs.laid columns (specs.width rows + 1) =
+    known.side_by_side.ensures.value ∙ ap₂ (λ l n. specs.laid l (n + 1)) known.deref-5.ensures.value known.width-3.ensures.value in
+  let balanced : specs.Balanced_lines me rows k places sample all = λ own is c one there yes.
+    let same : weights ≡ own = (let it = sym weighed ∙ is in grind only it) in
+    ap (λ w. steps.within (specs.margin_slopes rows places (specs.own_of k c) w (numbers.number me.alpha) one.weights (specs.height rows)) (numbers.number me.tolerance)) (sym same)
+      ∙ old.settled c one there yes in
+  lines.given-ok (specs.SvmFitted me rows y sample)
+    (places, all, (known.encode-classes.ensures.ascending, known.encode-classes.ensures.same, known.encode-classes.ensures.decodes),
+      known.width-2.ensures.value, ap Some old.told,
+      ap (λ k. specs.svm_answers me rows y sample k places) (sym size) ∙ whole,
+      ap specs.numbers_of stored ∙ lines.laid-same (specs.width rows + 1) columns all old.held (specs.width rows + 1),
+      subst (λ k. specs.Balanced_lines me rows k places sample all) size balanced)
+
+pub machine-impl-LinearSvmModel-from_parts-invariant_of-result : goal.machine-impl-LinearSvmModel-from_parts-invariant_of-result-goal
+machine-impl-LinearSvmModel-from_parts-invariant_of-result known =
+  let a = known.args.intercepts.now in let b = known.args.coefficients.now in let k = known.lines_for-lines.result in
+  let n = length known.args.classes in
+  let whole : known.borrow-extend_from_slice.new ≡ a ++ b = grind (auto, with_exact_clones) in
+  let left : length b % k ≡ 0 = grind auto in
+  let same : k ≡ specs.lines_for n = grind auto in
+  let more : 1 < n = grind auto in
+  let some : 0 < k = (let it = lines.some-lines (eqb n 2) n more in omega only (it, same)) in
+  let wide : known.width.result ≡ length b / k = grind auto in
+  let long : length b ≡ known.width.result * k = fitting.divides (length b) k known.width.result some wide left in
+  record {
+    many = more;
+    ascending = fitting.rising-ascending known.args.classes (grind auto);
+    sized = ap length whole ∙ length-append a b ∙ (let first : length a ≡ k = grind auto in
+      ap₂ (λ m n. m + n) first long ∙ (let it : k + known.width.result * k ≡ (known.width.result + 1) * k = omega in it) ∙ ap (λ k. (known.width.result + 1) * k) same);
+    finite = ap faults.finite_fault whole ∙ fitting.finite-append a b (grind auto) (grind auto);
+  }
+
+pub machine-impl-LinearSvmModel-label_rows-loop-i-preserved : goal.machine-impl-LinearSvmModel-label_rows-loop-i-preserved-goal
+machine-impl-LinearSvmModel-label_rows-loop-i-preserved known =
+  let me = known.args.self.now in let rows = known.args.rows in let i = known.loop-i.i in let old = known.loop-i.invariant in
+  let z = specs.line_scores me rows i in
+  let says : ℕ → ℕ = λ i. get_or me.classes (specs.side (specs.line_scores me rows i)) 0 in
+  let step : known.i.result ≡ i + 1 = grind auto in
+  let score : known.borrow-deref_mut.new ≡ z = grind (auto, old.wide) in
+  let fine : steps.sound z ≡ true = grind (auto, score) in
+  let label : known.element-value.value ≡ says i = grind (auto, get_elem?-eq-get_or, score) in
+  let pushed : known.borrow-push.new ≡ known.loop-i.out ++ [ says i ] = grind (auto, label) in
+  record {
+    inside = grind auto;
+    wide = grind (auto, old.wide);
+    long = grind (auto, length-append, old.long);
+    clean = tables.each-next (λ j. steps.sound (specs.line_scores me rows j) ≡ true) i known.i.result step old.clean fine;
+    done = fitting.answers-as says pushed (fitting.answers-next says known.loop-i.out i known.i.result old.long step old.done);
+  }
+
+pub machine-impl-LinearSvmModel-label_rows-returns-then-not-sound-clause-told : goal.machine-impl-LinearSvmModel-label_rows-returns-then-not-sound-clause-told-goal
+machine-impl-LinearSvmModel-label_rows-returns-then-not-sound-clause-told known =
+  let me = known.args.self.now in let rows = known.args.rows in let i = known.loop-i.i in let old = known.loop-i.invariant in
+  let score : known.borrow-deref_mut.new ≡ specs.line_scores me rows i = grind (auto, old.wide) in
+  let bad : steps.sound (specs.line_scores me rows i) ≡ false = grind (auto, score) in
+  let width : specs.width_fault me.width rows ≡ None = grind auto in
+  ap (λ first. or_next first (faults.first_fault (specs.line_fault me rows) 0 (specs.height rows))) width
+    ∙ one-broken (specs.line_fault me rows) NonFinite (specs.height rows) i (grind auto) (λ j less. ap (λ b. faults.needs b NonFinite) (old.clean j less))
+        (ap (λ b. faults.needs b NonFinite) bad)
+
+pub machine-impl-LinearSvmModel-label_rows-returns-clause-told : goal.machine-impl-LinearSvmModel-label_rows-returns-clause-told-goal
+machine-impl-LinearSvmModel-label_rows-returns-clause-told known =
+  let me = known.args.self.now in let rows = known.args.rows in let i = known.loop-i.i in let old = known.loop-i.invariant in
+  let width : specs.width_fault me.width rows ≡ None = grind auto in
+  ap (λ first. or_next first (faults.first_fault (specs.line_fault me rows) 0 (specs.height rows))) width
+    ∙ all-clean (specs.line_fault me rows) (specs.height rows) i (grind auto) (λ j less. ap (λ b. faults.needs b NonFinite) (old.clean j less))
+
+pub machine-impl-LinearSvmModel-score_rows-returns-then-not-sound-clause-told : goal.machine-impl-LinearSvmModel-score_rows-returns-then-not-sound-clause-told-goal
+machine-impl-LinearSvmModel-score_rows-returns-then-not-sound-clause-told known =
+  let me = known.args.self.now in let rows = known.args.rows in let i = known.loop-i.i in let old = known.loop-i.invariant in
+  let k = specs.lines_for (length me.classes) in
+  let score : known.borrow-deref_mut.new ≡ specs.line_scores me rows i = grind (auto, old.wide) in
+  let bad : steps.sound (specs.line_scores me rows i) ≡ false = grind (auto, score) in
+  let width : specs.width_fault me.width rows ≡ None = grind auto in
+  let small : ltb (specs.height rows * k) (2 ^ 64) ≡ true = grind auto in
+  let after = faults.new_fault (specs.height rows) k (specs.all_scores me rows (specs.height rows)) in
+  let tail : Option Error → Option Error = λ first. or_next first after in
+  ap (λ first. or_next first (or_next (faults.needs (ltb (specs.height rows * k) (2 ^ 64)) Shape) (tail (faults.first_fault (specs.line_fault me rows) 0 (specs.height rows))))) width
+    ∙ ap (λ b. or_next (faults.needs b Shape) (tail (faults.first_fault (specs.line_fault me rows) 0 (specs.height rows)))) small
+    ∙ ap tail (one-broken (specs.line_fault me rows) NonFinite (specs.height rows) i (grind auto) (λ j less. ap (λ b. faults.needs b NonFinite) (old.clean j less))
+        (ap (λ b. faults.needs b NonFinite) bad))
+
+pub machine-impl-LinearSvmModel-score_rows-returns-clause-told : goal.machine-impl-LinearSvmModel-score_rows-returns-clause-told-goal
+machine-impl-LinearSvmModel-score_rows-returns-clause-told known =
+  let me = known.args.self.now in let rows = known.args.rows in let i = known.loop-i.i in let old = known.loop-i.invariant in
+  let k = specs.lines_for (length me.classes) in let h = specs.height rows in
+  let width : specs.width_fault me.width rows ≡ None = grind auto in
+  let small : ltb (h * k) (2 ^ 64) ≡ true = grind auto in
+  let done : i ≡ h = grind auto in
+  let last : faults.new_fault h k (specs.all_scores me rows h) ≡ faults.new_fault h k known.loop-i.out =
+    ap (faults.new_fault h k) (sym (old.done ∙ ap (specs.all_scores me rows) done)) ∙ fitting.numbers-new h k known.loop-i.out in
+  let sound : faults.first_fault (specs.line_fault me rows) 0 h ≡ None =
+    all-clean (specs.line_fault me rows) h i (grind auto) (λ j less. ap (λ b. faults.needs b NonFinite) (old.clean j less)) in
+  let whole : specs.scores_fault me rows ≡ faults.new_fault h k known.loop-i.out =
+    ap (λ first. or_next first (or_next (faults.needs (ltb (h * k) (2 ^ 64)) Shape)
+          (or_next (faults.first_fault (specs.line_fault me rows) 0 h) (faults.new_fault h k (specs.all_scores me rows h))))) width
+      ∙ ap (λ b. or_next (faults.needs b Shape) (or_next (faults.first_fault (specs.line_fault me rows) 0 h) (faults.new_fault h k (specs.all_scores me rows h)))) small
+      ∙ ap₂ or_next sound last in
+  fitting.told-as (ap₂ (λ h k. faults.new_fault h k known.loop-i.out) (known.height-3.ensures.value) (known.lines-k.ensures.value) ∙ sym whole) known.new.ensures.told

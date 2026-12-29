@@ -1,0 +1,106 @@
+//! The squared hinge loss of one line that sets a class apart from the rest.
+
+use crate::rows::Rows;
+use crate::softmax::damped;
+use newton_steps::{Float, Objective, filled, float, inner};
+
+ghost { use Rattle.joint_models.specs as specs };
+ghost { use Rattle.newton_steps.specs as steps };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌^◌ };
+ghost { from native.List use get_or, length };
+ghost { from std.Path use ◌≡◌ };
+
+/// How far a row falls short of a margin of one on its own side.
+fn short_of(own: bool, score: Float) -> Float
+    ensures { result ≡ specs.short_of own score }
+{
+    let gap = if own { float(1.0) - score } else { float(1.0) + score };
+    if gap > float(0.0) { gap } else { float(0.0) }
+}
+
+/// Rows of class `own` belong above the line, and all others below it.
+#[derive(Drop)]
+pub struct Margin<'a> {
+    pub rows: Rows<'a>,
+    pub places: &'a [usize],
+    pub own: usize,
+    pub weights: &'a [Float],
+    pub alpha: Float,
+    ghost placed: { length places.now ≡ specs.height rows },
+    ghost weighed: { length weights.now ≡ specs.height rows },
+    ghost small: { specs.width rows + 1 < 2 ^ 64 },
+}
+
+impl Objective for Margin<'_> {
+    ghost means = { λ self. specs.margin_problem self.rows self.places.now self.own self.weights.now self.alpha };
+
+    fn terms(&self) -> usize { self.rows.height().saturating_add(self.rows.width() + 1) }
+
+    fn loss(&self, w: &[Float]) -> Float {
+        let mut total = float(0.5) * inner(&damped(self.alpha, 1, w), w);
+        let mut z = filled(1, float(0.0));
+        let mut i = 0usize;
+        while i < self.rows.height() {
+            self.rows.score(i, w, &mut z);
+            let gap = short_of(self.places[i] == self.own, z[0]);
+            total = total + self.weights[i] * (gap * gap);
+            i += 1;
+        }
+        total
+    }
+
+    fn slope(&self, w: &[Float]) -> (Vec<Float>, Vec<Float>) {
+        let mut out = damped(-self.alpha, 1, w);
+        let mut curve = Vec::with_capacity(self.rows.height());
+        let mut z = filled(1, float(0.0));
+        let mut i = 0usize;
+        while i < self.rows.height() {
+            self.rows.score(i, w, &mut z);
+            let own = self.places[i] == self.own;
+            let gap = short_of(own, z[0]);
+            let twice = float(2.0) * self.weights[i];
+            if gap > float(0.0) {
+                z[0] = if own { twice * gap } else { -(twice * gap) };
+                self.rows.spread(i, &z, &mut out, false);
+                curve.push(twice);
+            } else {
+                curve.push(float(0.0));
+            }
+            i += 1;
+        }
+        (out, curve)
+    }
+
+    fn bend(&self, curve: &[Float], p: &[Float]) -> Vec<Float> {
+        let mut out = damped(self.alpha, 1, p);
+        let mut z = filled(1, float(0.0));
+        let mut i = 0usize;
+        while i < self.rows.height() {
+            // Rows past their margin don't bend the loss.
+            if curve[i] > float(0.0) {
+                self.rows.score(i, p, &mut z);
+                z[0] = curve[i] * z[0];
+                self.rows.spread(i, &z, &mut out, false);
+            }
+            i += 1;
+        }
+        out
+    }
+
+    fn diagonal(&self, curve: &[Float]) -> Vec<Float> {
+        let ones = filled(self.rows.width() + 1, float(1.0));
+        let mut out = damped(self.alpha, 1, &ones);
+        let mut z = filled(1, float(0.0));
+        let mut i = 0usize;
+        while i < self.rows.height() {
+            if curve[i] > float(0.0) {
+                z[0] = curve[i];
+                self.rows.spread(i, &z, &mut out, true);
+            }
+            i += 1;
+        }
+        out
+    }
+
+    fn settle(&self, step: Vec<Float>) -> Vec<Float> { step }
+}

@@ -6,8 +6,10 @@ use Rattle.newton_steps.specs as steps
 use Rattle.numeric.specs as numbers
 use Rattle.tables.specs as faults
 from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
-from RattleGenerated.Prelude use None, Some
-from native.List use drop, get_or, length
+from RattleGenerated.Prelude use None, Ok, Some
+from Rattle.newton_steps.types use Answer
+from std.List use List
+from native.List use drop, get_elem?, get_or, length
 from std.Bool use false, true
 from std.List use ◌++◌
 from std.Path use ◌≡◌
@@ -292,5 +294,92 @@ impl-MultinomialLogisticModel-proba_rows = record {
     wide : length now.z ≡ length now.self.now.classes;
     clean : (j : ℕ) → j < now.i → steps.sound (specs.model_scores now.self.now now.rows j) ≡ true;
     done : specs.numbers_of now.out ≡ specs.probabilities now.self.now now.rows now.i;
+  };
+}
+
+-- ---- One line apart from the rest
+
+abbrev pub margin-impl-Objective-for-Margin-loss : goal.margin-impl-Objective-for-Margin-loss-given {0}
+margin-impl-Objective-for-Margin-loss = record {
+  loop-i = λ now. let self = now.self.now in record {
+    inside : now.i ≤ specs.height self.rows;
+    long : length now.z ≡ 1;
+    done : now.total ≡ specs.margin_losses self.rows self.places.now self.own self.weights.now self.alpha now.w.now now.i;
+  };
+}
+
+abbrev pub margin-impl-Objective-for-Margin-slope : goal.margin-impl-Objective-for-Margin-slope-given {0}
+margin-impl-Objective-for-Margin-slope = record {
+  loop-i = λ now. let self = now.self.now in record {
+    inside : now.i ≤ specs.height self.rows;
+    long : length now.z ≡ 1;
+    wide : length now.out ≡ specs.width self.rows + 1;
+    tall : length now.curve ≡ now.i;
+    done : now.out ≡ specs.margin_slopes self.rows self.places.now self.own self.weights.now self.alpha now.w.now now.i;
+    curved : now.curve ≡ specs.margin_curves self.rows self.places.now self.own self.weights.now self.alpha now.w.now now.i;
+  };
+}
+
+abbrev pub margin-impl-Objective-for-Margin-bend : goal.margin-impl-Objective-for-Margin-bend-given {0}
+margin-impl-Objective-for-Margin-bend = record {
+  loop-i = λ now. let self = now.self.now in record {
+    inside : now.i ≤ specs.height self.rows;
+    long : length now.z ≡ 1;
+    wide : length now.out ≡ specs.width self.rows + 1;
+    done : now.out ≡ specs.margin_bent self.rows self.places.now self.own self.weights.now self.alpha now.curve.now now.p.now now.i;
+  };
+}
+
+abbrev pub margin-impl-Objective-for-Margin-diagonal : goal.margin-impl-Objective-for-Margin-diagonal-given {0}
+margin-impl-Objective-for-Margin-diagonal = record {
+  loop-i = λ now. let self = now.self.now in record {
+    inside : now.i ≤ specs.height self.rows;
+    long : length now.z ≡ 1;
+    wide : length now.out ≡ specs.width self.rows + 1;
+    done : now.out ≡ specs.margin_diagonals self.rows self.places.now self.own self.weights.now self.alpha now.curve.now now.i;
+  };
+}
+
+abbrev pub machine-side_by_side : goal.machine-side_by_side-given {0}
+machine-side_by_side = record {
+  loop-j = λ now. record { inside : now.j ≤ now.height; done : now.out ≡ specs.laid now.columns.now now.j; };
+  loop-c = λ now. record {
+    inside : now.c ≤ length now.columns.now;
+    done : now.out ++ specs.cut_across (drop now.c now.columns.now) now.j ≡ specs.laid now.columns.now (suc now.j);
+  };
+}
+
+abbrev pub machine-impl-LinearSvm-fit_rows : goal.machine-impl-LinearSvm-fit_rows-given {0}
+machine-impl-LinearSvm-fit_rows = record {
+  loop-c = λ now. (all : List Answer) × record {
+    inside : now.c ≤ now.lines;
+    long : length all ≡ now.c;
+    answers : specs.line_answers now.self.now now.rows now.k now.places now.weights now.c ≡ Ok all;
+    held : specs.Held (specs.width now.rows + 1) now.columns all;
+    told : now.training ≡ specs.endings all;
+    settled : (c : ℕ) (one : Answer) → get_elem? all c ≡ Some one → one.settled ≡ true
+      → steps.within (specs.margin_slopes now.rows now.places (specs.own_of now.k c) now.weights (numbers.number now.self.now.alpha) one.weights (specs.height now.rows))
+          (numbers.number now.self.now.tolerance) ≡ true;
+  };
+}
+
+abbrev pub machine-impl-LinearSvmModel-label_rows : goal.machine-impl-LinearSvmModel-label_rows-given {0}
+machine-impl-LinearSvmModel-label_rows = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ specs.height now.rows;
+    wide : length now.z ≡ specs.lines_for (length now.self.now.classes);
+    long : length now.out ≡ now.i;
+    clean : (j : ℕ) → j < now.i → steps.sound (specs.line_scores now.self.now now.rows j) ≡ true;
+    done : (j : ℕ) → j < now.i → get_or now.out j 0 ≡ get_or now.self.now.classes (specs.side (specs.line_scores now.self.now now.rows j)) 0;
+  };
+}
+
+abbrev pub machine-impl-LinearSvmModel-score_rows : goal.machine-impl-LinearSvmModel-score_rows-given {0}
+machine-impl-LinearSvmModel-score_rows = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ specs.height now.rows;
+    wide : length now.z ≡ specs.lines_for (length now.self.now.classes);
+    clean : (j : ℕ) → j < now.i → steps.sound (specs.line_scores now.self.now now.rows j) ≡ true;
+    done : specs.numbers_of now.out ≡ specs.all_scores now.self.now now.rows now.i;
   };
 }

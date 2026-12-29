@@ -1,0 +1,109 @@
+//! Linear support vector machines with squared hinge loss. The expected
+//! numbers come from a separate Newton solve in NumPy. scikit-learn 1.8.0's
+//! LinearSVC with C = 2 and a large intercept scale agrees to 1e-6.
+
+use learning::{Classifier, ClassifierModel, Error, Matrix, SparseRows};
+use learning::linear::{LinearSvm, LinearSvmModel};
+use learning::selection::{cross_validate_classifier, FoldPlan};
+
+const X: [f64; 24] = [
+    0.0, 1.5, 1.0, 0.5, 2.0, -1.0, 0.5, 2.0, 3.0, 0.0, 2.5, 1.0, -1.0, 0.0, -2.0, 1.0, -1.5, -1.0, 1.5, 1.5, 0.0, 0.0, 2.0, 2.0,
+];
+const Y: [usize; 12] = [0, 0, 2, 0, 2, 2, 5, 5, 5, 2, 5, 0];
+const SAMPLE: [f64; 12] = [1.0, 2.0, 1.0, 0.5, 1.0, 3.0, 1.0, 1.0, 0.25, 0.0, 2.0, 1.0];
+
+fn close(a: &[f64], b: &[f64], within: f64) {
+    assert_eq!(a.len(), b.len());
+    for (a, b) in a.iter().zip(b) { assert!((a - b).abs() <= within, "{a} is not {b}"); }
+}
+
+fn weights(model: &LinearSvmModel) -> Vec<f64> {
+    let mut out = model.intercepts().to_vec();
+    out.extend_from_slice(model.coefficients());
+    out
+}
+
+fn table() -> Matrix { Matrix::new(12, 2, X.to_vec()).unwrap() }
+
+fn main() {
+    let x = table();
+    let task = LinearSvm::new(0.5).with_solver(100, 1e-11);
+    let model = task.fit(&x, &Y).unwrap();
+    assert_eq!((model.classes(), model.lines(), model.input_width()), (&[0usize, 2, 5][..], 3, 2));
+    assert!(model.training().unwrap().iter().all(|it| it.1));
+    close(&weights(&model), &[-0.9040022654, -0.9845626072, 0.6036866359, 0.0077402303, 0.8027444254, -1.1797235023, 0.7349443081, -0.3293310463, -0.9032258065], 1e-8);
+    close(&weights(&task.fit_weighted(&x, &Y, &SAMPLE).unwrap()), &[-0.7915737181, -1.9725685786, 0.7800511509, -0.0530321009, 1.4663341646, -1.3094629156, 0.7387156486, -0.8379052369, -1.0025575448], 1e-8);
+    let balanced = task.clone().with_balanced_class_weights().fit_weighted(&x, &Y, &SAMPLE).unwrap();
+    close(&weights(&balanced), &[-0.8021766054, -1.9677202952, 0.7946475692, -0.0302699574, 1.4585059785, -1.3147287454, 0.7428953592, -0.8356023835, -1.0140911142], 1e-8);
+
+    // Two classes need one line. The larger label lies above it.
+    let keep: Vec<usize> = (0usize..12).filter(|i| Y[*i] != 5).collect();
+    let (pair, labels) = (x.select(&keep).unwrap(), keep.iter().map(|i| Y[*i]).collect::<Vec<usize>>());
+    let two = task.fit(&pair, &labels).unwrap();
+    assert_eq!((two.classes(), two.lines()), (&[0usize, 2][..], 1));
+    close(&weights(&two), &[-0.9476744186, 0.7848837209, -0.3313953488], 1e-8);
+
+    // Dense and sparse rows agree, for widths that cross the four features of one pass.
+    for width in 1usize..10 {
+        let cells: Vec<f64> = (0..width * 30).map(|c| ((c * 37 + c / 7) % 11) as f64 / 5.0 - 1.0).collect();
+        let labels: Vec<usize> = (0usize..30).map(|i| (i * 7 + i / 4) % 4).collect();
+        let x = Matrix::new(30, width, cells).unwrap();
+        let kept = SparseRows::from_matrix(&x).unwrap();
+        let (a, b) = (LinearSvm::new(0.1).fit(&x, &labels).unwrap(), LinearSvm::new(0.1).fit_sparse(&kept, &labels).unwrap());
+        assert!(a.training().unwrap().iter().all(|it| it.1));
+        close(&weights(&a), &weights(&b), 1e-8);
+        assert_eq!(a.predict(&x), b.predict_sparse(&kept));
+        close(a.decision_scores(&x).unwrap().data(), b.decision_scores_sparse(&kept).unwrap().data(), 1e-7);
+    }
+
+    // Rows past the margin don't move the line.
+    let line = Matrix::new(6, 1, vec![-2.0, -1.0, 1.0, 2.0, 50.0, -70.0]).unwrap();
+    let far = LinearSvm::new(1.0).fit(&line, &[3, 3, 7, 7, 7, 3]).unwrap();
+    let near = LinearSvm::new(1.0).fit(&line.select(&[0, 1, 2, 3]).unwrap(), &[3, 3, 7, 7]).unwrap();
+    close(&weights(&far), &weights(&near), 1e-12);
+    // 0.5 w² + 2 (1 - w)² is least at w = 0.8, and the outer rows have margin 1.6.
+    close(&weights(&near), &[0.0, 0.8], 1e-12);
+    // A weight of two counts a row twice, and zero leaves it out.
+    let twice = LinearSvm::new(1.0).fit_weighted(&line, &[3, 3, 7, 7, 7, 3], &[1.0, 2.0, 1.0, 0.0, 1.0, 1.0]).unwrap();
+    let whole = LinearSvm::new(1.0).fit(&line.select(&[0, 1, 1, 2, 4, 5]).unwrap(), &[3, 3, 3, 7, 7, 3]).unwrap();
+    close(&weights(&twice), &weights(&whole), 1e-10);
+
+    // Ties go to the smallest label, with one line or several.
+    let zero = Matrix::new(3, 1, vec![0.0, 1.0, -1.0]).unwrap();
+    let one = LinearSvmModel::from_parts(vec![4, 9], &[0.0], &[1.0]).unwrap();
+    assert_eq!(one.predict(&zero), Ok(vec![4, 9, 4]));
+    assert_eq!(one.decision_scores(&zero).unwrap().data(), &[0.0, 1.0, -1.0]);
+    let three = LinearSvmModel::from_parts(vec![4, 9, 11], &[0.0, 0.0, 0.0], &[-1.0, 1.0, 1.0]).unwrap();
+    assert_eq!(three.predict(&zero), Ok(vec![4, 9, 4]));
+    assert_eq!(three.training(), None);
+    let again = LinearSvmModel::from_parts(model.classes().to_vec(), model.intercepts(), model.coefficients()).unwrap();
+    assert_eq!(weights(&again), weights(&model));
+
+    let ones = [1.0; 12];
+    let fails = |task: &LinearSvm, y: &[usize], sample: &[f64]| task.fit_weighted(&x, y, sample).unwrap_err();
+    assert_eq!(fails(&task, &Y[..11], &ones), Error::LengthMismatch);
+    assert_eq!(fails(&task, &Y, &ones[..11]), Error::LengthMismatch);
+    assert_eq!(fails(&task, &[4; 12], &ones), Error::InvalidLabel);
+    assert_eq!(fails(&LinearSvm::new(-1.0), &Y, &ones), Error::InvalidParameter);
+    assert_eq!(fails(&task.clone().with_solver(0, 1e-8), &Y, &ones), Error::InvalidParameter);
+    assert_eq!(fails(&task.clone().with_class_weights(vec![1.0, 1.0]), &Y, &ones), Error::InvalidParameter);
+    let sample: Vec<f64> = Y.iter().map(|y| if *y == 5 { 0.0 } else { 1.0 }).collect();
+    assert_eq!(fails(&task, &Y, &sample), Error::InvalidParameter);
+    let early = LinearSvm::new(0.5).with_solver(1, 1e-12).fit(&x, &Y).unwrap();
+    assert!(early.training().unwrap().iter().all(|it| it.0 == 1 && !it.1));
+    let bad = |classes: Vec<usize>, a: &[f64], b: &[f64]| assert_eq!(LinearSvmModel::from_parts(classes, a, b).unwrap_err(), Error::InvalidModel);
+    bad(vec![1], &[0.0], &[1.0]);
+    bad(vec![2, 1], &[0.0], &[1.0]);
+    bad(vec![1, 2], &[0.0, 0.0], &[1.0, 1.0]);
+    bad(vec![1, 2, 3], &[0.0, 0.0, 0.0], &[1.0, 1.0]);
+    bad(vec![1, 2], &[0.0], &[]);
+    bad(vec![1, 2], &[f64::NAN], &[1.0]);
+    let huge = Matrix::new(1, 1, vec![1e300]).unwrap();
+    let steep = LinearSvmModel::from_parts(vec![1, 2], &[0.0], &[1e300]).unwrap();
+    assert_eq!(steep.predict(&huge), Err(Error::NonFinite));
+    assert_eq!(steep.predict(&table()).unwrap_err(), Error::FeatureMismatch);
+
+    let plan = FoldPlan::stratified(&Y, 3, 7).unwrap();
+    assert_eq!(cross_validate_classifier(&LinearSvm::new(0.5), &x, &Y, &plan).unwrap().predictions.len(), 12);
+    println!("ok linear_svm");
+}

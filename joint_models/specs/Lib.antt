@@ -5,6 +5,7 @@ use Rattle.counting.specs as counting
 use Rattle.numeric.specs as numbers
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from Rattle.joint_models.types use MultinomialLogistic, MultinomialLogisticModel
+from Rattle.joint_models.types use machine-LinearSvm as LinearSvm, machine-LinearSvmModel as LinearSvmModel
 from Rattle.joint_models.types use rows-Rows as Rows, weighing-ClassWeights as ClassWeights
 from Rattle.joint_models.types.rows-Rows use Dense, Sparse
 from Rattle.joint_models.types.weighing-ClassWeights use Balanced, Equal, Fixed
@@ -17,7 +18,7 @@ use Rattle.tables.specs as tables
 from Rattle.tables.types use Error, Matrix
 from Rattle.tables.types use sparse-SparseRows as SparseRows
 from Rattle.tables.types.Error use Empty, FeatureMismatch, InvalidLabel, InvalidModel, InvalidParameter, LengthMismatch, NonFinite, Shape
-from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, ⊤
 from RattleIeee.Arithmetic use add, div, mul, sub
 from RattleIeee.Bits use of_bits
 from RattleIeee.Compare use le, lt
@@ -209,6 +210,71 @@ mod _ (rows : Rows) (k : ℕ) (places : List ℕ) (weights : List Float) (alpha 
       settle = λ step. settled step (width rows + 1);
     }
 
+-- ---- One line apart from the rest, with squared hinge loss
+
+abbrev pub two : Float
+two = steps.float 2
+
+-- How far a row falls short of a margin of one on its own side.
+abbrev pub short_of : Bool → Float → Float
+short_of own score =
+    let gap = cond own (sub binary64 (steps.float 1) score) (add binary64 (steps.float 1) score) in cond (lt nought gap) gap nought
+
+mod _ (rows : Rows) (places : List ℕ) (own : ℕ) (weights : List Float) (alpha : Float) where
+  abbrev pub above : ℕ → Bool
+  above i = eqb (get_or places i 0) own
+
+  abbrev pub height_of : List Float → ℕ → Float
+  height_of w i = item (scored 1 (entries rows i) w) 0
+
+  abbrev pub gap_of : List Float → ℕ → Float
+  gap_of w i = short_of (above i) (height_of w i)
+
+  abbrev pub twice : ℕ → Float
+  twice i = mul binary64 two (item weights i)
+
+  abbrev pub margin_losses : List Float → ℕ → Float
+  margin_losses w zero = mul binary64 (number steps.half) (steps.inner (damped alpha 1 w (length w)) w (length (damped alpha 1 w (length w))))
+  margin_losses w (suc n) = add binary64 (margin_losses w n) (mul binary64 (item weights n) (mul binary64 (gap_of w n) (gap_of w n)))
+
+  -- What a row inside its margin pulls with, toward its own side.
+  abbrev pub pull_of : List Float → ℕ → Float
+  pull_of w i = cond (above i) (mul binary64 (twice i) (gap_of w i)) (number (neg (mul binary64 (twice i) (gap_of w i))))
+
+  -- Rows past their margin add nothing.
+  abbrev pub margin_slopes : List Float → ℕ → List Float
+  margin_slopes w zero = damped (number (neg alpha)) 1 w (length w)
+  margin_slopes w (suc n) =
+      cond (lt nought (gap_of w n)) (spread 1 false (margin_slopes w n) (entries rows n) [ pull_of w n ]) (margin_slopes w n)
+
+  abbrev pub margin_curves : List Float → ℕ → List Float
+  margin_curves w zero = []
+  margin_curves w (suc n) = margin_curves w n ++ [ cond (lt nought (gap_of w n)) (twice n) nought ]
+
+  abbrev pub margin_bent : List Float → List Float → ℕ → List Float
+  margin_bent curve p zero = damped alpha 1 p (length p)
+  margin_bent curve p (suc n) =
+      cond (lt nought (item curve n))
+        (spread 1 false (margin_bent curve p n) (entries rows n) [ mul binary64 (item curve n) (height_of p n) ]) (margin_bent curve p n)
+
+  abbrev pub margin_diagonals : List Float → ℕ → List Float
+  margin_diagonals curve zero = damped alpha 1 (steps.filled (width rows + 1) (steps.float 1)) (width rows + 1)
+  margin_diagonals curve (suc n) =
+      cond (lt nought (item curve n)) (spread 1 true (margin_diagonals curve n) (entries rows n) [ item curve n ]) (margin_diagonals curve n)
+
+  abbrev pub margin_problem : steps.Problem
+  margin_problem = record {
+      size = width rows + 1;
+      terms = min (height rows + (width rows + 1)) (2 ^ 64 - 1);
+      loss = λ w. margin_losses w (height rows);
+      slope = λ w. margin_slopes w (height rows);
+      curve = λ w. margin_curves w (height rows);
+      fits = λ curve. length curve ≡ height rows;
+      bend = λ curve p. margin_bent curve p (height rows);
+      diagonal = λ curve. margin_diagonals curve (height rows);
+      settle = λ step. step;
+    }
+
 -- ---- What each row counts for
 
 abbrev pub equal : ClassWeights
@@ -294,18 +360,21 @@ fit_fault (Dense x) len = tables.fit_fault len x.now
 fit_fault (Sparse x) len =
     cond (eqb (length x.now.starts - 1) 0) (Some Empty) (cond (eqb (length x.now.starts - 1) len) None (Some LengthMismatch))
 
+abbrev pub solver_fine : (alpha : Float) (max_iter : ℕ) (tolerance : Float) → Bool
+solver_fine alpha max_iter tolerance =
+    is_finite alpha && not (lt alpha nought) && not (eqb max_iter 0) && is_finite tolerance && not (le tolerance nought)
+
 abbrev pub settings_fine : MultinomialLogistic → Bool
-settings_fine self =
-    is_finite self.alpha && not (lt self.alpha nought) && not (eqb self.max_iter 0) && is_finite self.tolerance && not (le self.tolerance nought)
+settings_fine self = solver_fine self.alpha self.max_iter self.tolerance
 
 abbrev pub size_fault : Rows → ℕ → Option Error
 size_fault rows k = needs (ltb (height rows * k) (2 ^ 64) && ltb (width rows + 1) (2 ^ 64) && ltb ((width rows + 1) * k) (2 ^ 64)) Shape
 
-abbrev pub fit_checks : MultinomialLogistic → Rows → List ℕ → List Float → ℕ → Option Error
-fit_checks self rows y sample k =
+abbrev pub fit_checks : (fine : Bool) → Rows → List ℕ → List Float → ℕ → Option Error
+fit_checks fine rows y sample k =
     or_next (fit_fault rows (length y))
       (or_next (needs (eqb (length sample) (length y)) LengthMismatch)
-        (or_next (needs (settings_fine self) InvalidParameter)
+        (or_next (needs fine InvalidParameter)
           (or_next (needs (ltb 1 k) InvalidLabel) (size_fault rows k))))
 
 abbrev pub numbers_of : List Float → List Float
@@ -329,7 +398,7 @@ solved self rows k places (Some weights) =
 -- The checks, then Newton steps from zero.
 abbrev pub answer : MultinomialLogistic → Rows → List ℕ → List Float → ℕ → List ℕ → Result Answer Error
 answer self rows y sample k places =
-    checked (fit_checks self rows y sample k) (solved self rows k places (row_weights self.weights places sample k))
+    checked (fit_checks (settings_fine self) rows y sample k) (solved self rows k places (row_weights self.weights places sample k))
 
 -- The labels in ascending order, and the place of each row's label there.
 abbrev pub Encoded : List ℕ → List ℕ → List ℕ → Type 0
@@ -412,3 +481,132 @@ proba_fault model rows =
       (or_next (needs (ltb (height rows * length model.classes) (2 ^ 64)) Shape)
         (or_next (first_fault (score_fault model rows) 0 (height rows))
           (new_fault (height rows) (length model.classes) (probabilities model rows (height rows)))))
+
+-- ---- Linear support vector machines
+
+-- Two classes need one line, with the larger label above it.
+abbrev pub lines_for : ℕ → ℕ
+lines_for k = cond (eqb k 2) 1 k
+
+abbrev pub own_of : ℕ → ℕ → ℕ
+own_of k c = cond (eqb k 2) 1 c
+
+abbrev pub line_problem : LinearSvm → Rows → ℕ → List ℕ → List Float → ℕ → steps.Problem
+line_problem self rows k places weights c = margin_problem rows places (own_of k c) weights (number self.alpha)
+
+abbrev pub line_answer : LinearSvm → Rows → ℕ → List ℕ → List Float → ℕ → Result Answer Error
+line_answer self rows k places weights c =
+    usable (steps.descended (line_problem self rows k places weights c) (steps.filled (width rows + 1) nought) (number self.tolerance) (number tenth) self.max_iter)
+
+abbrev pub both : Result (List Answer) Error → Result Answer Error → Result (List Answer) Error
+both (Err error) _ = Err error
+both (Ok all) (Err error) = Err error
+both (Ok all) (Ok one) = Ok (all ++ [ one ])
+
+-- The first `n` lines. The first failure ends the fit.
+abbrev pub line_answers : LinearSvm → Rows → ℕ → List ℕ → List Float → ℕ → Result (List Answer) Error
+line_answers self rows k places weights zero = Ok []
+line_answers self rows k places weights (suc c) = both (line_answers self rows k places weights c) (line_answer self rows k places weights c)
+
+abbrev pub svm_solved : LinearSvm → Rows → ℕ → List ℕ → Option (List Float) → Result (List Answer) Error
+svm_solved self rows k places None = Err InvalidParameter
+svm_solved self rows k places (Some weights) = line_answers self rows k places weights (lines_for k)
+
+abbrev pub checked_all : Option Error → Result (List Answer) Error → Result (List Answer) Error
+checked_all None rest = rest
+checked_all (Some error) _ = Err error
+
+abbrev pub svm_answers : LinearSvm → Rows → List ℕ → List Float → ℕ → List ℕ → Result (List Answer) Error
+svm_answers self rows y sample k places =
+    checked_all (fit_checks (solver_fine self.alpha self.max_iter self.tolerance) rows y sample k) (svm_solved self rows k places (row_weights self.weights places sample k))
+
+-- Number `j` of every line, then the next number of every line.
+abbrev pub across : List Answer → ℕ → List Float
+across [] j = []
+across (one ∷ all) j = item one.weights j ∷ across all j
+
+abbrev pub beside : List Answer → ℕ → List Float
+beside all zero = []
+beside all (suc j) = beside all j ++ across all j
+
+-- The same for lists of plain numbers.
+abbrev pub cut_across : List (List Float) → ℕ → List Float
+cut_across [] j = []
+cut_across (one ∷ all) j = item one j ∷ cut_across all j
+
+abbrev pub laid : List (List Float) → ℕ → List Float
+laid all zero = []
+laid all (suc j) = laid all j ++ cut_across all j
+
+abbrev pub endings : List Answer → List (ℕ × Bool)
+endings [] = []
+endings (one ∷ all) = (one.rounds, one.settled) ∷ endings all
+
+-- A line that reports it settled has every gradient component within the tolerance.
+abbrev pub Balanced_lines : LinearSvm → Rows → ℕ → List ℕ → List Float → List Answer → Type 0
+Balanced_lines self rows k places sample all =
+    (weights : List Float) → row_weights self.weights places sample k ≡ Some weights → (c : ℕ) (one : Answer) → native.List.get_elem? all c ≡ Some one → one.settled ≡ true
+      → steps.within (margin_slopes rows places (own_of k c) weights (number self.alpha) one.weights (height rows)) (number self.tolerance) ≡ true
+
+abbrev pub SvmFitted : LinearSvm → Rows → List ℕ → List Float → LinearSvmModel → Type 0
+SvmFitted self rows y sample model =
+    (places : List ℕ) × (all : List Answer)
+      × Encoded model.classes places y × (model.width ≡ width rows) × (model.training ≡ Some (endings all))
+      × (svm_answers self rows y sample (length model.classes) places ≡ Ok all)
+      × (numbers_of model.weights ≡ beside all (width rows + 1))
+      × Balanced_lines self rows (length model.classes) places sample all
+
+abbrev pub fault_of_all : Result (List Answer) Error → Option Error
+fault_of_all (Ok _) = None
+fault_of_all (Err error) = Some error
+
+abbrev pub SvmRefused : LinearSvm → Rows → List ℕ → List Float → Option Error → Type 0
+SvmRefused self rows y sample fault =
+    (classes : List ℕ) × (places : List ℕ) × Encoded classes places y
+      × (fault_of_all (svm_answers self rows y sample (length classes) places) ≡ fault)
+
+abbrev pub svm_parts_fault : List ℕ → List Float → List Float → Option Error
+svm_parts_fault classes intercepts coefficients =
+    let k = lines_for (length classes) in
+    needs (ltb 1 (length classes) && eqb (length intercepts) k && not (eqb (length coefficients) 0) && eqb (length coefficients % k) 0
+        && rising classes && clean intercepts && clean coefficients) InvalidModel
+
+abbrev pub line_scores : LinearSvmModel → Rows → ℕ → List Float
+line_scores model rows i = scored (lines_for (length model.classes)) (entries rows i) (numbers_of model.weights)
+
+abbrev pub line_fault : LinearSvmModel → Rows → ℕ → Option Error
+line_fault model rows i = needs (steps.sound (line_scores model rows i)) NonFinite
+
+abbrev pub svm_fault : LinearSvmModel → Rows → Option Error
+svm_fault model rows = or_next (width_fault model.width rows) (first_fault (line_fault model rows) 0 (height rows))
+
+-- Above the one line, or the first of the largest scores.
+abbrev pub side : List Float → ℕ
+side scores = cond (eqb (length scores) 1) (cond (lt nought (item scores 0)) 1 0) (numbers.pick numbers.smaller (item scores) (length scores))
+
+abbrev pub SvmLabels : LinearSvmModel → Rows → List ℕ → Type 0
+SvmLabels model rows labels =
+    (length labels ≡ height rows) × ((i : ℕ) → i < height rows → get_or labels i 0 ≡ get_or model.classes (side (line_scores model rows i)) 0)
+
+abbrev pub all_scores : LinearSvmModel → Rows → ℕ → List Float
+all_scores model rows zero = []
+all_scores model rows (suc n) = all_scores model rows n ++ line_scores model rows n
+
+abbrev pub Scored : LinearSvmModel → Rows → Matrix → Type 0
+Scored model rows it =
+    (it.height ≡ height rows) × (it.width ≡ lines_for (length model.classes)) × (numbers_of it.values ≡ all_scores model rows (height rows))
+
+abbrev pub scores_fault : LinearSvmModel → Rows → Option Error
+scores_fault model rows =
+    or_next (width_fault model.width rows)
+      (or_next (needs (ltb (height rows * lines_for (length model.classes)) (2 ^ 64)) Shape)
+        (or_next (first_fault (line_fault model rows) 0 (height rows))
+          (new_fault (height rows) (lines_for (length model.classes)) (all_scores model rows (height rows)))))
+
+-- Columns of plain numbers that hold the weights of these answers.
+abbrev pub Held : ℕ → List (List Float) → List Answer → Type 0
+Held height [] [] = ⊤
+Held height (column ∷ columns) (one ∷ all) =
+    (numbers_of column ≡ one.weights) × (length column ≡ height) × (tables.finite_fault column ≡ None) × Held height columns all
+Held height [] (_ ∷ _) = ⊥
+Held height (_ ∷ _) [] = ⊥

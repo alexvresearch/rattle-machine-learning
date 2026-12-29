@@ -1,0 +1,310 @@
+//! Linear support vector machines: one line per class, or one for two classes.
+
+use crate::margin::Margin;
+use crate::rows::Rows;
+use crate::weighing::{ClassWeights, row_weights};
+use crate::{all_finite, best, check_fit, finished, floats, ones, pour, rising, sizes};
+use newton_steps::{Answer, Float, descend, filled, float, sound};
+use tables::{Classifier, ClassifierModel, Error, Matrix, SparseRows};
+
+ghost { use Rattle.newton_steps.specs as steps };
+ghost { use Rattle.joint_models.specs as specs };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.counting.specs as counts };
+ghost { use Rattle.tables.specs as faults };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use drop, get_elem?, get_or, length, take };
+ghost { from std.List use ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// A soft-margin linear classifier with squared hinge loss and an L2 penalty
+/// on the slopes.
+#[derive(Clone, Debug, Drop)]
+pub struct LinearSvm {
+    alpha: f64,
+    max_iter: usize,
+    tolerance: f64,
+    weights: ClassWeights,
+}
+
+impl LinearSvm {
+    /// Minimize the summed squared hinge loss plus alpha/2 times the squared slopes.
+    pub fn new(alpha: f64) -> Self
+        ensures { (result.alpha ≡ alpha) × (result.max_iter ≡ 100) × (result.tolerance ≡ specs.usual_tolerance) × (result.weights ≡ specs.equal) }
+    {
+        Self { alpha, max_iter: 100, tolerance: 1e-8, weights: ClassWeights::Equal }
+    }
+
+    /// Stop when every component of the gradient is within tolerance.
+    pub fn with_solver(mut self, max_iter: usize, tolerance: f64) -> Self
+        ensures { (result.alpha ≡ self.alpha) × (result.max_iter ≡ max_iter) × (result.tolerance ≡ tolerance) × (result.weights ≡ self.weights) }
+    {
+        self.max_iter = max_iter;
+        self.tolerance = tolerance;
+        self
+    }
+
+    /// Give every class the same total weight.
+    pub fn with_balanced_class_weights(mut self) -> Self
+        ensures { (result.alpha ≡ self.alpha) × (result.max_iter ≡ self.max_iter) × (result.tolerance ≡ self.tolerance) × (result.weights ≡ specs.balanced) }
+    {
+        self.weights = ClassWeights::Balanced;
+        self
+    }
+
+    /// One positive, finite weight per class, in ascending label order.
+    pub fn with_class_weights(mut self, weights: Vec<f64>) -> Self
+        ensures { (result.alpha ≡ self.alpha) × (result.max_iter ≡ self.max_iter) × (result.tolerance ≡ self.tolerance) × (result.weights ≡ specs.fixed weights) }
+    {
+        self.weights = ClassWeights::Fixed(weights);
+        self
+    }
+
+    /// Fit with one weight per row. A weight of zero leaves the row out, but
+    /// every class needs some weight.
+    pub fn fit_weighted(&self, x: &Matrix, y: &[usize], weights: &[f64]) -> Result<LinearSvmModel, Error>
+        ensures fitted { (it : _) → result ≡ Ok it → specs.SvmFitted self.now (specs.dense x) y.now weights.now it }
+        ensures told { elim result [ Err error ↦ specs.SvmRefused self.now (specs.dense x) y.now weights.now (Some error) | Ok _ ↦ specs.SvmRefused self.now (specs.dense x) y.now weights.now None ] }
+    {
+        self.fit_rows(Rows::Dense(x), y, weights)
+    }
+
+    /// The same fit on sparse rows. Zeros cost nothing.
+    pub fn fit_sparse(&self, x: &SparseRows, y: &[usize]) -> Result<LinearSvmModel, Error>
+        ensures fitted { (it : _) → result ≡ Ok it → specs.SvmFitted self.now (specs.sparse x) y.now (specs.ones (length y.now)) it }
+        ensures told { elim result [ Err error ↦ specs.SvmRefused self.now (specs.sparse x) y.now (specs.ones (length y.now)) (Some error) | Ok _ ↦ specs.SvmRefused self.now (specs.sparse x) y.now (specs.ones (length y.now)) None ] }
+    {
+        self.fit_rows(Rows::Sparse(x), y, &ones(y.len()))
+    }
+
+    pub fn fit_sparse_weighted(&self, x: &SparseRows, y: &[usize], weights: &[f64]) -> Result<LinearSvmModel, Error>
+        ensures fitted { (it : _) → result ≡ Ok it → specs.SvmFitted self.now (specs.sparse x) y.now weights.now it }
+        ensures told { elim result [ Err error ↦ specs.SvmRefused self.now (specs.sparse x) y.now weights.now (Some error) | Ok _ ↦ specs.SvmRefused self.now (specs.sparse x) y.now weights.now None ] }
+    {
+        self.fit_rows(Rows::Sparse(x), y, weights)
+    }
+
+    fn settings_fine(&self) -> bool
+        ensures { result ≡ specs.solver_fine self.now.alpha self.now.max_iter self.now.tolerance }
+    {
+        self.alpha.is_finite() && !(self.alpha < 0.0) && self.max_iter != 0 && self.tolerance.is_finite() && !(self.tolerance <= 0.0)
+    }
+
+    fn fit_rows(&self, rows: Rows, y: &[usize], sample: &[f64]) -> Result<LinearSvmModel, Error>
+        ensures fitted { (it : _) → result ≡ Ok it → specs.SvmFitted self.now rows y.now sample.now it }
+        ensures told { elim result [ Err error ↦ specs.SvmRefused self.now rows y.now sample.now (Some error) | Ok _ ↦ specs.SvmRefused self.now rows y.now sample.now None ] }
+    {
+        let (classes, places) = counting::encode(y);
+        let k = classes.len();
+        check_fit(rows, y.len())?;
+        if sample.len() != y.len() { return Err(Error::LengthMismatch); }
+        if !self.settings_fine() { return Err(Error::InvalidParameter); }
+        if k < 2 { return Err(Error::InvalidLabel); }
+        sizes(rows, k)?;
+        let Some(weights) = row_weights(&self.weights, &places, sample, k) else { return Err(Error::InvalidParameter); };
+        let lines = lines_for(k);
+        let mut columns: Vec<Vec<f64>> = Vec::with_capacity(lines);
+        let mut training = Vec::with_capacity(lines);
+        let mut c = 0usize;
+        while c < lines {
+            // With two classes, the one line puts the larger label above it.
+            let own = if k == 2 { 1 } else { c };
+            let problem = Margin { rows, places: &places, own, weights: &weights, alpha: float(self.alpha) };
+            let Answer { weights: line, rounds, settled } =
+                descend(&problem, filled(rows.width() + 1, float(0.0)), float(self.tolerance), float(0.1), self.max_iter)?;
+            columns.push(finished(&line)?);
+            training.push((rounds, settled));
+            c += 1;
+        }
+        Ok(LinearSvmModel { classes, width: rows.width(), weights: side_by_side(&columns, rows.width() + 1), training: Some(training) })
+    }
+}
+
+/// How many lines tell `k` classes apart.
+fn lines_for(k: usize) -> usize
+    ensures { result ≡ specs.lines_for k }
+{ if k == 2 { 1 } else { k } }
+
+/// The first number of every column, then the second of every column, and so on.
+fn side_by_side(columns: &[Vec<f64>], height: usize) -> Vec<f64>
+    requires each { (c : ℕ) (column : _) → get_elem? columns.now c ≡ Some column → length column ≡ height }
+    ensures { result ≡ specs.laid columns.now height }
+{
+    let mut out = Vec::new();
+    let mut j = 0usize;
+    while j < height {
+        let mut c = 0usize;
+        while c < columns.len() {
+            out.push(columns[c][j]);
+            c += 1;
+        }
+        j += 1;
+    }
+    out
+}
+
+impl Classifier for LinearSvm {
+    type Model = LinearSvmModel;
+    ghost fits = { λ self x y model. specs.SvmFitted self (specs.dense (record { now = x })) y (specs.ones (length y)) model };
+    ghost refuses = { λ self x y fault. specs.SvmRefused self (specs.dense (record { now = x })) y (specs.ones (length y)) fault };
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<LinearSvmModel, Error> {
+        self.fit_rows(Rows::Dense(x), y, &ones(y.len()))
+    }
+}
+
+/// One line for two classes. Otherwise one line per class.
+#[derive(Clone, Debug, Drop)]
+pub struct LinearSvmModel {
+    classes: Vec<usize>,
+    width: usize,
+    weights: Vec<f64>,
+    training: Option<Vec<(usize, bool)>>,
+    ghost many: { 1 < length classes },
+    ghost ascending: { counts.Ascending classes },
+    ghost sized: { length weights ≡ (width + 1) * specs.lines_for (length classes) },
+    ghost finite: { faults.finite_fault weights ≡ None },
+}
+
+impl LinearSvmModel {
+    /// Original labels, in increasing order.
+    pub fn classes(&self) -> &[usize]
+        ensures { result.now ≡ self.now.classes }
+    { &self.classes }
+
+    pub fn input_width(&self) -> usize
+        ensures { result ≡ self.now.width }
+    { self.width }
+
+    /// One line for two classes. Otherwise one per class, in `classes()` order.
+    pub fn lines(&self) -> usize
+        ensures { result ≡ specs.lines_for (length self.now.classes) }
+    { lines_for(self.classes.len()) }
+
+    /// One intercept per line.
+    pub fn intercepts(&self) -> &[f64]
+        ensures { result.now ≡ take (specs.lines_for (length self.now.classes)) self.now.weights }
+        ensures long { length result.now ≡ specs.lines_for (length self.now.classes) }
+    { &self.weights[..self.lines()] }
+
+    /// One row per feature and one column per line.
+    pub fn coefficients(&self) -> &[f64]
+        ensures { result.now ≡ drop (specs.lines_for (length self.now.classes)) self.now.weights }
+        ensures long { length result.now ≡ self.now.width * specs.lines_for (length self.now.classes) }
+    { &self.weights[self.lines()..] }
+
+    /// The Newton steps of each line, and whether its gradient came within
+    /// the tolerance. Imported models have no training history.
+    pub fn training(&self) -> Option<&[(usize, bool)]>
+        ensures none { self.now.training ≡ None → result ≡ None }
+        ensures some { (it : _) → result ≡ Some it → self.now.training ≡ Some it.now }
+    {
+        match &self.training {
+            Some(each) => Some(each),
+            None => None,
+        }
+    }
+
+    /// Rebuild a model from the parts that the methods above return.
+    pub fn from_parts(classes: Vec<usize>, intercepts: &[f64], coefficients: &[f64]) -> Result<Self, Error>
+        ensures kept { (it : _) → result ≡ Ok it → (it.classes ≡ classes) × (it.weights ≡ intercepts.now ++ coefficients.now) × (it.training ≡ None) }
+        ensures told { elim result [ Err error ↦ specs.svm_parts_fault classes intercepts.now coefficients.now ≡ Some error | Ok _ ↦ specs.svm_parts_fault classes intercepts.now coefficients.now ≡ None ] }
+    {
+        if classes.len() < 2 { return Err(Error::InvalidModel); }
+        let lines = lines_for(classes.len());
+        if intercepts.len() != lines || coefficients.is_empty() || coefficients.len() % lines != 0 { return Err(Error::InvalidModel); }
+        if !rising(&classes) || !all_finite(intercepts) || !all_finite(coefficients) { return Err(Error::InvalidModel); }
+        let width = coefficients.len() / lines;
+        let mut weights = intercepts.to_vec();
+        weights.extend_from_slice(coefficients);
+        Ok(Self { classes, width, weights, training: None })
+    }
+
+    /// The signed score of each row on each line. These aren't probabilities.
+    pub fn decision_scores(&self, x: &Matrix) -> Result<Matrix, Error>
+        ensures exact { (it : _) → result ≡ Ok it → specs.Scored self.now (specs.dense x) it }
+        ensures told { elim result [ Err error ↦ specs.scores_fault self.now (specs.dense x) ≡ Some error | Ok _ ↦ specs.scores_fault self.now (specs.dense x) ≡ None ] }
+    { self.score_rows(Rows::Dense(x)) }
+
+    pub fn decision_scores_sparse(&self, x: &SparseRows) -> Result<Matrix, Error>
+        ensures exact { (it : _) → result ≡ Ok it → specs.Scored self.now (specs.sparse x) it }
+        ensures told { elim result [ Err error ↦ specs.scores_fault self.now (specs.sparse x) ≡ Some error | Ok _ ↦ specs.scores_fault self.now (specs.sparse x) ≡ None ] }
+    { self.score_rows(Rows::Sparse(x)) }
+
+    /// With two classes, the larger label for scores above zero. Otherwise the
+    /// label with the largest score. Ties go to the smallest label.
+    pub fn predict_sparse(&self, x: &SparseRows) -> Result<Vec<usize>, Error>
+        ensures labels { (it : _) → result ≡ Ok it → specs.SvmLabels self.now (specs.sparse x) it }
+        ensures told { elim result [ Err error ↦ specs.svm_fault self.now (specs.sparse x) ≡ Some error | Ok _ ↦ specs.svm_fault self.now (specs.sparse x) ≡ None ] }
+    { self.label_rows(Rows::Sparse(x)) }
+
+    fn check(&self, rows: Rows) -> Result<(), Error>
+        ensures same { result ≡ Ok tt → specs.width rows ≡ self.now.width }
+        ensures told { elim result [ Err error ↦ specs.width_fault self.now.width rows ≡ Some error | Ok _ ↦ specs.width_fault self.now.width rows ≡ None ] }
+    {
+        match rows {
+            Rows::Dense(x) => x.check_width(self.width),
+            Rows::Sparse(x) => if x.cols() == self.width { Ok(()) } else { Err(Error::FeatureMismatch) },
+        }
+    }
+
+    fn label_rows(&self, rows: Rows) -> Result<Vec<usize>, Error>
+        ensures labels { (it : _) → result ≡ Ok it → specs.SvmLabels self.now rows it }
+        ensures told { elim result [ Err error ↦ specs.svm_fault self.now rows ≡ Some error | Ok _ ↦ specs.svm_fault self.now rows ≡ None ] }
+    {
+        self.check(rows)?;
+        let w = floats(&self.weights);
+        let mut z = filled(self.lines(), float(0.0));
+        let mut out = Vec::with_capacity(rows.height());
+        let mut i = 0usize;
+        while i < rows.height() {
+            rows.score(i, &w, &mut z);
+            if !sound(&z) { return Err(Error::NonFinite); }
+            out.push(self.classes[side(&z)]);
+            i += 1;
+        }
+        Ok(out)
+    }
+
+    fn score_rows(&self, rows: Rows) -> Result<Matrix, Error>
+        ensures exact { (it : _) → result ≡ Ok it → specs.Scored self.now rows it }
+        ensures told { elim result [ Err error ↦ specs.scores_fault self.now rows ≡ Some error | Ok _ ↦ specs.scores_fault self.now rows ≡ None ] }
+    {
+        self.check(rows)?;
+        let k = self.lines();
+        let Some(cells) = rows.height().checked_mul(k) else { return Err(Error::Shape); };
+        let w = floats(&self.weights);
+        let mut z = filled(k, float(0.0));
+        let mut out = Vec::with_capacity(cells);
+        let mut i = 0usize;
+        while i < rows.height() {
+            rows.score(i, &w, &mut z);
+            if !sound(&z) { return Err(Error::NonFinite); }
+            pour(&mut out, &z);
+            i += 1;
+        }
+        Matrix::new(rows.height(), k, out)
+    }
+}
+
+/// The place of the class that these scores choose.
+fn side(scores: &[Float]) -> usize
+    requires some { 0 < length scores.now }
+    ensures { result ≡ specs.side scores.now }
+    ensures inside { result < length scores.now + 1 }
+    ensures several { 1 < length scores.now → result < length scores.now }
+{
+    if scores.len() == 1 {
+        if scores[0] > float(0.0) { 1 } else { 0 }
+    } else {
+        best(scores)
+    }
+}
+
+impl ClassifierModel for LinearSvmModel {
+    ghost predicts = { λ self x labels. specs.SvmLabels self (specs.dense (record { now = x })) labels };
+    ghost refuses = { λ self x fault. specs.svm_fault self (specs.dense (record { now = x })) ≡ fault };
+
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> { self.label_rows(Rows::Dense(x)) }
+}

@@ -1,0 +1,139 @@
+-- Several lines, fitted one after the other and then stored side by side.
+from RattleGenerated.Prelude use ThisTarget
+mod Lines {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+use Rattle.joint_models.crate.proofs.Fitting as fitting
+use Rattle.joint_models.specs as specs
+from Rattle.joint_models.types use machine-LinearSvm as LinearSvm, rows-Rows as Rows
+use Rattle.newton_steps.specs as steps
+from Rattle.newton_steps.types use Answer
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.numeric.specs use item, number
+from Rattle.tables.specs use finite_fault
+from Rattle.tables.types use Error
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from RattleIeee.Float use Float, fin, inf, nan
+from native.List use get_elem?, length, length-append
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub given-ok : {A E : Type 0} (P : A → Type 0) {a : A} → P a → (it : A) → (let r : Result A E = Ok a in r) ≡ Ok it → P it
+given-ok P {a} p it is = subst P (ap (λ r. elim r [ Ok x ↦ x | Err _ ↦ a ]) is) p
+
+pub some-lines : (b : Bool) (k : ℕ) → 1 < k → 0 < cond b 1 k
+some-lines true k more = omega
+some-lines false k more = omega only more
+
+mod _ (self : LinearSvm) (rows : Rows) (k : ℕ) (places : List ℕ) (weights : List Float) where
+
+  pub adds : (c : ℕ) (all : List Answer) (it : Answer) → specs.line_answers self rows k places weights c ≡ Ok all → specs.line_answer self rows k places weights c ≡ Ok it
+    → specs.line_answers self rows k places weights (suc c) ≡ Ok (all ++ [ it ])
+  adds c all it before now = ap₂ specs.both before now
+
+  fails : (c more : ℕ) (all : List Answer) (e : Error) → specs.line_answers self rows k places weights c ≡ Ok all → specs.line_answer self rows k places weights c ≡ Err e
+    → specs.line_answers self rows k places weights (suc c + more) ≡ Err e
+  fails c zero all e before bad = ap (specs.line_answers self rows k places weights) (let it : suc c + 0 ≡ suc c = omega in it) ∙ ap₂ specs.both before bad
+  fails c (suc more) all e before bad = ap (specs.line_answers self rows k places weights) (let it : suc c + suc more ≡ suc (suc c + more) = omega in it)
+    ∙ ap (λ a. specs.both a (specs.line_answer self rows k places weights (suc c + more))) (fails c more all e before bad)
+
+  -- One line without an answer ends the fit.
+  pub fails-by : (c n : ℕ) (all : List Answer) (e : Error) → c < n → specs.line_answers self rows k places weights c ≡ Ok all → specs.line_answer self rows k places weights c ≡ Err e
+    → specs.line_answers self rows k places weights n ≡ Err e
+  fails-by c n all e less before bad = ap (specs.line_answers self rows k places weights) (let it : n ≡ suc c + (n - suc c) = omega only less in it) ∙ fails c (n - suc c) all e before bad
+
+mod _ (rows : Rows) {p p' : List ℕ} {o o' : ℕ} {w w' : List Float} {a a' : Float} (ps : p ≡ p') (os : o ≡ o') (ws : w ≡ w') (alphas : a ≡ a') where
+  pub same-descent : {s s' : List Float} {l l' e e' : Float} (most : ℕ) → s ≡ s' → l ≡ l' → e ≡ e'
+    → steps.descended (specs.margin_problem rows p o w a) s l e most ≡ steps.descended (specs.margin_problem rows p' o' w' a') s' l' e' most
+  same-descent {s} {s'} {l} {l'} {e} {e'} most ss ls es =
+    ap₂ (λ p o. steps.descended (specs.margin_problem rows p o w a) s l e most) ps os
+      ∙ ap₂ (λ w a. steps.descended (specs.margin_problem rows p' o' w a) s l e most) ws alphas
+      ∙ ap₂ (λ s l. steps.descended (specs.margin_problem rows p' o' w' a') s l e most) ss ls
+      ∙ ap (λ e. steps.descended (specs.margin_problem rows p' o' w' a') s' l' e most) es
+
+  pub same-slopes : {l l' : Float} (v : List Float) (n : ℕ) → l ≡ l'
+    → steps.within (specs.margin_slopes rows p o w a v n) l ≡ steps.within (specs.margin_slopes rows p' o' w' a' v n) l'
+  same-slopes {l} {l'} v n ls =
+    ap₂ (λ p o. steps.within (specs.margin_slopes rows p o w a v n) l) ps os
+      ∙ ap₂ (λ w a. steps.within (specs.margin_slopes rows p' o' w a v n) l) ws alphas
+      ∙ ap (λ l. steps.within (specs.margin_slopes rows p' o' w' a' v n) l) ls
+
+pub endings-snoc : (all : List Answer) (it : Answer) → specs.endings (all ++ [ it ]) ≡ specs.endings all ++ [ (it.rounds, it.settled) ]
+endings-snoc [] it = refl
+endings-snoc (x ∷ all) it = ap (λ more. (x.rounds, x.settled) ∷ more) (endings-snoc all it)
+
+pub each-snoc : (P : ℕ → Answer → Type 0) (all : List Answer) (it : Answer) → ((c : ℕ) (x : Answer) → get_elem? all c ≡ Some x → P c x) → P (length all) it
+  → (c : ℕ) (x : Answer) → get_elem? (all ++ [ it ]) c ≡ Some x → P c x
+each-snoc P [] it before now zero x is = subst (P 0) (grind only is) now
+each-snoc P [] it before now (suc c) x is = absurd (grind only is)
+each-snoc P (y ∷ all) it before now zero x is = before zero x is
+each-snoc P (y ∷ all) it before now (suc c) x is = each-snoc (λ c. P (suc c)) all it (λ c x is. before (suc c) x is) now c x is
+
+pub held-snoc : (h : ℕ) (columns : List (List Float)) (all : List Answer) (column : List Float) (it : Answer) → specs.Held h columns all
+  → specs.numbers_of column ≡ it.weights → length column ≡ h → finite_fault column ≡ None → specs.Held h (columns ++ [ column ]) (all ++ [ it ])
+held-snoc h [] [] column it held same long clean = (same, long, clean, held)
+held-snoc h (x ∷ columns) (y ∷ all) column it held same long clean =
+  (held.0, held.1, held.2, held-snoc h columns all column it held.3 same long clean)
+held-snoc h [] (y ∷ all) column it held same long clean = absurd held
+held-snoc h (x ∷ columns) [] column it held same long clean = absurd held
+
+pub held-each : (h : ℕ) (columns : List (List Float)) (all : List Answer) → specs.Held h columns all
+  → (c : ℕ) (column : List Float) → get_elem? columns c ≡ Some column → length column ≡ h
+held-each h [] all held c column is = absurd (grind only is)
+held-each h (x ∷ columns) [] held c column is = absurd held
+held-each h (x ∷ columns) (y ∷ all) held zero column is = ap length (let it : column ≡ x = grind only is in it) ∙ held.1
+held-each h (x ∷ columns) (y ∷ all) held (suc c) column is = held-each h columns all held.3 c column is
+
+pub held-count : (h : ℕ) (columns : List (List Float)) (all : List Answer) → specs.Held h columns all → length columns ≡ length all
+held-count h [] [] held = refl
+held-count h (x ∷ columns) (y ∷ all) held = ap suc (held-count h columns all held.3)
+held-count h [] (y ∷ all) held = absurd held
+held-count h (x ∷ columns) [] held = absurd held
+
+numbers-append : (a b : List Float) → specs.numbers_of (a ++ b) ≡ specs.numbers_of a ++ specs.numbers_of b
+numbers-append [] b = refl
+numbers-append (x ∷ a) b = ap (λ more. number x ∷ more) (numbers-append a b)
+
+numbers-item : (a : List Float) (j : ℕ) → item (specs.numbers_of a) j ≡ number (item a j)
+numbers-item [] j = refl
+numbers-item (x ∷ a) zero = refl
+numbers-item (x ∷ a) (suc j) = numbers-item a j
+
+across-same : (h : ℕ) (columns : List (List Float)) (all : List Answer) → specs.Held h columns all → (j : ℕ)
+  → specs.numbers_of (specs.cut_across columns j) ≡ specs.across all j
+across-same h [] [] held j = refl
+across-same h (x ∷ columns) (y ∷ all) held j =
+  ap₂ (λ v more. v ∷ more) (sym (numbers-item x j) ∙ ap (λ l. item l j) held.0) (across-same h columns all held.3 j)
+across-same h [] (y ∷ all) held j = absurd held
+across-same h (x ∷ columns) [] held j = absurd held
+
+pub laid-same : (h : ℕ) (columns : List (List Float)) (all : List Answer) → specs.Held h columns all → (j : ℕ)
+  → specs.numbers_of (specs.laid columns j) ≡ specs.beside all j
+laid-same h columns all held zero = refl
+laid-same h columns all held (suc j) =
+  numbers-append (specs.laid columns j) (specs.cut_across columns j) ∙ ap₂ (λ a b. a ++ b) (laid-same h columns all held j) (across-same h columns all held j)
+
+cut-long : (columns : List (List Float)) (j : ℕ) → length (specs.cut_across columns j) ≡ length columns
+cut-long [] j = refl
+cut-long (x ∷ columns) j = ap suc (cut-long columns j)
+
+pub laid-long : (columns : List (List Float)) (j : ℕ) → length (specs.laid columns j) ≡ j * length columns
+laid-long columns zero = (let it : 0 ≡ 0 * length columns = omega in it)
+laid-long columns (suc j) = length-append (specs.laid columns j) (specs.cut_across columns j) ∙ ap₂ (λ a b. a + b) (laid-long columns j) (cut-long columns j)
+  ∙ (let it : j * length columns + length columns ≡ suc j * length columns = omega in it)
+
+clean-item : (a : List Float) (j : ℕ) → finite_fault a ≡ None → is_finite (item a j) ≡ true
+clean-item [] j clean = refl
+clean-item (x ∷ a) zero clean = grind only clean
+clean-item (x ∷ a) (suc j) clean = clean-item a j (grind only clean)
+
+cut-clean : (h : ℕ) (columns : List (List Float)) (all : List Answer) → specs.Held h columns all → (j : ℕ) → finite_fault (specs.cut_across columns j) ≡ None
+cut-clean h [] all held j = refl
+cut-clean h (x ∷ columns) [] held j = absurd held
+cut-clean h (x ∷ columns) (y ∷ all) held j =
+  let first = clean-item x j held.2 in let more = cut-clean h columns all held.3 j in grind only (first, more)
+
+pub laid-clean : (h : ℕ) (columns : List (List Float)) (all : List Answer) → specs.Held h columns all → (j : ℕ) → finite_fault (specs.laid columns j) ≡ None
+laid-clean h columns all held zero = refl
+laid-clean h columns all held (suc j) =
+  fitting.finite-append (specs.laid columns j) (specs.cut_across columns j) (laid-clean h columns all held j) (cut-clean h columns all held j)

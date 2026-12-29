@@ -372,6 +372,32 @@ binary64, that a model reported as converged has every gradient component
 within the tolerance, and which error each input gives. The proof doesn't
 bound rounding error or promise that a fit converges.
 
+#### Linear support vector machine
+
+On `main`, `learning::linear::LinearSvm::new(alpha)` looks for a line with a
+wide margin between one class and the rest. It minimizes the summed squared
+hinge loss plus `alpha / 2 * sum(weight²)`, with no penalty on the
+intercept. A row that is past its margin has no effect on the line. See the
+[example](examples/linear_svm.rt).
+
+- `fit`, `fit_sparse`, `fit_weighted`, `fit_sparse_weighted`,
+  `with_class_weights`, `with_balanced_class_weights` and `with_solver` work
+  as in [the logistic model above](#one-logistic-model-for-all-classes).
+- Two classes share one line, with the larger label above it. Three or more
+  classes get one line each, in `classes()` order. `lines()` says how many
+  there are. `training()` gives the Newton steps of each line and whether its
+  gradient came within the tolerance.
+- `decision_scores(&x)` and `decision_scores_sparse(&rows)` return one row
+  per input and one column per line. These scores aren't probabilities.
+- `predict` and `predict_sparse` compare one score with zero, or choose the
+  largest of several. Ties go to the smallest label.
+- `LinearSvmModel::from_parts(classes, intercepts, coefficients)` rebuilds a
+  model. There is no snapshot for it yet.
+
+scikit-learn's `LinearSVC` with `C = 1 / alpha` has the same loss but also
+penalizes the intercept. The two agree when its `intercept_scaling` is large.
+The proofs cover the same points as for the logistic model, for every line.
+
 ### Multinomial naive Bayes
 
 On `main`, use `learning::linear::MultinomialNB::new(alpha)` for counts

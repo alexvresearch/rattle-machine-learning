@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- [Fit a linear support vector machine](API.md#linear-support-vector-machine)
+  with `LinearSvm`, on dense or sparse rows, with sample and class weights.
+
 - [Fit one logistic model for all classes](API.md#one-logistic-model-for-all-classes)
   with `MultinomialLogistic`. It takes dense or sparse rows, sample weights
   and class weights, and matches scikit-learn's coefficients.

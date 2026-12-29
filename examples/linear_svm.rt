@@ -1,0 +1,25 @@
+// Sort parts into two bins, then three, and read the margins.
+use learning::{Classifier, ClassifierModel, Matrix};
+use learning::linear::LinearSvm;
+
+fn main() {
+    let x = Matrix::new(9, 2, vec![
+        3., 0.,   2., 1.,   2., -1.,
+       -2., 0.,  -3., 1.,  -2., -1.,
+        0., 3.,   0., 4.,   1.,  3.,
+    ]).unwrap();
+    let query = Matrix::new(3, 2, vec![2., 0., -1., 1., 0., 2.]).unwrap();
+    let task = LinearSvm::new(0.5);
+
+    // One line tells label 1 from label 0. Scores above zero mean label 1.
+    let two = task.fit(&x, &[1, 1, 1, 0, 0, 0, 1, 1, 1]).unwrap();
+    println!("two bins, {} line: {:?}", two.lines(), two.predict(&query).unwrap());
+    println!("margins {:.4?}", two.decision_scores(&query).unwrap().data());
+
+    // Three labels take one line each, and the largest score wins.
+    let three = task.fit(&x, &[91, 91, 91, 4, 4, 4, 17, 17, 17]).unwrap();
+    assert!(three.training().unwrap().iter().all(|line| line.1));
+    println!("bins {:?}, {} lines: {:?}", three.classes(), three.lines(), three.predict(&query).unwrap());
+    let scores = three.decision_scores(&query).unwrap();
+    for i in 0..query.rows() { println!("{:.4?}", scores.row(i)); }
+}
