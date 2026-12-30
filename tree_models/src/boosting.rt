@@ -11,7 +11,7 @@ ghost { use Rattle.numeric.specs as numbers };
 ghost { from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌ };
 ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
-ghost { from native.List use get_elem?, length };
+ghost { from native.List use get_elem?, length, take };
 ghost { from std.Bool use true };
 ghost { from std.Path use ◌≡◌ };
 
@@ -26,10 +26,10 @@ pub struct GradientBoostingRegressor {
 /// The baseline and the ordered tree corrections, before scaling by the learning rate.
 #[derive(Clone, Debug, Drop)]
 pub struct GradientBoostingModel {
-    initial: f64,
-    rate: f64,
-    width: usize,
-    trees: Vec<RegressionTree>,
+    pub(crate) initial: f64,
+    pub(crate) rate: f64,
+    pub(crate) width: usize,
+    pub(crate) trees: Vec<RegressionTree>,
     ghost some: { 0 < length trees },
     ghost valid: { specs.rate_ok rate ≡ true },
     ghost start: { is_finite initial ≡ true },
@@ -66,7 +66,7 @@ fn residuals(y: &[f64], values: &[f64]) -> Vec<f64>
 }
 
 // Training and prediction must round every correction in the same order.
-fn update(x: &Matrix, tree: &RegressionTree, rate: f64, values: &mut [f64])
+pub(crate) fn update(x: &Matrix, tree: &RegressionTree, rate: f64, values: &mut [f64])
     requires wide { x.now.width ≡ length tree.now.tree.importances }
     requires rows { length values.old ≡ x.now.height }
     ensures long { length values.new ≡ x.now.height }
@@ -135,6 +135,16 @@ impl Regressor for GradientBoostingRegressor {
 }
 
 impl GradientBoostingModel {
+    pub(crate) fn from_parts(initial: f64, rate: f64, width: usize, trees: Vec<RegressionTree>) -> Self
+        requires some { 0 < length trees }
+        requires valid { specs.rate_ok rate ≡ true }
+        requires start { is_finite initial ≡ true }
+        requires same { (i : ℕ) (tree : _) → get_elem? trees i ≡ Some tree → length tree.tree.importances ≡ width }
+        ensures { (result.initial ≡ initial) × (result.rate ≡ rate) × (result.width ≡ width) × (result.trees ≡ trees) }
+    {
+        GradientBoostingModel { initial, rate, width, trees }
+    }
+
     pub fn initial_prediction(&self) -> f64
         ensures { result ≡ self.now.initial }
     { self.initial }
@@ -146,6 +156,30 @@ impl GradientBoostingModel {
     pub fn trees(&self) -> &[RegressionTree]
         ensures { result.now ≡ self.now.trees }
     { &self.trees }
+
+    /// The scores after the first `count` trees. All of them give what
+    /// `predict` gives, and none gives the first score.
+    pub fn predict_after(&self, x: &Matrix, count: usize) -> Result<Vec<f64>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures staged { (it : _) → result ≡ Ok it → specs.Applying self.now x.now count (take count self.now.trees) it }
+        ensures told {
+            elim result [
+              | Err error ↦ specs.stage_refuses self.now x.now count (Some error)
+              | Ok _ ↦ specs.stage_refuses self.now x.now count None
+              ]
+        }
+    {
+        if count > self.trees.len() { return Err(Error::InvalidParameter); }
+        x.check_width(self.width)?;
+        let mut values = vec![self.initial; x.rows()];
+        let mut i = 0usize;
+        while i < count {
+            update(x, &self.trees[i], self.rate, &mut values);
+            if !finite(&values) { return Err(Error::NonFinite); }
+            i += 1;
+        }
+        Ok(values)
+    }
 }
 
 impl RegressorModel for GradientBoostingModel {
@@ -153,14 +187,6 @@ impl RegressorModel for GradientBoostingModel {
     ghost refuses = { specs.boost_prediction_refuses };
 
     fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
-        x.check_width(self.width)?;
-        let mut values = vec![self.initial; x.rows()];
-        let mut i = 0usize;
-        while i < self.trees.len() {
-            update(x, &self.trees[i], self.rate, &mut values);
-            if !finite(&values) { return Err(Error::NonFinite); }
-            i += 1;
-        }
-        Ok(values)
+        self.predict_after(x, self.trees.len())
     }
 }

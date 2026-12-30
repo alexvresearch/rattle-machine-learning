@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- [Boost trees on the log loss](API.md#boosting-for-two-classes) of two
+  classes, and stop early. `EarlyStopping` watches some of the training rows,
+  so held-out rows never decide when to stop. Boosted trees save, load and
+  replay any stage.
 - [Learn PCA inside a pipeline](API.md#directions-inside-a-pipeline) with
   `Projected`, separately in each fold. `Pca` saves and loads.
 - [Record how a model was trained](API.md#record-how-a-model-was-trained) in

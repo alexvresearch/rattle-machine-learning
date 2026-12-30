@@ -1,0 +1,50 @@
+from Prim.Native.Nat use ℕ, ◌*◌
+use Rattle.counting.specs as counts
+from Rattle.early_stopping.types use EarlyStopping
+use Rattle.model_selection.specs as folds
+from Rattle.model_selection.types use folds-FoldRows
+from Rattle.tables.specs use fit_fault, or_next, select_fault
+from Rattle.tables.types use Error, Matrix
+use Rattle.tree_models.specs.LogLoss as loss
+from Rattle.tree_models.types use logloss-BoostedClassifier as Boosted
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use length
+from std.List use List, Perm, ◌++◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- These rows of a table, in this order.
+abbrev pub Chosen : Matrix → List ℕ → Matrix → Type 0
+Chosen x rows part =
+    (part.height ≡ length rows) × (part.width ≡ x.width) × (part.values ≡ counts.gathered x.values x.width rows)
+
+-- The rows are dealt into parts by class. The first part is watched and the
+-- others are trained on. Together they are the rows of the fit, each once.
+abbrev pub Dealt : EarlyStopping → Matrix → List ℕ → folds-FoldRows → Type 0
+Dealt self x y rows =
+    (or_next (fit_fault (length y) x) (folds.folds_fault (length y) self.parts) ≡ None)
+      × folds.Stratified y self.parts self.seed rows
+      × Perm (folds.tests rows self.parts 0 ++ folds.trains rows self.parts 0) (counts.counting 0 (length y))
+
+-- The two tables and their labels.
+abbrev pub Parted : EarlyStopping → Matrix → List ℕ → folds-FoldRows → Matrix → List ℕ → Matrix → List ℕ → Type 0
+Parted self x y rows own labels watched others =
+    Chosen x (folds.trains rows self.parts 0) own × (length labels ≡ own.height) × folds.Taken (folds.trains rows self.parts 0) y labels
+      × Chosen x (folds.tests rows self.parts 0) watched × (length others ≡ watched.height) × folds.Taken (folds.tests rows self.parts 0) y others
+
+abbrev pub Fits : EarlyStopping → Matrix → List ℕ → Boosted → Type 0
+Fits self x y model =
+    (rows : folds-FoldRows) × (own : Matrix) × (labels : List ℕ) × (watched : Matrix) × (others : List ℕ)
+      × Dealt self x y rows × Parted self x y rows own labels watched others
+      × loss.Watched self.boosting own labels watched others self.patience model
+
+abbrev pub Refuses : EarlyStopping → Matrix → List ℕ → Option Error → Type 0
+Refuses self x y None = (model : Boosted) × Fits self x y model
+Refuses self x y (Some error) =
+    (or_next (fit_fault (length y) x) (folds.folds_fault (length y) self.parts) ≡ Some error)
+      ⊎ ((rows : folds-FoldRows) × Dealt self x y rows
+          × ((or_next (select_fault x.height x.width (folds.trains rows self.parts 0)) (select_fault x.height x.width (folds.tests rows self.parts 0))
+                ≡ Some error)
+              ⊎ ((own : Matrix) × (labels : List ℕ) × (watched : Matrix) × (others : List ℕ)
+                  × Parted self x y rows own labels watched others
+                  × loss.Unwatched self.boosting own labels watched others self.patience error)))

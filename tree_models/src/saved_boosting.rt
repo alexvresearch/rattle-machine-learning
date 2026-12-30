@@ -1,0 +1,101 @@
+//! RGB1 and RBC1, the byte forms of boosted trees.
+//!
+//! RGB1 has the first score, the rate and then the trees as a saved forest.
+//! RBC1 has the two labels and then the RGB1 bytes of the scores.
+
+use crate::boosting::GradientBoostingModel;
+use crate::logloss::BoostedClassifier;
+use crate::regressor::RegressionTree;
+use crate::saved::{decode_all, encode_all};
+use tables::Error;
+use wire::{floats, put_size, Reader, Snapshot};
+
+ghost { use Rattle.tree_models.specs.SavedBoosting as saved };
+ghost { from Prim.Native.Nat use ◌^◌, ◌<◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from native.List use length };
+ghost { from std.Bool use false };
+ghost { from std.List use [] };
+ghost { from std.Path use ◌≡◌ };
+
+/// Whether every tree takes this many columns.
+fn one_width(trees: &[RegressionTree], width: usize) -> bool
+    ensures { result ≡ saved.one_width width trees.now }
+{
+    let mut i = 0usize;
+    while i < trees.len() {
+        if trees[i].input_width() != width { return false; }
+        i += 1;
+    }
+    true
+}
+
+impl Snapshot for GradientBoostingModel {
+    ghost saves = { saved.Scores };
+    ghost takes = { λ self width. width ≡ self.width };
+    ghost refuses = { λ bytes fault. specs.unread (saved.read_scores bytes) ≡ fault };
+    ghost loads = { λ bytes self. saved.read_scores bytes ≡ Some self };
+    ghost whole = { λ self. specs.TreesWhole specs.MeanWhole self.trees };
+    ghost like = { saved.ScoresLike };
+    ghost keeps = { λ _ rows. rows ≡ false };
+
+    fn keeps_rows(&self) -> bool { false }
+
+    fn input_width(&self) -> usize { self.width }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut out = vec![b'R', b'G', b'B', b'1'];
+        floats(&mut out, &[self.initial, self.rate]);
+        out.extend_from_slice(&encode_all(b'R', &self.trees));
+        out
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        r.expect(&[b'R', b'G', b'B', b'1'])?;
+        let initial = r.number()?;
+        let rate = r.number()?;
+        if rate <= 0.0 { return Err(Error::InvalidModel); }
+        let trees = decode_all::<RegressionTree>(b'R', r.left)?;
+        if trees.len() == 0 { return Err(Error::InvalidModel); }
+        let width = trees[0].input_width();
+        if !one_width(&trees, width) { return Err(Error::InvalidModel); }
+        Ok(GradientBoostingModel::from_parts(initial, rate, width, trees))
+    }
+}
+
+impl Snapshot for BoostedClassifier {
+    ghost saves = { saved.Labelled };
+    ghost takes = { λ self width. width ≡ self.scores.width };
+    ghost refuses = { λ bytes fault. specs.unread (saved.read_labelled bytes) ≡ fault };
+    ghost loads = { λ bytes self. saved.read_labelled bytes ≡ Some self };
+    ghost whole = { λ self. specs.TreesWhole specs.MeanWhole self.scores.trees };
+    // The watched losses are not saved.
+    ghost like = {
+        λ self it.
+            (it.negative ≡ self.negative) × (it.positive ≡ self.positive) × saved.ScoresLike self.scores it.scores × (it.losses ≡ [])
+    };
+    ghost keeps = { λ _ rows. rows ≡ false };
+
+    fn keeps_rows(&self) -> bool { false }
+
+    fn input_width(&self) -> usize { self.scores.input_width() }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut out = vec![b'R', b'B', b'C', b'1'];
+        put_size(&mut out, self.negative);
+        put_size(&mut out, self.positive);
+        out.extend_from_slice(&self.scores.to_bytes());
+        out
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        r.expect(&[b'R', b'B', b'C', b'1'])?;
+        let negative = r.size()?;
+        let positive = r.size()?;
+        if negative >= positive { return Err(Error::InvalidModel); }
+        let scores = GradientBoostingModel::from_bytes(r.left)?;
+        Ok(BoostedClassifier { negative, positive, scores, losses: Vec::new() })
+    }
+}

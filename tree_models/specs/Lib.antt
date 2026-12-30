@@ -1,3 +1,5 @@
+pub mod LogLoss
+pub mod SavedBoosting
 pub mod Again
 from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌+◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌, ◌*◌, ◌-◌
 from Rattle.numeric.types use Leaf, Node, Split
@@ -656,6 +658,20 @@ prediction_status model x (Some error) =
     (n : ℕ) × (tree : regressor-RegressionTree) × (get_elem? model.trees n ≡ Some tree)
       × (before : List Float) × Applying model x n (take n model.trees) before
       × (values : List Float) × Updated x model.rate before tree values × (finite_fault values ≡ Some error)
+
+-- Replaying only the first `count` trees.
+abbrev pub stage_fault : BoostModel → Matrix → ℕ → Option Error
+stage_fault model x count = or_next (needs (leb count (length model.trees)) InvalidParameter) (width_fault model.width x)
+
+abbrev pub stage_status : BoostModel → Matrix → ℕ → Option Error → Type 0
+stage_status model x count None = (values : List Float) × Applying model x count (take count model.trees) values
+stage_status model x count (Some error) =
+    (n : ℕ) × (n < count) × (tree : regressor-RegressionTree) × (get_elem? model.trees n ≡ Some tree)
+      × (before : List Float) × Applying model x n (take n model.trees) before
+      × (values : List Float) × Updated x model.rate before tree values × (finite_fault values ≡ Some error)
+
+abbrev pub stage_refuses : BoostModel → Matrix → ℕ → Option Error → Type 0
+stage_refuses model x count = After (stage_fault model x count) (stage_status model x count)
 
 abbrev pub boost_prediction_refuses : BoostModel → Matrix → Option Error → Type 0
 boost_prediction_refuses model x = After (width_fault model.width x) (prediction_status model x)

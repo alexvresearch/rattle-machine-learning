@@ -26,6 +26,8 @@ pub mod Models
 pub mod Forests
 pub mod Refusals
 pub mod Loading
+pub mod LogLoss
+pub mod SavedBoosting
 from Rattle.tree_models.crate.proofs.Loading use forest-opened, gives, one-tree, all-of, file-opened, head-read, kind-is, level-one, nodes-end, nodes-go, nodes-stop, one-off, tree-loaded, tree-refused, bad_entry, entries-bad, entries-cut, entries-ended, entries-step, joined-none, equal-number, gave, join-more, idle-broken, leaf-walked, marked, node-ended, node-leaf, node-no-leaf, node-no-split, node-other, node-split, nodes-broken, nodes-ended, nodes-step, none-stacked, popped, read-there, split-cut, split-ended, split-off, split-walked, split-wide, splits-leaf, splits-split, children, stacked, walked, all_enough, labels-ended, labels-low, labels-step, refused
 from Rattle.wire.specs.Saved use joined, joined-step
 from Rattle.tree_models.crate.proofs.Refusals use after-broken, after-clean, carried, member-first, some-trees, list-same, made, matched, ok-fault, ok-step, shares-told, total-pools, when-err, when-ok
@@ -43,7 +45,7 @@ from Rattle.tree_models.crate.proofs.Cuts use
     below-number, between-is, offer-beaten, offer-short, offer-tied, offer-wins, sided-over, sided-under, searched-snoc, stretch-swap, swap-apart, swap-still, stretch-from, stretch-long, stretch-split, take-at
 from Rattle.tree_models.crate.proofs.Votes use
     ahead-found, ahead-most, apart-snoc, bump, hit, lead-step, level, offered-next, one-is, past-first, put-any, two-is, uniform-all, uniform-not, votes-found, votes-most, votes-next, zero-is
-from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, ltb
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from Rattle.tree_models.crate.proofs.Dealing use
     deal-in, deal-out, drew-snoc, stretch-none, stretch-snoc, traded, turned-more, visits-snoc
@@ -53,7 +55,7 @@ use Rattle.numeric.specs as numbers
 use Rattle.draws.specs as specs-draws
 use Rattle.numeric.types as numbers-types
 use Rattle.tables.types as types-tables
-from Rattle.tree_models.types use Set, Visit
+from Rattle.tree_models.types use Set, Visit, boosting-GradientBoostingModel as BoostModel
 from Rattle.numeric.types use Leaf, Split
 from Rattle.tree_models.crate.proofs.Trees use
     Apart, apart-more, deepest-more, earned-more, positive-is, range-kept, ruled-more, two-more
@@ -5607,21 +5609,20 @@ boosting-impl-Regressor-for-GradientBoostingRegressor-fit-returns known =
       told = after-clean {rest = specs.training_status cfg x y} _ None clean (fitted, trained);
     }
 
-pub boosting-impl-RegressorModel-for-GradientBoostingModel-predict-loop-i-preserved :
-    goal.boosting-impl-RegressorModel-for-GradientBoostingModel-predict-loop-i-preserved-goal
-boosting-impl-RegressorModel-for-GradientBoostingModel-predict-loop-i-preserved known =
+pub boosting-impl-GradientBoostingModel-predict_after-loop-i-preserved :
+    goal.boosting-impl-GradientBoostingModel-predict_after-loop-i-preserved-goal
+boosting-impl-GradientBoostingModel-predict_after-loop-i-preserved known =
     let model = known.args.self.now in
     let x = known.args.x.now in
     let i = known.loop-i.i in
     let next = known.i.is in
     let up : known.i.result ≡ suc i = omega only next in
     let test = known.loop-i-test.is in
-    let count = known.len.ensures.value in
     let tree = known.element-value.value in
     let after = known.borrow-deref_mut.new in
     let at = ap (λ it. get_elem? it i) (sym known.deref.ensures.value) ∙ known.element-value.is in
     record {
-      bound = omega only (test, count, next);
+      bound = omega only (test, next);
       rows = ap length (sym known.deref_mut.ensures.after) ∙ known.update.ensures.long;
       done = subst (λ n. specs.Applying model x n (take known.i.result model.trees) after) (sym up)
         ( take i model.trees, known.loop-i.values, tree, known.loop-i.invariant.done
@@ -5631,27 +5632,45 @@ boosting-impl-RegressorModel-for-GradientBoostingModel-predict-loop-i-preserved 
             ∙ sym known.finite.ensures.value ∙ ap (λ it. cond it None (Some NonFinite)) known.if-not-finite.is );
     }
 
+-- All stages together are the prediction.
+all-stages : (model : BoostModel) (x : types-tables.Matrix) (count : ℕ) (fault : Option Error) → count ≡ length model.trees
+    → specs.stage_refuses model x count fault → specs.boost_prediction_refuses model x fault
+all-stages model x count fault is told = within (faults.width_fault model.width x) fault
+    (subst (λ it. faults.After it (specs.stage_status model x count) fault)
+      (ap (λ it. faults.or_next (faults.needs it InvalidParameter) (faults.width_fault model.width x)) fits) told)
+  where
+    fits : leb count (length model.trees) ≡ true
+    fits = grind only is
+    whole : take count model.trees ≡ model.trees
+    whole = take-all count model.trees (omega only is)
+    ended : (fault : Option Error) → specs.stage_status model x count fault → specs.prediction_status model x fault
+    ended None (values, done) =
+        (values, subst (λ n. specs.Applying model x n model.trees values) is (subst (λ it. specs.Applying model x count it values) whole done))
+    ended (Some error) (n, _, tree, at, before, done, values, added, bad) = (n, tree, at, before, done, values, added, bad)
+    within : (first fault : Option Error) → faults.After first (specs.stage_status model x count) fault
+        → faults.After first (specs.prediction_status model x) fault
+    within None fault told = ended fault told
+    within (Some error) fault told = told
+
 pub boosting-impl-RegressorModel-for-GradientBoostingModel-predict-returns :
     goal.boosting-impl-RegressorModel-for-GradientBoostingModel-predict-returns-goal
 boosting-impl-RegressorModel-for-GradientBoostingModel-predict-returns known =
     let model = known.args.self.now in
     let x = known.args.x.now in
-    let i = known.loop-i.i in
-    let values = known.loop-i.values in
-    let end = known.loop-i.invariant in
-    let most = end.bound in
-    let test = known.loop-i-test.is in
-    let count = known.len.ensures.value in
-    let all : i ≡ length model.trees = omega only (most, test, count) in
-    let complete = take-all i model.trees (omega only (test, count)) in
-    let predicted : specs.boost_predicts model x values = rw (complete, all) at end.done in
-    let clean = told-ok (faults.width_fault model.width x) known.check_width.result known.in_ok-check_width.field-0
-        known.in_ok-check_width.is known.check_width.ensures.told in
+    let count = known.len.result in
+    let is : count ≡ length model.trees = known.len.ensures.value in
+    let whole : take count model.trees ≡ model.trees = take-all count model.trees (omega only is) in
     record {
-      rows = λ it is. let same : values ≡ it = grind only is in ap length (sym same) ∙ end.rows;
-      predicted = λ it is. subst (specs.boost_predicts model x) (let same : values ≡ it = grind only is in same) predicted;
-      told = after-clean {rest = specs.prediction_status model x} _ None clean (values, predicted);
+      rows = known.predict_after.ensures.rows;
+      predicted = λ it at. subst (λ n. specs.Applying model x n model.trees it) is
+        (subst (λ trees. specs.Applying model x count trees it) whole (known.predict_after.ensures.staged it at));
+      told = every known.predict_after.result (λ fault. all-stages model x count fault is) known.predict_after.ensures.told;
     }
+  where
+    every : {A : Type 0} {P Q : Option Error → Type 0} (result : Result A Error) → ((fault : Option Error) → P fault → Q fault)
+        → elim result [ Err error ↦ P (Some error) | Ok _ ↦ P None ] → elim result [ Err error ↦ Q (Some error) | Ok _ ↦ Q None ]
+    every (Err error) go told = go (Some error) told
+    every (Ok _) go told = go None told
 
 -- One more row has its vote.
 voted-next : {A : Type 0} (Says : List Float → A → Type 0) (x : types-tables.Matrix) (n up : ℕ) (votes : List (Option A)) (vote : A)

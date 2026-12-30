@@ -1,0 +1,64 @@
+// Stopping rows come out of the rows given to the fit, and out of no others.
+use learning::{Classifier, ClassifierModel, Error, Matrix};
+use learning::boosting::{EarlyStopping, GradientBoostingClassifier};
+use learning::selection::{cross_validate_classifier, FoldPlan};
+
+fn rows(n: usize) -> (Matrix, Vec<usize>) {
+    let mut cells = Vec::new();
+    let mut labels = Vec::new();
+    for i in 0..n {
+        let a = ((i * 37 + 1) % 101) as f64 / 10.0;
+        let b = ((i * 53 + 2) % 97) as f64 / 7.0;
+        cells.extend_from_slice(&[a, b]);
+        let noise = (((i * 61 + 1) % 17) as f64 - 8.0) * 2.0;
+        labels.push(if a * b + noise > 30.0 { 5 } else { 3 });
+    }
+    (Matrix::new(n, 2, cells).unwrap(), labels)
+}
+
+fn part(x: &Matrix, y: &[usize], rows: &[usize]) -> (Matrix, Vec<usize>) {
+    (x.select(rows).unwrap(), rows.iter().map(|&i| y[i]).collect())
+}
+
+fn main() {
+    let (x, y) = rows(150);
+    let boosting = GradientBoostingClassifier::new(60, 2, 0.4);
+    let stopping = EarlyStopping::new(boosting, 5, 4, 11);
+    let model = stopping.fit(&x, &y).unwrap();
+
+    // The same rows, set aside by hand, give the same model.
+    let split = FoldPlan::stratified(&y, 5, 11).unwrap().fold(0).unwrap();
+    assert_eq!(split.test().len(), 30);
+    let (own, labels) = part(&x, &y, split.train());
+    let (watched, others) = part(&x, &y, split.test());
+    let by_hand = boosting.fit_watched(&own, &labels, &watched, &others, 4).unwrap();
+    assert_eq!(model.losses(), by_hand.losses());
+    assert_eq!(model.decision_function(&x).unwrap(), by_hand.decision_function(&x).unwrap());
+    assert!(model.losses().len() < 60);
+    assert_eq!(model.losses().len(), model.scores().trees().len() + 4);
+
+    // Inside a fold, held-out rows have no say: other labels for them leave
+    // the fold's model as it was.
+    let outer = FoldPlan::stratified(&y, 3, 2).unwrap().fold(1).unwrap();
+    let (inside, inside_labels) = part(&x, &y, outer.train());
+    let mut other = y.clone();
+    for &i in outer.test() { other[i] = 8 - other[i]; }
+    let (again, again_labels) = part(&x, &other, outer.train());
+    let one = stopping.fit(&inside, &inside_labels).unwrap();
+    let two = stopping.fit(&again, &again_labels).unwrap();
+    assert_eq!(one.decision_function(&x).unwrap(), two.decision_function(&x).unwrap());
+
+    // It works as any classifier does in cross-validation.
+    let plan = FoldPlan::stratified(&y, 3, 2).unwrap();
+    let scores = cross_validate_classifier(&stopping, &x, &y, &plan).unwrap();
+    let hit = one.predict(&x.select(outer.test()).unwrap()).unwrap();
+    let mut right = 0usize;
+    for (k, &i) in outer.test().iter().enumerate() { if hit[k] == y[i] { right += 1; } }
+    assert_eq!(scores.scores[1], right as f64 / outer.test().len() as f64);
+
+    assert_eq!(EarlyStopping::new(boosting, 1, 4, 0).fit(&x, &y).err(), Some(Error::InvalidSplit));
+    assert_eq!(EarlyStopping::new(boosting, 5, 0, 0).fit(&x, &y).err(), Some(Error::InvalidParameter));
+    assert_eq!(stopping.fit(&x, &y[..9]).err(), Some(Error::LengthMismatch));
+    assert_eq!(stopping.fit(&x, &vec![3usize; 150]).err(), Some(Error::InvalidLabel));
+    println!("ok early stopping");
+}

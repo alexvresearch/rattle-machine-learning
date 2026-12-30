@@ -1,0 +1,70 @@
+-- The byte forms of boosted trees.
+mod SavedBoosting where
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Numbers.F64 use to_bits
+use Rattle.numeric.specs as numbers
+use Rattle.tree_models.specs as specs
+from Rattle.tree_models.types use boosting-GradientBoostingModel as Scored, logloss-BoostedClassifier as Boosted, regressor-RegressionTree as Tree
+use Rattle.wire.specs as wire
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Compare use le
+from RattleIeee.Float use Float
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ◌≡◌
+
+-- `R G B 1`, the first score, the rate, and the trees as a saved forest.
+abbrev pub scores_name : List ℕ
+scores_name = 82 ∷ 71 ∷ 66 ∷ 49 ∷ []
+
+abbrev pub Scores : Scored → List ℕ → Type 0
+Scores it bytes =
+    (own : List ℕ) × specs.ForestSaved (λ tree. specs.TreeSaved specs.ValueSaved [] tree.tree) 82 it.trees own
+      × (bytes ≡ scores_name ++ (wire.word (to_bits it.initial) ++ (wire.word (to_bits it.rate) ++ own)))
+
+abbrev pub one_width : ℕ → List Tree → Bool
+one_width width [] = true
+one_width width (tree ∷ rest) = eqb (length tree.tree.importances) width && one_width width rest
+
+-- The trees that go with a first score and a rate, if they all take the same
+-- number of columns.
+abbrev pub gathered : Float → Float → List Tree → Option Scored
+gathered initial rate [] = None
+gathered initial rate (tree ∷ rest) =
+    cond (one_width (length tree.tree.importances) (tree ∷ rest))
+      (Some (record { initial = initial; rate = rate; width = length tree.tree.importances; trees = tree ∷ rest; })) None
+
+abbrev pub rated : Float → Float × List ℕ → Option Scored
+rated initial rate =
+    cond (le rate.0 numbers.zero) None (wire.and_then (specs.read_forest specs.mean_tree 82 rate.1) (gathered initial rate.0))
+
+-- The model that bytes stand for, or nothing if they cannot be loaded.
+abbrev pub read_scores : List ℕ → Option Scored
+read_scores bytes =
+    wire.and_then (wire.next_exact scores_name bytes) (λ start.
+      wire.and_then (wire.next_number start) (λ initial.
+        wire.and_then (wire.next_number initial.1) (rated initial.0)))
+
+abbrev pub ScoresLike : Scored → Scored → Type 0
+ScoresLike it other =
+    (other.initial ≡ it.initial) × (other.rate ≡ it.rate) × (other.width ≡ it.width) × specs.TreesLike specs.MeanLike it.trees other.trees
+
+-- `R B C 1`, the two labels, and the bytes of the scores.
+abbrev pub labelled_name : List ℕ
+labelled_name = 82 ∷ 66 ∷ 67 ∷ 49 ∷ []
+
+abbrev pub Labelled : Boosted → List ℕ → Type 0
+Labelled it bytes =
+    (own : List ℕ) × Scores it.scores own × (bytes ≡ labelled_name ++ (wire.word it.negative ++ (wire.word it.positive ++ own)))
+
+abbrev pub paired : ℕ → ℕ × List ℕ → Option Boosted
+paired low high =
+    cond (ltb low high.0)
+      (wire.and_then (read_scores high.1) (λ scores. Some (record { negative = low; positive = high.0; scores = scores; losses = []; }))) None
+
+abbrev pub read_labelled : List ℕ → Option Boosted
+read_labelled bytes =
+    wire.and_then (wire.next_exact labelled_name bytes) (λ start.
+      wire.and_then (wire.next_size start) (λ low. wire.and_then (wire.next_size low.1) (paired low.0)))

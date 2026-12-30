@@ -1,0 +1,348 @@
+//! Log-loss gradient boosting for two classes.
+
+use crate::boosting::{update, GradientBoostingModel};
+use crate::grow::{grow, Sample, Search, Target};
+use crate::order::Orders;
+use crate::regressor::{finite, RegressionTree, SquaredError};
+use crate::{count, float, Float};
+use scores::label_pair;
+use numeric::plain;
+use tables::{Classifier, ClassifierModel, Error, Matrix, RegressorModel};
+
+ghost { use Rattle.counting.specs as counts };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.tables.specs as faults };
+ghost { use Rattle.tree_models.specs.LogLoss as loss };
+ghost { from Prim.Native.Nat use ℕ, ◌≤◌, ◌<◌ };
+ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use get_elem?, length, take };
+ghost { from std.Bool use false, true };
+ghost { from std.List use List, [], ◌∷◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// Residuals, whose leaves take one Newton step on the log loss.
+#[derive(Drop)]
+struct LogLoss<'a> {
+    squares: SquaredError<'a>,
+    slopes: &'a [f64],
+    curves: &'a [f64],
+    ghost sloped: { length slopes.now ≡ length squares.targets.now },
+    ghost curved: { length curves.now ≡ length squares.targets.now },
+}
+
+impl<'a> Target for LogLoss<'a> {
+    type Leaf = f64;
+    ghost size = { λ it. length it.squares.targets.now };
+    ghost groups = { λ _. 0 };
+    ghost alike = { λ it. specs.one_target it.squares.targets.now };
+    ghost sums_up = { λ it. loss.Stepped it.slopes.now it.curves.now };
+    ghost gain = { λ it. specs.error_drop it.squares.scaled };
+
+    fn pure(&self, rows: &[usize]) -> bool { self.squares.pure(rows) }
+
+    fn leaf(&mut self, rows: &[usize]) -> f64 { newton(self.slopes, self.curves, rows) }
+
+    fn score(&mut self, search: &mut Search, feature: usize, sorted: &[(f64, usize)]) {
+        self.squares.score(search, feature, sorted);
+    }
+}
+
+/// The step that a leaf takes: the residuals of its rows over their
+/// curvatures. Rows that are all but certain have no curvature left, and a
+/// leaf with only such rows takes no step.
+fn newton(slopes: &[f64], curves: &[f64], rows: &[usize]) -> f64
+    requires sloped { specs.Below (length slopes.now) rows.now }
+    requires curved { specs.Below (length curves.now) rows.now }
+    ensures { loss.Stepped slopes.now curves.now rows.now result }
+{
+    let mut top = float(0.0);
+    let mut bottom = float(0.0);
+    let mut i = 0usize;
+    while i < rows.len() {
+        top = top + float(slopes[rows[i]]);
+        bottom = bottom + float(curves[rows[i]]);
+        i += 1;
+    }
+    if plain(bottom) < 1e-150 { 0.0 } else { plain(top / bottom) }
+}
+
+fn sigmoid(z: f64) -> Float
+    ensures { result ≡ loss.sigmoid z }
+{
+    let tail = float((-z.abs()).exp());
+    let one = float(1.0);
+    if z < 0.0 { tail / (one + tail) } else { one / (one + tail) }
+}
+
+/// ln(1 + exp(-z)) for a positive row and ln(1 + exp(z)) for another.
+fn cost(z: f64, hit: bool) -> Float
+    ensures { result ≡ loss.cost hit (numbers.number z) }
+{
+    let margin = if hit { z } else { -z };
+    let tail = (-margin.abs()).exp();
+    float((-margin).max(0.0)) + float(tail.ln_1p())
+}
+
+/// The residual and the curvature of each row at these scores.
+fn slopes(y: &[usize], positive: usize, values: &[f64]) -> (Vec<f64>, Vec<f64>)
+    requires { length y.now ≡ length values.now }
+    ensures slopes { loss.Slopes positive y.now values.now result.0 }
+    ensures curves { loss.Curves values.now result.1 }
+{
+    let mut slopes = Vec::with_capacity(y.len());
+    let mut curves = Vec::with_capacity(y.len());
+    let mut i = 0usize;
+    while i < y.len() {
+        let p = sigmoid(values[i]);
+        slopes.push(plain(float(if y[i] == positive { 1.0 } else { 0.0 }) - p));
+        curves.push(plain(p * (float(1.0) - p)));
+        i += 1;
+    }
+    (slopes, curves)
+}
+
+fn mean_cost(y: &[usize], positive: usize, values: &[f64]) -> f64
+    requires { length y.now ≡ length values.now }
+    ensures { numbers.number result ≡ loss.mean_cost positive y.now values.now }
+{
+    let mut sum = float(0.0);
+    let mut i = 0usize;
+    while i < y.len() {
+        sum = sum + cost(values[i], y[i] == positive);
+        i += 1;
+    }
+    plain(sum / count(y.len()))
+}
+
+fn tally(y: &[usize], label: usize) -> usize
+    ensures { result ≡ counts.count label y.now }
+    ensures few { result ≤ length y.now }
+{
+    let mut found = 0usize;
+    let mut i = 0usize;
+    while i < y.len() {
+        if y[i] == label { found += 1; }
+        i += 1;
+    }
+    found
+}
+
+/// Start at the log odds of the larger label and take one tree per round.
+/// Each leaf adds a Newton step on the log loss of its rows.
+#[derive(Clone, Copy, Debug, Drop)]
+pub struct GradientBoostingClassifier {
+    n: usize,
+    depth: usize,
+    rate: f64,
+}
+
+/// The scores of both labels, and the losses that chose the number of trees.
+#[derive(Clone, Debug, Drop)]
+pub struct BoostedClassifier {
+    pub(crate) negative: usize,
+    pub(crate) positive: usize,
+    pub(crate) scores: GradientBoostingModel,
+    pub(crate) losses: Vec<f64>,
+    ghost ordered: { negative < positive },
+}
+
+impl GradientBoostingClassifier {
+    /// A positive number of trees and a finite positive rate are required at
+    /// fit time. Depth zero uses a single leaf for every tree.
+    pub fn new(n_estimators: usize, max_depth: usize, learning_rate: f64) -> Self
+        ensures { (result.n ≡ n_estimators) × (result.depth ≡ max_depth) × (result.rate ≡ learning_rate) }
+    { GradientBoostingClassifier { n: n_estimators, depth: max_depth, rate: learning_rate } }
+
+    /// The smaller label, the larger one and the first score.
+    fn start(&self, x: &Matrix, y: &[usize]) -> Result<(usize, usize, f64), Error>
+        ensures ready {
+            (it : _) → result ≡ Ok it → (0 < x.now.height) × (length y.now ≡ x.now.height)
+              × (0 < self.now.n) × (specs.rate_ok self.now.rate ≡ true)
+              × loss.Begun self.now x.now y.now it.0 it.1 it.2
+        }
+        ensures refused { (error : _) → result ≡ Err error → loss.Unstarted self.now x.now y.now error }
+    {
+        x.check_fit(y.len())?;
+        if self.n == 0 || !self.rate.is_finite() || self.rate <= 0.0 {
+            return Err(Error::InvalidParameter);
+        }
+        let Some((negative, positive)) = label_pair(y) else { return Err(Error::InvalidLabel); };
+        let high = tally(y, positive);
+        let odds = plain(count(high) / count(y.len() - high));
+        if odds.is_nan() { return Err(Error::NonFinite); }
+        let initial = odds.ln();
+        if !initial.is_finite() { return Err(Error::NonFinite); }
+        Ok((negative, positive, initial))
+    }
+
+    /// The tree for these scores.
+    fn round(&self, x: &Matrix, y: &[usize], positive: usize, values: &[f64], orders: &mut Orders) -> RegressionTree
+        requires some { 0 < x.now.height }
+        requires labels { length y.now ≡ x.now.height }
+        requires rows { length values.now ≡ x.now.height }
+        requires kept { specs.Kept x.now.width x.now.values x.now.height orders.old }
+        ensures kept { specs.Kept x.now.width x.now.values x.now.height orders.new }
+        ensures learned { loss.Learns self.now x.now positive y.now values.now result }
+    {
+        let (slopes, curves) = slopes(y, positive, values);
+        let sample = Sample::all(x);
+        let squares = SquaredError::new(&slopes, &sample.rows);
+        let mut target = LogLoss { squares, slopes: &slopes, curves: &curves };
+        let tree = grow(x, self.depth, 1, sample, &mut target, orders);
+        RegressionTree { tree }
+    }
+
+    /// Fit on some rows and watch the log loss of others. The model keeps the
+    /// trees up to the first of the smallest losses. Training ends once
+    /// `patience` rounds in a row had no smaller loss, or after all rounds.
+    pub fn fit_watched(&self, x: &Matrix, y: &[usize], watched: &Matrix, labels: &[usize], patience: usize)
+        -> Result<BoostedClassifier, Error>
+        ensures fitted {
+            (it : _) → result ≡ Ok it → loss.Watched self.now x.now y.now watched.now labels.now patience it
+        }
+        ensures refused {
+            (error : _) → result ≡ Err error → loss.Unwatched self.now x.now y.now watched.now labels.now patience error
+        }
+    {
+        let (negative, positive, initial) = self.start(x, y)?;
+        watched.check_fit(labels.len())?;
+        watched.check_width(x.cols())?;
+        if patience == 0 { return Err(Error::InvalidParameter); }
+        if !among(labels, negative, positive) { return Err(Error::InvalidLabel); }
+        let mut values = vec![initial; x.rows()];
+        let mut seen = vec![initial; watched.rows()];
+        let mut orders = Orders::forest(x, self.n);
+        let mut trees = Vec::new();
+        let mut losses: Vec<f64> = Vec::new();
+        let mut best = 0usize;
+        while trees.len() < self.n && trees.len() - best <= patience {
+            let tree = self.round(x, y, positive, &values, &mut orders);
+            update(x, &tree, self.rate, &mut values);
+            if !finite(&values) { return Err(Error::NonFinite); }
+            update(watched, &tree, self.rate, &mut seen);
+            if !finite(&seen) { return Err(Error::NonFinite); }
+            let loss = mean_cost(labels, positive, &seen);
+            if !loss.is_finite() { return Err(Error::NonFinite); }
+            losses.push(loss);
+            if loss < losses[best] { best = trees.len(); }
+            trees.push(tree);
+        }
+        trees.truncate(best + 1);
+        let scores = GradientBoostingModel::from_parts(initial, self.rate, x.cols(), trees);
+        Ok(BoostedClassifier { negative, positive, scores, losses })
+    }
+}
+
+/// Whether every label is one of these two.
+fn among(labels: &[usize], low: usize, high: usize) -> bool
+    ensures yes { result ≡ true → loss.Known low high labels.now }
+    ensures no { result ≡ false → loss.Known low high labels.now → ⊥ }
+{
+    let mut i = 0usize;
+    while i < labels.len() {
+        if labels[i] != low && labels[i] != high { return false; }
+        i += 1;
+    }
+    true
+}
+
+impl Classifier for GradientBoostingClassifier {
+    type Model = BoostedClassifier;
+    ghost fits = { loss.Fits };
+    ghost refuses = { loss.Refuses };
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<BoostedClassifier, Error> {
+        let (negative, positive, initial) = self.start(x, y)?;
+        let mut values = vec![initial; x.rows()];
+        let mut orders = Orders::forest(x, self.n);
+        let mut trees = Vec::new();
+        while trees.len() < self.n {
+            let tree = self.round(x, y, positive, &values, &mut orders);
+            update(x, &tree, self.rate, &mut values);
+            if !finite(&values) { return Err(Error::NonFinite); }
+            trees.push(tree);
+        }
+        let scores = GradientBoostingModel::from_parts(initial, self.rate, x.cols(), trees);
+        Ok(BoostedClassifier { negative, positive, scores, losses: Vec::new() })
+    }
+}
+
+impl BoostedClassifier {
+    /// The smaller label and the larger one.
+    pub fn classes(&self) -> [usize; 2]
+        ensures { result ≡ self.now.negative ∷ self.now.positive ∷ [] }
+    { [self.negative, self.positive] }
+
+    /// The first score, the rate and the trees.
+    pub fn scores(&self) -> &GradientBoostingModel
+        ensures { result.now ≡ self.now.scores }
+    { &self.scores }
+
+    /// The watched log loss after each round, or nothing if none was watched.
+    /// Rounds after the smallest one are listed too.
+    pub fn losses(&self) -> &[f64]
+        ensures { result.now ≡ self.now.losses }
+    { &self.losses }
+
+    /// The log odds of the larger label.
+    pub fn decision_function(&self, x: &Matrix) -> Result<Vec<f64>, Error>
+        ensures scored { (it : _) → result ≡ Ok it → specs.boost_predicts self.now.scores x.now it }
+        ensures told {
+            elim result [
+              | Err error ↦ specs.boost_prediction_refuses self.now.scores x.now (Some error)
+              | Ok _ ↦ specs.boost_prediction_refuses self.now.scores x.now None
+              ]
+        }
+    { self.scores.predict(x) }
+
+    /// The log odds after the first `count` trees.
+    pub fn decision_after(&self, x: &Matrix, count: usize) -> Result<Vec<f64>, Error>
+        ensures staged {
+            (it : _) → result ≡ Ok it → specs.Applying self.now.scores x.now count (take count self.now.scores.trees) it
+        }
+        ensures told {
+            elim result [
+              | Err error ↦ specs.stage_refuses self.now.scores x.now count (Some error)
+              | Ok _ ↦ specs.stage_refuses self.now.scores x.now count None
+              ]
+        }
+    { self.scores.predict_after(x, count) }
+
+    /// The probability of the larger label.
+    pub fn predict_proba(&self, x: &Matrix) -> Result<Vec<f64>, Error>
+        ensures chances { (it : _) → result ≡ Ok it → loss.Likely self.now x.now it }
+        ensures told {
+            elim result [
+              | Err error ↦ specs.boost_prediction_refuses self.now.scores x.now (Some error)
+              | Ok _ ↦ specs.boost_prediction_refuses self.now.scores x.now None
+              ]
+        }
+    {
+        let scores = self.scores.predict(x)?;
+        let mut out = Vec::with_capacity(scores.len());
+        let mut i = 0usize;
+        while i < scores.len() {
+            out.push(plain(sigmoid(scores[i])));
+            i += 1;
+        }
+        Ok(out)
+    }
+}
+
+impl ClassifierModel for BoostedClassifier {
+    ghost predicts = { loss.Predicts };
+    ghost refuses = { λ self. specs.boost_prediction_refuses self.scores };
+
+    /// The larger label wherever its log odds are at least zero.
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
+        let values = self.scores.predict(x)?;
+        let mut out = Vec::with_capacity(values.len());
+        let mut i = 0usize;
+        while i < values.len() {
+            out.push(if values[i] < 0.0 { self.negative } else { self.positive });
+            i += 1;
+        }
+        Ok(out)
+    }
+}

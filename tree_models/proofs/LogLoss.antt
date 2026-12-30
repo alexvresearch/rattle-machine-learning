@@ -1,0 +1,824 @@
+-- Log-loss boosting: every tree is grown on the residuals of the
+-- probabilities, and its leaves take Newton steps.
+from RattleGenerated.Prelude use ThisTarget
+mod LogLoss {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.tree_models.crate.needs {𝓁} as goal
+use Rattle.tree_models.specs as specs
+use Rattle.tree_models.specs.LogLoss as loss
+use Rattle.numeric.specs as numbers
+use Rattle.tables.specs as faults
+use Rattle.counting.specs as counts
+use Rattle.scores.specs as scores
+use Rattle.tree_models.types as types
+use Rattle.tables.types as types-tables
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Numbers.F64 use abs
+from Rattle.core.specs.Numbers.Elementary.Models.Exp use exp64
+from Rattle.core.specs.Numbers.Elementary.Models.Log use ln64, ln_1p
+from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite
+from Rattle.numeric.specs.Finite use number-finite
+from Rattle.numeric.specs.Rows use get-early, get-last, number-twice, take-all
+from Rattle.tables.specs.Faults use says-err, told-err, told-ok
+from Rattle.tables.types use Error
+from Rattle.tables.types.Error use InvalidLabel, InvalidParameter, NonFinite
+from Rattle.tree_models.crate.proofs.Lists use drop-next, read, snoc-long, snoc-place
+from Rattle.tree_models.crate.proofs.Saving use take-early, take-whole
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Compare use le, lt
+from RattleIeee.Float use Float, binary64, fin, inf, is_nan, nan, neg
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use Path, ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+last-or : (k i : ℕ) → k < i + 1 → (k < i) ⊎ (k ≡ i)
+last-or k i less = omega only less
+
+suc-next : (i : ℕ) → i + 1 ≡ suc i
+suc-next i = omega
+
+target-is : (targets : List Float) (rows : List ℕ) (i row : ℕ) (value : Float) → get_elem? rows i ≡ Some row
+    → get_elem? targets row ≡ Some value → specs.target_of targets rows i ≡ value
+target-is targets rows i row value at named =
+    ap (λ it. get_or targets it numbers.zero) (read rows i row 0 at) ∙ read targets row value numbers.zero named
+
+-- ---- One row
+
+same-exp : (x : Float) → exp64 (neg (abs x)) ≡ exp64 (neg (abs (numbers.number x)))
+unfolding exp64
+same-exp (fin _ _ _) = refl
+same-exp (inf _) = refl
+same-exp (nan _ _ _) = refl
+
+same-log : (x : Float) → ln_1p x ≡ ln_1p (numbers.number x)
+unfolding ln_1p Rattle.core.specs.Numbers.Elementary.Models.Log.wide_ln_1p
+same-log (fin _ _ _) = refl
+same-log (inf _) = refl
+same-log (nan _ _ _) = refl
+
+same-side : (x : Float) → numbers.number (greatest (neg x) numbers.zero) ≡ numbers.number (greatest (neg (numbers.number x)) numbers.zero)
+same-side (fin _ _ _) = refl
+same-side (inf _) = refl
+same-side (nan _ _ _) = refl
+
+same-minus : (x : Float) → numbers.number (neg x) ≡ numbers.number (neg (numbers.number x))
+same-minus (fin _ _ _) = refl
+same-minus (inf _) = refl
+same-minus (nan _ _ _) = refl
+
+same-margin : (x : Float) → loss.margin_cost x ≡ loss.margin_cost (numbers.number x)
+same-margin x = ap₂ (λ a b. add binary64 a (ln_1p b)) (same-side x) (same-exp x)
+
+pub logloss-cost-returns : goal.logloss-cost-returns-goal
+logloss-cost-returns known =
+    let z = known.args.z in
+    let margin = known.if-hit.margin in
+    let side = known.float.ensures.value ∙ ap numbers.number known.max.ensures.value in
+    let tail = known.exp-tail.ensures.same ∙ ap (λ it. exp64 (neg it)) known.abs.ensures.value in
+    let log = known.float-2.ensures.value ∙ known.ln_1p.ensures.same ∙ same-log known.exp-tail.result ∙ ap ln_1p tail in
+    let whole : add binary64 known.float.result known.float-2.result ≡ loss.margin_cost margin =
+      ap₂ (add binary64) side log in
+    whole ∙ elim known.if-hit.branch [
+      | inl way ↦ ap loss.margin_cost way.margin-is ∙ same-margin z
+          ∙ ap (λ it. loss.margin_cost (cond it (numbers.number z) (neg (numbers.number z)))) (sym way.if-hit.is)
+      | inr way ↦ ap loss.margin_cost (way.margin-is ∙ way.margin.is) ∙ same-margin (neg z) ∙ ap loss.margin_cost (same-minus z)
+          ∙ sym (same-margin (neg (numbers.number z)))
+          ∙ ap (λ it. loss.margin_cost (cond it (numbers.number z) (neg (numbers.number z)))) (sym way.if-hit.is)
+      ]
+
+-- ---- One leaf
+
+same-less : (x y : Float) → lt x y ≡ lt (numbers.number x) y
+same-less (fin _ _ _) y = refl
+same-less (inf _) y = refl
+same-less (nan _ _ _) y = refl
+
+pub logloss-newton-loop-i-preserved : goal.logloss-newton-loop-i-preserved-goal
+logloss-newton-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let rows = known.args.rows.now in
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let up = sym (next ∙ suc-next i) in
+    ( (let bound = at_bound rows i known.element-rows.is in omega only (bound, next))
+    , known.top.is
+        ∙ ap₂ (add binary64) before.1 (known.float.ensures.value
+            ∙ ap numbers.number (sym (target-is known.args.slopes.now rows i _ _ known.element-rows.is known.element-slopes.is)))
+        ∙ ap (loss.part known.args.slopes.now rows) up
+    , known.bottom.is
+        ∙ ap₂ (add binary64) before.2 (known.float-2.ensures.value
+            ∙ ap numbers.number (sym (target-is known.args.curves.now rows i _ _ known.element-rows.is known.element-curves.is)))
+        ∙ ap (loss.part known.args.curves.now rows) up )
+
+-- ---- The residuals and the loss
+
+pub logloss-slopes-loop-i-preserved : goal.logloss-slopes-loop-i-preserved-goal
+logloss-slopes-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let y = known.args.y.now in
+    let values = known.args.values.now in
+    let positive = known.args.positive in
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let long = known.len-3.ensures.value in
+    let one = known.push.ensures.value in
+    let two = known.push-2.ensures.value in
+    let chance : known.sigmoid-p.result ≡ loss.sigmoid (numbers.item values i) =
+      known.sigmoid-p.ensures.value ∙ ap loss.sigmoid (sym (read values i _ numbers.zero known.element-values.is)) in
+    let side : known.float.result ≡ cond (loss.hit positive y i) (specs.float 1) numbers.zero =
+      known.float.ensures.value ∙ elim known.if-y-positive.branch [
+        | inl way ↦ ap numbers.number way.value-is
+            ∙ sym (ap (λ it. cond it (specs.float 1) numbers.zero)
+                (ap (λ it. eqb it positive) (read y i _ 0 known.element-y.is) ∙ (eqb-eq-true_iff _ _).1 way.if-y-positive.is))
+        | inr way ↦ ap numbers.number way.value-is
+            ∙ sym (ap (λ it. cond it (specs.float 1) numbers.zero)
+                (ap (λ it. eqb it positive) (read y i _ 0 known.element-y.is) ∙ (eqb-eq-false_iff _ _).1 way.if-y-positive.is))
+        ] in
+    record {
+      inside = omega only (next, test, long);
+      sloped = ap length one ∙ snoc-long known.loop-i.slopes _ ∙ ap (λ it. it + 1) before.sloped ∙ sym next;
+      curved = ap length two ∙ snoc-long known.loop-i.curves _ ∙ ap (λ it. it + 1) before.curved ∙ sym next;
+      slopes = λ k less. elim (last-or k i (subst (λ it. k < it) next less)) [
+        | inl old ↦
+            let size = before.sloped in
+            ap numbers.number (ap (λ it. numbers.item it k) one ∙ get-early known.loop-i.slopes _ k numbers.zero (omega only (old, size)))
+              ∙ before.slopes k old
+        | inr here ↦
+            ap numbers.number (ap (λ it. numbers.item it k) one ∙ get-last known.loop-i.slopes _ k numbers.zero (here ∙ sym before.sloped))
+              ∙ known.plain.ensures.value ∙ ap₂ (sub binary64) side chance
+              ∙ ap (λ it. loss.slope (loss.hit positive y it) (numbers.item values it)) (sym here)
+        ];
+      curves = λ k less. elim (last-or k i (subst (λ it. k < it) next less)) [
+        | inl old ↦
+            let size = before.curved in
+            ap numbers.number (ap (λ it. numbers.item it k) two ∙ get-early known.loop-i.curves _ k numbers.zero (omega only (old, size)))
+              ∙ before.curves k old
+        | inr here ↦
+            ap numbers.number (ap (λ it. numbers.item it k) two ∙ get-last known.loop-i.curves _ k numbers.zero (here ∙ sym before.curved))
+              ∙ known.plain-2.ensures.value
+              ∙ ap₂ (λ p one. mul binary64 p (sub binary64 one p)) chance known.float-2.ensures.value
+              ∙ ap (λ it. loss.curve (numbers.item values it)) (sym here)
+        ];
+    }
+
+pub logloss-mean_cost-loop-i-preserved : goal.logloss-mean_cost-loop-i-preserved-goal
+logloss-mean_cost-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let y = known.args.y.now in
+    let values = known.args.values.now in
+    let positive = known.args.positive in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    ( omega only (next, test, long)
+    , known.sum.is ∙ ap₂ (add binary64) known.loop-i.invariant.1
+        (known.cost.ensures.value
+          ∙ ap₂ (λ label value. loss.cost (eqb label positive) (numbers.number value))
+              (sym (read y i _ 0 known.element-y.is)) (sym (read values i _ numbers.zero known.element-values.is)))
+      ∙ ap (loss.costs positive y values) (sym (next ∙ suc-next i)) )
+
+pub logloss-tally-loop-i-preserved : goal.logloss-tally-loop-i-preserved-goal
+logloss-tally-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let y = known.args.y.now in
+    let label = known.args.label in
+    let before = known.loop-i.invariant in
+    let few = before.few in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let same = before.same in
+    let split : counts.count label (drop i y) ≡ cond (eqb known.element-y.value label) 1 0 + counts.count label (drop known.i.result y) =
+      ap (counts.count label) (drop-next y i _ known.element-y.is)
+        ∙ ap (λ it. cond (eqb known.element-y.value label) 1 0 + counts.count label (drop it y)) (sym (next ∙ suc-next i)) in
+    let inside : known.i.result ≤ length y = omega only (next, test, long) in
+    elim known.if-y-label.branch [
+      | inl way ↦
+          let more = way.found-is ∙ way.found.is in
+          let one : ◌≡◌ {A = ℕ} (cond (eqb known.element-y.value label) 1 0) 1 =
+            ap (λ it. cond it 1 0) ((eqb-eq-true_iff _ _).1 way.if-y-label.is) in
+          record { inside = inside; few = omega only (few, more, next); same = omega only (same, split, one, more); }
+      | inr way ↦
+          let more = way.found-is in
+          let none : ◌≡◌ {A = ℕ} (cond (eqb known.element-y.value label) 1 0) 0 =
+            ap (λ it. cond it 1 0) ((eqb-eq-false_iff _ _).1 way.if-y-label.is) in
+          record { inside = inside; few = omega only (few, more, next); same = omega only (same, split, none, more); }
+      ]
+
+pub logloss-among-returns-clause-yes : goal.logloss-among-returns-clause-yes-goal
+logloss-among-returns-clause-yes known = λ _ k label at.
+    let inside = at_bound known.args.labels.now k at in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    known.loop-i.invariant.1 k label (omega only (inside, test, long)) at
+
+-- ---- The start
+
+no-log : (x : Float) → is_nan x ≡ true → numbers.number x ≡ ln64 (numbers.number x)
+unfolding ln64 Rattle.core.specs.Numbers.Elementary.Models.Log.ln_outside
+no-log (fin _ _ _) is = absurd (grind only is)
+no-log (inf _) is = absurd (grind only is)
+no-log (nan _ _ _) is = refl
+
+nan-off : (x : Float) → is_nan x ≡ true → is_finite (numbers.number x) ≡ false
+nan-off (fin _ _ _) is = absurd (grind only is)
+nan-off (inf _) is = absurd (grind only is)
+nan-off (nan _ _ _) is = refl
+
+same-ln : (x : Float) → is_nan x ≡ false → ln64 x ≡ ln64 (numbers.number x)
+same-ln (fin _ _ _) is = refl
+same-ln (inf _) is = refl
+same-ln (nan _ _ _) is = absurd (grind only is)
+
+settled : (cfg : types.logloss-GradientBoostingClassifier) (x : types-tables.Matrix) (y : List ℕ)
+    → faults.fit_fault (length y) x ≡ None → (cfg.n ≡ 0 → ⊥) → is_finite cfg.rate ≡ true → le cfg.rate numbers.zero ≡ false
+    → loss.settings_fault cfg x y ≡ None
+settled cfg x y clean some fine up =
+    ap₂ faults.or_next clean
+      (ap₂ (λ a b. faults.needs (not a && b) InvalidParameter) ((eqb-eq-false_iff _ _).1 some)
+        (ap₂ (λ a b. a && not b) fine up))
+
+-- The odds that the code computed are those of the specification.
+odds-are : (y : List ℕ) (high size : ℕ) (positive : ℕ) (top bottom odds : Float) → high ≡ counts.count positive y → size ≡ length y
+    → top ≡ specs.float high → bottom ≡ specs.float (size - high) → numbers.number odds ≡ div binary64 top bottom
+    → numbers.number odds ≡ loss.odds positive y
+odds-are y high size positive top bottom odds counted long over under is =
+    is ∙ ap₂ (div binary64) (over ∙ ap specs.float counted) (under ∙ ap₂ (λ a b. specs.float (a - b)) long counted)
+
+pub logloss-impl-GradientBoostingClassifier-start-returns-then-is_nan-clause-refused :
+    goal.logloss-impl-GradientBoostingClassifier-start-returns-then-is_nan-clause-refused-goal
+logloss-impl-GradientBoostingClassifier-start-returns-then-is_nan-clause-refused known = λ error is.
+    let cfg = known.args.self.now in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let low = known.in-Some.field-0.0 in
+    let high = known.in-Some.field-0.1 in
+    let clean = subst (λ n. faults.fit_fault n x ≡ None) known.len.ensures.value
+      (told-ok _ known.check_fit.result _ known.in_ok-check_fit.is known.check_fit.ensures.told) in
+    let fine = settled cfg x y clean known.if-n-eq0.is (sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is) known.if-rate-le0.is in
+    let pair = known.label_pair-negative.ensures.value known.in-Some.field-0 known.in-Some.is in
+    let odds = known.plain-odds.result in
+    let are = odds-are y known.tally-high.result known.len-2.result high known.count.result known.count-2.result odds
+      known.tally-high.ensures.value known.len-2.ensures.value known.count.ensures.value known.count-2.ensures.value known.plain-odds.ensures.value in
+    let bad : is_nan odds ≡ true = sym known.is_nan.ensures.value ∙ known.if-is_nan.is in
+    let off : is_finite (loss.first_score high y) ≡ false =
+      ap (λ it. is_finite (ln64 it)) (sym are) ∙ ap is_finite (sym (no-log odds bad)) ∙ nan-off odds bad in
+    let which : error ≡ NonFinite = grind only is in
+    inr (inr (fine, (high, (low, pair), which, off)))
+
+pub logloss-impl-GradientBoostingClassifier-start-returns-then-not-is_finite-clause-refused :
+    goal.logloss-impl-GradientBoostingClassifier-start-returns-then-not-is_finite-clause-refused-goal
+logloss-impl-GradientBoostingClassifier-start-returns-then-not-is_finite-clause-refused known = λ error is.
+    let cfg = known.args.self.now in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let low = known.in-Some.field-0.0 in
+    let high = known.in-Some.field-0.1 in
+    let clean = subst (λ n. faults.fit_fault n x ≡ None) known.len.ensures.value
+      (told-ok _ known.check_fit.result _ known.in_ok-check_fit.is known.check_fit.ensures.told) in
+    let fine = settled cfg x y clean known.if-n-eq0.is (sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is) known.if-rate-le0.is in
+    let pair = known.label_pair-negative.ensures.value known.in-Some.field-0 known.in-Some.is in
+    let odds = known.plain-odds.result in
+    let are = odds-are y known.tally-high.result known.len-2.result high known.count.result known.count-2.result odds
+      known.tally-high.ensures.value known.len-2.ensures.value known.count.ensures.value known.count-2.ensures.value known.plain-odds.ensures.value in
+    let good : is_nan odds ≡ false = sym known.is_nan.ensures.value ∙ known.if-is_nan.is in
+    let start : numbers.number known.ln-initial.result ≡ loss.first_score high y =
+      known.ln-initial.ensures.same ∙ same-ln odds good ∙ ap ln64 are in
+    let off : is_finite (loss.first_score high y) ≡ false =
+      ap is_finite (sym start) ∙ number-finite known.ln-initial.result ∙ sym known.is_finite-2.ensures.value ∙ known.if-not-is_finite-2.is in
+    let which : error ≡ NonFinite = grind only is in
+    inr (inr (fine, (high, (low, pair), which, off)))
+
+result-is : {A E : Type 0} {one other : A} → Path (Result A E) (Ok one) (Ok other) → one ≡ other
+result-is same = grind only same
+
+pub logloss-impl-GradientBoostingClassifier-start-returns-clause-ready :
+    goal.logloss-impl-GradientBoostingClassifier-start-returns-clause-ready-goal
+logloss-impl-GradientBoostingClassifier-start-returns-clause-ready known = λ it is.
+    let cfg = known.args.self.now in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let low = known.in-Some.field-0.0 in
+    let high = known.in-Some.field-0.1 in
+    let clean = subst (λ n. faults.fit_fault n x ≡ None) known.len.ensures.value
+      (told-ok _ known.check_fit.result _ known.in_ok-check_fit.is known.check_fit.ensures.told) in
+    let rate = sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is in
+    let fine = settled cfg x y clean known.if-n-eq0.is rate known.if-rate-le0.is in
+    let pair = known.label_pair-negative.ensures.value known.in-Some.field-0 known.in-Some.is in
+    let odds = known.plain-odds.result in
+    let are = odds-are y known.tally-high.result known.len-2.result high known.count.result known.count-2.result odds
+      known.tally-high.ensures.value known.len-2.ensures.value known.count.ensures.value known.count-2.ensures.value known.plain-odds.ensures.value in
+    let good : is_nan odds ≡ false = sym known.is_nan.ensures.value ∙ known.if-is_nan.is in
+    let start : numbers.number known.ln-initial.result ≡ loss.first_score high y =
+      known.ln-initial.ensures.same ∙ same-ln odds good ∙ ap ln64 are in
+    let some = known.check_fit.ensures.some known.in_ok-check_fit.is in
+    let tall = known.check_fit.ensures.same known.in_ok-check_fit.is in
+    let long = known.len.ensures.value in
+    let any = known.if-n-eq0.is in
+    subst (λ (it : ℕ × ℕ × Float). (0 < x.height) × (length y ≡ x.height) × (0 < cfg.n) × (specs.rate_ok cfg.rate ≡ true)
+        × loss.Begun cfg x y it.0 it.1 it.2) (result-is is)
+      ( omega only (some, tall), omega only (tall, long), omega only any
+      , ap₂ (λ a b. a && not b) rate known.if-rate-le0.is
+      , (fine, pair, start, sym known.is_finite-2.ensures.value ∙ known.if-not-is_finite-2.is) )
+
+-- ---- A round
+
+learned-wide : (cfg : types.logloss-GradientBoostingClassifier) (x : types-tables.Matrix) (positive : ℕ) (y : List ℕ) (before : List Float)
+    (tree : types.regressor-RegressionTree) → loss.Learns cfg x positive y before tree → length tree.tree.importances ≡ x.width
+learned-wide cfg x positive y before tree (_, _, _, _, wide, _) = wide
+
+-- The code's test for finite scores, as a fault.
+tested : (values seen : List Float) (fine want : Bool) → seen ≡ values → cond fine None (Some NonFinite) ≡ faults.finite_fault seen → fine ≡ want
+    → faults.finite_fault values ≡ cond want None (Some NonFinite)
+tested values seen fine want same told is = ap faults.finite_fault (sym same) ∙ sym told ∙ ap (λ it. cond it None (Some NonFinite)) is
+
+trees-wide : (width : ℕ) (trees more : List types.regressor-RegressionTree) (tree : types.regressor-RegressionTree) → more ≡ trees ++ [ tree ]
+    → ((i : ℕ) (it : types.regressor-RegressionTree) → get_elem? trees i ≡ Some it → length it.tree.importances ≡ width)
+    → length tree.tree.importances ≡ width
+    → (i : ℕ) (it : types.regressor-RegressionTree) → get_elem? more i ≡ Some it → length it.tree.importances ≡ width
+trees-wide width trees more tree pushed before wide i it at =
+    elim (snoc-place trees tree i it (ap (λ all. get_elem? all i) (sym pushed) ∙ at)) [
+      | inl old ↦ before i it old
+      | inr last ↦ rw last.1 wide
+      ]
+
+pub logloss-impl-Classifier-for-GradientBoostingClassifier-fit-returns-then-not-finite :
+    goal.logloss-impl-Classifier-for-GradientBoostingClassifier-fit-returns-then-not-finite-goal
+logloss-impl-Classifier-for-GradientBoostingClassifier-fit-returns-then-not-finite known =
+    let begun = known.start-negative.ensures.ready known.in_ok-negative.field-0 known.in_ok-negative.is in
+    let trees = known.loop-trees.trees in
+    let test = known.loop-trees-test.is in
+    let count = known.len.ensures.value in
+    record {
+      fitted = λ it is. absurd (grind only is);
+      told = inr
+        ( known.in_ok-negative.field-0.0, known.in_ok-negative.field-0.1, known.in_ok-negative.field-0.2, begun.4, refl
+        , ( length trees, omega only (test, count)
+          , ( trees, known.loop-trees.values, known.round-tree.result, known.borrow-deref_mut.new, known.loop-trees.invariant.done
+            , rw known.deref.ensures.value at known.round-tree.ensures.learned
+            , rw (known.deref_mut.ensures.before, known.deref_mut.ensures.after) at known.update.ensures.added
+            , tested _ _ _ false known.deref-2.ensures.value known.finite.ensures.value known.if-not-finite.is ) ) );
+    }
+
+pub logloss-impl-Classifier-for-GradientBoostingClassifier-fit-loop-trees-preserved :
+    goal.logloss-impl-Classifier-for-GradientBoostingClassifier-fit-loop-trees-preserved-goal
+logloss-impl-Classifier-for-GradientBoostingClassifier-fit-loop-trees-preserved known =
+    let cfg = known.args.self.now in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let positive = known.in_ok-negative.field-0.1 in
+    let before = known.loop-trees.invariant in
+    let trees = known.loop-trees.trees in
+    let tree = known.round-tree.result in
+    let pushed = known.push.ensures.value in
+    let size = ap length pushed ∙ snoc-long trees _ in
+    let up : length known.borrow-push.new ≡ suc (length trees) = omega only size in
+    let learned = rw known.deref.ensures.value at known.round-tree.ensures.learned in
+    let test = known.loop-trees-test.is in
+    let count = known.len.ensures.value in
+    record {
+      kept = known.round-tree.ensures.kept;
+      bound = omega only (size, test, count);
+      same = trees-wide x.width trees known.borrow-push.new tree pushed before.same (learned-wide cfg x positive y known.loop-trees.values tree learned);
+      rows = ap length (sym known.deref_mut.ensures.after) ∙ known.update.ensures.long;
+      done = subst (λ n. loss.Training cfg x positive y known.in_ok-negative.field-0.2 n known.borrow-push.new known.borrow-deref_mut.new) (sym up)
+        ( trees, known.loop-trees.values, tree, before.done, pushed, learned
+        , rw (known.deref_mut.ensures.before, known.deref_mut.ensures.after) at known.update.ensures.added
+        , tested _ _ _ true known.deref-2.ensures.value known.finite.ensures.value known.if-not-finite.is );
+    }
+
+headed : (cfg : types.logloss-GradientBoostingClassifier) (x : types-tables.Matrix) (y : List ℕ) (low high width : ℕ) (start : Float)
+    (scores : types.boosting-GradientBoostingModel) (losses : List Float) (trees : List types.regressor-RegressionTree)
+    → loss.Begun cfg x y low high start → width ≡ x.width
+    → (scores.initial ≡ start) × (scores.rate ≡ cfg.rate) × (scores.width ≡ width) × (scores.trees ≡ trees)
+    → loss.Headed cfg x y (record { negative = low; positive = high; scores = scores; losses = losses; })
+headed cfg x y low high width start scores losses trees begun wide is =
+    (subst (loss.Begun cfg x y low high) (sym is.0) begun, is.1, is.2 ∙ wide)
+
+pub logloss-impl-Classifier-for-GradientBoostingClassifier-fit-returns :
+    goal.logloss-impl-Classifier-for-GradientBoostingClassifier-fit-returns-goal
+logloss-impl-Classifier-for-GradientBoostingClassifier-fit-returns known =
+    let cfg = known.args.self.now in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let low = known.in_ok-negative.field-0.0 in
+    let high = known.in_ok-negative.field-0.1 in
+    let start = known.in_ok-negative.field-0.2 in
+    let begun = known.start-negative.ensures.ready known.in_ok-negative.field-0 known.in_ok-negative.is in
+    let end = known.loop-trees.invariant in
+    let trees = known.loop-trees.trees in
+    let most = end.bound in
+    let test = known.loop-trees-test.is in
+    let count = known.len.ensures.value in
+    let all : length trees ≡ cfg.n = omega only (most, test, count) in
+    let scores = known.from_parts-scores.result in
+    let parts = known.from_parts-scores.ensures.value in
+    let fitted : types.logloss-BoostedClassifier = record { negative = low; positive = high; scores = scores; losses = known.new.result; } in
+    let trained : loss.Fits cfg x y fitted =
+      ( headed cfg x y low high known.cols.result start scores known.new.result trees begun.4 known.cols.ensures.value parts
+      , known.new.ensures.value, ap length parts.3 ∙ all
+      , ( known.loop-trees.values
+        , subst (λ it. loss.Training cfg x high y it cfg.n scores.trees known.loop-trees.values) (sym parts.0)
+            (subst (λ it. loss.Training cfg x high y start cfg.n it known.loop-trees.values) (sym parts.3)
+              (subst (λ n. loss.Training cfg x high y start n trees known.loop-trees.values) all end.done)) ) ) in
+    record {
+      fitted = λ it is. subst (loss.Fits cfg x y) (result-is is) trained;
+      told = (fitted, trained);
+    }
+
+-- ---- Answers
+
+pub logloss-impl-BoostedClassifier-predict_proba-loop-i-preserved : goal.logloss-impl-BoostedClassifier-predict_proba-loop-i-preserved-goal
+logloss-impl-BoostedClassifier-predict_proba-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let values = known.in_ok-scores.field-0 in
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let count = known.len-2.ensures.value in
+    let pushed = known.push.ensures.value in
+    let at = ap (λ it. get_elem? it i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    record {
+      inside = omega only (next, test, count);
+      long = ap length pushed ∙ snoc-long known.loop-i.out _ ∙ ap (λ it. it + 1) before.long ∙ sym next;
+      each = λ k less. elim (last-or k i (subst (λ it. k < it) next less)) [
+        | inl old ↦
+            let size = before.long in
+            ap numbers.number (ap (λ it. numbers.item it k) pushed ∙ get-early known.loop-i.out _ k numbers.zero (omega only (old, size)))
+              ∙ before.each k old
+        | inr here ↦
+            ap numbers.number (ap (λ it. numbers.item it k) pushed ∙ get-last known.loop-i.out _ k numbers.zero (here ∙ sym before.long))
+              ∙ known.plain.ensures.value ∙ known.sigmoid.ensures.value
+              ∙ ap loss.sigmoid (sym (read values i _ numbers.zero at) ∙ ap (numbers.item values) (sym here))
+        ];
+    }
+
+pub logloss-impl-ClassifierModel-for-BoostedClassifier-predict-loop-i-preserved :
+    goal.logloss-impl-ClassifierModel-for-BoostedClassifier-predict-loop-i-preserved-goal
+logloss-impl-ClassifierModel-for-BoostedClassifier-predict-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let low = known.args.self.now.negative in
+    let high = known.args.self.now.positive in
+    let values = known.in_ok-values.field-0 in
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let count = known.len-2.ensures.value in
+    let pushed = known.push.ensures.value in
+    let at = ap (λ it. get_elem? it i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let label : known.if-deref-lt0.value ≡ cond (lt (numbers.item values i) numbers.zero) low high =
+      elim known.if-deref-lt0.branch [
+        | inl way ↦ way.value-is ∙ sym (ap (λ it. cond it low high)
+            (ap (λ it. lt it numbers.zero) (read values i _ numbers.zero at) ∙ way.if-deref-lt0.is))
+        | inr way ↦ way.value-is ∙ sym (ap (λ it. cond it low high)
+            (ap (λ it. lt it numbers.zero) (read values i _ numbers.zero at) ∙ way.if-deref-lt0.is))
+        ] in
+    record {
+      inside = omega only (next, test, count);
+      long = ap length pushed ∙ snoc-long known.loop-i.out _ ∙ ap (λ it. it + 1) before.long ∙ sym next;
+      each = λ k less. elim (last-or k i (subst (λ it. k < it) next less)) [
+        | inl old ↦
+            let size = before.long in
+            ap (λ it. get_or it k 0) pushed ∙ get-early known.loop-i.out _ k 0 (omega only (old, size)) ∙ before.each k old
+        | inr here ↦
+            ap (λ it. get_or it k 0) pushed ∙ get-last known.loop-i.out _ k 0 (here ∙ sym before.long) ∙ label
+              ∙ ap (λ it. cond (lt (numbers.item values it) numbers.zero) low high) (sym here)
+        ];
+    }
+
+-- ---- The first of the smallest losses
+
+one-under : (b : Bool) (one two limit : ℕ) → one ≤ limit → two ≤ limit → cond b one two ≤ limit
+one-under true one two limit less more = less
+one-under false one two limit less more = more
+
+best-under : (losses : List Float) (n : ℕ) → loss.best losses n ≤ n
+best-under losses zero = omega
+best-under losses (suc n) =
+    let before = best-under losses n in
+    one-under (numbers.farther (numbers.item losses (loss.best losses n)) (numbers.item losses n)) n (loss.best losses n) (suc n) omega (omega only before)
+
+best-inside : (losses : List Float) (n : ℕ) → 0 < n → loss.best losses n < n
+best-inside losses zero some = absurd (omega only some)
+best-inside losses (suc n) some =
+    let before = best-under losses n in
+    let most = one-under (numbers.farther (numbers.item losses (loss.best losses n)) (numbers.item losses n)) n (loss.best losses n) n omega before in
+    omega only most
+
+-- A later loss doesn't change which of the earlier ones is best.
+best-same : (losses more : List Float) (last : Float) (n : ℕ) → more ≡ losses ++ [ last ] → n ≤ length losses → loss.best more n ≡ loss.best losses n
+best-same losses more last zero is few = refl
+best-same losses more last (suc n) is few =
+    let before = best-same losses more last n is (omega only few) in
+    let low = best-under losses n in
+    let old : (k : ℕ) → k ≤ n → numbers.item more k ≡ numbers.item losses k =
+      λ k under. ap (λ it. numbers.item it k) is ∙ get-early losses [ last ] k numbers.zero (omega only (under, few)) in
+    ap (λ it. cond (numbers.farther (numbers.item more it) (numbers.item more n)) n it) before
+      ∙ ap₂ (λ a b. cond (numbers.farther a b) n (loss.best losses n)) (old (loss.best losses n) low) (old n omega)
+
+-- The code's comparison picks the best loss with the new one included.
+best-next : (losses more : List Float) (last held : Float) (best best' n : ℕ) (b : Bool) → more ≡ losses ++ [ last ] → length losses ≡ n
+    → best ≡ loss.best losses n → get_elem? more best ≡ Some held → lt last held ≡ b → best' ≡ cond b n best → best' ≡ loss.best more (suc n)
+best-next losses more last held best best' n b is long first at test picked =
+    let same : best ≡ loss.best more n = first ∙ sym (best-same losses more last n is (omega only long)) in
+    let new : numbers.item more n ≡ last = ap (λ it. numbers.item it n) is ∙ get-last losses last n numbers.zero (sym long) in
+    picked ∙ ap (λ it. cond it n best)
+        (sym test ∙ ap₂ lt (sym new) (sym (read more best held numbers.zero at)))
+      ∙ ap (λ it. cond (numbers.farther (numbers.item more it) (numbers.item more n)) n it) same
+
+going-more : (patience : ℕ) (losses more : List Float) (last : Float) (n : ℕ) → more ≡ losses ++ [ last ] → length losses ≡ n
+    → loss.Going patience losses n → n - loss.best losses n ≤ patience → loss.Going patience more (suc n)
+going-more patience losses more last n is long before now m less =
+    let fits : m ≤ length losses = omega only (less, long) in
+    subst (λ it. m - it ≤ patience) (sym (best-same losses more last m is fits))
+      (elim (last-or m n (omega only less)) [
+        | inl old ↦ before m old
+        | inr here ↦ subst (λ it. it - loss.best losses it ≤ patience) (sym here) now
+        ])
+
+measured-more : (cfg : types.logloss-GradientBoostingClassifier) (other : types-tables.Matrix) (positive : ℕ) (labels : List ℕ) (start : Float)
+    (trees trees' : List types.regressor-RegressionTree) (tree : types.regressor-RegressionTree) (losses losses' : List Float) (last : Float) (seen : List Float)
+    → trees' ≡ trees ++ [ tree ] → losses' ≡ losses ++ [ last ]
+    → loss.Measured cfg other positive labels start trees losses
+    → loss.Seen cfg other start (suc (length trees)) trees' seen
+    → numbers.number last ≡ loss.mean_cost positive labels seen
+    → loss.Measured cfg other positive labels start trees' losses'
+measured-more cfg other positive labels start trees trees' tree losses losses' last seen grown pushed before now is =
+    let long = before.0 in
+    let size : length trees' ≡ length trees + 1 = ap length grown ∙ snoc-long trees tree in
+    let size-2 : length losses' ≡ length losses + 1 = ap length pushed ∙ snoc-long losses last in
+    ( omega only (long, size, size-2)
+    , λ i less. elim (last-or i (length trees) (subst (λ it. i < it) size less)) [
+        | inl old ↦
+            let (values, follows, was) = before.1 i old in
+            ( values
+            , subst (λ it. loss.Seen cfg other start (suc i) it values)
+                (sym (ap (take (suc i)) grown ∙ take-early trees tree (suc i) (omega only old))) follows
+            , ap numbers.number (ap (λ it. numbers.item it i) pushed ∙ get-early losses [ last ] i numbers.zero (omega only (old, long))) ∙ was )
+        | inr here ↦
+            let whole : take (suc i) trees' ≡ trees' = take-all (suc i) trees' (omega only (size, here)) in
+            ( seen
+            , subst (λ it. loss.Seen cfg other start (suc i) it seen) (sym whole)
+                (subst (λ n. loss.Seen cfg other start (suc n) trees' seen) (sym here) now)
+            , ap numbers.number (ap (λ it. numbers.item it i) pushed ∙ get-last losses last i numbers.zero (here ∙ sym long)) ∙ is )
+        ] )
+
+-- ---- The watched fit
+
+watch-clean : (x other : types-tables.Matrix) (labels : List ℕ) (patience : ℕ) → faults.fit_fault (length labels) other ≡ None
+    → faults.width_fault x.width other ≡ None → (patience ≡ 0 → ⊥) → loss.watch_fault x other labels patience ≡ None
+watch-clean x other labels patience one two some =
+    ap₂ faults.or_next one (ap₂ faults.or_next two
+      (ap (λ it. faults.needs (not it) InvalidParameter) ((eqb-eq-false_iff _ _).1 some)))
+
+pub logloss-impl-GradientBoostingClassifier-fit_watched-returns-then-not-among-clause-refused :
+    goal.logloss-impl-GradientBoostingClassifier-fit_watched-returns-then-not-among-clause-refused-goal
+logloss-impl-GradientBoostingClassifier-fit_watched-returns-then-not-among-clause-refused known = λ error is.
+    let begun = known.start-negative.ensures.ready known.in_ok-negative.field-0 known.in_ok-negative.is in
+    let which : error ≡ InvalidLabel = grind only is in
+    let clean = watch-clean known.args.x.now known.args.watched.now known.args.labels.now known.args.patience
+      (subst (λ n. faults.fit_fault n known.args.watched.now ≡ None) known.len.ensures.value
+        (told-ok _ known.check_fit.result _ known.in_ok-check_fit.is known.check_fit.ensures.told))
+      (subst (λ n. faults.width_fault n known.args.watched.now ≡ None) known.cols.ensures.value
+        (told-ok _ known.check_width.result _ known.in_ok-check_width.is known.check_width.ensures.told))
+      known.if-patience-eq0.is in
+    inr (known.in_ok-negative.field-0.0, known.in_ok-negative.field-0.1, known.in_ok-negative.field-0.2, begun.4
+      , inr (inl (clean, which, known.among.ensures.no known.if-not-among.is)))
+
+pub logloss-impl-GradientBoostingClassifier-fit_watched-overflow_sub-len : goal.logloss-impl-GradientBoostingClassifier-fit_watched-overflow_sub-len-goal
+logloss-impl-GradientBoostingClassifier-fit_watched-overflow_sub-len known =
+    let losses = known.loop-trees.losses in
+    let trees = known.loop-trees.trees in
+    let first = known.loop-trees.invariant.first in
+    let low = best-under losses (length trees) in
+    let count = known.len-then-len-n.ensures.value in
+    omega only (first, low, count)
+
+pub logloss-impl-GradientBoostingClassifier-fit_watched-in_bounds-value : goal.logloss-impl-GradientBoostingClassifier-fit_watched-in_bounds-value-goal
+logloss-impl-GradientBoostingClassifier-fit_watched-in_bounds-value known =
+    let losses = known.loop-trees.losses in
+    let trees = known.loop-trees.trees in
+    let first = known.loop-trees.invariant.first in
+    let low = best-under losses (length trees) in
+    let long = known.loop-trees.invariant.measured.0 in
+    let size = ap length (known.deref-then-len-patience-4.ensures.value ∙ known.push.ensures.value) ∙ snoc-long losses _ in
+    omega only (first, low, long, size)
+
+-- The loop has kept at least one tree when it ends.
+kept-one : (n size size' best patience : ℕ) → 0 < n → size ≡ size' → (n ≤ size) ⊎ (patience < size' - best) → 0 < size'
+kept-one n size size' best patience some same (inl over) = omega only (some, same, over)
+kept-one n size size' best patience some same (inr over) = omega only over
+
+pub logloss-impl-GradientBoostingClassifier-fit_watched-overflow_add-best : goal.logloss-impl-GradientBoostingClassifier-fit_watched-overflow_add-best-goal
+logloss-impl-GradientBoostingClassifier-fit_watched-overflow_add-best known =
+    let losses = known.loop-trees.losses in
+    let trees = known.loop-trees.trees in
+    let first = known.loop-trees.invariant.first in
+    let begun = known.start-negative.ensures.ready known.in_ok-negative.field-0 known.in_ok-negative.is in
+    let any = begun.2 in
+    let bound = known.loop-trees.invariant.bound in
+    let small = known.ranges.self-n in
+    let count = known.len-2.ensures.value in
+    let some : 0 < length trees = elim known.not-then-len-n.branch [
+      | inl way ↦ let over = way.if-len-n.is in omega only (over, count, any)
+      | inr way ↦ let over = way.if-len-patience.is in let size = way.len-then-len-n.ensures.value in omega only (over, size)
+      ] in
+    let low = best-inside losses (length trees) some in
+    omega only (first, low, bound, small)
+
+taken-is : {A : Type 0} (list : List A) (n i : ℕ) (item : A) → get_elem? (take n list) i ≡ Some item → get_elem? list i ≡ Some item
+taken-is list zero i item at = absurd (grind only at)
+taken-is [] (suc n) i item at = absurd (grind only at)
+taken-is (first ∷ rest) (suc n) zero item at = at
+taken-is (first ∷ rest) (suc n) (suc i) item at = taken-is rest n i item at
+
+pub logloss-impl-GradientBoostingClassifier-fit_watched-from_parts-scores-requires-clause-same :
+    goal.logloss-impl-GradientBoostingClassifier-fit_watched-from_parts-scores-requires-clause-same-goal
+logloss-impl-GradientBoostingClassifier-fit_watched-from_parts-scores-requires-clause-same known = λ i tree at.
+    known.loop-trees.invariant.same i tree
+        (taken-is known.loop-trees.trees _ i tree (ap (λ it. get_elem? it i) (sym known.truncate.ensures.keeps) ∙ at))
+      ∙ sym known.cols-2.ensures.value
+
+pub logloss-impl-GradientBoostingClassifier-fit_watched-returns-then-not-finite-clause-refused :
+    goal.logloss-impl-GradientBoostingClassifier-fit_watched-returns-then-not-finite-clause-refused-goal
+logloss-impl-GradientBoostingClassifier-fit_watched-returns-then-not-finite-clause-refused known = λ error is.
+    let begun = known.start-negative.ensures.ready known.in_ok-negative.field-0 known.in_ok-negative.is in
+    let which : error ≡ NonFinite = grind only is in
+    let clean = watch-clean known.args.x.now known.args.watched.now known.args.labels.now known.args.patience
+      (subst (λ n. faults.fit_fault n known.args.watched.now ≡ None) known.len.ensures.value
+        (told-ok _ known.check_fit.result _ known.in_ok-check_fit.is known.check_fit.ensures.told))
+      (subst (λ n. faults.width_fault n known.args.watched.now ≡ None) known.cols.ensures.value
+        (told-ok _ known.check_width.result _ known.in_ok-check_width.is known.check_width.ensures.told))
+      known.if-patience-eq0.is in
+    let trees = known.loop-trees.trees in
+    let test = known.if-len-n.is in
+    let count = known.len-2.ensures.value in
+    inr (known.in_ok-negative.field-0.0, known.in_ok-negative.field-0.1, known.in_ok-negative.field-0.2, begun.4
+      , inr (inr (clean, known.among.ensures.yes known.if-not-among.is, which
+      , (length trees, omega only (test, count), inl
+          ( trees, known.loop-trees.values, known.round-tree.result, known.borrow-deref_mut.new, known.loop-trees.invariant.done
+          , rw known.deref.ensures.value at known.round-tree.ensures.learned
+          , rw (known.deref_mut.ensures.before, known.deref_mut.ensures.after) at known.update.ensures.added
+          , tested _ _ _ false known.deref-then-len-patience.ensures.value known.finite.ensures.value known.if-not-finite.is )))))
+
+pub logloss-impl-GradientBoostingClassifier-fit_watched-returns-then-not-finite-2-clause-refused :
+    goal.logloss-impl-GradientBoostingClassifier-fit_watched-returns-then-not-finite-2-clause-refused-goal
+logloss-impl-GradientBoostingClassifier-fit_watched-returns-then-not-finite-2-clause-refused known = λ error is.
+    let begun = known.start-negative.ensures.ready known.in_ok-negative.field-0 known.in_ok-negative.is in
+    let which : error ≡ NonFinite = grind only is in
+    let clean = watch-clean known.args.x.now known.args.watched.now known.args.labels.now known.args.patience
+      (subst (λ n. faults.fit_fault n known.args.watched.now ≡ None) known.len.ensures.value
+        (told-ok _ known.check_fit.result _ known.in_ok-check_fit.is known.check_fit.ensures.told))
+      (subst (λ n. faults.width_fault n known.args.watched.now ≡ None) known.cols.ensures.value
+        (told-ok _ known.check_width.result _ known.in_ok-check_width.is known.check_width.ensures.told))
+      known.if-patience-eq0.is in
+    let trees = known.loop-trees.trees in
+    let test = known.if-len-n.is in
+    let count = known.len-2.ensures.value in
+    inr (known.in_ok-negative.field-0.0, known.in_ok-negative.field-0.1, known.in_ok-negative.field-0.2, begun.4
+      , inr (inr (clean, known.among.ensures.yes known.if-not-among.is, which
+      , (length trees, omega only (test, count), inr
+          ( trees, known.loop-trees.values, known.loop-trees.seen, known.round-tree.result, known.borrow-deref_mut-then-len-patience.new
+          , known.loop-trees.invariant.done
+          , rw known.deref.ensures.value at known.round-tree.ensures.learned
+          , known.loop-trees.invariant.followed
+          , rw (known.deref_mut-then-len-patience.ensures.before, known.deref_mut-then-len-patience.ensures.after)
+              at known.update-then-len-patience.ensures.added
+          , inl (tested _ _ _ false known.deref-then-len-patience-2.ensures.value known.finite-then-len-patience.ensures.value
+              known.if-not-finite-then-len-patience.is) )))))
+
+pub logloss-impl-GradientBoostingClassifier-fit_watched-returns-then-not-is_finite-clause-refused :
+    goal.logloss-impl-GradientBoostingClassifier-fit_watched-returns-then-not-is_finite-clause-refused-goal
+logloss-impl-GradientBoostingClassifier-fit_watched-returns-then-not-is_finite-clause-refused known = λ error is.
+    let begun = known.start-negative.ensures.ready known.in_ok-negative.field-0 known.in_ok-negative.is in
+    let which : error ≡ NonFinite = grind only is in
+    let clean = watch-clean known.args.x.now known.args.watched.now known.args.labels.now known.args.patience
+      (subst (λ n. faults.fit_fault n known.args.watched.now ≡ None) known.len.ensures.value
+        (told-ok _ known.check_fit.result _ known.in_ok-check_fit.is known.check_fit.ensures.told))
+      (subst (λ n. faults.width_fault n known.args.watched.now ≡ None) known.cols.ensures.value
+        (told-ok _ known.check_width.result _ known.in_ok-check_width.is known.check_width.ensures.told))
+      known.if-patience-eq0.is in
+    let trees = known.loop-trees.trees in
+    let test = known.if-len-n.is in
+    let count = known.len-2.ensures.value in
+    let cost = rw known.deref-then-len-patience-3.ensures.value at known.mean_cost-loss.ensures.value in
+    inr (known.in_ok-negative.field-0.0, known.in_ok-negative.field-0.1, known.in_ok-negative.field-0.2, begun.4
+      , inr (inr (clean, known.among.ensures.yes known.if-not-among.is, which
+      , (length trees, omega only (test, count), inr
+          ( trees, known.loop-trees.values, known.loop-trees.seen, known.round-tree.result, known.borrow-deref_mut-then-len-patience.new
+          , known.loop-trees.invariant.done
+          , rw known.deref.ensures.value at known.round-tree.ensures.learned
+          , known.loop-trees.invariant.followed
+          , rw (known.deref_mut-then-len-patience.ensures.before, known.deref_mut-then-len-patience.ensures.after)
+              at known.update-then-len-patience.ensures.added
+          , inr (ap is_finite (sym cost) ∙ number-finite known.mean_cost-loss.result ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is) )))))
+
+pub logloss-impl-GradientBoostingClassifier-fit_watched-loop-trees-preserved :
+    goal.logloss-impl-GradientBoostingClassifier-fit_watched-loop-trees-preserved-goal
+logloss-impl-GradientBoostingClassifier-fit_watched-loop-trees-preserved known =
+    let cfg = known.args.self.now in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let other = known.args.watched.now in
+    let labels = known.args.labels.now in
+    let patience = known.args.patience in
+    let positive = known.in_ok-negative.field-0.1 in
+    let start = known.in_ok-negative.field-0.2 in
+    let before = known.loop-trees.invariant in
+    let trees = known.loop-trees.trees in
+    let losses = known.loop-trees.losses in
+    let tree = known.round-tree.result in
+    let last = known.mean_cost-loss.result in
+    let pushed = known.push-then-len-patience.ensures.value in
+    let noted = known.push.ensures.value in
+    let size = ap length pushed ∙ snoc-long trees _ in
+    let up : length known.borrow-push-then-len-patience.new ≡ suc (length trees) = omega only size in
+    let long = before.measured.0 in
+    let learned = rw known.deref.ensures.value at known.round-tree.ensures.learned in
+    let test = known.if-len-n.is in
+    let count = known.len-2.ensures.value in
+    let seen = known.borrow-deref_mut-then-len-patience.new in
+    let followed : loss.Seen cfg other start (suc (length trees)) known.borrow-push-then-len-patience.new seen =
+      ( trees, known.loop-trees.seen, tree, before.followed, pushed, tt
+      , rw (known.deref_mut-then-len-patience.ensures.before, known.deref_mut-then-len-patience.ensures.after)
+          at known.update-then-len-patience.ensures.added
+      , tested _ _ _ true known.deref-then-len-patience-2.ensures.value known.finite-then-len-patience.ensures.value
+          known.if-not-finite-then-len-patience.is ) in
+    let cost = rw known.deref-then-len-patience-3.ensures.value at known.mean_cost-loss.ensures.value in
+    let at = ap (λ it. get_elem? it known.loop-trees.best) (sym known.deref-then-len-patience-4.ensures.value) ∙ known.element-value.is in
+    let first : known.if-loss-deref.best ≡ loss.best known.borrow-push.new (suc (length trees)) =
+      elim known.if-loss-deref.branch [
+        | inl way ↦ best-next losses known.borrow-push.new last known.element-value.value known.loop-trees.best _ (length trees) true
+            noted long before.first at way.if-loss-deref.is (way.best-is ∙ way.len-best.ensures.value)
+        | inr way ↦ best-next losses known.borrow-push.new last known.element-value.value known.loop-trees.best _ (length trees) false
+            noted long before.first at way.if-loss-deref.is way.best-is
+        ] in
+    let now : length trees - loss.best losses (length trees) ≤ patience =
+      rw (known.len-then-len-n.ensures.value, before.first) at known.if-len-patience.is in
+    record {
+      kept = known.round-tree.ensures.kept;
+      bound = omega only (size, test, count);
+      same = trees-wide x.width trees known.borrow-push-then-len-patience.new tree pushed before.same
+        (learned-wide cfg x positive y known.loop-trees.values tree learned);
+      rows = ap length (sym known.deref_mut.ensures.after) ∙ known.update.ensures.long;
+      others = ap length (sym known.deref_mut-then-len-patience.ensures.after) ∙ known.update-then-len-patience.ensures.long;
+      done = subst (λ n. loss.Training cfg x positive y start n known.borrow-push-then-len-patience.new known.borrow-deref_mut.new) (sym up)
+        ( trees, known.loop-trees.values, tree, before.done, pushed, learned
+        , rw (known.deref_mut.ensures.before, known.deref_mut.ensures.after) at known.update.ensures.added
+        , tested _ _ _ true known.deref-then-len-patience.ensures.value known.finite.ensures.value known.if-not-finite.is );
+      followed = subst (λ n. loss.Seen cfg other start n known.borrow-push-then-len-patience.new seen) (sym up) followed;
+      measured = measured-more cfg other positive labels start trees _ tree losses _ last seen pushed noted before.measured followed cost;
+      first = first ∙ ap (loss.best known.borrow-push.new) (sym up);
+      going = subst (loss.Going patience known.borrow-push.new) (sym up)
+        (going-more patience losses known.borrow-push.new last (length trees) noted long before.going now);
+    }
+
+pub logloss-impl-GradientBoostingClassifier-fit_watched-returns-clause-fitted :
+    goal.logloss-impl-GradientBoostingClassifier-fit_watched-returns-clause-fitted-goal
+logloss-impl-GradientBoostingClassifier-fit_watched-returns-clause-fitted known = λ it is.
+    let cfg = known.args.self.now in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let other = known.args.watched.now in
+    let labels = known.args.labels.now in
+    let patience = known.args.patience in
+    let low = known.in_ok-negative.field-0.0 in
+    let high = known.in_ok-negative.field-0.1 in
+    let start = known.in_ok-negative.field-0.2 in
+    let begun = known.start-negative.ensures.ready known.in_ok-negative.field-0 known.in_ok-negative.is in
+    let clean = watch-clean x other labels patience
+      (subst (λ n. faults.fit_fault n other ≡ None) known.len.ensures.value
+        (told-ok _ known.check_fit.result _ known.in_ok-check_fit.is known.check_fit.ensures.told))
+      (subst (λ n. faults.width_fault n other ≡ None) known.cols.ensures.value
+        (told-ok _ known.check_width.result _ known.in_ok-check_width.is known.check_width.ensures.told))
+      known.if-patience-eq0.is in
+    let end = known.loop-trees.invariant in
+    let trees = known.loop-trees.trees in
+    let losses = known.loop-trees.losses in
+    let values = known.loop-trees.values in
+    let scores = known.from_parts-scores.result in
+    let parts = known.from_parts-scores.ensures.value in
+    let bound = end.bound in
+    let count = known.len-2.ensures.value in
+    let over : loss.Over cfg patience losses (length trees) = elim known.not-then-len-n.branch [
+      | inl way ↦ let past = way.if-len-n.is in inl (omega only (past, bound, count))
+      | inr way ↦ inr (rw (way.len-then-len-n.ensures.value, end.first) at way.if-len-patience.is)
+      ] in
+    let fitted : types.logloss-BoostedClassifier = record { negative = low; positive = high; scores = scores; losses = losses; } in
+    let trained : loss.Watched cfg x y other labels patience fitted =
+      ( headed cfg x y low high known.cols-2.result start scores losses known.borrow-truncate.new begun.4 known.cols-2.ensures.value parts
+      , clean, known.among.ensures.yes known.if-not-among.is
+      , ( trees, values
+        , subst (λ it. loss.Training cfg x high y it (length trees) trees values) (sym parts.0) end.done
+        , subst (λ it. loss.Measured cfg other high labels it trees losses) (sym parts.0) end.measured
+        , bound, end.going, over
+        , parts.3 ∙ known.truncate.ensures.keeps ∙ ap (λ it. take (it + 1) trees) end.first ) ) in
+    subst (loss.Watched cfg x y other labels patience) (result-is is) trained

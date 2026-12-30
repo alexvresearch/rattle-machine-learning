@@ -2,6 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.tree_models.crate.given {𝓁} as goal
 use Rattle.tree_models.specs as specs
+use Rattle.tree_models.specs.LogLoss as loss
+use Rattle.tree_models.specs.SavedBoosting as saved
+use Rattle.counting.specs as counts
 use Rattle.wire.specs as wire
 from Rattle.wire.specs.Saved use joined
 from Rattle.tree_models.crate.proofs.Loading use all_enough, stacked, walked
@@ -16,9 +19,9 @@ from Rattle.numeric.types use Leaf, Node, Split
 from RattleGenerated.Prelude use Ok, Option, None, Some, ⊤
 from native.List use drop, get_elem?, get_or, length, take
 from RattleIeee.Arithmetic use add, div
-from RattleIeee.Compare use eq
+from RattleIeee.Compare use eq, lt
 from RattleIeee.Float use binary64
-from std.Bool use false, true
+from std.Bool use cond, false, true
 from std.List use List, Perm, [], ◌++◌
 from std.Logic use ◌⊎◌, ◌≢◌
 from std.Path use ◌≡◌
@@ -684,11 +687,11 @@ boosting-impl-Regressor-for-GradientBoostingRegressor-fit = record {
   };
 }
 
-abbrev pub boosting-impl-RegressorModel-for-GradientBoostingModel-predict :
-    goal.boosting-impl-RegressorModel-for-GradientBoostingModel-predict-given {0}
-boosting-impl-RegressorModel-for-GradientBoostingModel-predict = record {
+abbrev pub boosting-impl-GradientBoostingModel-predict_after :
+    goal.boosting-impl-GradientBoostingModel-predict_after-given {0}
+boosting-impl-GradientBoostingModel-predict_after = record {
   loop-i = λ now. record {
-    bound : now.i ≤ length now.self.now.trees;
+    bound : now.i ≤ now.count;
     rows : length now.values ≡ now.x.now.height;
     done : specs.Applying now.self.now now.x.now now.i (take now.i now.self.now.trees) now.values;
   };
@@ -713,4 +716,102 @@ abbrev pub forest-forget : (T : _) → goal.forest-forget-given {0} T
 forest-forget T = record {
   loop-j = λ now. (now.j ≤ length now.rows.now) × (length now.votes ≡ length now.args.votes)
     × specs.Forgotten now.args.votes now.rows.now now.j now.votes;
+}
+
+-- ---- Log-loss boosting
+
+abbrev pub logloss-newton : goal.logloss-newton-given {0}
+logloss-newton = record {
+  loop-i = λ now. (now.i ≤ length now.rows.now) × (now.top ≡ loss.part now.slopes.now now.rows.now now.i)
+    × (now.bottom ≡ loss.part now.curves.now now.rows.now now.i);
+}
+
+abbrev pub logloss-slopes : goal.logloss-slopes-given {0}
+logloss-slopes = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.y.now;
+    sloped : length now.slopes ≡ now.i;
+    curved : length now.curves ≡ now.i;
+    slopes : (k : ℕ) → k < now.i → numbers.number (numbers.item now.slopes k)
+      ≡ loss.slope (loss.hit now.positive now.y.now k) (numbers.item now.values.now k);
+    curves : (k : ℕ) → k < now.i → numbers.number (numbers.item now.curves k)
+      ≡ loss.curve (numbers.item now.values.now k);
+  };
+}
+
+abbrev pub logloss-mean_cost : goal.logloss-mean_cost-given {0}
+logloss-mean_cost = record {
+  loop-i = λ now. (now.i ≤ length now.y.now) × (now.sum ≡ loss.costs now.positive now.y.now now.values.now now.i);
+}
+
+abbrev pub logloss-tally : goal.logloss-tally-given {0}
+logloss-tally = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.y.now;
+    few : now.found ≤ now.i;
+    same : now.found + counts.count now.label (drop now.i now.y.now) ≡ counts.count now.label now.y.now;
+  };
+}
+
+abbrev pub logloss-among : goal.logloss-among-given {0}
+logloss-among = record {
+  loop-i = λ now. (now.i ≤ length now.labels.now)
+    × ((k label : ℕ) → k < now.i → get_elem? now.labels.now k ≡ Some label → (label ≡ now.low) ⊎ (label ≡ now.high));
+}
+
+abbrev pub logloss-impl-Classifier-for-GradientBoostingClassifier-fit :
+    goal.logloss-impl-Classifier-for-GradientBoostingClassifier-fit-given {0}
+logloss-impl-Classifier-for-GradientBoostingClassifier-fit = record {
+  loop-trees = λ now. record {
+    kept : specs.Kept now.x.now.width now.x.now.values now.x.now.height now.orders;
+    bound : length now.trees ≤ now.self.now.n;
+    same : (i : ℕ) (tree : types.regressor-RegressionTree) → get_elem? now.trees i ≡ Some tree
+      → length tree.tree.importances ≡ now.x.now.width;
+    rows : length now.values ≡ now.x.now.height;
+    done : loss.Training now.self.now now.x.now now.positive now.y.now now.initial (length now.trees) now.trees now.values;
+  };
+}
+
+abbrev pub logloss-impl-GradientBoostingClassifier-fit_watched :
+    goal.logloss-impl-GradientBoostingClassifier-fit_watched-given {0}
+logloss-impl-GradientBoostingClassifier-fit_watched = record {
+  loop-trees = λ now. record {
+    kept : specs.Kept now.x.now.width now.x.now.values now.x.now.height now.orders;
+    bound : length now.trees ≤ now.self.now.n;
+    same : (i : ℕ) (tree : types.regressor-RegressionTree) → get_elem? now.trees i ≡ Some tree
+      → length tree.tree.importances ≡ now.x.now.width;
+    rows : length now.values ≡ now.x.now.height;
+    others : length now.seen ≡ now.watched.now.height;
+    done : loss.Training now.self.now now.x.now now.positive now.y.now now.initial (length now.trees) now.trees now.values;
+    followed : loss.Seen now.self.now now.watched.now now.initial (length now.trees) now.trees now.seen;
+    measured : loss.Measured now.self.now now.watched.now now.positive now.labels.now now.initial now.trees now.losses;
+    first : now.best ≡ loss.best now.losses (length now.trees);
+    going : loss.Going now.patience now.losses (length now.trees);
+  };
+}
+
+abbrev pub logloss-impl-BoostedClassifier-predict_proba : goal.logloss-impl-BoostedClassifier-predict_proba-given {0}
+logloss-impl-BoostedClassifier-predict_proba = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.scores;
+    long : length now.out ≡ now.i;
+    each : (k : ℕ) → k < now.i → numbers.number (numbers.item now.out k) ≡ loss.sigmoid (numbers.item now.scores k);
+  };
+}
+
+abbrev pub logloss-impl-ClassifierModel-for-BoostedClassifier-predict :
+    goal.logloss-impl-ClassifierModel-for-BoostedClassifier-predict-given {0}
+logloss-impl-ClassifierModel-for-BoostedClassifier-predict = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.values;
+    long : length now.out ≡ now.i;
+    each : (k : ℕ) → k < now.i → get_or now.out k 0
+      ≡ cond (lt (numbers.item now.values k) numbers.zero) now.self.now.negative now.self.now.positive;
+  };
+}
+
+abbrev pub saved_boosting-one_width : goal.saved_boosting-one_width-given {0}
+saved_boosting-one_width = record {
+  loop-i = λ now. (now.i ≤ length now.trees.now)
+    × (saved.one_width now.width (drop now.i now.trees.now) ≡ saved.one_width now.width now.trees.now);
 }

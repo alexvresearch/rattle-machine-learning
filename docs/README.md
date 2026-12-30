@@ -236,6 +236,13 @@ single correction, call `predict` on one of `model.trees()`. To get the
 combined price, call `model.predict(&parcels)`. The [API](../API.md#gradient-boosting)
 describes how fitting and prediction handle overflow.
 
+For two classes, use `GradientBoostingClassifier`. Too many trees start to
+learn the noise, so wrap it in `EarlyStopping`, which watches part of the
+training rows and keeps the trees that suit them best. Run
+[early_stopping.rt](../examples/early_stopping.rt) to see how many rounds it
+takes. The [API](../API.md#boosting-for-two-classes) explains which rows are
+watched.
+
 ## Compare models
 
 1. Reserve a final test set. Use `selection::train_test_split` for

@@ -606,7 +606,46 @@ or updated predictions give `Error::NonFinite` at the first failed step.
 `predict` checks the feature count before the feature values. A correctly
 shaped empty batch returns an empty vector. A new combination of features
 can cause overflow even when all training predictions were finite.
-The first nonfinite update returns `Error::NonFinite`.
+The first nonfinite update returns `Error::NonFinite`. `predict_after(x,
+count)` gives the predictions after the first `count` trees.
+
+### Boosting for two classes
+
+`boosting::GradientBoostingClassifier::new(n_estimators, max_depth,
+learning_rate)` is available on `main` after 0.6.0. It takes any two labels.
+The first score is the log odds of the larger label. Each tree fits the
+label minus the current probability, and each leaf takes one Newton step on
+the log loss: the sum of its residuals over the sum of `p * (1 - p)`. A leaf
+whose rows are all but certain takes no step.
+
+| Call on `BoostedClassifier` | Result |
+| --- | --- |
+| `predict(x)` | The larger label where its log odds are at least zero |
+| `predict_proba(x)` | The probability of the larger label |
+| `decision_function(x)` | Its log odds |
+| `decision_after(x, count)` | Its log odds after the first `count` trees |
+| `losses()` | The watched log loss after each round |
+| `classes()`, `scores()` | Both labels, and the trees behind the scores |
+
+There are two ways to stop early. `fit_watched(x, y, watched, labels,
+patience)` takes the rows to watch from you. After each round it measures the
+log loss of those rows, and it stops once `patience` rounds in a row had no
+smaller loss. The model keeps the trees up to the first of the smallest
+losses. `losses()` also lists the rounds after it.
+
+`EarlyStopping::new(boosting, parts, patience, seed)` is a classifier that
+picks the watched rows itself. It deals the rows given to `fit` into `parts`
+parts by class, watches the first and trains on the others. In
+cross-validation or a search, those are training rows of the fold, so held-out
+rows never decide when to stop. Grouped rows and forecasts need a split of
+your own with `fit_watched`.
+
+Scores of any size give probabilities between zero and one, and finite
+losses. Training rows with one label or three give `Error::InvalidLabel`, as
+do watched labels that training never saw. Zero patience gives
+`Error::InvalidParameter`. Features are compared as 64-bit numbers, while
+scikit-learn rounds them to 32 bits, so a value next to a split can fall on
+the other side there.
 
 ### Nearest neighbors
 
@@ -901,6 +940,8 @@ features after encoding.
 | [`OneOf<A, B>`](pipelines/src/families.rt) | `RMO1` | Which kind it is, then a nested snapshot of that model. |
 | [`ClassificationTree`, `RegressionTree`](tree_models/src/saved.rt) | `RMT1` | Breadth-first nodes, feature importances, split thresholds and leaf values or class probabilities. |
 | [`ClassificationForest`, `RegressionForest`](tree_models/src/saved.rt) | `RFC1`, `RFR1` | Trees in prediction order. Importances are recomputed on load. |
+| [`GradientBoostingModel`](tree_models/src/saved_boosting.rt) | `RGB1` | First score, rate and trees. |
+| [`BoostedClassifier`](tree_models/src/saved_boosting.rt) | `RBC1` | Both labels, then the `RGB1` bytes. Watched losses are left out. |
 | [`Pca`](reductions/src/saved.rt) | `RPC1` | Column means, directions, the variance along each and the total variance. |
 | [`FittedProjection<M>`](projections/src/lib.rt) | `RMR1` | A `Pca`, then a nested snapshot of `M`. |
 | [`Sigmoid`](calibration/src/saved.rt) | `RSC1` | Both labels, the intercept, the slope and the cutoff. Solver history is omitted. |

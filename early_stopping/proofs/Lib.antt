@@ -1,0 +1,104 @@
+-- The watched rows and the trained rows are the rows of the fit, each once.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.early_stopping.crate.needs {𝓁} as goal
+use Rattle.early_stopping.specs as specs
+use Rattle.counting.specs as counts
+use Rattle.model_selection.specs as folds
+use Rattle.tables.specs as faults
+use Rattle.tree_models.specs.LogLoss as loss
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.early_stopping.types use EarlyStopping
+from Rattle.model_selection.types use folds-FoldRows, folds-FoldPlan as Plan, folds-Split as Split
+from Rattle.tables.types use Error, Matrix
+from Rattle.tree_models.types use logloss-BoostedClassifier as Boosted
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.List use length
+from std.List use List, Perm, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+clean : {A : Type 0} (result : Result A Error) (it : A) (fault : Option Error) → result ≡ Ok it
+    → elim result [ Err error ↦ fault ≡ Some error | Ok _ ↦ fault ≡ None ] → fault ≡ None
+clean {A = A} result it fault is told =
+    subst (λ (it : Result A Error). elim it [ Err error ↦ fault ≡ Some error | Ok _ ↦ fault ≡ None ]) is told
+
+next-none : (first second : Option Error) → first ≡ None → second ≡ None → faults.or_next first second ≡ None
+next-none first second one two = ap (λ it. faults.or_next it second) one ∙ two
+
+pub impl-Classifier-for-EarlyStopping-fit-picked-requires-clause-inside :
+    goal.impl-Classifier-for-EarlyStopping-fit-picked-requires-clause-inside-goal
+impl-Classifier-for-EarlyStopping-fit-picked-requires-clause-inside known =
+    let plan = known.in_ok-plan.field-0 in
+    let split = known.in_ok-split.field-0 in
+    let size = known.stratified-plan.ensures.rows plan known.in_ok-plan.is in
+    rw (sym size, known.train-2.ensures.value) (known.fold-split.ensures.inside split known.in_ok-split.is).1
+
+pub impl-Classifier-for-EarlyStopping-fit-picked-2-requires-clause-inside :
+    goal.impl-Classifier-for-EarlyStopping-fit-picked-2-requires-clause-inside-goal
+impl-Classifier-for-EarlyStopping-fit-picked-2-requires-clause-inside known =
+    let plan = known.in_ok-plan.field-0 in
+    let split = known.in_ok-split.field-0 in
+    let size = known.stratified-plan.ensures.rows plan known.in_ok-plan.is in
+    rw (sym size, known.test-2.ensures.value) (known.fold-split.ensures.inside split known.in_ok-split.is).0
+
+pub impl-Classifier-for-EarlyStopping-fit-returns : goal.impl-Classifier-for-EarlyStopping-fit-returns-goal
+impl-Classifier-for-EarlyStopping-fit-returns known =
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let plan = known.in_ok-plan.field-0 in
+    let split = known.in_ok-split.field-0 in
+    let own = known.in_ok-rows.field-0 in
+    let watched = known.in_ok-watched.field-0 in
+    let labels = known.picked.result in
+    let others = known.picked-2.result in
+    let rows = plan.rows in
+    let plan-is = known.in_ok-plan.is in
+    let split-is = known.in_ok-split.is in
+    let parts = known.stratified-plan.ensures.count plan plan-is in
+    let size = known.stratified-plan.ensures.rows plan plan-is in
+    let train-is : split.train ≡ folds.trains rows self.parts 0 =
+      known.fold-split.ensures.train split split-is ∙ ap (λ n. folds.trains rows n 0) parts in
+    let test-is : split.test ≡ folds.tests rows self.parts 0 =
+      known.fold-split.ensures.test split split-is ∙ ap (λ n. folds.tests rows n 0) parts in
+    let dealt : specs.Dealt self x y rows =
+      ( next-none _ _
+          (ap (λ n. faults.fit_fault n x) (sym known.len.ensures.value)
+            ∙ clean known.check_fit.result known.in_ok-check_fit.field-0 _ known.in_ok-check_fit.is known.check_fit.ensures.told)
+          (clean known.stratified-plan.result plan _ plan-is known.stratified-plan.ensures.told)
+      , known.stratified-plan.ensures.dealt plan plan-is
+      , subst (λ n. Perm (folds.tests rows self.parts 0 ++ folds.trains rows self.parts 0) (counts.counting 0 n)) size
+          (subst (λ it. Perm (folds.tests rows self.parts 0 ++ it) (counts.counting 0 (folds.size rows))) train-is
+            (subst (λ it. Perm (it ++ split.train) (counts.counting 0 (folds.size rows))) test-is
+              (known.fold-split.ensures.once split split-is))) ) in
+    let one : specs.Chosen x (folds.trains rows self.parts 0) own =
+      subst (λ it. specs.Chosen x it own) (known.train.ensures.value ∙ train-is) (known.select-rows.ensures.picked own known.in_ok-rows.is) in
+    let two : specs.Chosen x (folds.tests rows self.parts 0) watched =
+      subst (λ it. specs.Chosen x it watched) (known.test.ensures.value ∙ test-is)
+        (known.select-watched.ensures.picked watched known.in_ok-watched.is) in
+    let parted : specs.Parted self x y rows own labels watched others =
+      ( one
+      , known.picked.ensures.long ∙ ap length (known.train-2.ensures.value ∙ train-is) ∙ sym one.0
+      , subst (λ it. folds.Taken it y labels) (known.train-2.ensures.value ∙ train-is) known.picked.ensures.taken
+      , two
+      , known.picked-2.ensures.long ∙ ap length (known.test-2.ensures.value ∙ test-is) ∙ sym two.0
+      , subst (λ it. folds.Taken it y others) (known.test-2.ensures.value ∙ test-is) known.picked-2.ensures.taken ) in
+    let fitted : (it : Boosted) → known.fit_watched.result ≡ Ok it → specs.Fits self x y it =
+      λ it is. (rows, own, labels, watched, others, dealt, parted
+        , rw (known.deref.ensures.value, known.deref-2.ensures.value) at known.fit_watched.ensures.fitted it is) in
+    let refused : (error : Error) → known.fit_watched.result ≡ Err error → specs.Refuses self x y (Some error) =
+      λ error is. inr (rows, dealt, inr (own, labels, watched, others, parted
+        , rw (known.deref.ensures.value, known.deref-2.ensures.value) at known.fit_watched.ensures.refused error is)) in
+    record {
+      fitted = fitted;
+      told = told {R = specs.Refuses self x y} known.fit_watched.result (λ it is. (it, fitted it is)) refused;
+    }
+  where
+    told : {R : Option Error → Type 0} (result : Result Boosted Error) → ((it : Boosted) → result ≡ Ok it → R None)
+        → ((error : Error) → result ≡ Err error → R (Some error)) → elim result [ Err error ↦ R (Some error) | Ok _ ↦ R None ]
+    told (Err error) fine bad = bad error refl
+    told (Ok it) fine bad = fine it refl

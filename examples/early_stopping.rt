@@ -1,0 +1,51 @@
+// Predict which customers renew. Boosting decides by itself how many trees
+// to keep, from training rows that it sets aside.
+use learning::{Classifier, ClassifierModel, Matrix};
+use learning::boosting::{BoostedClassifier, EarlyStopping, GradientBoostingClassifier};
+use learning::metrics::accuracy;
+use learning::persistence::Snapshot;
+use learning::selection::{cross_validate_classifier, FoldPlan};
+
+// Made-up customers: visits a month, open complaints, months as a customer.
+fn customers(n: usize) -> (Matrix, Vec<usize>) {
+    let mut cells = Vec::new();
+    let mut renewed = Vec::new();
+    for i in 0..n {
+        let visits = ((i * 37) % 41) as f64 / 2.0;
+        let complaints = ((i * 23) % 7) as f64;
+        let months = ((i * 53) % 61) as f64;
+        let mood = ((i * 29) % 13) as f64 - 6.0;
+        cells.extend_from_slice(&[visits, complaints, months]);
+        renewed.push(if visits + months / 10.0 + mood > 3.0 * complaints { 1 } else { 0 });
+    }
+    (Matrix::new(n, 3, cells).unwrap(), renewed)
+}
+
+fn main() {
+    let (x, y) = customers(400);
+    let split = FoldPlan::stratified(&y, 4, 1).unwrap().fold(0).unwrap();
+    let train = x.select(split.train()).unwrap();
+    let test = x.select(split.test()).unwrap();
+    let known: Vec<usize> = split.train().iter().map(|&i| y[i]).collect();
+    let answer: Vec<usize> = split.test().iter().map(|&i| y[i]).collect();
+
+    // Set a fifth of the training rows aside. Stop after 10 rounds without
+    // a smaller loss on them.
+    let boosting = GradientBoostingClassifier::new(300, 3, 0.2);
+    let stopping = EarlyStopping::new(boosting, 5, 10, 7);
+    let model = stopping.fit(&train, &known).unwrap();
+    println!("ran {} rounds of 300 and kept {} trees", model.losses().len(), model.scores().trees().len());
+
+    // The final test rows had no say in that choice.
+    let right = accuracy(&answer, &model.predict(&test).unwrap()).unwrap();
+    println!("accuracy on the test rows {:.3}", right);
+
+    // Every fold sets its own rows aside too.
+    let plan = FoldPlan::stratified(&known, 5, 2).unwrap();
+    let folds = cross_validate_classifier(&stopping, &train, &known, &plan).unwrap();
+    println!("accuracy across folds {:.3}", folds.mean_score());
+
+    let loaded = BoostedClassifier::from_bytes(&model.to_bytes()).unwrap();
+    let customer = Matrix::new(1, 3, vec![12.0, 1.0, 30.0]).unwrap();
+    println!("chance to renew {:.3}", loaded.predict_proba(&customer).unwrap()[0]);
+}

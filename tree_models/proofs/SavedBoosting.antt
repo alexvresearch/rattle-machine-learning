@@ -1,0 +1,276 @@
+-- Boosted trees save to bytes that load as the same trees.
+from RattleGenerated.Prelude use ThisTarget
+mod SavedBoosting {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.tree_models.crate.needs {𝓁} as goal
+use Rattle.tree_models.specs as specs
+use Rattle.tree_models.specs.SavedBoosting as saved
+use Rattle.numeric.specs as numbers
+use Rattle.wire.specs as wire
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Numbers.F64 use to_bits
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.tables.specs.Stored use Kept
+from Rattle.tables.types use Error
+from Rattle.tree_models.crate.proofs.Lists use drop-next
+from Rattle.tree_models.crate.proofs.Loading use gave
+from Rattle.tree_models.crate.proofs.Refusals use when-ok
+from Rattle.tree_models.specs.Again use forest-again, mean-again
+from Rattle.tree_models.types use boosting-GradientBoostingModel as Scored, logloss-BoostedClassifier as Boosted, regressor-RegressionTree as Tree
+from Rattle.wire.specs.Again use exact-again, number-again, size-again
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from RattleIeee.Compare use le
+from RattleIeee.Float use Float
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb
+from native.List use drop, drop_of_length-le, get_elem?, length, length-append
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Path use Path, ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+ok-is : {A : Type 0} {one two : A} → Path (Result A Error) (Ok one) (Ok two) → one ≡ two
+ok-is is = grind only is
+
+given : {A : Type 0} (result : Result A Error) (it : A) (read : Option A) → result ≡ Ok it → specs.Gives result read → read ≡ Some it
+given {A = A} result it read is told = subst (λ (it : Result A Error). specs.Gives it read) is told
+
+-- ---- Trees of one width
+
+both-true : (a b : Bool) → a && b ≡ true → (a ≡ true) × (b ≡ true)
+both-true true true is = (refl, refl)
+both-true true false is = absurd (grind only is)
+both-true false b is = absurd (grind only is)
+
+each-width : (width : ℕ) (trees : List Tree) → saved.one_width width trees ≡ true
+    → (i : ℕ) (tree : Tree) → get_elem? trees i ≡ Some tree → length tree.tree.importances ≡ width
+each-width width [] is i tree at = absurd (grind only at)
+each-width width (first ∷ rest) is zero tree at =
+    let same : first ≡ tree = grind only at in
+    subst (λ it. length it.tree.importances ≡ width) same
+      ((eqb-eq-true_iff _ _).0 (both-true (eqb (length first.tree.importances) width) (saved.one_width width rest) is).0)
+each-width width (first ∷ rest) is (suc i) tree at =
+    each-width width rest (both-true (eqb (length first.tree.importances) width) (saved.one_width width rest) is).1 i tree at
+
+all-width : (width : ℕ) (trees : List Tree) → ((i : ℕ) (tree : Tree) → get_elem? trees i ≡ Some tree → length tree.tree.importances ≡ width)
+    → saved.one_width width trees ≡ true
+all-width width [] each = refl
+all-width width (first ∷ rest) each =
+    ap₂ (λ a b. a && b) ((eqb-eq-true_iff _ _).1 (each 0 first refl)) (all-width width rest (λ i tree at. each (suc i) tree at))
+
+like-width : (width : ℕ) (trees others : List Tree) → specs.TreesLike specs.MeanLike trees others → saved.one_width width trees ≡ true
+    → saved.one_width width others ≡ true
+like-width width [] others is wide = ap (saved.one_width width) is
+like-width width (first ∷ rest) others (one, more, same, later, is) wide =
+    let (here, after) = both-true (eqb (length first.tree.importances) width) (saved.one_width width rest) wide in
+    ap (saved.one_width width) is
+      ∙ ap₂ (λ a b. a && b) (ap (λ it. eqb (length it) width) same.2 ∙ here) (like-width width rest more later after)
+
+like-some : (trees others : List Tree) → specs.TreesLike specs.MeanLike trees others → 0 < length trees → 0 < length others
+like-some [] others is some = absurd (omega only some)
+like-some (first ∷ rest) others (one, more, same, later, is) some = let size = ap length is in omega only size
+
+gathered-is : (initial rate : Float) (width : ℕ) (trees : List Tree) → 0 < length trees → saved.one_width width trees ≡ true
+    → saved.gathered initial rate trees ≡ Some (record { initial = initial; rate = rate; width = width; trees = trees; })
+gathered-is initial rate width [] some wide = absurd (omega only some)
+gathered-is initial rate width (first ∷ rest) some wide =
+    let same : length first.tree.importances ≡ width = each-width width (first ∷ rest) wide 0 first refl in
+    ap (λ n. cond (saved.one_width n (first ∷ rest))
+          (Some (record { initial = initial; rate = rate; width = n; trees = first ∷ rest; })) None) same
+      ∙ ap (λ it. cond it (Some (record { initial = initial; rate = rate; width = width; trees = first ∷ rest; })) None) wide
+
+pub saved_boosting-one_width-returns-then-input_width-width : goal.saved_boosting-one_width-returns-then-input_width-width-goal
+saved_boosting-one_width-returns-then-input_width-width known =
+    let trees = known.args.trees.now in
+    let width = known.args.width in
+    let i = known.loop-i.i in
+    let tree = known.element-trees.value in
+    let off : eqb (length tree.tree.importances) width ≡ false =
+      ap (λ it. eqb it width) (sym known.input_width.ensures.width) ∙ (eqb-eq-false_iff _ _).1 known.if-input_width-width.is in
+    sym (ap (λ it. it && saved.one_width width (drop (suc i) trees)) off)
+      ∙ sym (ap (saved.one_width width) (drop-next trees i tree known.element-trees.is)) ∙ known.loop-i.invariant.1
+
+pub saved_boosting-one_width-loop-i-preserved : goal.saved_boosting-one_width-loop-i-preserved-goal
+saved_boosting-one_width-loop-i-preserved known =
+    let trees = known.args.trees.now in
+    let width = known.args.width in
+    let i = known.loop-i.i in
+    let tree = known.element-trees.value in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let count = known.len.ensures.value in
+    let up : known.i.result ≡ suc i = omega only next in
+    let on : eqb (length tree.tree.importances) width ≡ true =
+      ap (λ it. eqb it width) (sym known.input_width.ensures.width) ∙ (eqb-eq-true_iff _ _).1 known.if-input_width-width.is in
+    ( omega only (next, test, count)
+    , ap (λ it. saved.one_width width (drop it trees)) up
+        ∙ sym (ap (λ it. it && saved.one_width width (drop (suc i) trees)) on)
+        ∙ sym (ap (saved.one_width width) (drop-next trees i tree known.element-trees.is)) ∙ known.loop-i.invariant.1 )
+
+-- ---- The scores
+
+abbrev laid : Float → Float → List ℕ → List ℕ
+laid initial rate own = saved.scores_name ++ (wire.word (to_bits initial) ++ (wire.word (to_bits rate) ++ own))
+
+scores-read : (initial rate : Float) (own : List ℕ) → Kept initial → Kept rate
+    → saved.read_scores (laid initial rate own) ≡ saved.rated initial (rate, own)
+scores-read initial rate own one two =
+    ap (λ it. wire.and_then it (λ start. wire.and_then (wire.next_number start) (λ initial. wire.and_then (wire.next_number initial.1) (saved.rated initial.0))))
+        (exact-again saved.scores_name (wire.word (to_bits initial) ++ (wire.word (to_bits rate) ++ own)))
+      ∙ ap (λ it. wire.and_then it (λ initial. wire.and_then (wire.next_number initial.1) (saved.rated initial.0)))
+          (number-again initial (wire.word (to_bits rate) ++ own) one)
+      ∙ ap (λ it. wire.and_then it (saved.rated initial)) (number-again rate own two)
+
+scores-again : (it : Scored) (own : List ℕ) → 0 < length it.trees → saved.one_width it.width it.trees ≡ true
+    → Kept it.initial → Kept it.rate → le it.rate numbers.zero ≡ false → specs.TreesWhole specs.MeanWhole it.trees
+    → specs.ForestSaved (λ tree. specs.TreeSaved specs.ValueSaved [] tree.tree) 82 it.trees own → length own < 2 ^ 64
+    → (loaded : Scored) × saved.Scores loaded (laid it.initial it.rate own) × (saved.read_scores (laid it.initial it.rate own) ≡ Some loaded)
+      × saved.ScoresLike it loaded
+scores-again it own some wide one two up whole held small =
+    let (found, alike, keeps, reads) = forest-again _ specs.mean_tree _ specs.MeanLike mean-again 82 it.trees own some whole held small in
+    ( record { initial = it.initial; rate = it.rate; width = it.width; trees = found; }
+    , (own, keeps, refl)
+    , scores-read it.initial it.rate own one two
+        ∙ ap (λ low. cond low None (wire.and_then (specs.read_forest specs.mean_tree 82 own) (saved.gathered it.initial it.rate))) up
+        ∙ ap (λ got. wire.and_then got (saved.gathered it.initial it.rate)) reads
+        ∙ gathered-is it.initial it.rate it.width found (like-some it.trees found alike some) (like-width it.width it.trees found alike wide)
+    , (refl, refl, refl, alike) )
+
+rate-up : (rate : Float) → specs.rate_ok rate ≡ true → (is_finite rate ≡ true) × (le rate numbers.zero ≡ false)
+rate-up rate is =
+    let (fine, up) = both-true (is_finite rate) (not (le rate numbers.zero)) is in
+    (fine, off (le rate numbers.zero) up)
+  where
+    off : (b : Bool) → not b ≡ true → b ≡ false
+    off true is = absurd (grind only is)
+    off false is = refl
+
+pub saved_boosting-impl-Snapshot-for-GradientBoostingModel-to_bytes-returns :
+    goal.saved_boosting-impl-Snapshot-for-GradientBoostingModel-to_bytes-returns-goal
+saved_boosting-impl-Snapshot-for-GradientBoostingModel-to_bytes-returns known =
+    let self = known.args.self.now in
+    let holds = known.ranges.self-invariant in
+    let own = known.encode_all.result in
+    let out = known.borrow-extend_from_slice.new in
+    let held = subst (λ trees. specs.ForestSaved (λ tree it. specs.TreeSaved specs.ValueSaved [] tree.tree it) 82 trees own)
+          known.deref.ensures.value known.encode_all.ensures.saved in
+    let is : out ≡ laid self.initial self.rate own = grind (auto, append-nil, append_assoc) in
+    let (fine, up) = rate-up self.rate holds.valid in
+    record {
+      saved = (own, held, is);
+      again = λ whole.
+        let (loaded, keeps, reads, like) = scores-again self own holds.some (all-width self.width self.trees holds.same)
+              (known.ranges.self-initial.0, holds.start) (known.ranges.self-rate.0, fine) up whole held known.encode_all.ensures.small in
+        let read = ap saved.read_scores is ∙ reads in
+        ( ap specs.unread read
+        , (loaded, subst (saved.Scores loaded) (sym is) keeps, read, like, λ width at. at ∙ sym like.2) );
+    }
+
+pub saved_boosting-impl-Snapshot-for-GradientBoostingModel-from_bytes-from_parts-requires-clause-same :
+    goal.saved_boosting-impl-Snapshot-for-GradientBoostingModel-from_bytes-from_parts-requires-clause-same-goal
+saved_boosting-impl-Snapshot-for-GradientBoostingModel-from_bytes-from_parts-requires-clause-same known =
+    let wide = ap (saved.one_width known.input_width-width.result) (sym known.deref-2.ensures.value)
+          ∙ sym known.one_width.ensures.value ∙ known.if-not-one_width.is in
+    each-width known.input_width-width.result known.in_ok-trees.field-0 wide
+
+pub saved_boosting-impl-Snapshot-for-GradientBoostingModel-from_bytes-returns :
+    goal.saved_boosting-impl-Snapshot-for-GradientBoostingModel-from_bytes-returns-goal
+saved_boosting-impl-Snapshot-for-GradientBoostingModel-from_bytes-returns known =
+    let bytes = known.args.bytes.now in
+    let initial = known.in_ok-initial.field-0 in
+    let rate = known.in_ok-rate.field-0 in
+    let trees = known.in_ok-trees.field-0 in
+    let width = known.input_width-width.result in
+    let own = known.borrow-number-2.new.left.now in
+    let found = known.from_parts.result in
+    let parts = known.from_parts.ensures.value in
+    let begin = known.new-r.ensures.value in
+    let held = known.decode_all-trees.ensures.loaded trees known.in_ok-trees.is in
+    let is : bytes ≡ laid initial rate own =
+      let name = known.expect.ensures.held known.in_ok-expect.is in
+      let one = known.number-initial.ensures.held initial known.in_ok-initial.is in
+      let two = known.number-rate.ensures.held rate known.in_ok-rate.is in
+      grind only (begin, name, one, two, append_assoc) in
+    let some : 0 < length trees =
+      let any = known.if-len-eq0.is in let size = known.len.ensures.value in omega only (any, size) in
+    let wide = ap (saved.one_width width) (sym known.deref-2.ensures.value) ∙ sym known.one_width.ensures.value ∙ known.if-not-one_width.is in
+    let whole : found ≡ record { initial = initial; rate = rate; width = width; trees = trees; } = grind only parts in
+    let read : saved.read_scores bytes ≡ Some found =
+      ap (λ it. wire.and_then it (λ start. wire.and_then (wire.next_number start) (λ initial. wire.and_then (wire.next_number initial.1) (saved.rated initial.0))))
+          (ap (λ (it : _). wire.next_exact saved.scores_name it.now) (sym begin)
+            ∙ when-ok known.expect.result known.in_ok-expect.field-0 known.in_ok-expect.is known.expect.ensures.told)
+        ∙ ap (λ it. wire.and_then it (λ initial. wire.and_then (wire.next_number initial.1) (saved.rated initial.0)))
+            (gave known.number-initial.result initial _ _ known.in_ok-initial.is known.number-initial.ensures.told)
+        ∙ ap (λ it. wire.and_then it (saved.rated initial)) (gave known.number-rate.result rate _ _ known.in_ok-rate.is known.number-rate.ensures.told)
+        ∙ ap (λ low. cond low None (wire.and_then (specs.read_forest specs.mean_tree 82 own) (saved.gathered initial rate))) known.if-rate-le0.is
+        ∙ ap (λ got. wire.and_then got (saved.gathered initial rate)) (given known.decode_all-trees.result trees _ known.in_ok-trees.is known.decode_all-trees.ensures.told)
+        ∙ gathered-is initial rate width trees some wide ∙ ap Some (sym whole) in
+    record {
+      loaded = λ it at. subst (λ it. saved.Scores it bytes) (ok-is at) (subst (λ it. saved.Scores it bytes) (sym whole) (own, held, is));
+      given = λ it at. read ∙ ap Some (ok-is at);
+      told = ap specs.unread read;
+    }
+
+-- ---- The labels and the scores
+
+pub saved_boosting-impl-Snapshot-for-BoostedClassifier-to_bytes-returns :
+    goal.saved_boosting-impl-Snapshot-for-BoostedClassifier-to_bytes-returns-goal
+saved_boosting-impl-Snapshot-for-BoostedClassifier-to_bytes-returns known =
+    let self = known.args.self.now in
+    let low = self.negative in
+    let high = self.positive in
+    let own = known.to_bytes.result in
+    let out = known.borrow-extend_from_slice.new in
+    let is : out ≡ saved.labelled_name ++ (wire.word low ++ (wire.word high ++ own)) = grind (auto, append-nil, append_assoc) in
+    let less : ltb low high ≡ true = let under = known.ranges.self-invariant.ordered in grind only under in
+    record {
+      saved = (own, known.to_bytes.ensures.saved, is);
+      again = λ whole.
+        let (none, (scores, keeps, reads, like, wide)) = known.to_bytes.ensures.again whole in
+        let loaded : Boosted = record { negative = low; positive = high; scores = scores; losses = []; } in
+        let read : saved.read_labelled out ≡ Some loaded =
+          ap saved.read_labelled is
+            ∙ ap (λ it. wire.and_then it (λ start. wire.and_then (wire.next_size start) (λ low. wire.and_then (wire.next_size low.1) (saved.paired low.0))))
+                (exact-again saved.labelled_name (wire.word low ++ (wire.word high ++ own)))
+            ∙ ap (λ it. wire.and_then it (λ low. wire.and_then (wire.next_size low.1) (saved.paired low.0)))
+                (size-again low (wire.word high ++ own) known.put_size.ensures.small)
+            ∙ ap (λ it. wire.and_then it (saved.paired low)) (size-again high own known.put_size-2.ensures.small)
+            ∙ ap (λ it. cond it (wire.and_then (saved.read_scores own) (λ scores. Some (record { negative = low; positive = high; scores = scores; losses = []; }))) None) less
+            ∙ ap (λ it. wire.and_then it (λ scores. Some (record { negative = low; positive = high; scores = scores; losses = []; }))) reads in
+        ( ap specs.unread read
+        , (loaded, (own, keeps, is), read, (refl, refl, like, refl), wide) );
+    }
+
+pub saved_boosting-impl-Snapshot-for-BoostedClassifier-from_bytes-returns :
+    goal.saved_boosting-impl-Snapshot-for-BoostedClassifier-from_bytes-returns-goal
+saved_boosting-impl-Snapshot-for-BoostedClassifier-from_bytes-returns known =
+    let bytes = known.args.bytes.now in
+    let low = known.in_ok-negative.field-0 in
+    let high = known.in_ok-positive.field-0 in
+    let scores = known.in_ok-scores.field-0 in
+    let own = known.borrow-size-2.new.left.now in
+    let begin = known.new-r.ensures.value in
+    let is : bytes ≡ saved.labelled_name ++ (wire.word low ++ (wire.word high ++ own)) =
+      let name = known.expect.ensures.held known.in_ok-expect.is in
+      let one = known.size-negative.ensures.held low known.in_ok-negative.is in
+      let two = known.size-positive.ensures.held high known.in_ok-positive.is in
+      grind only (begin, name, one, two, append_assoc) in
+    let less : ltb low high ≡ true = let under = known.if-negative-positive.is in grind only under in
+    let found : Boosted = record { negative = low; positive = high; scores = scores; losses = known.new.result; } in
+    let read : saved.read_labelled bytes ≡ Some found =
+      ap (λ it. wire.and_then it (λ start. wire.and_then (wire.next_size start) (λ low. wire.and_then (wire.next_size low.1) (saved.paired low.0))))
+          (ap (λ (it : _). wire.next_exact saved.labelled_name it.now) (sym begin)
+            ∙ when-ok known.expect.result known.in_ok-expect.field-0 known.in_ok-expect.is known.expect.ensures.told)
+        ∙ ap (λ it. wire.and_then it (λ low. wire.and_then (wire.next_size low.1) (saved.paired low.0)))
+            (gave known.size-negative.result low _ _ known.in_ok-negative.is known.size-negative.ensures.told)
+        ∙ ap (λ it. wire.and_then it (saved.paired low)) (gave known.size-positive.result high _ _ known.in_ok-positive.is known.size-positive.ensures.told)
+        ∙ ap (λ it. cond it (wire.and_then (saved.read_scores own) (λ scores. Some (record { negative = low; positive = high; scores = scores; losses = []; }))) None) less
+        ∙ ap (λ it. wire.and_then it (λ scores. Some (record { negative = low; positive = high; scores = scores; losses = []; })))
+            (known.from_bytes-scores.ensures.given scores known.in_ok-scores.is)
+        ∙ ap (λ it. Some (record { negative = low; positive = high; scores = scores; losses = it; })) (sym known.new.ensures.value) in
+    record {
+      loaded = λ it at. subst (λ it. saved.Labelled it bytes) (ok-is at) (own, known.from_bytes-scores.ensures.loaded scores known.in_ok-scores.is, is);
+      given = λ it at. read ∙ ap Some (ok-is at);
+      told = ap specs.unread read;
+    }

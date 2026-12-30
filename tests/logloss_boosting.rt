@@ -1,0 +1,139 @@
+// Boosting on the log loss. The expected numbers come from scikit-learn 1.8:
+// GradientBoostingClassifier(n_estimators=30, max_depth=2, learning_rate=0.3).
+// It cuts between 32-bit numbers, so no watched row may sit on a cut.
+use learning::{Classifier, ClassifierModel, Error, Matrix, RegressorModel};
+use learning::persistence::Snapshot;
+use learning::boosting::{BoostedClassifier, GradientBoostingClassifier, GradientBoostingModel};
+
+fn close(a: f64, b: f64) { assert!((a - b).abs() < 1e-9, "{a} is not {b}"); }
+
+fn rows(n: usize, s: usize, shift: f64) -> (Matrix, Vec<usize>) {
+    let mut cells = Vec::new();
+    let mut labels = Vec::new();
+    for i in 0..n {
+        let a = ((i * 37 + s) % 101) as f64 / 10.0 + ((i * 13) % 7) as f64 / 1000.0;
+        let b = ((i * 53 + 2 * s) % 97) as f64 / 7.0 + ((i * 5) % 11) as f64 / 1000.0;
+        let c = ((i * 29 + 3 * s) % 89) as f64 / 9.0 + ((i * 3) % 13) as f64 / 1000.0;
+        cells.extend_from_slice(&[a + shift, b + shift, c + shift]);
+        let noise = (((i * 61 + s) % 17) as f64 - 8.0) * 1.5;
+        labels.push(if a * b - 3.0 * c + noise > 20.0 { 7 } else { 2 });
+    }
+    (Matrix::new(n, 3, cells).unwrap(), labels)
+}
+
+const LOSSES: [f64; 30] = [0.5212927361633319, 0.43242058880367934, 0.38647742596241313, 0.35271200648424, 0.33307669821698904, 0.32198357878695105, 0.3209368941901455, 0.31176165848515125, 0.30546944198470494, 0.2988191646480012, 0.2997766265925239, 0.3010581144362406, 0.30168131302931817, 0.30536901264654553, 0.2968282917351034, 0.29490194884284376, 0.2981284256375149, 0.2905492806107641, 0.29883698748895215, 0.30031021353457404, 0.2995553476484567, 0.3101594072351885, 0.3244299897263978, 0.3230773701250561, 0.33173355240446484, 0.3276839379704414, 0.3387814303264656, 0.34047449810020153, 0.34599641195518327, 0.33935714475341194];
+
+fn matches_sklearn() {
+    let (x, y) = rows(120, 1, 0.0);
+    let (vx, vy) = rows(60, 5, 0.0003);
+    let cfg = GradientBoostingClassifier::new(30, 2, 0.3);
+    let model = cfg.fit(&x, &y).unwrap();
+    assert_eq!(model.classes(), [2, 7]);
+    close(model.scores().initial_prediction(), -0.3022808718729336);
+    assert_eq!(model.scores().trees().len(), 30);
+    let score = model.decision_function(&vx).unwrap();
+    let want = [-5.31123015047507, 3.1319480279536407, -5.205504342533114, -4.154447816471774, -2.948299788687605, 4.295017598851082];
+    for i in 0..6 { close(score[i], want[i]); }
+    let p = model.predict_proba(&vx).unwrap();
+    for (i, w) in [0.0049116081750633315, 0.9581915017019212, 0.005456347710834504].iter().enumerate() { close(p[i], *w); }
+    let labels = model.predict(&vx).unwrap();
+    for i in 0..60 { assert_eq!(labels[i], if score[i] >= 0.0 { 7 } else { 2 }); }
+    assert!(model.losses().is_empty());
+
+    // Watched to the end, the first smallest loss is after 18 trees.
+    let watched = cfg.fit_watched(&x, &y, &vx, &vy, 30).unwrap();
+    assert_eq!(watched.losses().len(), 30);
+    for i in 0..30 { close(watched.losses()[i], LOSSES[i]); }
+    assert_eq!(watched.scores().trees().len(), 18);
+
+    // Three rounds without a smaller loss end the training after round 13.
+    let early = cfg.fit_watched(&x, &y, &vx, &vy, 3).unwrap();
+    assert_eq!(early.losses().len(), 13);
+    assert_eq!(early.scores().trees().len(), 10);
+
+    // The kept trees are the first trees of the longer fit.
+    let ten = GradientBoostingClassifier::new(10, 2, 0.3).fit(&x, &y).unwrap();
+    let (a, b) = (early.decision_function(&vx).unwrap(), ten.decision_function(&vx).unwrap());
+    for i in 0..60 { assert_eq!(a[i].to_bits(), b[i].to_bits()); }
+}
+
+fn edges() {
+    let x = Matrix::new(4, 1, vec![0., 1., 2., 3.]).unwrap();
+    let y = [0usize, 0, 1, 1];
+    // Perfectly split rows drive every score far out. The curvature runs
+    // out, the steps stop, and all numbers stay finite.
+    let far = GradientBoostingClassifier::new(400, 1, 50.0).fit(&x, &y).unwrap();
+    let score = far.decision_function(&x).unwrap();
+    assert!(score.iter().all(|s| s.is_finite()));
+    assert_eq!(far.predict(&x).unwrap(), y.to_vec());
+    let p = far.predict_proba(&x).unwrap();
+    assert!(p[0] >= 0.0 && p[3] <= 1.0 && p[0] < 1e-12 && p[3] > 1.0 - 1e-12);
+
+    let cfg = GradientBoostingClassifier::new(3, 1, 0.1);
+    assert_eq!(cfg.fit(&x, &[1, 1, 1, 1]).err(), Some(Error::InvalidLabel));
+    assert_eq!(cfg.fit(&x, &[0, 1, 2, 1]).err(), Some(Error::InvalidLabel));
+    assert_eq!(cfg.fit(&x, &[0, 1]).err(), Some(Error::LengthMismatch));
+    assert_eq!(GradientBoostingClassifier::new(0, 1, 0.1).fit(&x, &y).err(), Some(Error::InvalidParameter));
+    assert_eq!(GradientBoostingClassifier::new(1, 1, 0.0).fit(&x, &y).err(), Some(Error::InvalidParameter));
+    assert_eq!(cfg.fit_watched(&x, &y, &x, &y, 0).err(), Some(Error::InvalidParameter));
+    assert_eq!(cfg.fit_watched(&x, &y, &x, &[0, 1, 1, 5], 2).err(), Some(Error::InvalidLabel));
+    let wide = Matrix::new(1, 2, vec![0., 0.]).unwrap();
+    assert_eq!(cfg.fit_watched(&x, &y, &wide, &[0], 2).err(), Some(Error::FeatureMismatch));
+    // Watched rows may all have one label.
+    let one = Matrix::new(1, 1, vec![3.]).unwrap();
+    assert_eq!(cfg.fit_watched(&x, &y, &one, &[1], 2).unwrap().scores().trees().len(), 3);
+}
+
+fn saves() {
+    let (x, y) = rows(120, 1, 0.0);
+    let (vx, vy) = rows(60, 5, 0.0003);
+    let model = GradientBoostingClassifier::new(30, 2, 0.3).fit_watched(&x, &y, &vx, &vy, 30).unwrap();
+    let bytes = model.to_bytes();
+    let back = BoostedClassifier::from_bytes(&bytes).unwrap();
+    assert_eq!(back.to_bytes(), bytes);
+    assert_eq!(back.classes(), [2, 7]);
+    assert_eq!(back.input_width(), 3);
+    assert!(!back.keeps_rows());
+    assert!(back.losses().is_empty());
+    // Every stage of the loaded model gives the loss that chose it.
+    for n in 0..19 {
+        let a = model.decision_after(&vx, n).unwrap();
+        let b = back.decision_after(&vx, n).unwrap();
+        let mut sum = 0.0;
+        for i in 0..60 {
+            assert_eq!(a[i].to_bits(), b[i].to_bits());
+            let margin = if vy[i] == 7 { b[i] } else { -b[i] };
+            sum += (-margin).max(0.0) + (-margin.abs()).exp().ln_1p();
+        }
+        if n > 0 { close(sum / 60.0, LOSSES[n - 1]); }
+    }
+    assert_eq!(back.decision_after(&vx, 0).unwrap()[0].to_bits(), back.scores().initial_prediction().to_bits());
+    assert_eq!(back.decision_after(&vx, 18).unwrap(), back.decision_function(&vx).unwrap());
+    assert_eq!(back.decision_after(&vx, 19).err(), Some(Error::InvalidParameter));
+    assert_eq!(back.predict(&vx).unwrap(), model.predict(&vx).unwrap());
+
+    // The scores also save on their own.
+    let scores = GradientBoostingModel::from_bytes(&model.scores().to_bytes()).unwrap();
+    assert_eq!(scores.predict(&vx).unwrap(), model.decision_function(&vx).unwrap());
+    assert!(GradientBoostingModel::from_bytes(&bytes).is_err());
+
+    // Every cut or longer file is refused, and so are bad labels and rates.
+    for n in 0..bytes.len() { assert!(BoostedClassifier::from_bytes(&bytes[..n]).is_err()); }
+    let mut more = bytes.clone();
+    more.push(0);
+    assert_eq!(BoostedClassifier::from_bytes(&more).err(), Some(Error::InvalidModel));
+    let mut same = bytes.clone();
+    same[4] = 7;
+    assert_eq!(BoostedClassifier::from_bytes(&same).err(), Some(Error::InvalidModel));
+    // The rate is the eight bytes after two names, two labels and one score.
+    let mut below = bytes.clone();
+    below[39] ^= 128;
+    assert_eq!(BoostedClassifier::from_bytes(&below).err(), Some(Error::InvalidModel));
+}
+
+fn main() {
+    saves();
+    matches_sklearn();
+    edges();
+    println!("ok log-loss boosting");
+}

@@ -1,0 +1,235 @@
+-- Boosting on the log loss of two classes.
+mod LogLoss where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.core.specs as core
+from Rattle.core.specs.Numbers.F64 use abs
+from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite
+from Rattle.counting.specs use count
+use Rattle.numeric.specs as numbers
+from Rattle.numeric.specs use item, number, zero as nought
+use Rattle.scores.specs as scores
+use Rattle.tree_models.specs as specs
+from Rattle.tree_models.types use logloss-BoostedClassifier as Boosted, logloss-GradientBoostingClassifier as Boost, regressor-RegressionTree as Tree
+from Rattle.tables.specs use finite_fault, fit_fault, needs, or_next, width_fault
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use InvalidLabel, InvalidParameter, NonFinite
+from RattleGenerated.Prelude use None, Option, Some, ⊤
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Bits use of_bits
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64, neg
+from RattleIeee.Convert use of_int
+from native.Bool use eqb
+from native.List use get_elem?, get_or, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, []
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ---- One row
+
+-- The logistic function, from the exponential of `-|z|`.
+abbrev pub tail : Float → Float
+tail z = number (core.exp_model.exp64 (neg (abs z)))
+
+abbrev pub sigmoid : Float → Float
+sigmoid z =
+    cond (lt z nought) (div binary64 (tail z) (add binary64 (specs.float 1) (tail z)))
+      (div binary64 (specs.float 1) (add binary64 (specs.float 1) (tail z)))
+
+abbrev pub margin_cost : Float → Float
+margin_cost margin =
+    add binary64 (number (greatest (neg margin) nought)) (core.log_model.ln_1p (core.exp_model.exp64 (neg (abs margin))))
+
+-- The log loss of a row with this score.
+abbrev pub cost : Bool → Float → Float
+cost hit z = margin_cost (cond hit z (neg z))
+
+abbrev pub hit : ℕ → List ℕ → ℕ → Bool
+hit positive y i = eqb (get_or y i 0) positive
+
+-- What is left to explain, and how fast the probability moves.
+abbrev pub slope : Bool → Float → Float
+slope hit z = sub binary64 (cond hit (specs.float 1) nought) (sigmoid z)
+
+abbrev pub curve : Float → Float
+curve z = mul binary64 (sigmoid z) (sub binary64 (specs.float 1) (sigmoid z))
+
+abbrev pub Slopes : ℕ → List ℕ → List Float → List Float → Type 0
+Slopes positive y values out =
+    (length out ≡ length y)
+      × ((i : ℕ) → i < length y → number (item out i) ≡ slope (hit positive y i) (item values i))
+
+abbrev pub Curves : List Float → List Float → Type 0
+Curves values out =
+    (length out ≡ length values) × ((i : ℕ) → i < length values → number (item out i) ≡ curve (item values i))
+
+-- ---- One leaf
+
+-- The values of the first `n` of these rows, added in order.
+abbrev pub part : List Float → List ℕ → ℕ → Float
+part values rows zero = nought
+part values rows (suc n) = add binary64 (part values rows n) (number (specs.target_of values rows n))
+
+-- 1e-150, below which a leaf takes no step.
+abbrev pub tiny : Float
+tiny = of_bits binary64 2362753625475748981
+
+-- One Newton step on the log loss: the residuals over the curvatures.
+abbrev pub newton : List Float → List Float → List ℕ → Float
+newton slopes curves rows =
+    cond (lt (part curves rows (length rows)) tiny) nought
+      (div binary64 (part slopes rows (length rows)) (part curves rows (length rows)))
+
+abbrev pub Stepped : List Float → List Float → List ℕ → Float → Type 0
+Stepped slopes curves rows leaf = number leaf ≡ newton slopes curves rows
+
+-- ---- One round
+
+-- The tree is grown on the residuals, by squared error, and its leaves take
+-- Newton steps.
+abbrev pub Learns : Boost → Matrix → ℕ → List ℕ → List Float → Tree → Type 0
+Learns cfg x positive y before tree =
+    (slopes : List Float) × (curves : List Float) × Slopes positive y before slopes × Curves before curves
+      × (length tree.tree.importances ≡ x.width)
+      × specs.Grown x.width x.values cfg.depth 1 x.width (specs.one_target slopes)
+          (specs.error_drop (specs.rescaled slopes (specs.upto x.height) slopes)) (Stepped slopes curves)
+          (specs.upto x.height) 0 tree.tree.nodes tree.tree.depth tree.tree.importances
+
+abbrev pub Training : Boost → Matrix → ℕ → List ℕ → Float → ℕ → List Tree → List Float → Type 0
+Training cfg x positive y start = specs.Stages x start cfg.rate (Learns cfg x positive y)
+
+-- ---- The start
+
+abbrev pub settings_fault : Boost → Matrix → List ℕ → Option Error
+settings_fault cfg x y =
+    or_next (fit_fault (length y) x) (needs (not (eqb cfg.n 0) && specs.rate_ok cfg.rate) InvalidParameter)
+
+-- The rows with the larger label over the others.
+abbrev pub odds : ℕ → List ℕ → Float
+odds positive y = div binary64 (specs.float (count positive y)) (specs.float (length y - count positive y))
+
+abbrev pub first_score : ℕ → List ℕ → Float
+first_score positive y = core.log_model.ln64 (odds positive y)
+
+abbrev pub Unstarted : Boost → Matrix → List ℕ → Error → Type 0
+Unstarted cfg x y error =
+    (settings_fault cfg x y ≡ Some error)
+      ⊎ (((settings_fault cfg x y ≡ None) × (error ≡ InvalidLabel) × ((high : ℕ) → scores.Binary y high → ⊥))
+      ⊎ ((settings_fault cfg x y ≡ None)
+          × ((high : ℕ) × scores.Binary y high × (error ≡ NonFinite) × (is_finite (first_score high y) ≡ false))))
+
+abbrev pub Begun : Boost → Matrix → List ℕ → (low high : ℕ) → Float → Type 0
+Begun cfg x y low high start =
+    (settings_fault cfg x y ≡ None) × scores.Pair y low high × (number start ≡ first_score high y) × (is_finite start ≡ true)
+
+-- ---- All rounds
+
+-- What the model keeps of the settings and the start.
+abbrev pub Headed : Boost → Matrix → List ℕ → Boosted → Type 0
+Headed cfg x y model =
+    Begun cfg x y model.negative model.positive model.scores.initial
+      × (model.scores.rate ≡ cfg.rate) × (model.scores.width ≡ x.width)
+
+abbrev pub Fits : Boost → Matrix → List ℕ → Boosted → Type 0
+Fits cfg x y model =
+    Headed cfg x y model × (model.losses ≡ []) × (length model.scores.trees ≡ cfg.n)
+      × ((values : List Float) × Training cfg x model.positive y model.scores.initial cfg.n model.scores.trees values)
+
+-- The scores after a round that couldn't be kept.
+abbrev pub Overflowed : Boost → Matrix → ℕ → List ℕ → Float → ℕ → Type 0
+Overflowed cfg x positive y start n =
+    (prior : List Tree) × (before : List Float) × (tree : Tree) × (values : List Float)
+      × Training cfg x positive y start n prior before × Learns cfg x positive y before tree
+      × specs.Updated x cfg.rate before tree values × (finite_fault values ≡ Some NonFinite)
+
+abbrev pub Refuses : Boost → Matrix → List ℕ → Option Error → Type 0
+Refuses cfg x y None = (model : Boosted) × Fits cfg x y model
+Refuses cfg x y (Some error) =
+    Unstarted cfg x y error
+      ⊎ ((low : ℕ) × (high : ℕ) × (start : Float) × Begun cfg x y low high start × (error ≡ NonFinite)
+          × ((n : ℕ) × (n < cfg.n) × Overflowed cfg x high y start n))
+
+-- ---- Rounds that are watched on other rows
+
+abbrev pub costs : ℕ → List ℕ → List Float → ℕ → Float
+costs positive y values zero = nought
+costs positive y values (suc n) = add binary64 (costs positive y values n) (cost (hit positive y n) (number (item values n)))
+
+abbrev pub mean_cost : ℕ → List ℕ → List Float → Float
+mean_cost positive y values = div binary64 (costs positive y values (length y)) (specs.float (length y))
+
+-- The other rows' scores after the first `n` trees.
+abbrev pub Seen : Boost → Matrix → Float → ℕ → List Tree → List Float → Type 0
+Seen cfg x start = specs.Stages x start cfg.rate (λ _ _. ⊤)
+
+-- The first of the smallest of the first `n` losses.
+abbrev pub best : List Float → ℕ → ℕ
+best losses = numbers.pick numbers.farther (item losses)
+
+-- Each loss is that of the other rows after as many trees.
+abbrev pub Measured : Boost → Matrix → ℕ → List ℕ → Float → List Tree → List Float → Type 0
+Measured cfg other positive labels start trees losses =
+    (length losses ≡ length trees)
+      × ((i : ℕ) → i < length trees → (values : List Float) × Seen cfg other start (suc i) (take (suc i) trees) values
+          × (number (item losses i) ≡ mean_cost positive labels values))
+
+-- No round began after `patience` rounds without a smaller loss.
+abbrev pub Going : ℕ → List Float → ℕ → Type 0
+Going patience losses rounds = (m : ℕ) → m < rounds → m - best losses m ≤ patience
+
+-- Nothing is left to do.
+abbrev pub Over : Boost → ℕ → List Float → ℕ → Type 0
+Over cfg patience losses rounds = (rounds ≡ cfg.n) ⊎ (patience < rounds - best losses rounds)
+
+abbrev pub Known : ℕ → ℕ → List ℕ → Type 0
+Known low high labels = (i label : ℕ) → get_elem? labels i ≡ Some label → (label ≡ low) ⊎ (label ≡ high)
+
+abbrev pub watch_fault : Matrix → Matrix → List ℕ → ℕ → Option Error
+watch_fault x other labels patience =
+    or_next (fit_fault (length labels) other) (or_next (width_fault x.width other) (needs (not (eqb patience 0)) InvalidParameter))
+
+-- The model keeps the trees up to the first of the smallest losses.
+abbrev pub Watched : Boost → Matrix → List ℕ → Matrix → List ℕ → ℕ → Boosted → Type 0
+Watched cfg x y other labels patience model =
+    Headed cfg x y model × (watch_fault x other labels patience ≡ None) × Known model.negative model.positive labels
+      × ((trees : List Tree) × (values : List Float)
+          × Training cfg x model.positive y model.scores.initial (length trees) trees values
+          × Measured cfg other model.positive labels model.scores.initial trees model.losses
+          × (length trees ≤ cfg.n) × Going patience model.losses (length trees) × Over cfg patience model.losses (length trees)
+          × (model.scores.trees ≡ take (best model.losses (length trees) + 1) trees))
+
+-- A round whose scores or loss on the other rows overflowed.
+abbrev pub Blinded : Boost → Matrix → ℕ → List ℕ → Matrix → List ℕ → Float → ℕ → Type 0
+Blinded cfg x positive y other labels start n =
+    (trees : List Tree) × (values : List Float) × (before : List Float) × (tree : Tree) × (after : List Float)
+      × Training cfg x positive y start n trees values × Learns cfg x positive y values tree
+      × Seen cfg other start n trees before × specs.Updated other cfg.rate before tree after
+      × ((finite_fault after ≡ Some NonFinite) ⊎ (is_finite (mean_cost positive labels after) ≡ false))
+
+abbrev pub Unwatched : Boost → Matrix → List ℕ → Matrix → List ℕ → ℕ → Error → Type 0
+Unwatched cfg x y other labels patience error =
+    Unstarted cfg x y error
+      ⊎ ((low : ℕ) × (high : ℕ) × (start : Float) × Begun cfg x y low high start
+          × ((watch_fault x other labels patience ≡ Some error)
+              ⊎ (((watch_fault x other labels patience ≡ None) × (error ≡ InvalidLabel) × (Known low high labels → ⊥))
+              ⊎ ((watch_fault x other labels patience ≡ None) × Known low high labels × (error ≡ NonFinite)
+                  × ((n : ℕ) × (n < cfg.n) × (Overflowed cfg x high y start n ⊎ Blinded cfg x high y other labels start n))))))
+
+-- ---- Answers
+
+abbrev pub Chances : List Float → List Float → Type 0
+Chances values out =
+    (length out ≡ length values) × ((i : ℕ) → i < length values → number (item out i) ≡ sigmoid (item values i))
+
+abbrev pub Cut : (low high : ℕ) → List Float → List ℕ → Type 0
+Cut low high values out =
+    (length out ≡ length values) × ((i : ℕ) → i < length values → get_or out i 0 ≡ cond (lt (item values i) nought) low high)
+
+abbrev pub Likely : Boosted → Matrix → List Float → Type 0
+Likely model x out = (values : List Float) × specs.boost_predicts model.scores x values × Chances values out
+
+-- The larger label wherever its log odds are not below zero.
+abbrev pub Predicts : Boosted → Matrix → List ℕ → Type 0
+Predicts model x out =
+    (values : List Float) × specs.boost_predicts model.scores x values × Cut model.negative model.positive values out

@@ -1,0 +1,43 @@
+//! Boosting that sets some of its own training rows aside to decide when to stop.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use model_selection::{picked, FoldPlan};
+use tables::{Classifier, Error, Matrix};
+use tree_models::logloss::{BoostedClassifier, GradientBoostingClassifier};
+
+ghost { from std.Path use ◌≡◌ };
+
+/// Watch one of `parts` equal parts of the rows given to a fit, dealt by
+/// class, and train on the others. The watched rows are always training rows,
+/// so a fold or a test set held out by the caller never decides when to stop.
+#[derive(Clone, Copy, Debug, Drop)]
+pub struct EarlyStopping {
+    boosting: GradientBoostingClassifier,
+    parts: usize,
+    patience: usize,
+    seed: u64,
+}
+
+impl EarlyStopping {
+    /// `patience` rounds in a row without a smaller log loss end a fit.
+    pub fn new(boosting: GradientBoostingClassifier, parts: usize, patience: usize, seed: u64) -> Self
+        ensures { (result.boosting ≡ boosting) × (result.parts ≡ parts) × (result.patience ≡ patience) × (result.seed ≡ seed) }
+    { EarlyStopping { boosting, parts, patience, seed } }
+}
+
+impl Classifier for EarlyStopping {
+    type Model = BoostedClassifier;
+    ghost fits = { specs.Fits };
+    ghost refuses = { specs.Refuses };
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<BoostedClassifier, Error> {
+        x.check_fit(y.len())?;
+        let plan = FoldPlan::stratified(y, self.parts, self.seed)?;
+        let split = plan.fold(0)?;
+        let rows = x.select(split.train())?;
+        let watched = x.select(split.test())?;
+        self.boosting.fit_watched(&rows, &picked(y, split.train()), &watched, &picked(y, split.test()), self.patience)
+    }
+}
