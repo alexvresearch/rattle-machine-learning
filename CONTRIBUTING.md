@@ -11,6 +11,7 @@ set [`RATTLE_SOURCE`](docs/install.md#use-a-compiler-that-you-built).
 | --- | --- |
 | `./run tests/validation.rt` | Run a single suite |
 | `./run test` | Run every test program |
+| `./run test-optimized` | The same programs built with `-O3`. On Apple silicon `tests/calls_0_6.rt` fails, because Rosetta compares wrongly after a square root |
 | `./run prove` | Build the library and check the AnTT proofs |
 | `./run check` | Run the suites, all standalone examples and the proof build |
 | `./run workflow` | Run the optional CSV, parallel fitting and file round trip |
