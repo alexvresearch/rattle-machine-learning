@@ -1,0 +1,154 @@
+//! Principal directions that are learned together with an estimator.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use reductions::Pca;
+use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
+use wire::{put_size, Reader, Snapshot};
+
+ghost { use Rattle.reductions.specs as places };
+ghost { use Rattle.reductions.types as directions };
+ghost { use Rattle.tables.types as tables_types };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from Rattle.tables.specs use Next };
+ghost { from std.Path use ◌≡◌ };
+
+/// An estimator that sees each row's place along the `count` directions with
+/// the most variance. Each fit learns the directions from its own rows, so a
+/// search that fits on part of a table never looks at the rest.
+#[derive(Clone, Debug, Drop)]
+pub struct Projected<E> {
+    estimator: E,
+    count: usize,
+}
+
+/// The directions that a fit learned, and the estimator behind them.
+#[derive(Clone, Debug, Drop)]
+pub struct FittedProjection<M> {
+    estimator: M,
+    pca: Pca,
+}
+
+impl<E> Projected<E> {
+    pub fn new(estimator: E, count: usize) -> Self
+        ensures { (result.estimator ≡ estimator) × (result.count ≡ count) }
+    { Projected { estimator, count } }
+}
+
+impl<M> FittedProjection<M> {
+    pub fn estimator(&self) -> &M
+        ensures { result.now ≡ self.now.estimator }
+    { &self.estimator }
+
+    pub fn pca(&self) -> &Pca
+        ensures { result.now ≡ self.now.pca }
+    { &self.pca }
+}
+
+impl<E: Classifier> Classifier for Projected<E> {
+    type Model = FittedProjection<E::Model>;
+    // The estimator is fitted to the places of the rows it was given.
+    ghost fits = {
+        λ self x y model.
+            (table : tables_types.Matrix) × specs.Learned x self.count model.pca table × E-Classifier.fits self.estimator table y model.estimator
+    };
+    // The directions are learned first, then the places, then the estimator.
+    ghost refuses = {
+        λ self x y.
+            Next (specs.Unlearned x self.count) (places.Fitted x self.count)
+              (λ (pca : directions.Pca). Next (specs.Unplaced pca x) (specs.Placed pca x) (λ table. E-Classifier.refuses self.estimator table y))
+    };
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<Self::Model, Error> {
+        let pca = Pca::fit(x, self.count)?;
+        let table = pca.transform(x)?;
+        let estimator = self.estimator.fit(&table, y)?;
+        Ok(FittedProjection { estimator, pca })
+    }
+}
+
+impl<E: Regressor> Regressor for Projected<E> {
+    type Model = FittedProjection<E::Model>;
+    // The estimator is fitted to the places of the rows it was given.
+    ghost fits = {
+        λ self x y model.
+            (table : tables_types.Matrix) × specs.Learned x self.count model.pca table × E-Regressor.fits self.estimator table y model.estimator
+    };
+    // The directions are learned first, then the places, then the estimator.
+    ghost refuses = {
+        λ self x y.
+            Next (specs.Unlearned x self.count) (places.Fitted x self.count)
+              (λ (pca : directions.Pca). Next (specs.Unplaced pca x) (specs.Placed pca x) (λ table. E-Regressor.refuses self.estimator table y))
+    };
+
+    fn fit(&self, x: &Matrix, y: &[f64]) -> Result<Self::Model, Error> {
+        let pca = Pca::fit(x, self.count)?;
+        let table = pca.transform(x)?;
+        let estimator = self.estimator.fit(&table, y)?;
+        Ok(FittedProjection { estimator, pca })
+    }
+}
+
+impl<M: ClassifierModel> ClassifierModel for FittedProjection<M> {
+    // New rows get their places from the stored means and directions.
+    ghost predicts = {
+        λ self x answers.
+            (table : tables_types.Matrix) × specs.Placed self.pca x table × M-ClassifierModel.predicts self.estimator table answers
+    };
+    ghost refuses = { λ self x. Next (specs.Unplaced self.pca x) (specs.Placed self.pca x) (M-ClassifierModel.refuses self.estimator) };
+
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
+        let table = self.pca.transform(x)?;
+        self.estimator.predict(&table)
+    }
+}
+
+impl<M: RegressorModel> RegressorModel for FittedProjection<M> {
+    // New rows get their places from the stored means and directions.
+    ghost predicts = {
+        λ self x answers.
+            (table : tables_types.Matrix) × specs.Placed self.pca x table × M-RegressorModel.predicts self.estimator table answers
+    };
+    ghost refuses = { λ self x. Next (specs.Unplaced self.pca x) (specs.Placed self.pca x) (M-RegressorModel.refuses self.estimator) };
+
+    fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
+        let table = self.pca.transform(x)?;
+        self.estimator.predict(&table)
+    }
+}
+
+impl<M: Snapshot + Drop> Snapshot for FittedProjection<M> {
+    ghost saves = { specs.Saved M-Snapshot.saves };
+    ghost takes = { λ self width. width ≡ self.pca.components.width };
+    ghost refuses = { specs.Unloaded M-Snapshot.saves M-Snapshot.takes M-Snapshot.refuses M-Snapshot.loads };
+    ghost loads = { specs.Loads M-Snapshot.loads };
+    // The estimator takes one column per direction.
+    ghost whole = { specs.Whole M-Snapshot.whole M-Snapshot.takes };
+    ghost like = { λ self loaded. (loaded.pca ≡ self.pca) × M-Snapshot.like self.estimator loaded.estimator };
+    ghost keeps = { λ self rows. M-Snapshot.keeps self.estimator rows };
+
+    fn keeps_rows(&self) -> bool { self.estimator.keeps_rows() }
+
+    fn input_width(&self) -> usize { self.pca.input_width() }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = vec![b'R', b'M', b'R', b'1'];
+        let first = self.pca.to_bytes();
+        put_size(&mut bytes, first.len());
+        bytes.extend_from_slice(&first);
+        bytes.extend_from_slice(&self.estimator.to_bytes());
+        bytes
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        r.expect(&[b'R', b'M', b'R', b'1'])?;
+        let size = r.size()?;
+        let first = r.take(size)?;
+        let pca = Pca::from_bytes(first)?;
+        let estimator = M::from_bytes(r.left)?;
+        if estimator.input_width() != pca.components().rows() { return Err(Error::InvalidModel); }
+        Ok(FittedProjection { estimator, pca })
+    }
+}

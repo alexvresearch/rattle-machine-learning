@@ -1,0 +1,151 @@
+// PCA inside a pipeline, inside folds, and after a reload. The expected
+// numbers come from scikit-learn 1.8 on the same rows.
+use learning::{Classifier, Error, Matrix, Pca, Pipeline, Projected, Regressor, RegressorModel, ClassifierModel};
+use learning::linear::{LogisticRegression, RidgeModel, Ridge};
+use learning::neighbors::KNeighborsClassifier;
+use learning::persistence::Snapshot;
+use learning::selection::{cross_validate_regressor, FoldPlan};
+use learning::{FittedPipeline, FittedProjection};
+
+fn close(a: f64, b: f64) { assert!((a - b).abs() < 1e-9, "{a} is not {b}"); }
+
+fn table() -> (Matrix, Vec<f64>) {
+    let mut cells = Vec::new();
+    let mut y = Vec::new();
+    for i in 0..40usize {
+        let a = ((i * 17) % 40) as f64 / 4.0 - 5.0;
+        let b = ((i * 23) % 31) as f64 / 8.0;
+        let c = ((i * 7) % 13) as f64 / 6.0;
+        let row = [a, 2.0 * a + b, b - c, a + b + c, 3.0 * c];
+        y.push(row[0] - 2.0 * row[2] + ((i * 11) % 5) as f64 / 10.0);
+        cells.extend_from_slice(&row);
+    }
+    (Matrix::new(40, 5, cells).unwrap(), y)
+}
+
+fn picked(y: &[f64], rows: &[usize]) -> Vec<f64> { rows.iter().map(|&i| y[i]).collect() }
+
+fn matches_sklearn() {
+    let (x, y) = table();
+    let recipe = Pipeline::new(Projected::new(Ridge::new(0.5), 2)).standardize();
+    let model = recipe.fit(&x, &y).unwrap();
+    let q = Matrix::new(3, 5, vec![1.5, 2.0, -1.0, 0.5, 3.0, -4.0, 1.0, 0.0, 2.0, 2.5, 0.0, 0.0, 0.0, 0.0, 0.0]).unwrap();
+    let want = [-0.17406271380471017, -2.5761826583818017, -4.059293765025679];
+    let got = model.predict(&q).unwrap();
+    for i in 0..3 { close(got[i], want[i]); }
+
+    // Each fold learns its own scale and its own directions.
+    let want = [4.1144063715784585, 3.9530728180693986, 5.19777486431054, 3.0598907642142477];
+    for k in 0..4 {
+        let test: Vec<usize> = (k * 10..k * 10 + 10).collect();
+        let train: Vec<usize> = (0..40).filter(|i| i / 10 != k).collect();
+        let model = recipe.fit(&x.select(&train).unwrap(), &picked(&y, &train)).unwrap();
+        let got = model.predict(&x.select(&test).unwrap()).unwrap();
+        let mut sum = 0.0;
+        for (i, &row) in test.iter().enumerate() { sum += (got[i] - y[row]) * (got[i] - y[row]); }
+        close(sum / 10.0, want[k]);
+    }
+
+    // The library's own folds do the same, bit for bit.
+    let plan = FoldPlan::shuffled(40, 4, 9).unwrap();
+    let whole = cross_validate_regressor(&recipe, &x, &y, &plan).unwrap();
+    for k in 0..4 {
+        let fold = plan.fold(k).unwrap();
+        let model = recipe.fit(&x.select(fold.train()).unwrap(), &picked(&y, fold.train())).unwrap();
+        let got = model.predict(&x.select(fold.test()).unwrap()).unwrap();
+        for (i, &row) in fold.test().iter().enumerate() { assert_eq!(got[i].to_bits(), whole.predictions[row].to_bits()); }
+    }
+}
+
+fn reloads() {
+    let (x, y) = table();
+    let model = Pipeline::new(Projected::new(Ridge::new(0.5), 3)).standardize().fit(&x, &y).unwrap();
+    let file = model.to_bytes();
+    assert!(!model.keeps_rows());
+    let again = FittedPipeline::<FittedProjection<RidgeModel>>::from_bytes(&file).unwrap();
+    assert_eq!(again.to_bytes(), file);
+    let (one, two) = (model.predict(&x).unwrap(), again.predict(&x).unwrap());
+    for i in 0..40 { assert_eq!(one[i].to_bits(), two[i].to_bits()); }
+
+    // The directions alone, and what they rebuild, are the same after a reload.
+    let pca = model.estimator().pca();
+    let bytes = pca.to_bytes();
+    let back = Pca::from_bytes(&bytes).unwrap();
+    assert_eq!(back.to_bytes(), bytes);
+    let places = pca.transform(&x).unwrap();
+    assert_eq!(back.transform(&x).unwrap(), places);
+    assert_eq!(back.inverse_transform(&places).unwrap(), pca.inverse_transform(&places).unwrap());
+    assert_eq!(back.ratios(), pca.ratios());
+
+    // No shortened file loads, and neither does one with a byte more.
+    for n in 0..bytes.len() { assert!(Pca::from_bytes(&bytes[..n]).is_err()); }
+    let bare = model.estimator().to_bytes();
+    for n in 0..bare.len() { assert!(FittedProjection::<RidgeModel>::from_bytes(&bare[..n]).is_err()); }
+    let mut more = bytes.clone();
+    more.push(0);
+    assert_eq!(Pca::from_bytes(&more).err(), Some(Error::InvalidModel));
+    // More directions than columns.
+    let mut wrong = bytes.clone();
+    wrong[12] = 6;
+    assert_eq!(Pca::from_bytes(&wrong).err(), Some(Error::InvalidModel));
+    // Sizes that overflow.
+    let mut wrong = bytes.clone();
+    for i in 4..20 { wrong[i] = 255; }
+    assert_eq!(Pca::from_bytes(&wrong).err(), Some(Error::InvalidModel));
+
+    // An estimator for another number of directions doesn't fit behind these.
+    let two = Projected::new(Ridge::new(0.5), 2).fit(&x, &y).unwrap();
+    let mut mixed = b"RMR1".to_vec();
+    mixed.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+    mixed.extend_from_slice(&bytes);
+    mixed.extend_from_slice(&two.estimator().to_bytes());
+    assert_eq!(FittedProjection::<RidgeModel>::from_bytes(&mixed).err(), Some(Error::InvalidModel));
+
+    // Neighbors keep the places of the training rows.
+    let labels: Vec<usize> = y.iter().map(|&v| if v > 0.0 { 1 } else { 0 }).collect();
+    let near = Projected::new(KNeighborsClassifier::new(3), 2).fit(&x, &labels).unwrap();
+    assert!(near.keeps_rows());
+    assert_eq!(near.predict(&x).unwrap().len(), 40);
+}
+
+fn awkward_tables() {
+    // One direction holds everything. The second one varies by nothing.
+    let mut cells = Vec::new();
+    let mut y = Vec::new();
+    for i in 0..40usize {
+        let a = ((i * 17) % 40) as f64 / 4.0 - 5.0;
+        cells.extend_from_slice(&[a, 2.0 * a, -a]);
+        y.push(3.0 * a + 1.0);
+    }
+    let x = Matrix::new(40, 3, cells).unwrap();
+    let model = Projected::new(Ridge::new(1e-9), 1).fit(&x, &y).unwrap();
+    close(model.pca().variances()[0], 51.25);
+    let got = model.predict(&x).unwrap();
+    for i in 0..40 { assert!((got[i] - y[i]).abs() < 1e-6); }
+    let two = Projected::new(Ridge::new(0.5), 2).fit(&x, &y).unwrap();
+    assert!(two.pca().variances()[1].abs() < 1e-12);
+
+    // Four corners of a square vary alike along every direction of the plane,
+    // so only the plane is fixed. Rows still come back from their places.
+    let x = Matrix::new(4, 3, vec![1.0, 1.0, 5.0, 1.0, -1.0, 5.0, -1.0, 1.0, 5.0, -1.0, -1.0, 5.0]).unwrap();
+    let pca = Pca::fit(&x, 2).unwrap();
+    close(pca.variances()[0], pca.variances()[1]);
+    let back = pca.inverse_transform(&pca.transform(&x).unwrap()).unwrap();
+    for i in 0..12 { close(back.data()[i], x.data()[i]); }
+
+    // Errors keep their order: the table, the count, the labels.
+    let y = [0usize, 1, 0, 1];
+    let recipe = |count| Projected::new(LogisticRegression::new(1.0), count);
+    assert_eq!(recipe(0).fit(&x, &y).err(), Some(Error::InvalidParameter));
+    assert_eq!(recipe(4).fit(&x, &y).err(), Some(Error::InvalidParameter));
+    assert_eq!(recipe(2).fit(&x, &y[..3]).err(), Some(Error::LengthMismatch));
+    let fitted = recipe(2).fit(&x, &y).unwrap();
+    assert_eq!(fitted.predict(&Matrix::new(1, 2, vec![0.0, 0.0]).unwrap()).err(), Some(Error::FeatureMismatch));
+}
+
+fn main() {
+    matches_sklearn();
+    reloads();
+    awkward_tables();
+    println!("ok projections");
+}

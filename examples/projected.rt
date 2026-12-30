@@ -1,0 +1,40 @@
+// Forecast energy use from sensors that repeat each other. The search picks
+// how many directions to keep, and learns them again inside every fold.
+use learning::{FittedPipeline, FittedProjection, Matrix, Pipeline, Projected, RegressorModel};
+use learning::linear::{Ridge, RidgeModel};
+use learning::persistence::Snapshot;
+use learning::selection::{search_regressor, FoldPlan};
+
+// Five made-up sensors that follow only two things, the load and the weather.
+fn readings() -> (Matrix, Vec<f64>) {
+    let mut cells = Vec::new();
+    let mut energy = Vec::new();
+    for i in 0..60usize {
+        let load = ((i * 37) % 60) as f64 / 10.0;
+        let heat = ((i * 23) % 31) as f64 / 6.0;
+        let noise = ((i * 11) % 7) as f64 / 50.0;
+        cells.extend_from_slice(&[load, 2.0 * load + noise, heat, load + heat, heat - noise]);
+        energy.push(5.0 * load + 3.0 * heat + 10.0);
+    }
+    (Matrix::new(60, 5, cells).unwrap(), energy)
+}
+
+fn main() {
+    let (x, y) = readings();
+    let candidates: Vec<_> = (1..=4usize).map(|count| Pipeline::new(Projected::new(Ridge::new(0.1), count)).standardize()).collect();
+    let plan = FoldPlan::shuffled(60, 5, 3).unwrap();
+    let found = search_regressor(&candidates, &x, &y, &plan).unwrap();
+    for (i, score) in found.mean_scores.iter().enumerate() {
+        println!("{} directions: mean squared error {:.4}", i + 1, score);
+    }
+
+    let model = found.model;
+    let kept: f64 = model.estimator().pca().ratios().iter().sum();
+    println!("kept {} directions with {:.2}% of the variance", model.estimator().pca().components().rows(), 100.0 * kept);
+
+    // Another program loads the file and predicts without the training rows.
+    let file = model.to_bytes();
+    let loaded = FittedPipeline::<FittedProjection<RidgeModel>>::from_bytes(&file).unwrap();
+    let day = Matrix::new(1, 5, vec![3.0, 6.0, 2.0, 5.0, 2.0]).unwrap();
+    println!("forecast {:.2} from {} bytes", loaded.predict(&day).unwrap()[0], file.len());
+}

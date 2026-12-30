@@ -1,0 +1,157 @@
+-- Directions save to bytes that load as the same directions.
+from RattleGenerated.Prelude use ThisTarget
+mod Saving {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.reductions.crate.needs {𝓁} as goal
+use Rattle.reductions.specs as specs
+use Rattle.spectra.specs as spectra
+from Rattle.matrices.types use Matrix as Square
+use Rattle.wire.specs as wire
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite
+use Rattle.numeric.specs as numbers
+from Rattle.numeric.specs.Finite use add-left, add-right, number-finite
+from Rattle.reductions.specs.Again use directions-again
+from Rattle.tables.specs use finite_fault, infinite_fault, new_fault
+from Rattle.tables.specs.Faults use finite-kept, new-sized, told-err, told-ok
+from Rattle.tables.specs.Stored use AllKept, kept-of
+from Rattle.tables.types use Error
+from Rattle.tables.types.Error use NonFinite
+from RattleGenerated.Prelude use None, Some
+from RattleIeee.Arithmetic use add
+from RattleIeee.Float use Float, binary64
+from native.List use length
+from std.Bool use cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- ---- What a fit learned is finite
+
+each-fine : (values : List Float) → ((i : ℕ) → i < length values → is_finite (numbers.item values i) ≡ true) → finite_fault values ≡ None
+each-fine [] each = refl
+each-fine (first ∷ rest) each =
+    ap (λ it. cond it (finite_fault rest) (Some NonFinite)) (each 0 (omega))
+      ∙ each-fine rest (λ i less. each (suc i) (omega only less))
+
+kept-each : (values : List Float) → AllKept values → (i : ℕ) → i < length values → is_finite (numbers.item values i) ≡ true
+kept-each [] kept i less = absurd (omega only less)
+kept-each (first ∷ rest) kept zero less = kept.0.1
+kept-each (first ∷ rest) kept (suc i) less = kept-each rest kept.1 i (omega only less)
+
+-- A finite sum has finite parts.
+part-fine : (freedom : ℕ) (values : ℕ → Float) (count : ℕ) → is_finite (specs.total freedom values count) ≡ true
+    → (i : ℕ) → i < count → is_finite (specs.variance freedom (values i)) ≡ true
+part-fine freedom values zero fine i less = absurd (omega only less)
+part-fine freedom values (suc count) fine i less = elim (last-or i count less) [
+      | inl under ↦ part-fine freedom values count (add-left (specs.total freedom values count) (specs.variance freedom (values count)) fine) i under
+      | inr same ↦ subst (λ it. is_finite (specs.variance freedom (values it)) ≡ true) (sym same)
+          (add-right (specs.total freedom values count) (specs.variance freedom (values count)) fine)
+      ]
+  where
+    last-or : (k i : ℕ) → k < suc i → (k < i) ⊎ (k ≡ i)
+    last-or k i less = omega only less
+
+eigen-long : (table : Square) (values : List Float) (vectors : Square) → spectra.Found table values vectors → length values ≡ table.height
+eigen-long table values vectors (_, _, _, _, _, (_, _, long, _, _, _, _)) = long
+
+last-under : (size k : ℕ) → k < size → specs.from_last size k < size
+last-under size k less = omega only less
+
+pub impl-Pca-fit-invariant_of-result : goal.impl-Pca-fit-invariant_of-result-goal
+impl-Pca-fit-invariant_of-result known =
+    let width = known.args.x.now.width in
+    let scaler = known.in_ok-scaler.field-0 in
+    let kept = known.means.ensures.kept in
+    let from = known.means.ensures.value in
+    let long = known.copied-means.ensures.long in
+    let same = known.copied-means.ensures.same in
+    let across : length scaler.means ≡ width = known.fit-scaler.ensures.width scaler known.in_ok-scaler.is in
+    let few : known.args.count ≤ width = omega only (known.if-count-cols.is, known.cols.ensures.value) in
+    let made = known.finish-components.ensures.kept known.in_ok-components.field-0 known.in_ok-components.is in
+    let cells = told-ok (finite_fault known.axes.result) known.finish-components.result known.in_ok-components.field-0 known.in_ok-components.is
+          known.finish-components.ensures.told in
+    let one = known.values.result.now in
+    let two = known.values-2.result.now in
+    let equal : one ≡ two = known.values.ensures.value ∙ sym known.values-2.ensures.value in
+    let freedom = known.freedom.result in
+    let total : is_finite known.total-total.result ≡ true =
+          (let says = known.is_finite.ensures.value in let is = known.if-not-is_finite.is in grind only (says, is)) in
+    let sum : is_finite (specs.total freedom (numbers.item two) (length two)) ≡ true =
+          subst (λ it. is_finite (specs.total freedom (numbers.item it) (length it)) ≡ true) equal
+            (ap is_finite (sym known.total-total.ensures.value) ∙ number-finite known.total-total.result ∙ total) in
+    let found = known.in-Ok.field-0 in
+    let table = known.in_ok-table.field-0 in
+    let tall : length found.values ≡ table.height = eigen-long table found.values found.vectors (known.new.ensures.found found known.in-Ok.is) in
+    let sums = known.scatter-table.ensures.cells table known.in_ok-table.is in
+    let room : known.args.count ≤ length two = grind only (tall, sums.0, few, known.values-2.ensures.value) in
+    let sized = known.variances-variances.ensures.long in
+    record {
+      wide = grind only (long, from, across, made, known.cols-2.ensures.value);
+      tall = grind only (known.variances-variances.ensures.long, made, known.if-count-eq0.is);
+      sound =
+        ( each-fine known.copied-means.result (λ i less.
+            let under : i < length known.means.result.now = omega only (less, long) in
+            ap is_finite (same i under) ∙ ap (λ it. is_finite (numbers.item it i)) from
+              ∙ kept-each scaler.means kept.0 i (subst (λ it. i < length it) from under))
+        , each-fine known.variances-variances.result (λ k less.
+            let under : k < known.args.count = omega only (less, sized) in
+            sym (number-finite (numbers.item known.variances-variances.result k))
+              ∙ ap is_finite (known.variances-variances.ensures.cells k under)
+              ∙ part-fine freedom (numbers.item two) (length two) sum (specs.from_last (length two) k) (last-under (length two) k (omega only (under, room))))
+        , total
+        , ap finite_fault made.2 ∙ cells
+        , grind only (few, made, known.cols-2.ensures.value) );
+    }
+
+pub saved-impl-Snapshot-for-Pca-from_bytes-returns-else-new : goal.saved-impl-Snapshot-for-Pca-from_bytes-returns-else-new-goal
+saved-impl-Snapshot-for-Pca-from_bytes-returns-else-new known =
+    let count = known.in_ok-count.field-0 in
+    let width = known.in_ok-width.field-0 in
+    let cells = known.in_ok-vector.field-0 in
+    let some : 0 < width = omega only (known.if-count-eq0.is, known.if-count-width.is) in
+    let long : count * width ≡ length cells =
+          (let one = known.vector.ensures.long cells known.in_ok-vector.is in let two = known.checked_mul-cells.ensures.value in let three = known.in-Some.is in
+            grind only (one, two, three)) in
+    let fine = new-sized count width cells some long ∙ finite-kept cells (known.vector.ensures.finite cells known.in_ok-vector.is) in
+    let bad = told-err (new_fault count width cells) known.new-components.result known.in-Err.field-0 known.in-Err.is known.new-components.ensures.told in
+    absurd (grind only (fine, bad))
+
+-- ---- Saving and loading
+
+pub saved-impl-Snapshot-for-Pca-to_bytes-returns : goal.saved-impl-Snapshot-for-Pca-to_bytes-returns-goal
+saved-impl-Snapshot-for-Pca-to_bytes-returns known =
+    let self = known.args.self.now in
+    let holds = known.ranges.self-invariant in
+    let table = known.ranges.self-components-invariant in
+    let saves : known.borrow-floats-4.new ≡ specs.saved self = grind (auto, append-nil, append_assoc) in
+    let read = ap specs.decoded saves ∙ directions-again self holds.tall.0 holds.sound.4 holds.wide holds.tall.1 table.shape table.checked
+          (known.ranges.self-total.0, holds.sound.2)
+          (kept-of {𝓁} self.means known.ranges.self-means-facts.1 holds.sound.0)
+          (kept-of {𝓁} self.variances known.ranges.self-variances-facts.1 holds.sound.1)
+          (known.«data».ensures.kept holds.sound.3)
+          (grind only (known.put_size.ensures.small, known.cols.ensures.value))
+          (grind only (known.put_size-2.ensures.small, known.rows.ensures.value)) in
+    record {
+      saved = saves;
+      again = λ _. (ap specs.whole read, (self, saves, read, refl, λ width is. is));
+    }
+
+pub saved-impl-Snapshot-for-Pca-from_bytes-returns : goal.saved-impl-Snapshot-for-Pca-from_bytes-returns-goal
+saved-impl-Snapshot-for-Pca-from_bytes-returns known = record {
+  given = λ it is. grind auto;
+  loaded = λ it is.
+    let begin = known.new-r.ensures.value in
+    let name = known.expect.ensures.held known.in_ok-expect.is in
+    let width = known.size-width.ensures.held known.in_ok-width.field-0 known.in_ok-width.is in
+    let count = known.size-count.ensures.held known.in_ok-count.field-0 known.in_ok-count.is in
+    let total = known.number-total.ensures.held known.in_ok-total.field-0 known.in_ok-total.is in
+    let means = known.vector-means.ensures.held known.in_ok-means.field-0 known.in_ok-means.is in
+    let variances = known.vector-variances.ensures.held known.in_ok-variances.field-0 known.in_ok-variances.is in
+    let cells = known.vector.ensures.held known.in_ok-vector.field-0 known.in_ok-vector.is in
+    let kept = known.new-components.ensures.kept known.in-Ok.field-0 known.in-Ok.is in
+    let none = known.is_empty.ensures.value in
+    let end = known.if-not-is_empty.is in
+    grind only (is, begin, name, width, count, total, means, variances, cells, kept, none, end, append-nil, append_assoc);
+  told = grind auto;
+}

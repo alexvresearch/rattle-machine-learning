@@ -1,0 +1,111 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.projections.crate.needs {𝓁} as goal
+use Rattle.projections.specs as specs
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.reductions.specs as places
+from Rattle.tables.specs use needs
+from Rattle.tables.specs.Faults use says-ok
+from Rattle.tables.types use InvalidModel
+use Rattle.wire.specs as wire
+from Rattle.wire.specs.Again use exact-again, size-again
+from Rattle.tables.types use Error
+from RattleGenerated.Prelude use None, Ok, Result, Some
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from native.List use drop, drop_left, length, length-append, length-take_of_le, take, take_left
+from std.Bool use cond, false
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Logic use inl, inr
+from std.Path use Path, ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+cut-again : (first own : List ℕ) → specs.cut (length first, first ++ own) ≡ Some (first, own)
+cut-again first own =
+    let long = length-append first own in
+    let enough : ltb (length (first ++ own)) (length first) ≡ false = grind only long in
+    ap (λ short. cond short None (Some (take (length first) (first ++ own), drop (length first) (first ++ own)))) enough
+      ∙ ap (λ it. Some (it, drop (length first) (first ++ own))) (take_left first own)
+      ∙ ap (λ it. Some (first, it)) (drop_left first own)
+
+parts-again : (first own : List ℕ) → length first < 2 ^ 64
+    → specs.parts (specs.name ++ (wire.word (length first) ++ (first ++ own))) ≡ Some (first, own)
+parts-again first own small =
+    ap (λ it. wire.and_then it (λ left. wire.and_then (wire.next_size left) specs.cut)) (exact-again specs.name (wire.word (length first) ++ (first ++ own)))
+      ∙ ap (λ it. wire.and_then it specs.cut) (size-again (length first) (first ++ own) small)
+      ∙ cut-again first own
+
+ok-is : {A : Type 0} {one two : A} → Path (Result A Error) (Ok one) (Ok two) → one ≡ two
+ok-is is = grind only is
+
+fits : (n : ℕ) → needs (eqb n n) InvalidModel ≡ None
+fits n = ap (λ it. needs it InvalidModel) ((eqb-eq-true_iff n n).1 refl)
+
+pub impl-Snapshot-for-FittedProjection-M-to_bytes-returns : goal.impl-Snapshot-for-FittedProjection-M-to_bytes-returns-goal
+impl-Snapshot-for-FittedProjection-M-to_bytes-returns generics known =
+  let self = known.args.self.now in
+  let out = known.borrow-extend_from_slice-2.new in
+  let count = self.pca.components.height in
+  let first = places.saved self.pca in
+  let own = known.to_bytes.result in
+  let first-is : known.to_bytes-first.result ≡ first = known.to_bytes-first.ensures.saved in
+  let ready = known.to_bytes-first.ensures.again tt in
+  let refused : places.bytes_fault first ≡ None = ap places.bytes_fault (sym first-is) ∙ ready.0 in
+  let reads : places.decoded first ≡ Some (self.pca, []) =
+        ap places.decoded (sym first-is) ∙ ready.1.2 ∙ ap (λ it. Some (it, [])) (sym ready.1.3) in
+  let is : out ≡ specs.name ++ (wire.word (length first) ++ (first ++ own)) = grind (auto, append-nil, append_assoc) in
+  let small : length first < 2 ^ 64 = grind only (first-is, known.put_size.ensures.small, known.len.ensures.value) in
+  let read : specs.parts out ≡ Some (first, own) = ap specs.parts is ∙ parts-again first own small in
+  record {
+    saved = (own, known.to_bytes.ensures.saved, is);
+    again = λ whole.
+      let (none, (model, model-saves, model-loads, model-like, model-takes)) = known.to_bytes.ensures.again whole.0 in
+      ( subst (λ start. specs.UnloadedFrom generics.M-Snapshot.saves generics.M-Snapshot.takes generics.M-Snapshot.refuses generics.M-Snapshot.loads start None) (sym read)
+          (inr (self.pca, refused, reads, inr (model, none, (model-saves, model-loads), (count, model-takes count whole.1, fits count))))
+      , ( record { estimator = model; pca = self.pca }
+        , (own, model-saves, is)
+        , (first, own, read, reads, model-loads)
+        , (refl, model-like)
+        , λ width is. is));
+  }
+
+pub impl-Snapshot-for-FittedProjection-M-from_bytes-returns : goal.impl-Snapshot-for-FittedProjection-M-from_bytes-returns-goal
+impl-Snapshot-for-FittedProjection-M-from_bytes-returns generics known =
+  let bytes = known.args.bytes.now in
+  let first = known.in_ok-first.field-0.now in
+  let pca = known.in_ok-pca.field-0 in
+  let model = known.in_ok-estimator.field-0 in
+  let own = known.borrow-take.new.left.now in
+  let size = known.in_ok-size.field-0 in
+  let first-is : first ≡ places.saved pca = known.from_bytes-pca.ensures.loaded pca known.in_ok-pca.is in
+  let reads : places.decoded first ≡ Some (pca, []) = known.from_bytes-pca.ensures.given pca known.in_ok-pca.is in
+  let refused : places.bytes_fault first ≡ None =
+        says-ok (λ found. places.bytes_fault first ≡ found) known.from_bytes-pca.result pca known.in_ok-pca.is known.from_bytes-pca.ensures.told in
+  let saves = known.from_bytes-estimator.ensures.loaded model known.in_ok-estimator.is in
+  let loads = known.from_bytes-estimator.ensures.given model known.in_ok-estimator.is in
+  let rows : known.input_width.result ≡ pca.components.height = grind only (known.if-input_width-rows.is, known.rows.ensures.value, known.components.ensures.value) in
+  let front = known.take-first.ensures.front known.in_ok-first.field-0 known.in_ok-first.is in
+  let rest = known.take-first.ensures.rest known.in_ok-first.field-0 known.in_ok-first.is in
+  let long : length first ≡ size = ap length front.1 ∙ length-take_of_le size known.borrow-size.new.left.now front.0 in
+  let read : specs.parts bytes ≡ Some (first, own) =
+        let begin = known.new-r.ensures.value in
+        let name = known.expect.ensures.told in
+        let name-is = known.in_ok-expect.is in
+        let told = known.size-size.ensures.told in
+        let told-is = known.in_ok-size.is in
+        grind only (begin, name, name-is, told, told-is, front, rest) in
+  let laid : bytes ≡ specs.name ++ (wire.word (length (places.saved pca)) ++ (places.saved pca ++ own)) =
+        let begin = known.new-r.ensures.value in
+        let name = known.expect.ensures.held known.in_ok-expect.is in
+        let held = known.size-size.ensures.held size known.in_ok-size.is in
+        let both = known.take-first.ensures.held known.in_ok-first.field-0 known.in_ok-first.is in
+        grind only (begin, name, held, both, long, first-is, append_assoc) in
+  let takes = subst (generics.M-Snapshot.takes model) rows known.input_width.ensures.width in
+  record {
+    loaded = λ it is. subst (λ it. specs.Saved generics.M-Snapshot.saves it bytes) (ok-is is) (own, saves, laid);
+    given = λ it is. subst (specs.Loads generics.M-Snapshot.loads bytes) (ok-is is) (first, own, read, reads, loads);
+    told = subst (λ start. specs.UnloadedFrom generics.M-Snapshot.saves generics.M-Snapshot.takes generics.M-Snapshot.refuses generics.M-Snapshot.loads start None) (sym read)
+      (inr (pca, refused, reads, inr (model, says-ok (generics.M-Snapshot.refuses own) known.from_bytes-estimator.result model known.in_ok-estimator.is
+          known.from_bytes-estimator.ensures.told, (saves, loads), (pca.components.height, takes, fits pca.components.height))));
+  }

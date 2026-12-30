@@ -71,6 +71,28 @@ units differ. A table whose values are too large to square returns
 `Error::NonFinite`, and one whose directions do not settle returns
 `Error::NoConvergence`.
 
+#### Directions inside a pipeline
+
+On `main`, `Projected::new(estimator, count)` gives an estimator each row's
+place along `count` directions. It's an estimator itself, so it goes in a
+`Pipeline`, a search or a `OneOf`.
+[Pick the number of directions by folds](examples/projected.rt):
+
+```rust
+let recipe = Pipeline::new(Projected::new(Ridge::new(0.1), 2)).standardize();
+```
+
+Each fit learns the directions from its own rows. Validation rows get their
+places from the means and directions of the training rows.
+`FittedProjection` gives them back with `pca()` and the model behind them with
+`estimator()`. Errors come in the order of the steps: the PCA fit, the places,
+then the estimator.
+
+`Pca` and `FittedProjection` [save and load](#persistence). A loaded `Pca`
+returns the same bits from `transform` and `inverse_transform`. If two
+directions hold the same variance, only the plane they span is meaningful.
+Another library may return other axes in that plane.
+
 ### Mixed columns
 
 Import [learning::mixed](mixed_tables/src/lib.rt). `Table::new(fields)` takes a
@@ -879,6 +901,8 @@ features after encoding.
 | [`OneOf<A, B>`](pipelines/src/families.rt) | `RMO1` | Which kind it is, then a nested snapshot of that model. |
 | [`ClassificationTree`, `RegressionTree`](tree_models/src/saved.rt) | `RMT1` | Breadth-first nodes, feature importances, split thresholds and leaf values or class probabilities. |
 | [`ClassificationForest`, `RegressionForest`](tree_models/src/saved.rt) | `RFC1`, `RFR1` | Trees in prediction order. Importances are recomputed on load. |
+| [`Pca`](reductions/src/saved.rt) | `RPC1` | Column means, directions, the variance along each and the total variance. |
+| [`FittedProjection<M>`](projections/src/lib.rt) | `RMR1` | A `Pca`, then a nested snapshot of `M`. |
 | [`Sigmoid`](calibration/src/saved.rt) | `RSC1` | Both labels, the intercept, the slope and the cutoff. Solver history is omitted. |
 | [`KMeansModel`](cluster_models/src/saved.rt) | `RKM1` | Centers, training assignments, inertia, iteration count and convergence. |
 | [`NearestNeighbors`, `KNeighborsClassifierModel`, `KNeighborsRegressorModel`](neighbor_models/src/saved.rt) | `RNS1`, `RNC1`, `RNR1` | **Training rows in order**, neighbor count, weights and any supervised targets. |
@@ -895,9 +919,10 @@ wrote and give the same model back:
 
 | Fitted type | Loads again |
 | --- | --- |
-| Linear, clustering and neighbor models, calibration curves | Always. Solver history isn't stored. |
+| Linear, clustering and neighbor models, `Pca`, calibration curves | Always. Solver history isn't stored. |
 | `FittedPipeline<M>` | When `M` does and each step has as many columns as the estimator. |
 | `FittedMixed<M>` | When `M` does and the estimator takes the width that the schema lays out. |
+| `FittedProjection<M>` | When `M` does and takes one column per direction. |
 | `OneOf<A, B>` | When the model it holds does. |
 | Trees and forests | When each tree passes the loader's own checks: rising classes, finite numbers, shares that sum to one within rounding, and splits that leave every leaf reachable. |
 

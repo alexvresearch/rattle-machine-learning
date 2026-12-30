@@ -1,5 +1,6 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌^◌
-from Rattle.core.specs.Numbers.F64 use abs
+pub mod Again
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.F64 use abs, to_bits
 from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite
 use Rattle.matrices.specs as grids
 from Rattle.matrices.specs use Grid, cells
@@ -12,9 +13,10 @@ from Rattle.numeric.specs use zero as nought
 from Rattle.reductions.types use Pca
 from Rattle.scaling.specs use running, scaler_fault
 use Rattle.spectra.specs as spectra
-from Rattle.tables.specs use finite_fault, or_next, width_fault
+from Rattle.tables.specs use all_finite, finite_fault, needs, or_next, width_fault
 from Rattle.tables.types use Error, Matrix
-from Rattle.tables.types.Error use Empty, InvalidParameter, NoConvergence, NonFinite, Shape, Singular
+from Rattle.tables.types.Error use Empty, InvalidModel, InvalidParameter, NoConvergence, NonFinite, Shape, Singular
+use Rattle.wire.specs as wire
 from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Arithmetic use add, div, mul, sub
 from RattleIeee.Compare use eq, lt
@@ -23,8 +25,8 @@ from RattleIeee.Float use Float, binary64, neg
 from RattleIntegers.Integer use pos
 from native.Bool use eqb, ltb
 from native.List use length
-from std.Bool use Bool, cond, false, ◌||◌
-from std.List use List
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
@@ -150,3 +152,48 @@ UnscoreRefused step x error =
 
 abbrev pub Accepted : ℕ → Matrix → Matrix → Type 0
 Accepted width x out = (width_fault width x ≡ None) × (finite_fault out.values ≡ None)
+
+-- What holds for every set of directions, learned or loaded.
+abbrev pub Sound : List Float → List Float → Float → Matrix → Type 0
+Sound means variances total components =
+    (finite_fault means ≡ None) × (finite_fault variances ≡ None) × (is_finite total ≡ true)
+      × (finite_fault components.values ≡ None) × (components.height ≤ components.width)
+
+-- ---- Saved directions
+
+-- `R P C 1`, the columns, the directions, the variance of all columns, the
+-- means, the variances, and the directions one after another.
+abbrev pub saved : Pca → List ℕ
+saved it =
+    82 ∷ 80 ∷ 67 ∷ 49 ∷ wire.word it.components.width ++ wire.word it.components.height ++ wire.word (to_bits it.total)
+      ++ wire.packed it.means ++ wire.packed it.variances ++ wire.packed it.components.values
+
+-- What the sizes and the number of bytes that follow must meet.
+abbrev pub sizes_fit : (width count left : ℕ) → Bool
+sizes_fit width count left =
+    not (eqb count 0) && not (ltb width count) && eqb ((width + count + count * width) * 8) left
+
+abbrev pub decoded : List ℕ → wire.Parsed Pca
+decoded bytes =
+    wire.and_then (wire.next_exact (82 ∷ 80 ∷ 67 ∷ 49 ∷ []) bytes) (λ start.
+      wire.and_then (wire.next_size start) (λ width.
+        wire.and_then (wire.next_size width.1) (λ count.
+          wire.and_then (wire.next_number count.1) (λ total.
+            cond (sizes_fit width.0 count.0 (length total.1))
+              (wire.and_then (wire.next_many wire.next_number width.0 total.1) (λ means.
+                wire.and_then (wire.next_many wire.next_number count.0 means.1) (λ variances.
+                  wire.and_then (wire.next_many wire.next_number (count.0 * width.0) variances.1) (λ cells.
+                    Some (record {
+                      means = means.0;
+                      components = record { height = count.0; width = width.0; values = cells.0; finite = all_finite cells.0 };
+                      variances = variances.0;
+                      total = total.0;
+                    }, cells.1)))))
+              None))))
+
+abbrev pub whole : wire.Parsed Pca → Option Error
+whole None = Some InvalidModel
+whole (Some it) = needs (eqb (length it.1) 0) InvalidModel
+
+abbrev pub bytes_fault : List ℕ → Option Error
+bytes_fault bytes = whole (decoded bytes)

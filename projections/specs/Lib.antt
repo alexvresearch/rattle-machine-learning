@@ -1,0 +1,77 @@
+from Prim.Native.Nat use ℕ
+from Rattle.projections.types use FittedProjection
+use Rattle.reductions.specs as places
+from Rattle.reductions.types use Pca
+from Rattle.tables.specs use needs, Next, width_fault
+from Rattle.tables.types use Error, InvalidModel, Matrix
+use Rattle.wire.specs as wire
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use cond
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ---- Rows seen along the learned directions
+
+-- Each row less the training means, along each direction in turn.
+abbrev pub Placed : Pca → Matrix → Matrix → Type 0
+Placed pca x table =
+    (table.height ≡ x.height) × (table.width ≡ pca.components.height) × places.Scored x pca.means pca.components table.values
+
+abbrev pub Learned : Matrix → ℕ → Pca → Matrix → Type 0
+Learned x count pca table = places.Fitted x count pca × Placed pca x table
+
+-- Why no directions were learned, or none if they were.
+abbrev pub Unlearned : Matrix → ℕ → Option Error → Type 0
+Unlearned x count None = places.early_fault x count ≡ None
+Unlearned x count (Some error) = places.Refused x count error
+
+abbrev pub Unplaced : Pca → Matrix → Option Error → Type 0
+Unplaced pca x None = width_fault pca.components.width x ≡ None
+Unplaced pca x (Some error) = places.ScoreRefused pca x error
+
+-- ---- Saved models
+
+-- `R M R 1`, the number of bytes of the directions, those bytes, and then the
+-- model's own.
+abbrev pub name : List ℕ
+name = 82 ∷ 77 ∷ 82 ∷ 49 ∷ []
+
+abbrev pub Saved : {M : Type 0} → (M → List ℕ → Type 0) → FittedProjection M → List ℕ → Type 0
+Saved saves it bytes =
+    (own : List ℕ) × saves it.estimator own
+      × (bytes ≡ name ++ (wire.word (length (places.saved it.pca)) ++ (places.saved it.pca ++ own)))
+
+abbrev pub cut : ℕ × List ℕ → Option (List ℕ × List ℕ)
+cut size = cond (ltb (length size.1) size.0) None (Some (take size.0 size.1, drop size.0 size.1))
+
+-- The bytes of the directions, and the bytes of the model.
+abbrev pub parts : List ℕ → Option (List ℕ × List ℕ)
+parts bytes = wire.and_then (wire.next_exact name bytes) (λ left. wire.and_then (wire.next_size left) cut)
+
+-- The directions are read first, then the model, which has to take one column
+-- per direction.
+abbrev pub UnloadedFrom : {M : Type 0} → (M → List ℕ → Type 0) → (M → ℕ → Type 0) → (List ℕ → Option Error → Type 0) → (List ℕ → M → Type 0)
+    → Option (List ℕ × List ℕ) → Option Error → Type 0
+UnloadedFrom saves takes refuses loads None fault = fault ≡ Some InvalidModel
+UnloadedFrom {M} saves takes refuses loads (Some it) fault =
+    Next (λ found. places.bytes_fault it.0 ≡ found) (λ (pca : Pca). places.decoded it.0 ≡ Some (pca, []))
+      (λ pca. Next (refuses it.1) (λ (model : M). saves model it.1 × loads it.1 model)
+        (λ model found. (width : ℕ) × takes model width × (needs (eqb width pca.components.height) InvalidModel ≡ found))) fault
+
+abbrev pub Unloaded : {M : Type 0} → (M → List ℕ → Type 0) → (M → ℕ → Type 0) → (List ℕ → Option Error → Type 0) → (List ℕ → M → Type 0)
+    → List ℕ → Option Error → Type 0
+Unloaded saves takes refuses loads bytes = UnloadedFrom saves takes refuses loads (parts bytes)
+
+abbrev pub Loads : {M : Type 0} → (List ℕ → M → Type 0) → List ℕ → FittedProjection M → Type 0
+Loads loads bytes it =
+    (first : List ℕ) × (own : List ℕ) × (parts bytes ≡ Some (first, own)) × (places.decoded first ≡ Some (it.pca, [])) × loads own it.estimator
+
+-- The models whose bytes are sure to load: the estimator takes one column per
+-- direction, and no other number of columns.
+abbrev pub Whole : {M : Type 0} → (M → Type 0) → (M → ℕ → Type 0) → FittedProjection M → Type 0
+Whole whole takes it =
+    whole it.estimator × takes it.estimator it.pca.components.height
+      × ((width : ℕ) → takes it.estimator width → width ≡ it.pca.components.height)

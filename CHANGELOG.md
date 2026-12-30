@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- [Learn PCA inside a pipeline](API.md#directions-inside-a-pipeline) with
+  `Projected`, separately in each fold. `Pca` saves and loads.
 - [Record how a model was trained](API.md#record-how-a-model-was-trained) in
   a file of its own: row numbers, digests, seeds and settings. SHA-256 is
   included and proved. `keeps_rows()` tells whether a model file holds

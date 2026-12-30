@@ -94,6 +94,7 @@ fn main() {
 | Compare sparse and dense models and score the whole search (main) | [choose_family.rt](examples/choose_family.rt) | [Score the choice itself](docs/README.md#score-the-choice-itself) |
 | Reload a sparse regression predictor (main) | [sparse_linear.rt](examples/sparse_linear.rt) | [Sparse linear scoring](API.md#sparse-linear-scoring) |
 | Separate classes by a wide margin (main) | [linear_svm.rt](examples/linear_svm.rt) | [Linear support vector machine](API.md#linear-support-vector-machine) |
+| Choose how many PCA directions to keep (main) | [projected.rt](examples/projected.rt) | [PCA in a pipeline](API.md#directions-inside-a-pipeline) |
 | Record how a model was trained and check a rerun (main) | [manifest.rt](examples/manifest.rt) | [Training record](API.md#record-how-a-model-was-trained) |
 | Turn margins into probabilities and choose a cutoff (main) | [calibration.rt](examples/calibration.rt) | [Probability calibration](API.md#probability-calibration) |
 | Fit three products together and weight some orders (main) | [multinomial.rt](examples/multinomial.rt) | [One logistic model for all classes](API.md#one-logistic-model-for-all-classes) |

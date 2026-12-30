@@ -1,0 +1,106 @@
+-- Saved directions are read back as the same directions.
+mod Again where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌, suc, zero
+from Rattle.core.specs.Numbers.F64 use to_bits
+use Rattle.reductions.specs as specs
+from Rattle.reductions.types use Pca
+from Rattle.tables.specs use all_finite, finite_fault, finite_when
+from Rattle.tables.specs.Stored use AllKept, Kept, kept-flag
+use Rattle.wire.specs as wire
+from Rattle.wire.specs.Again use exact-again, number-again, numbers-again, size-again
+from Rattle.wire.specs.Saved use packed-long
+from RattleGenerated.Prelude use None, Some
+from RattleIeee.Float use Float
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from native.List use length, length-append
+from std.Bool use cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+none : (n : ℕ) → 0 < n → eqb n 0 ≡ false
+none zero some = absurd (omega only some)
+none (suc n) some = grind
+
+fits : (width count left : ℕ) → 0 < count → count ≤ width → (width + count + count * width) * 8 ≡ left
+    → specs.sizes_fit width count left ≡ true
+fits width count left some few same =
+    let a : eqb count 0 ≡ false = none count some in
+    let b : ltb width count ≡ false = grind only few in
+    let c : eqb ((width + count + count * width) * 8) left ≡ true = (eqb-eq-true_iff ((width + count + count * width) * 8) left).1 same in
+    grind only (a, b, c)
+
+-- The steps of the reader, from the last to the first.
+abbrev done : (width count : ℕ) → Float → (means variances : List Float) → List Float × List ℕ → wire.Parsed Pca
+done width count total means variances cells =
+    Some (record {
+      means = means;
+      components = record { height = count; width = width; values = cells.0; finite = all_finite cells.0 };
+      variances = variances;
+      total = total;
+    }, cells.1)
+
+abbrev sided : (width count : ℕ) → Float → List Float → List Float × List ℕ → wire.Parsed Pca
+sided width count total means variances =
+    wire.and_then (wire.next_many wire.next_number (count * width) variances.1) (done width count total means variances.0)
+
+abbrev centered : (width count : ℕ) → Float → List Float × List ℕ → wire.Parsed Pca
+centered width count total means = wire.and_then (wire.next_many wire.next_number count means.1) (sided width count total means.0)
+
+abbrev summed : (width count : ℕ) → Float × List ℕ → wire.Parsed Pca
+summed width count total =
+    cond (specs.sizes_fit width count (length total.1))
+      (wire.and_then (wire.next_many wire.next_number width total.1) (centered width count total.0)) None
+
+abbrev counted : ℕ → ℕ × List ℕ → wire.Parsed Pca
+counted width count = wire.and_then (wire.next_number count.1) (summed width count.0)
+
+abbrev across : ℕ × List ℕ → wire.Parsed Pca
+across width = wire.and_then (wire.next_size width.1) (counted width.0)
+
+abbrev named : List ℕ → wire.Parsed Pca
+named start = wire.and_then (wire.next_size start) across
+
+pub directions-again : (it : Pca) → 0 < it.components.height → it.components.height ≤ it.components.width
+    → length it.means ≡ it.components.width → length it.variances ≡ it.components.height
+    → it.components.height * it.components.width ≡ length it.components.values
+    → finite_fault it.components.values ≡ finite_when it.components.finite
+    → Kept it.total → AllKept it.means → AllKept it.variances → AllKept it.components.values
+    → it.components.width < 2 ^ 64 → it.components.height < 2 ^ 64
+    → specs.decoded (specs.saved it) ≡ Some (it, [])
+directions-again it some few wide tall shape checked total means variances cells width-small count-small =
+    let width = it.components.width in
+    let count = it.components.height in
+    let values = it.components.values in
+    let from-cells = wire.packed values in
+    let from-variances = wire.packed it.variances ++ from-cells in
+    let body = wire.packed it.means ++ from-variances in
+    let from-total = wire.word (to_bits it.total) ++ body in
+    let from-count = wire.word count ++ from-total in
+    let long : (width + count + count * width) * 8 ≡ length body =
+          let whole = length-append (wire.packed it.means) from-variances in
+          let rest = length-append (wire.packed it.variances) from-cells in
+          let one = packed-long it.means in
+          let two = packed-long it.variances in
+          let three = packed-long values in
+          omega only (whole, rest, one, two, three, wide, tall, shape) in
+    let laid : specs.saved it ≡ 82 ∷ 80 ∷ 67 ∷ 49 ∷ [] ++ (wire.word width ++ from-count) = grind only (append_assoc) in
+    ap specs.decoded laid
+      ∙ ap (λ it. wire.and_then it named) (exact-again (82 ∷ 80 ∷ 67 ∷ 49 ∷ []) (wire.word width ++ from-count))
+      ∙ ap (λ it. wire.and_then it across) (size-again width from-count width-small)
+      ∙ ap (λ it. wire.and_then it (counted width)) (size-again count from-total count-small)
+      ∙ ap (λ it. wire.and_then it (summed width count)) (number-again it.total body total)
+      ∙ ap (λ fine. cond fine (wire.and_then (wire.next_many wire.next_number width body) (centered width count it.total)) None)
+          (fits width count (length body) some few long)
+      ∙ ap (λ n. wire.and_then (wire.next_many wire.next_number n body) (centered width count it.total)) (sym wide)
+      ∙ ap (λ read. wire.and_then read (centered width count it.total)) (numbers-again it.means from-variances means)
+      ∙ ap (λ n. wire.and_then (wire.next_many wire.next_number n from-variances) (sided width count it.total it.means)) (sym tall)
+      ∙ ap (λ read. wire.and_then read (sided width count it.total it.means)) (numbers-again it.variances from-cells variances)
+      ∙ ap (λ n. wire.and_then (wire.next_many wire.next_number n from-cells) (done width count it.total it.means it.variances)) shape
+      ∙ ap (λ left. wire.and_then (wire.next_many wire.next_number (length values) left) (done width count it.total it.means it.variances)) (sym (append-nil from-cells))
+      ∙ ap (λ read. wire.and_then read (done width count it.total it.means it.variances)) (numbers-again values [] cells)
+      ∙ ap (λ finite. Some (record {
+            means = it.means;
+            components = record { height = count; width = width; values = values; finite = finite };
+            variances = it.variances;
+            total = it.total;
+          }, [])) (kept-flag values it.components.finite checked)

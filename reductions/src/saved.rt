@@ -1,0 +1,56 @@
+//! The byte form of learned directions.
+
+use crate::Pca;
+use tables::{Error, Matrix};
+use wire::{floats, put_size, Reader, Snapshot};
+
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some, ⊤ };
+ghost { from std.Bool use false };
+ghost { from std.List use [] };
+ghost { from std.Path use ◌≡◌ };
+
+impl Snapshot for Pca {
+    ghost saves = { λ self bytes. bytes ≡ specs.saved self };
+    ghost whole = { λ _. ⊤ };
+    ghost loads = { λ bytes self. specs.decoded bytes ≡ Some (self, []) };
+    ghost takes = { λ self width. width ≡ self.components.width };
+    ghost refuses = { λ bytes fault. specs.bytes_fault bytes ≡ fault };
+    ghost keeps = { λ _ rows. rows ≡ false };
+
+    fn keeps_rows(&self) -> bool { false }
+
+    fn input_width(&self) -> usize { self.components.cols() }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = vec![b'R', b'P', b'C', b'1'];
+        put_size(&mut bytes, self.components.cols());
+        put_size(&mut bytes, self.components.rows());
+        floats(&mut bytes, &[self.total]);
+        floats(&mut bytes, &self.means);
+        floats(&mut bytes, &self.variances);
+        floats(&mut bytes, self.components.data());
+        bytes
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        r.expect(&[b'R', b'P', b'C', b'1'])?;
+        let width = r.size()?;
+        let count = r.size()?;
+        let total = r.number()?;
+        let Some(cells) = count.checked_mul(width) else { return Err(Error::InvalidModel); };
+        let Some(sides) = width.checked_add(count) else { return Err(Error::InvalidModel); };
+        let Some(words) = sides.checked_add(cells) else { return Err(Error::InvalidModel); };
+        let Some(size) = words.checked_mul(8) else { return Err(Error::InvalidModel); };
+        if count == 0 || count > width || size != r.left.len() {
+            return Err(Error::InvalidModel);
+        }
+        let means = r.vector(width)?;
+        let variances = r.vector(count)?;
+        let Ok(components) = Matrix::new(count, width, r.vector(cells)?) else {
+            return Err(Error::InvalidModel);
+        };
+        if !r.left.is_empty() { return Err(Error::InvalidModel); }
+        Ok(Pca { means, components, variances, total })
+    }
+}

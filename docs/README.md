@@ -14,6 +14,7 @@
 | Train a forest on named numeric and categorical columns | `MixedPipeline`, `RandomForestClassifier` | [Group machines and save a model](../examples/forest.rt) |
 | Compare forecasts on named columns (main) | `TimePlan`, `mixed::search_time_regressor` | [Forecast daily orders](../examples/forecast.rt) |
 | Cluster unlabelled observations | `KMeans` | [Cluster and score six points](../examples/clusters.rt) |
+| Learn those columns inside each fold (main) | `Projected` | [Forecast from repeating sensors](../examples/projected.rt) |
 | Replace many related columns with a few | `Pca` | [Keep two of four columns](../examples/reduce.rt) |
 | Record how a model was trained (main) | `Manifest`, `sha256` | [Check a rerun](../examples/manifest.rt) |
 | Turn scores into probabilities (main) | `SigmoidCalibration`, `best_cutoff` | [Predict failing machines](../examples/calibration.rt) |
