@@ -1,0 +1,230 @@
+-- Places in an order that names each row once.
+mod Places where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop, at_take, same_or_not
+from Rattle.counting.specs use counting
+from Rattle.neighbor_models.crate.proofs.Keys use at-mem, either-true
+from Rattle.neighbor_models.specs use Below
+from Rattle.neighbor_models.specs.Index use Once, Unseen, also, named, part
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb
+from native.List use Perm-length-eq, drop, get_elem?, length, take
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use
+    eq-or-mem_of_mem-cons, List, Mem, Mem-prop, mem-cons_of_mem, mem-cons_self, Nodup, Nodup-cons, Nodup-nil,
+    not-mem-nil, Perm, [], ◌∷◌
+use std.List.Perm
+use std.Logic.Or
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+-- ---- Each row once
+
+first-or-rest : (x first : ℕ) (rest : List ℕ) → Mem x (first ∷ rest) → (x ≡ first) ⊎ Mem x rest
+first-or-rest x first rest here = elim (same_or_not x first) [
+    | inl same ↦ inl same
+    | inr other ↦ inr (Or.elim Mem-prop (eq-or-mem_of_mem-cons here) (λ is. absurd (other is)) (λ later. later))
+    ]
+
+pub mem-at : (list : List ℕ) (x : ℕ) → Mem x list → (i : ℕ) × (get_elem? list i ≡ Some x)
+mem-at [] x here = absurd (not-mem-nil here)
+mem-at (first ∷ rest) x here = elim (first-or-rest x first rest here) [
+    | inl is ↦ (0, ap Some (sym is))
+    | inr later ↦ let found = mem-at rest x later in (suc found.0, found.1)
+    ]
+
+counting-inside : (row base n : ℕ) → Mem row (counting base n) → (base ≤ row) × (row < base + n)
+counting-inside row base zero here = absurd (not-mem-nil here)
+counting-inside row base (suc n) here = elim (first-or-rest row base (counting (base + 1) n) here) [
+    | inl is ↦ (omega only is, omega only is)
+    | inr later ↦ let it = counting-inside row (base + 1) n later in (omega only it, omega only it)
+    ]
+
+counting-holds : (row base n : ℕ) → base ≤ row → row < base + n → Mem row (counting base n)
+counting-holds row base zero low high = absurd (omega only (low, high))
+counting-holds row base (suc n) low high = elim (same_or_not row base) [
+    | inl is ↦ subst (λ it. Mem it (base ∷ counting (base + 1) n)) (sym is) mem-cons_self
+    | inr other ↦ mem-cons_of_mem base (counting-holds row (base + 1) n (omega only (low, other)) (omega only high))
+    ]
+
+counting-once : (base n : ℕ) → Nodup (counting base n)
+counting-once base zero = Nodup-nil
+counting-once base (suc n) = Nodup-cons.1
+    ((λ here. let it = counting-inside base (base + 1) n here in absurd (omega only it)), counting-once (base + 1) n)
+
+counting-long : (base n : ℕ) → length (counting base n) ≡ n
+counting-long base zero = refl
+counting-long base (suc n) = ap suc (counting-long (base + 1) n)
+
+apart : (list : List ℕ) (i j x : ℕ) → Nodup list → i < j → get_elem? list i ≡ Some x → get_elem? list j ≡ Some x → ⊥
+apart [] i j x _ _ at _ = absurd (grind only at)
+apart (first ∷ rest) i zero x _ never _ _ = absurd (omega only never)
+apart (first ∷ rest) zero (suc j) x once _ at other =
+    let is : first ≡ x = grind only at in
+    (Nodup-cons.0 once).0 (subst (λ it. Mem it rest) (sym is) (at-mem rest j x other))
+apart (first ∷ rest) (suc i) (suc j) x once less at other = apart rest i j x (Nodup-cons.0 once).1 (omega only less) at other
+
+mod _ (rows : ℕ) (order : List ℕ) (each : Perm order (counting 0 rows)) where
+  pub order-long : length order ≡ rows
+  order-long = Perm-length-eq each ∙ counting-long 0 rows
+
+  pub order-below : Below rows order
+  order-below i row at = let it = counting-inside row 0 rows (Perm.subset each row (at-mem order i row at)) in omega only it
+
+  pub order-once : Once order
+  order-once i j row one other =
+      let once = Perm.nodup (Perm.symm each) (counting-once 0 rows) in
+      let cases : (i ≡ j) ⊎ ((i < j) ⊎ (j < i)) = omega in
+      elim cases [
+        | inl same ↦ same
+        | inr (inl less) ↦ absurd (apart order i j row once less one other)
+        | inr (inr more) ↦ absurd (apart order j i row once more other one)
+        ]
+
+  pub order-has : (row : ℕ) → row < rows → (i : ℕ) × (get_elem? order i ≡ Some row)
+  order-has row less = mem-at order row (Perm.subset (Perm.symm each) row (counting-holds row 0 rows omega (omega only less)))
+
+-- ---- Rows in a part of the order
+
+named-yes : (row : ℕ) (list : List ℕ) → named row list ≡ true → (i : ℕ) × (get_elem? list i ≡ Some row)
+named-yes row [] never = absurd (grind only never)
+named-yes row (first ∷ rest) is = elim (either-true (eqb row first) (named row rest) is) [
+    | inl same ↦ let it : row ≡ first = grind only same in (0, ap Some (sym it))
+    | inr later ↦ let found = named-yes row rest later in (suc found.0, found.1)
+    ]
+
+pub or-right : (a b : Bool) → b ≡ true → a || b ≡ true
+or-right true b _ = refl
+or-right false b is = is
+
+or-left : (a b : Bool) → a ≡ true → a || b ≡ true
+or-left a b is = ap (λ it. it || b) is
+
+named-at : (row : ℕ) (list : List ℕ) (i : ℕ) → get_elem? list i ≡ Some row → named row list ≡ true
+named-at row [] i at = absurd (grind only at)
+named-at row (first ∷ rest) zero at = or-left (eqb row first) (named row rest) (let is : first ≡ row = grind only at in grind only is)
+named-at row (first ∷ rest) (suc i) at = or-right (eqb row first) (named row rest) (named-at row rest i at)
+
+pub take-inside : (n i x : ℕ) (list : List ℕ) → get_elem? (take n list) i ≡ Some x → i < n
+take-inside zero i x list at = absurd (grind only at)
+take-inside (suc n) i x [] at = absurd (grind only at)
+take-inside (suc n) zero x (_ ∷ _) at = omega
+take-inside (suc n) (suc i) x (_ ∷ rest) at = let less = take-inside n i x rest at in omega only less
+
+pub at-drop : {A : Type 0} (n i : ℕ) (list : List A) → get_elem? (drop n list) i ≡ get_elem? list (n + i)
+at-drop zero i list = ap (get_elem? list) omega
+at-drop (suc n) i [] = refl
+at-drop (suc n) i (first ∷ rest) = at-drop n i rest ∙ ap (get_elem? (first ∷ rest)) (let is : suc (n + i) ≡ suc n + i = omega in is)
+
+pub part-yes : (order : List ℕ) (a b row : ℕ) → named row (part order a b) ≡ true
+    → (p : ℕ) × (a ≤ p) × (p < b) × (get_elem? order p ≡ Some row)
+part-yes order a b row is =
+    let (i, at) = named-yes row (part order a b) is in
+    let less = take-inside (b - a) i row (drop a order) at in
+    (a + i, omega, omega only less, sym (at-drop a i order) ∙ sym (at_take (drop a order) (b - a) i less) ∙ at)
+
+pub part-at : (order : List ℕ) (a b p row : ℕ) → a ≤ p → p < b → get_elem? order p ≡ Some row → named row (part order a b) ≡ true
+part-at order a b p row low high at =
+    let i = p - a in
+    let less : i < b - a = omega only (low, high) in
+    let is : a + i ≡ p = omega only low in
+    named-at row (part order a b) i (at_take (drop a order) (b - a) i less ∙ at-drop a i order ∙ ap (get_elem? order) is ∙ at)
+
+pub same-truth : (a b : Bool) → (a ≡ true → b ≡ true) → (b ≡ true → a ≡ true) → a ≡ b
+same-truth true b one _ = sym (one refl)
+same-truth false true _ two = two refl
+same-truth false false _ _ = refl
+
+pub part-none : (order : List ℕ) (a b row : ℕ) → b ≤ a → named row (part order a b) ≡ false
+part-none order a b row past = same-truth (named row (part order a b)) false
+    (λ is. let it = part-yes order a b row is in let low = it.1 in let high = it.2 in absurd (omega only (past, low, high)))
+    (λ never. absurd (grind only never))
+
+pub part-join : (order : List ℕ) (a b c row : ℕ) → a ≤ b → b ≤ c
+    → named row (part order a b) || named row (part order b c) ≡ named row (part order a c)
+part-join order a b c row low high = same-truth (named row (part order a b) || named row (part order b c)) (named row (part order a c))
+    (λ is. elim (either-true (named row (part order a b)) (named row (part order b c)) is) [
+      | inl first ↦ let (p, one, two, at) = part-yes order a b row first in
+          part-at order a c p row one (omega only (two, high)) at
+      | inr second ↦ let (p, one, two, at) = part-yes order b c row second in
+          part-at order a c p row (omega only (one, low)) two at
+      ])
+    (λ is. let (p, one, two, at) = part-yes order a c row is in
+      let cases : (p < b) ⊎ (b ≤ p) = omega in
+      elim cases [
+        | inl less ↦ or-left (named row (part order a b)) (named row (part order b c)) (part-at order a b p row one less at)
+        | inr more ↦ or-right (named row (part order a b)) (named row (part order b c)) (part-at order b c p row more two at)
+        ])
+
+pub part-one : (order : List ℕ) (p now row : ℕ) → get_elem? order p ≡ Some now
+    → named row (now ∷ []) ≡ named row (part order p (p + 1))
+part-one order p now row at = same-truth (named row (now ∷ [])) (named row (part order p (p + 1)))
+    (λ is. let same : row ≡ now = grind only is in
+      part-at order p (p + 1) p row omega omega (at ∙ ap Some (sym same)))
+    (λ is. let (q, one, two, other) = part-yes order p (p + 1) row is in
+      let same : q ≡ p = omega only (one, two) in
+      let found : Some now ≡ Some row = sym at ∙ sym (ap (get_elem? order) same) ∙ other in
+      let it : now ≡ row = grind only found in grind only it)
+
+either-both : (a b c : Bool) → (a || b) || c ≡ a || (b || c)
+either-both true _ _ = refl
+either-both false _ _ = refl
+
+-- Seeing one part and then the next is seeing both.
+pub also-join : (seen : ℕ → Bool) (order : List ℕ) (a b c row : ℕ) → a ≤ b → b ≤ c
+    → also (also seen (part order a b)) (part order b c) row ≡ also seen (part order a c) row
+also-join seen order a b c row low high =
+    either-both (seen row) (named row (part order a b)) (named row (part order b c))
+      ∙ ap (λ it. seen row || it) (part-join order a b c row low high)
+
+pub also-next : (seen : ℕ → Bool) (order : List ℕ) (a p now row : ℕ) → a ≤ p → get_elem? order p ≡ Some now
+    → also (also seen (part order a p)) (now ∷ []) row ≡ also seen (part order a (p + 1)) row
+also-next seen order a p now row low at =
+    ap (λ it. (seen row || named row (part order a p)) || it) (part-one order p now row at)
+      ∙ also-join seen order a p (p + 1) row low omega
+
+or-none : (a b : Bool) → b ≡ false → a ≡ a || b
+or-none true b _ = refl
+or-none false b is = sym is
+
+pub also-none : (seen : ℕ → Bool) (order : List ℕ) (a b row : ℕ) → b ≤ a → seen row ≡ also seen (part order a b) row
+also-none seen order a b row past = or-none (seen row) (named row (part order a b)) (part-none order a b row past)
+
+-- A row that was seen changes nothing.
+pub also-old : (seen : ℕ → Bool) (now row : ℕ) → seen now ≡ true → seen row ≡ also seen (now ∷ []) row
+also-old seen now row old = same-truth (seen row) (also seen (now ∷ []) row)
+    (or-left (seen row) (named row (now ∷ [])))
+    (λ is. elim (either-true (seen row) (named row (now ∷ [])) is) [
+      | inl it ↦ it
+      | inr new ↦ let same : row ≡ now = grind only new in ap seen same ∙ old
+      ])
+
+-- ---- Moving rows about
+
+pub below-moved : (rows : ℕ) (new old : List ℕ) → Perm new old → Below rows old → Below rows new
+below-moved rows new old moved below i row at =
+    let (j, other) = mem-at old row (Perm.subset moved row (at-mem new i row at)) in below j row other
+
+pub at-taken : {A : Type 0} (n i : ℕ) (list : List A) (x : A) → get_elem? (take n list) i ≡ Some x → get_elem? list i ≡ Some x
+at-taken zero i list x at = absurd (grind only at)
+at-taken (suc n) i [] x at = absurd (grind only at)
+at-taken (suc n) zero (_ ∷ _) x at = at
+at-taken (suc n) (suc i) (_ ∷ rest) x at = at-taken n i rest x at
+
+-- ---- Which rows are new
+
+pub part-not : (order : List ℕ) → Once order → (a b p row : ℕ) → get_elem? order p ≡ Some row → (p < a) ⊎ (b ≤ p)
+    → named row (part order a b) ≡ false
+part-not order once a b p row at outside = same-truth (named row (part order a b)) false
+    (λ is. let (q, one, two, other) = part-yes order a b row is in
+      let same = once q p row other at in absurd (omega only (one, two, same, outside)))
+    (λ never. absurd (grind only never))
+
+-- After a first part and all places below `done`.
+pub unseen-after : (order : List ℕ) → Once order → (done end from to : ℕ)
+    → Unseen order (also (also (λ row. false) (part order from to)) (part order 0 done)) done end from to
+unseen-after order once done end from to p row low high at =
+    ( (λ outside. let one = part-not order once from to p row at outside in
+        let two = part-not order once 0 done p row at (inr low) in
+        ap (λ it. it || named row (part order 0 done)) one ∙ two)
+    , (λ one two. or-left (named row (part order from to)) (named row (part order 0 done)) (part-at order from to p row one two at)) )

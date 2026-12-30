@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- [Search neighbors with an index](API.md#search-with-an-index). `indexed()`
+  on a fitted search, classifier or regressor gives the same results without
+  reading every row. It's about 100 times faster at two columns and doesn't
+  help from about twelve.
 - [Boost trees on the log loss](API.md#boosting-for-two-classes) of two
   classes, and stop early. `EarlyStopping` watches some of the training rows,
   so held-out rows never decide when to stop. Boosted trees save, load and

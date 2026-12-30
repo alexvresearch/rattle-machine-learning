@@ -1,0 +1,323 @@
+-- A row that is farther along every column is never at a smaller distance,
+-- also after rounding.
+mod Order where
+use Rattle.numeric.specs as numbers
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.neighbor_models.crate.proofs.Ranks use Plain, bits-mono, sized as plain
+from Rattle.neighbor_models.specs use tiny
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleIeee.Arithmetic use add, unlike, mul, root_below, root_twice, sqrt, sub
+from RattleIeee.Bits use to_bits
+from RattleIeee.Compare use le
+from RattleIeee.Float use Float, binary64, canonicalize, down, fin, inf, is_nan, nan, neg, up, with_sign
+from RattleIeee.Round use round, size
+from RattleIntegers.Integer use ℤ
+from RattleSep.Proofs.Ieee.Chain use credit, debit, le_in, le_out
+from RattleSep.Proofs.Ieee.Class use NotNan, is_infinite, is_zero
+from RattleSep.Proofs.Ieee.Digits use size-lt
+from RattleSep.Proofs.Ieee.Fits use down_pos, up_pos
+from RattleSep.Proofs.Ieee.Monotone use mul_mono
+from RattleSep.Proofs.Ieee.Nan use is_nan-round, is_nan-sub
+from RattleSep.Proofs.Ieee.Nearest use div_mono
+from RattleSep.Proofs.Ieee.Numbers use pow-add, pow_mono, pow_pos
+from RattleSep.Proofs.Ieee.Order use round_mono
+from RattleSep.Proofs.Ieee.Signs use IsSize, abs, abs-mul, abs_size, huge, sized, with_sign-round
+from RattleTriples.Tests use T
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, ltb
+from native.Nat use le_of_mul-le-mul_right, mul-le-mul, mul-le-mul_right, mul-pos
+from std.List use List, [], ◌∷◌
+from std.Bool use Bool, cond, false, not, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub decide : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+decide true = inl refl
+decide false = inr refl
+
+number-round : (s : Bool) (a c : ℕ) → NotNan (round binary64 s a c)
+number-round s a c = rw (is_nan-round binary64 s a c) tt
+
+top : (x : Float) → NotNan x → T (le x (inf false))
+top _ number = grind_qf
+
+-- ---- Square roots
+
+-- r is the whole part of the root of n.
+abbrev Root : ℕ → ℕ → Type 0
+Root r n = (r * r ≤ n) × (n < (r + 1) * (r + 1))
+
+root-of : (k n : ℕ) → n < 4 ^ k → Root (root_below k n) n
+root-of zero n small = (omega, omega only small)
+root-of (suc k) n small =
+    let s = root_below k (n / 4) in
+    let (low, high) = root-of k (n / 4) (omega only small) in
+    elim (decide (leb ((2 * s + 1) * (2 * s + 1)) n)) [
+      | inl more ↦
+          subst (λ it. Root it n) (sym (ap (λ b. cond b (2 * s + 1) (2 * s)) more))
+            (let up : (2 * s + 1) * (2 * s + 1) ≤ n = grind only more in up, omega only high)
+      | inr less ↦
+          subst (λ it. Root it n) (sym (ap (λ b. cond b (2 * s + 1) (2 * s)) less))
+            (omega only low, let under : n < (2 * s + 1) * (2 * s + 1) = grind only less in under)
+      ]
+
+root-is : (n : ℕ) → Root (root_below (size n) n) n
+root-is n =
+    let wide : 2 ^ size n ≤ 4 ^ size n = grow (size n) in
+    root-of (size n) n (omega only (size-lt n, wide))
+  where
+    grow : (k : ℕ) → 2 ^ k ≤ 4 ^ k
+    grow zero = omega
+    grow (suc k) = let less = grow k in omega only less
+
+root-mono : (r s n m : ℕ) → Root r n → Root s m → n ≤ m → r ≤ s
+root-mono r s n m one two ordered =
+    let cases : (r ≤ s) ⊎ (s + 1 ≤ r) = omega in
+    elim cases [
+      | inl fine ↦ fine
+      | inr past ↦ let square = mul-le-mul past past in absurd (omega only (square, one.0, two.1, ordered))
+      ]
+
+twice-mono : (n m : ℕ) → n ≤ m → root_twice n ≤ root_twice m
+twice-mono n m ordered =
+    let r = root_below (size n) n in
+    let s = root_below (size m) m in
+    let one = root-is n in
+    let two = root-is m in
+    let whole = root-mono r s n m one two ordered in
+    let cases : (r < s) ⊎ (r ≡ s) = omega only whole in
+    elim (decide (eqb (r * r) n)) [
+      | inl a ↦ elim (decide (eqb (s * s) m)) [
+          | inl b ↦ (rw (a, b) (omega only whole))
+          | inr b ↦ (rw (a, b) (omega only whole))
+          ]
+      | inr a ↦ elim (decide (eqb (s * s) m)) [
+          | inl b ↦ elim cases [
+              | inl less ↦ rw (a, b) (omega only less)
+              | inr same ↦
+                  let off = (eqb-eq-false_iff (r * r) n).0 a in
+                  let on = (eqb-eq-true_iff (s * s) m).0 b in
+                  let square : r * r ≡ s * s = ap (λ it. it * it) same in
+                  let low = one.0 in absurd (off (omega only (on, square, low, ordered)))
+              ]
+          | inr b ↦ (rw (a, b) (omega only whole))
+          ]
+      ]
+
+pub sqrt-mono : (x y : Float) → IsSize x → IsSize y → T (le x y) → T (le (sqrt binary64 x) (sqrt binary64 y))
+sqrt-mono _ _ (sized zero e) (sized zero d) _ = tt
+sqrt-mono _ _ (sized zero e) (sized (suc n) d) _ =
+    round_mono binary64 0 1 (root_twice (suc n * up d * 2 ^ 4542 / down d)) (2 ^ 2272) omega (pow_pos 2272) omega
+sqrt-mono _ _ (sized (suc m) e) (sized zero d) ordered =
+    let above = mul-pos (mul-pos {m = suc m} omega (up_pos e)) (down_pos d) in
+    let under = le_out false (suc m) e false zero d ordered in absurd (omega only (above, under))
+sqrt-mono _ _ (sized (suc m) e) (sized (suc n) d) ordered =
+    let crossed : suc m * up e * down d ≤ suc n * up d * down e = omega only (le_out false (suc m) e false (suc n) d ordered) in
+    let wide = mul-le-mul_right (2 ^ 4542) crossed in
+    let inner = twice-mono _ _ (div_mono (suc m * up e * 2 ^ 4542) (down e) (suc n * up d * 2 ^ 4542) (down d) (down_pos e) (down_pos d)
+          (omega only wide)) in
+    round_mono binary64 _ (2 ^ 2272) _ (2 ^ 2272) (pow_pos 2272) (pow_pos 2272) (mul-le-mul_right (2 ^ 2272) inner)
+sqrt-mono _ _ huge huge _ = tt
+sqrt-mono _ _ huge (sized _ _) never = absurd never
+sqrt-mono _ _ (sized zero _) huge _ = tt
+sqrt-mono _ _ (sized (suc m) e) huge _ = top _ (number-round false (root_twice (suc m * up e * 2 ^ 4542 / down e)) (2 ^ 2272))
+
+-- ---- Sums
+
+pub add-mono : (x x' y y' : Float) → IsSize x → IsSize x' → IsSize y → IsSize y' → T (le x x') → T (le y y')
+    → T (le (add binary64 x y) (add binary64 x' y'))
+add-mono _ _ _ _ (sized m e) (sized m' e') (sized n d) (sized n' d') one two =
+    let first = mul-le-mul_right (down d * down d') (le_out false m e false m' e' one) in
+    let second = mul-le-mul_right (down e * down e') (le_out false n d false n' d' two) in
+    round_mono binary64 _ _ _ _ (mul-pos (down_pos e) (down_pos d)) (mul-pos (down_pos e') (down_pos d'))
+      (omega only (first, second))
+add-mono _ _ _ _ huge (sized _ _) _ _ never _ = absurd never
+add-mono _ _ _ _ _ _ huge (sized _ _) _ never = absurd never
+add-mono _ _ _ _ (sized m e) huge (sized n d) (sized _ _) _ _ = top _ (number-round false (m * up e * down d + n * up d * down e) (down e * down d))
+add-mono _ _ _ _ (sized m e) (sized _ _) (sized n d) huge _ _ = top _ (number-round false (m * up e * down d + n * up d * down e) (down e * down d))
+add-mono _ _ _ _ (sized m e) huge (sized n d) huge _ _ = top _ (number-round false (m * up e * down d + n * up d * down e) (down e * down d))
+add-mono _ _ _ _ huge huge (sized _ _) (sized _ _) _ _ = tt
+add-mono _ _ _ _ huge huge (sized _ _) huge _ _ = tt
+add-mono _ _ _ _ huge huge huge huge _ _ = tt
+add-mono _ _ _ _ (sized _ _) (sized _ _) huge huge _ _ = tt
+add-mono _ _ _ _ (sized _ _) huge huge huge _ _ = tt
+
+-- ---- Gaps
+
+-- v is how far apart two signed numbers are.
+abbrev Apart : (credits debits v : ℕ) → Type 0
+Apart left right v = (left + v ≡ right) ⊎ (right + v ≡ left)
+
+abbrev left-of : Bool → ℕ → ℤ → Bool → ℕ → ℤ → ℕ
+left-of s m e t n d = credit s (m * up e) * down d + debit t (n * up d) * down e
+
+abbrev right-of : Bool → ℕ → ℤ → Bool → ℕ → ℤ → ℕ
+right-of s m e t n d = credit t (n * up d) * down e + debit s (m * up e) * down d
+
+-- The size of a difference is that gap, rounded once.
+gap-is : (s : Bool) (m : ℕ) (e : ℤ) (t : Bool) (n : ℕ) (d : ℤ)
+    → (v : ℕ) × Apart (left-of s m e t n d) (right-of s m e t n d) v
+      × (abs (sub binary64 (fin s m e) (fin t n d)) ≡ round binary64 false v (down e * down d))
+gap-is s m e t n d = elim (decide (ltb (m * up e * down d) (n * up d * down e))) [
+    | inl less ↦ under s t less
+    | inr more ↦ above s t more
+    ]
+  where
+    a : ℕ
+    a = m * up e * down d
+    b : ℕ
+    b = n * up d * down e
+    Goal : Bool → Bool → Type 0
+    Goal s t = (v : ℕ) × Apart (left-of s m e t n d) (right-of s m e t n d) v
+      × (abs (sub binary64 (fin s m e) (fin t n d)) ≡ round binary64 false v (down e * down d))
+    under : (s t : Bool) → ltb (m * up e * down d) (n * up d * down e) ≡ true → Goal s t
+    under false true less = (m * up e * down d + n * up d * down e, inr omega, with_sign-round false binary64 false (m * up e * down d + n * up d * down e) (down e * down d))
+    under true false less = (m * up e * down d + n * up d * down e, inl omega, with_sign-round false binary64 true (m * up e * down d + n * up d * down e) (down e * down d))
+    under false false less = (n * up d * down e - m * up e * down d, inl (let it : m * up e * down d < n * up d * down e = grind only less in omega only it)
+      , rw less (with_sign-round false binary64 true (n * up d * down e - m * up e * down d) (down e * down d)))
+    under true true less = (n * up d * down e - m * up e * down d, inr (let it : m * up e * down d < n * up d * down e = grind only less in omega only it)
+      , rw less (with_sign-round false binary64 false (n * up d * down e - m * up e * down d) (down e * down d)))
+    above : (s t : Bool) → ltb (m * up e * down d) (n * up d * down e) ≡ false → Goal s t
+    above false true more = (m * up e * down d + n * up d * down e, inr omega, with_sign-round false binary64 false (m * up e * down d + n * up d * down e) (down e * down d))
+    above true false more = (m * up e * down d + n * up d * down e, inl omega, with_sign-round false binary64 true (m * up e * down d + n * up d * down e) (down e * down d))
+    above false false more = (m * up e * down d - n * up d * down e, inr (let over : n * up d * down e ≤ m * up e * down d = grind only more in omega only over)
+      , rw more (with_sign-round false binary64 _ (m * up e * down d - n * up d * down e) (down e * down d)))
+    above true true more = (m * up e * down d - n * up d * down e, inl (let over : n * up d * down e ≤ m * up e * down d = grind only more in omega only over)
+      , rw more (with_sign-round false binary64 _ (m * up e * down d - n * up d * down e) (down e * down d)))
+
+-- c is between q and b.
+abbrev pub Between : Float → Float → Float → Type 0
+Between q c b = (T (le q c) × T (le c b)) ⊎ (T (le b c) × T (le c q))
+
+pub gap-mono : (s : Bool) (m : ℕ) (e : ℤ) (t : Bool) (n : ℕ) (d : ℤ) (u : Bool) (k : ℕ) (g : ℤ)
+    → Between (fin s m e) (fin t n d) (fin u k g)
+    → T (le (abs (sub binary64 (fin s m e) (fin t n d))) (abs (sub binary64 (fin s m e) (fin u k g))))
+gap-mono s m e t n d u k g way =
+    let (v, one, one-is) = gap-is s m e t n d in
+    let (w, two, two-is) = gap-is s m e u k g in
+    let less : v * (down e * down g) ≤ w * (down e * down d) = elim way [
+      | inl it ↦
+          let first = mul-le-mul_right (down g * down e) (le_out s m e t n d it.0) in
+          let second = mul-le-mul_right (down e * down e) (le_out t n d u k g it.1) in
+          chained v w one two (inl (first, second))
+      | inr it ↦
+          let first = mul-le-mul_right (down g * down e) (le_out t n d s m e it.1) in
+          let second = mul-le-mul_right (down e * down e) (le_out u k g t n d it.0) in
+          chained v w one two (inr (first, second))
+      ] in
+    rw (one-is, two-is) (round_mono binary64 v (down e * down d) w (down e * down g)
+      (mul-pos (down_pos e) (down_pos d)) (mul-pos (down_pos e) (down_pos g)) less)
+  where
+    widened : (l r v x : ℕ) → Apart l r v → Apart (l * x) (r * x) (v * x)
+    widened l r v x (inl is) = inl (omega only (ap (◌* x) is))
+    widened l r v x (inr is) = inr (omega only (ap (◌* x) is))
+    chained : (v w : ℕ) → Apart (left-of s m e t n d) (right-of s m e t n d) v → Apart (left-of s m e u k g) (right-of s m e u k g) w
+        → ((left-of s m e t n d * (down g * down e) ≤ right-of s m e t n d * (down g * down e))
+            × (left-of t n d u k g * (down e * down e) ≤ right-of t n d u k g * (down e * down e)))
+          ⊎ ((left-of t n d s m e * (down g * down e) ≤ right-of t n d s m e * (down g * down e))
+            × (left-of u k g t n d * (down e * down e) ≤ right-of u k g t n d * (down e * down e)))
+        → v * (down e * down g) ≤ w * (down e * down d)
+    chained v w one two way =
+        let one-wide : Apart (left-of s m e t n d * (down e * down g)) (right-of s m e t n d * (down e * down g)) (v * (down e * down g)) =
+          widened _ _ v (down e * down g) one in
+        let two-wide : Apart (left-of s m e u k g * (down e * down d)) (right-of s m e u k g * (down e * down d)) (w * (down e * down d)) =
+          widened _ _ w (down e * down d) two in
+        omega only (one-wide, two-wide, way)
+
+-- ---- Squares
+
+pub round-size : (a c : ℕ) → IsSize (round binary64 false a c)
+round-size a c = subst IsSize (with_sign-round false binary64 false a c) (abs_size (round binary64 false a c) (number-round false a c))
+
+square-is : (x : Float) → NotNan x → mul binary64 x x ≡ mul binary64 (abs x) (abs x)
+square-is (fin false _ _) _ = refl
+square-is (fin true _ _) _ = refl
+square-is (inf false) _ = refl
+square-is (inf true) _ = refl
+square-is (nan _ _ _) never = absurd never
+
+pub square-size : (x : Float) → NotNan x → IsSize (mul binary64 x x)
+square-size (fin false m e) _ = round-size (m * up e * (m * up e)) (down e * down e)
+square-size (fin true m e) _ = round-size (m * up e * (m * up e)) (down e * down e)
+square-size (inf false) _ = huge
+square-size (inf true) _ = huge
+square-size (nan _ _ _) never = absurd never
+
+size-number : (x : Float) → IsSize x → NotNan x
+size-number _ (sized _ _) = tt
+size-number _ huge = tt
+
+pub square-mono : (x y : Float) → NotNan x → NotNan y → T (le (abs x) (abs y)) → T (le (mul binary64 x x) (mul binary64 y y))
+square-mono x y one two ordered =
+    rw (square-is x one, square-is y two) (mul_mono binary64 (abs_size x one) (abs_size y two) (abs_size x one) (abs_size y two)
+      ordered ordered
+      (subst NotNan (square-is x one) (size-number _ (square-size x one)))
+      (subst NotNan (square-is y two) (size-number _ (square-size y two))))
+
+pub add-size : (x y : Float) → IsSize x → IsSize y → IsSize (add binary64 x y)
+add-size _ _ (sized m e) (sized n d) = round-size (m * up e * down d + n * up d * down e) (down e * down d)
+add-size _ _ (sized _ _) huge = huge
+add-size _ _ huge (sized _ _) = huge
+add-size _ _ huge huge = huge
+
+sub-number : (s : Bool) (m : ℕ) (e : ℤ) (t : Bool) (n : ℕ) (d : ℤ) → NotNan (sub binary64 (fin s m e) (fin t n d))
+unfolding is_infinite
+sub-number s m e t n d = rw (is_nan-sub binary64 (fin s m e) (fin t n d)) tt
+
+pub size-trans : (x y z : Float) → IsSize x → IsSize y → IsSize z → T (le x y) → T (le y z) → T (le x z)
+size-trans _ _ _ (sized m e) (sized n d) (sized k g) one two =
+    let first = mul-le-mul_right (down g) (le_out false m e false n d one) in
+    let second = mul-le-mul_right (down e) (le_out false n d false k g two) in
+    le_in false m e false k g (le_of_mul-le-mul_right (omega only (first, second)) (down_pos d))
+size-trans _ _ _ (sized _ _) _ huge _ _ = tt
+size-trans _ _ _ huge huge huge _ _ = tt
+size-trans _ _ _ huge (sized _ _) _ never _ = absurd never
+size-trans _ _ _ _ huge (sized _ _) _ never = absurd never
+
+-- ---- Rows
+
+abbrev pub Finite : Float → Type 0
+Finite x = is_finite x ≡ true
+
+-- Each cell of `c` is between those of `q` and `b`.
+abbrev pub Toward : List Float → List Float → List Float → Type 0
+Toward [] c b = Unit
+Toward (_ ∷ _) [] b = ⊥
+Toward (_ ∷ _) (_ ∷ _) [] = ⊥
+Toward (q ∷ row) (c ∷ corner) (b ∷ other) = (Finite q × Finite c × Finite b × Between q c b) × Toward row corner other
+
+pub term-mono : (q c b : Float) → Finite q → Finite c → Finite b → Between q c b
+    → T (le (abs (sub binary64 (numbers.number q) (numbers.number c))) (abs (sub binary64 (numbers.number q) (numbers.number b))))
+      × NotNan (sub binary64 (numbers.number q) (numbers.number c)) × NotNan (sub binary64 (numbers.number q) (numbers.number b))
+term-mono (fin s m e) (fin t n d) (fin u k g) _ _ _ way = (gap-mono s m e t n d u k g way, sub-number s m e t n d, sub-number s m e u k g)
+term-mono (nan _ _ _) _ _ never _ _ _ = absurd (grind only never)
+term-mono (inf _) _ _ never _ _ _ = absurd (grind only never)
+term-mono _ (nan _ _ _) _ _ never _ _ = absurd (grind only never)
+term-mono _ (inf _) _ _ never _ _ = absurd (grind only never)
+term-mono _ _ (nan _ _ _) _ _ never _ = absurd (grind only never)
+term-mono _ _ (inf _) _ _ never _ = absurd (grind only never)
+
+pub gap-number : (q c : Float) → Finite q → Finite c → NotNan (sub binary64 (numbers.number q) (numbers.number c))
+gap-number (fin s m e) (fin t n d) _ _ = sub-number s m e t n d
+gap-number (nan _ _ _) _ never _ = absurd (grind only never)
+gap-number (inf _) _ never _ = absurd (grind only never)
+gap-number (fin _ _ _) (nan _ _ _) _ never = absurd (grind only never)
+gap-number (fin _ _ _) (inf _) _ never = absurd (grind only never)
+
+pub squares-mono : (q c b : List Float) (t u : Float) → IsSize t → IsSize u → T (le t u) → Toward q c b
+    → IsSize (numbers.squares t q c) × IsSize (numbers.squares u q b) × T (le (numbers.squares t q c) (numbers.squares u q b))
+squares-mono [] c b t u one two ordered way = (one, two, ordered)
+squares-mono (_ ∷ _) [] b t u _ _ _ never = absurd never
+squares-mono (_ ∷ _) (_ ∷ _) [] t u _ _ _ never = absurd never
+squares-mono (q ∷ row) (c ∷ corner) (b ∷ other) t u one two ordered (cell, rest) =
+    let (less, first, second) = term-mono q c b cell.0 cell.1 cell.2 cell.3 in
+    let x = sub binary64 (numbers.number q) (numbers.number c) in
+    let y = sub binary64 (numbers.number q) (numbers.number b) in
+    squares-mono row corner other _ _ (add-size t (mul binary64 x x) one (square-size x first)) (add-size u (mul binary64 y y) two (square-size y second))
+      (add-mono t u (mul binary64 x x) (mul binary64 y y) one two (square-size x first) (square-size y second) ordered
+        (square-mono x y first second less)) rest
+
+-- What a smaller size has as its bits is no more.
+pub bits-upto : (x y : Float) → Plain x → Plain y → T (le x y) → to_bits binary64 x ≤ to_bits binary64 y
+bits-upto _ _ (plain m e) (plain n d) ordered =
+    let under = le_out false m e false n d ordered in
+    bits-mono m n e d (grind only under)

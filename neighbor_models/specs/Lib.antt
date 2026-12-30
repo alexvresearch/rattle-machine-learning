@@ -1,4 +1,5 @@
 pub mod Again
+pub mod Index
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
 use Prim.Native.Nat as nat
 from Rattle.core.specs.Numbers.F64 use abs, from_bits, sqrt, to_bits
@@ -22,7 +23,7 @@ from RattleIntegers.Integer use negsuc, pos
 from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌
-from std.List use List, Mem, Nodup, [], ◌∷◌, ◌++◌
+from std.List use List, Mem, Nodup, Perm, map, [], ◌∷◌, ◌++◌
 from std.Logic use ◌↔◌, ◌⊎◌
 from std.Path use ◌≡◌
 
@@ -86,6 +87,9 @@ pub record Nearest (k count : ℕ) (far : ℕ → Float) (hits : List Neighbor) 
 
 -- ---- The heap of keys, where a key is a distance's bits and its row
 
+abbrev pub Below : ℕ → List ℕ → Type 0
+Below limit rows = (i row : ℕ) → get_elem? rows i ≡ Some row → row < limit
+
 abbrev pub Rows : ℕ → List Neighbor → Type 0
 Rows limit hits = (i : ℕ) (hit : Neighbor) → get_elem? hits i ≡ Some hit → hit.index < limit
 
@@ -107,6 +111,17 @@ pub record Kept (k count : ℕ) (far : ℕ → Float) (keys : List (ℕ × ℕ))
   pub rest : (row : ℕ) → row < count → is_finite (far row) ≡ true
       → Mem (key_of far row) keys
         ⊎ ((length keys ≡ k) × ((key : ℕ × ℕ) → Mem key keys → Before key (key_of far row)))
+
+-- At most, in the order of keys.
+abbrev pub Upto : ℕ × ℕ → ℕ × ℕ → Type 0
+Upto a b = (a.0 < b.0) ⊎ ((a.0 ≡ b.0) × (a.1 ≤ b.1))
+
+-- The hits are the rows behind these keys, in the order of the keys.
+abbrev pub Listed : List (ℕ × ℕ) → List Neighbor → Type 0
+Listed heap hits =
+    (keys : List (ℕ × ℕ)) × Perm heap keys
+      × ((i j : ℕ) (a b : ℕ × ℕ) → i < j → get_elem? keys i ≡ Some a → get_elem? keys j ≡ Some b → Upto a b)
+      × (hits ≡ map hit_of keys)
 
 -- ---- Predictions from the nearest rows
 
@@ -317,3 +332,13 @@ Regression self x values =
       × Nearest self.search.k self.search.train.height
           (away (row_of x.width x.values i) self.search.train.width self.search.train.values) hits
       × (number (numeric.item values i) ≡ number (blended self.weights self.targets hits (length hits)).0)
+
+-- Each row gets the first class with the largest summed weight of its nearest rows.
+abbrev pub Chosen : KNeighborsClassifierModel → Matrix → List ℕ → Type 0
+Chosen self x labels =
+    (i : ℕ) → i < x.height → (hits : List Neighbor) × (best : ℕ)
+      × Nearest self.search.k self.search.train.height
+          (away (row_of x.width x.values i) self.search.train.width self.search.train.values) hits
+      × (best < length self.classes)
+      × numeric.First numeric.smaller (votes self.weights self.targets hits) (length self.classes) best
+      × (get_elem? self.classes best ≡ Some (get_or labels i 0))

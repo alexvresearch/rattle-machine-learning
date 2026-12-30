@@ -487,7 +487,8 @@ travel times from the two nearest deliveries. Each
 own snapshot. A search file supplies row indices and distances, while
 a regression file includes the durations needed to estimate minutes.
 
-**Neighbor snapshots include the training rows.** Supervised neighbor
+**Neighbor snapshots include the training rows** and no
+[index](../API.md#search-with-an-index). Supervised neighbor
 models also retain their targets. Mixed models store category strings.
 Apply the same access controls to these files as to the underlying data.
 

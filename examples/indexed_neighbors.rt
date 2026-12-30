@@ -1,0 +1,45 @@
+// Estimate how long a taxi trip takes from the most similar past trips. With
+// two or three columns, an index finds those trips without reading them all.
+use learning::{Matrix, Regressor, RegressorModel};
+use learning::neighbors::{KNeighborsRegressor, KNeighborsRegressorModel};
+use learning::persistence::Snapshot;
+use std::time::Instant;
+
+// Made-up trips: kilometers driven and hour of the day.
+fn trips(n: usize, start: usize) -> (Matrix, Vec<f64>) {
+    let mut cells = Vec::new();
+    let mut minutes = Vec::new();
+    for i in start..start + n {
+        let km = 1.0 + ((i * 7919) % 2903) as f64 / 100.0;
+        let hour = ((i * 104729) % 1439) as f64 / 60.0;
+        let rush = if (hour > 7.0 && hour < 10.0) || (hour > 16.0 && hour < 19.0) { 1.8 } else { 1.0 };
+        cells.extend_from_slice(&[km, hour]);
+        minutes.push(4.0 + 1.7 * km * rush + ((i * 31) % 11) as f64 / 5.0);
+    }
+    (Matrix::new(n, 2, cells).unwrap(), minutes)
+}
+
+fn main() {
+    let (past, minutes) = trips(40_000, 0);
+    let (today, taken) = trips(500, 40_000);
+
+    let model = KNeighborsRegressor::new(5).fit(&past, &minutes).unwrap();
+    let clock = Instant::now();
+    let plain = model.predict(&today).unwrap();
+    let scanned = clock.elapsed().as_secs_f64() * 1e3;
+
+    // The file holds the rows and no index. Build one after loading.
+    let bytes = model.to_bytes();
+    let clock = Instant::now();
+    let indexed = KNeighborsRegressorModel::from_bytes(&bytes).unwrap().indexed();
+    let built = clock.elapsed().as_secs_f64() * 1e3;
+    let clock = Instant::now();
+    let fast = indexed.predict(&today).unwrap();
+    let searched = clock.elapsed().as_secs_f64() * 1e3;
+    assert_eq!(fast, plain);
+
+    let mut error = 0.0;
+    for i in 0..taken.len() { error += (fast[i] - taken[i]).abs(); }
+    println!("500 trips, {:.2} minutes off on average", error / taken.len() as f64);
+    println!("reading every row {scanned:.1} ms, with the index {searched:.1} ms (load and build {built:.1} ms)");
+}

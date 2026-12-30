@@ -3,7 +3,11 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
+mod index;
 mod saved;
+
+pub use index::{IndexedClassifier, IndexedNeighbors, IndexedRegressor};
+use index::Index;
 
 use numeric::plain;
 use std::collections::BinaryHeap;
@@ -18,10 +22,11 @@ ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
 ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
 ghost { from RattleIeee.Arithmetic use div };
 ghost { from RattleIeee.Float use Float, binary64 };
-ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some, ⊤ };
 ghost { from native.List use get_elem?, get_or, length };
-ghost { from std.Bool use true };
-ghost { from std.List use List };
+ghost { use Rattle.neighbor_models.specs.Index as boxes };
+ghost { from std.Bool use Bool, false, true };
+ghost { from std.List use List, [], ◌∷◌ };
 ghost { from Rattle.neighbor_models.types use Neighbor };
 ghost { from std.Path use ◌≡◌ };
 
@@ -56,6 +61,10 @@ fn offer(heap: &mut BinaryHeap<(u64, usize)>, k: usize, key: (u64, usize))
     ensures kept {
         (count : ℕ) (far : ℕ → Float) → 0 < k → is_finite (far count) ≡ true → key ≡ specs.key_of far count
           → specs.Kept k count far heap.old → specs.Kept k (count + 1) far heap.new
+    }
+    ensures found {
+        (seen : ℕ → Bool) (row : ℕ) (far : ℕ → Float) → 0 < k → is_finite (far row) ≡ true → key ≡ specs.key_of far row
+          → seen row ≡ false → boxes.Found k seen far heap.old → boxes.Found k (boxes.also seen [ row ]) far heap.new
     }
 {
     if heap.len() == k {
@@ -97,15 +106,45 @@ impl NearestNeighbors {
                   (specs.away (specs.row_of x.now.width x.now.values i) self.now.train.width self.now.train.values) hits
         }
         ensures told { elim result [ Err error ↦ specs.query_fault self.now x.now ≡ Some error | Ok _ ↦ specs.query_fault self.now x.now ≡ None ] }
+    { self.rows_near(None, x) }
+
+    pub(crate) fn rows_near(&self, index: Option<&Index>, x: &Matrix) -> Result<Vec<Vec<Neighbor>>, Error>
+        requires built { elim index [ None ↦ ⊤ | Some it ↦ boxes.Indexes self.now.train it.now ] }
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures nearest {
+            (it : _) → result ≡ Ok it → (i : ℕ) (hits : _) → get_elem? it i ≡ Some hits
+              → specs.Nearest self.now.k self.now.train.height
+                  (specs.away (specs.row_of x.now.width x.now.values i) self.now.train.width self.now.train.values) hits
+        }
+        ensures told { elim result [ Err error ↦ specs.query_fault self.now x.now ≡ Some error | Ok _ ↦ specs.query_fault self.now x.now ≡ None ] }
     {
         x.check_width(self.train.cols())?;
         let mut out = Vec::with_capacity(x.rows());
         let mut i = 0usize;
         while i < x.rows() {
-            out.push(self.nearest(x.row(i))?);
+            out.push(self.find(index, x.row(i))?);
             i += 1;
         }
         Ok(out)
+    }
+
+    /// Through the index when there is one.
+    #[inline]
+    fn find(&self, index: Option<&Index>, row: &[f64]) -> Result<Vec<Neighbor>, Error>
+        requires wide { length row.now ≡ self.now.train.width }
+        requires built { elim index [ None ↦ ⊤ | Some it ↦ boxes.Indexes self.now.train it.now ] }
+        ensures nearest {
+            (it : _) → result ≡ Ok it
+              → specs.Nearest self.now.k self.now.train.height (specs.away row.now self.now.train.width self.now.train.values) it
+        }
+        ensures some { (it : _) → result ≡ Ok it → 0 < length it }
+        ensures inside { (it : _) → result ≡ Ok it → specs.Rows self.now.train.height it }
+        ensures told { elim result [ Err error ↦ specs.nearest_fault self.now row.now ≡ Some error | Ok _ ↦ specs.nearest_fault self.now row.now ≡ None ] }
+    {
+        match index {
+            Some(index) => index.nearest(self, row),
+            None => self.nearest(row),
+        }
     }
 
     fn nearest(&self, row: &[f64]) -> Result<Vec<Neighbor>, Error>
@@ -132,16 +171,23 @@ impl NearestNeighbors {
         if heap.len() < self.k {
             return Err(Error::NonFinite);
         }
-        let keys = heap.into_sorted_vec();
-        let mut hits = Vec::with_capacity(keys.len());
-        let mut i = 0usize;
-        while i < keys.len() {
-            let (bits, index) = keys[i];
-            hits.push(Neighbor { index, distance: f64::from_bits(bits) });
-            i += 1;
-        }
-        Ok(hits)
+        Ok(nearest_first(heap))
     }
+}
+
+/// The rows behind the keys, the nearest first.
+fn nearest_first(heap: BinaryHeap<(u64, usize)>) -> Vec<Neighbor>
+    ensures { specs.Listed «heap» result }
+{
+    let keys = heap.into_sorted_vec();
+    let mut hits = Vec::with_capacity(keys.len());
+    let mut i = 0usize;
+    while i < keys.len() {
+        let (bits, index) = keys[i];
+        hits.push(Neighbor { index, distance: f64::from_bits(bits) });
+        i += 1;
+    }
+    hits
 }
 
 fn euclidean(a: &[f64], b: &[f64]) -> f64
@@ -300,6 +346,21 @@ impl KNeighborsClassifierModel {
                         (specs.summed (specs.votes self.now.weights self.now.targets hits) it.width))
         }
         ensures told { elim result [ Err error ↦ specs.proba_refuses self.now x.now (Some error) | Ok _ ↦ specs.proba_refuses self.now x.now None ] }
+    { self.shares(None, x) }
+
+    pub(crate) fn shares(&self, index: Option<&Index>, x: &Matrix) -> Result<Matrix, Error>
+        requires built { elim index [ None ↦ ⊤ | Some it ↦ boxes.Indexes self.now.search.train it.now ] }
+        ensures size { (it : _) → result ≡ Ok it → (it.height ≡ x.now.height) × (it.width ≡ length self.now.classes) }
+        ensures shares {
+            (it : _) → result ≡ Ok it → (i : ℕ) → i < x.now.height → (hits : List Neighbor)
+              × specs.Nearest self.now.search.k self.now.search.train.height
+                  (specs.away (specs.row_of x.now.width x.now.values i) self.now.search.train.width self.now.search.train.values) hits
+              × ((c : ℕ) → c < it.width
+                  → numeric_specs.number (numeric_specs.item (specs.row_of it.width it.values i) c)
+                    ≡ div binary64 (specs.votes self.now.weights self.now.targets hits c)
+                        (specs.summed (specs.votes self.now.weights self.now.targets hits) it.width))
+        }
+        ensures told { elim result [ Err error ↦ specs.proba_refuses self.now x.now (Some error) | Ok _ ↦ specs.proba_refuses self.now x.now None ] }
     {
         x.check_width(self.search.train.cols())?;
         let width = self.classes.len();
@@ -309,7 +370,7 @@ impl KNeighborsClassifierModel {
         let mut data = Vec::with_capacity(cells);
         let mut row = 0usize;
         while row < x.rows() {
-            let votes = self.votes(&self.search.nearest(x.row(row))?);
+            let votes = self.votes(&self.search.find(index, x.row(row))?);
             let mut total = float(0.0);
             let mut c = 0usize;
             while c < votes.len() {
@@ -325,33 +386,32 @@ impl KNeighborsClassifierModel {
         }
         Matrix::new(x.rows(), width, data)
     }
-}
 
-impl ClassifierModel for KNeighborsClassifierModel {
-    // The first class with the largest summed weight of the nearest rows.
-    ghost predicts = {
-        λ self x labels.
-            (i : ℕ) → i < x.height → (hits : List Neighbor) × (best : ℕ)
-              × specs.Nearest self.search.k self.search.train.height
-                  (specs.away (specs.row_of x.width x.values i) self.search.train.width self.search.train.values) hits
-              × (best < length self.classes)
-              × numeric_specs.First numeric_specs.smaller (specs.votes self.weights self.targets hits) (length self.classes) best
-              × (get_elem? self.classes best ≡ Some (get_or labels i 0))
-    };
-    ghost refuses = { λ self x fault. specs.query_fault self.search x ≡ fault };
-
-    /// Equal votes select the smallest class label.
-    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
+    pub(crate) fn labels(&self, index: Option<&Index>, x: &Matrix) -> Result<Vec<usize>, Error>
+        requires built { elim index [ None ↦ ⊤ | Some it ↦ boxes.Indexes self.now.search.train it.now ] }
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures predicted { (it : _) → result ≡ Ok it → specs.Chosen self.now x.now it }
+        ensures told { elim result [ Err error ↦ specs.query_fault self.now.search x.now ≡ Some error | Ok _ ↦ specs.query_fault self.now.search x.now ≡ None ] }
+    {
         x.check_width(self.search.train.cols())?;
         let mut out = Vec::with_capacity(x.rows());
         let mut i = 0usize;
         while i < x.rows() {
-            let votes = self.votes(&self.search.nearest(x.row(i))?);
+            let votes = self.votes(&self.search.find(index, x.row(i))?);
             out.push(self.classes[numeric::largest(&votes)]);
             i += 1;
         }
         Ok(out)
     }
+}
+
+impl ClassifierModel for KNeighborsClassifierModel {
+    // The first class with the largest summed weight of the nearest rows.
+    ghost predicts = { specs.Chosen };
+    ghost refuses = { λ self x fault. specs.query_fault self.search x ≡ fault };
+
+    /// Equal votes select the smallest class label.
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> { self.labels(None, x) }
 }
 
 #[derive(Clone, Copy, Debug, Drop)]
@@ -447,6 +507,22 @@ impl KNeighborsRegressorModel {
         }
         plain(mean)
     }
+
+    pub(crate) fn means(&self, index: Option<&Index>, x: &Matrix) -> Result<Vec<f64>, Error>
+        requires built { elim index [ None ↦ ⊤ | Some it ↦ boxes.Indexes self.now.search.train it.now ] }
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures predicted { (it : _) → result ≡ Ok it → specs.Regression self.now x.now it }
+        ensures told { elim result [ Err error ↦ specs.query_fault self.now.search x.now ≡ Some error | Ok _ ↦ specs.query_fault self.now.search x.now ≡ None ] }
+    {
+        x.check_width(self.search.train.cols())?;
+        let mut out = Vec::with_capacity(x.rows());
+        let mut i = 0usize;
+        while i < x.rows() {
+            out.push(self.blend(&self.search.find(index, x.row(i))?));
+            i += 1;
+        }
+        Ok(out)
+    }
 }
 
 impl RegressorModel for KNeighborsRegressorModel {
@@ -454,14 +530,5 @@ impl RegressorModel for KNeighborsRegressorModel {
     ghost predicts = { specs.Regression };
     ghost refuses = { λ self x fault. specs.query_fault self.search x ≡ fault };
 
-    fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
-        x.check_width(self.search.train.cols())?;
-        let mut out = Vec::with_capacity(x.rows());
-        let mut i = 0usize;
-        while i < x.rows() {
-            out.push(self.blend(&self.search.nearest(x.row(i))?));
-            i += 1;
-        }
-        Ok(out)
-    }
+    fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> { self.means(None, x) }
 }

@@ -1,0 +1,119 @@
+-- A box around some rows, and what a search may conclude from it.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.F64 use abs, to_bits
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+use Rattle.counting.specs as counting
+from Rattle.neighbor_models.specs use Before, away, distance, key_of
+from Rattle.neighbor_models.types use index-Index, index-Node
+use Rattle.numeric.specs as numeric
+from Rattle.numeric.specs use item, number, row_of
+from Rattle.tables.types use Matrix
+from RattleGenerated.Prelude use Some
+from RattleIeee.Arithmetic use add, mul, sub
+from RattleIeee.Compare use le, lt
+from RattleIeee.Float use Float, binary64
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, Mem, Nodup, Perm, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ---- One column
+
+abbrev pub Finite : Float → Type 0
+Finite x = is_finite x ≡ true
+
+-- The value of a box's side that is nearest to q.
+abbrev pub corner : Float → Float → Float → Float
+corner q low high = cond (lt q low) low (cond (lt high q) high q)
+
+-- The wider of the gaps to both sides.
+abbrev pub wide : Float → Float → Float → Float
+wide q low high =
+    let a = sub binary64 (number q) (number low) in
+    let b = sub binary64 (number q) (number high) in
+    cond (lt (abs a) (abs b)) b a
+
+abbrev pub InSides : Float → Float → Float → Type 0
+InSides low high x = Finite low × Finite high × Finite x × (le low x ≡ true) × (le x high ≡ true)
+
+-- ---- All columns
+
+abbrev pub corners : List Float → List Float → List Float → List Float
+corners [] low high = []
+corners (_ ∷ _) [] high = []
+corners (_ ∷ _) (_ ∷ _) [] = []
+corners (q ∷ row) (l ∷ low) (h ∷ high) = corner q l h ∷ corners row low high
+
+-- At least the square of the distance to each row in the box.
+abbrev pub widened : Float → List Float → List Float → List Float → Float
+widened total [] low high = total
+widened total (_ ∷ _) [] high = total
+widened total (_ ∷ _) (_ ∷ _) [] = total
+widened total (q ∷ row) (l ∷ low) (h ∷ high) =
+    widened (add binary64 total (mul binary64 (wide q l h) (wide q l h))) row low high
+
+abbrev pub AllFinite : List Float → Type 0
+AllFinite row = (j : ℕ) → j < length row → Finite (item row j)
+
+abbrev pub Settled : List Float → List Float → List Float → Type 0
+Settled row low high = AllFinite row × Finite (widened numeric.zero row low high)
+
+abbrev pub Boxed : ℕ → List Float → List Float → List Float → Type 0
+Boxed width low high row = (j : ℕ) → j < width → InSides (item low j) (item high j) (item row j)
+
+-- ---- The index
+
+-- The items at the places `start..end`.
+abbrev pub part : List ℕ → ℕ → ℕ → List ℕ
+part order start end = take (end - start) (drop start order)
+
+abbrev pub Ranged : ℕ → List index-Node → Type 0
+Ranged rows nodes = (i : ℕ) (node : index-Node) → get_elem? nodes i ≡ Some node → (node.start < node.end) × (node.end ≤ rows)
+
+-- The first node has all rows.
+abbrev pub Whole : ℕ → List index-Node → Type 0
+Whole rows nodes = (node : index-Node) → get_elem? nodes 0 ≡ Some node → (node.start ≡ 0) × (node.end ≡ rows)
+
+abbrev pub Once : List ℕ → Type 0
+Once order = (i j row : ℕ) → get_elem? order i ≡ Some row → get_elem? order j ≡ Some row → i ≡ j
+
+abbrev pub Holds : Matrix → List ℕ → ℕ → ℕ → List Float → List Float → Type 0
+Holds x order start end low high =
+    (p row : ℕ) → start ≤ p → p < end → get_elem? order p ≡ Some row → Boxed x.width low high (row_of x.width x.values row)
+
+-- The order names each row once, and each box holds its rows.
+pub record Indexes (x : Matrix) (it : index-Index) : Type 0 where
+  pub once : Perm it.order (counting.counting 0 x.height)
+  pub ranged : Ranged x.height it.nodes
+  pub whole : Whole x.height it.nodes
+  pub low : length it.low ≡ length it.nodes * x.width
+  pub high : length it.high ≡ length it.nodes * x.width
+  pub boxed : (i : ℕ) (node : index-Node) → get_elem? it.nodes i ≡ Some node
+      → Holds x it.order node.start node.end (row_of x.width it.low i) (row_of x.width it.high i)
+
+-- ---- The heap, when rows are seen in any order
+
+abbrev pub named : ℕ → List ℕ → Bool
+named row [] = false
+named row (first ∷ rest) = eqb row first || named row rest
+
+abbrev pub also : (ℕ → Bool) → List ℕ → ℕ → Bool
+also seen rows row = seen row || named row rows
+
+-- `keys` are the k first keys of the rows seen, or all if there are fewer.
+pub record Found (k : ℕ) (seen : ℕ → Bool) (far : ℕ → Float) (keys : List (ℕ × ℕ)) : Type 0 where
+  pub few : length keys ≤ k
+  pub once : Nodup keys
+  pub real : (key : ℕ × ℕ) → Mem key keys
+      → (seen key.1 ≡ true) × (is_finite (far key.1) ≡ true) × (key ≡ key_of far key.1)
+  pub rest : (row : ℕ) → seen row ≡ true → is_finite (far row) ≡ true
+      → Mem (key_of far row) keys
+        ⊎ ((length keys ≡ k) × ((key : ℕ × ℕ) → Mem key keys → Before key (key_of far row)))
+
+-- The rows at `start..end` are new, but those at `from..to` were seen before.
+abbrev pub Unseen : List ℕ → (ℕ → Bool) → (start end from to : ℕ) → Type 0
+Unseen order seen start end from to =
+    (p row : ℕ) → start ≤ p → p < end → get_elem? order p ≡ Some row
+      → (((p < from) ⊎ (to ≤ p)) → seen row ≡ false) × (from ≤ p → p < to → seen row ≡ true)

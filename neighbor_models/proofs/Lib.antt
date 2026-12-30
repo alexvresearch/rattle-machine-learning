@@ -1,14 +1,28 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Boxes
 pub mod Distances
 pub mod Hits
 pub mod Keys
 pub mod Labels
+pub mod Order
+pub mod Places
 pub mod Ranks
 pub mod Saving
 pub mod Signs
 use Rattle.neighbor_models.crate.needs {𝓁} as goal
 use Rattle.neighbor_models.specs as specs
+use Rattle.neighbor_models.specs.Index as boxes
+use Rattle.counting.specs as counts
+from Rattle.neighbor_models.types use index-Index as Index, index-Node as Node
+from Rattle.neighbor_models.crate.proofs.Boxes use
+    cell-clean, grown-new, grown-old, item-is, least-bits, one-value, reach-step, row-long, settled-far, settled-step,
+    window
+from Rattle.neighbor_models.crate.proofs.Places use
+    also-join, also-next, also-none, also-old, below-moved, or-right, order-below, order-has, order-long, order-once, part-at, part-none, part-not, part-yes, at-taken, unseen-after
+from Rattle.core.specs.Numbers.F64 use abs as float_abs
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set, has_some, is_nil, swap_permutes
+from Rattle.neighbor_models.specs use Upto
 use Rattle.wire.specs as wire
 use Rattle.tables.specs as faults
 from Rattle.tables.specs.Faults use first-broken, first-clean
@@ -16,23 +30,26 @@ from Rattle.tables.types use Error, Matrix
 from Rattle.tables.types.Error use Shape
 from Rattle.neighbor_models.crate.invariants {𝓁} use Amount
 from std.Logic use ◌≢◌
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
 use Rattle.numeric.specs as numeric_specs
-from Rattle.numeric.specs.Rows use first-number, get-early, get-last, number-twice, row-early, row-last, table-long, take-all
+from Rattle.numeric.specs.Rows use first-number, get-early, get-last, number-twice, place-or, row-early, row-last, table-long, take-all
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
 from Rattle.neighbor_models.types use Weights
-from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
 from RattleIeee.Compare use eq, lt
 from RattleIeee.Float use Float
 from native.Bool use ltb, eqb, eqb-eq-false_iff, eqb-eq-true_iff
-from native.List use get_or-set-ne, get_or-set_same, length-append, length-set, replicate, set
+from native.List use get_or-set-ne, get_or-set_same, length-append, length-set, replicate, set, take
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
-from std.Bool use Bool, beq, cond
+from std.Bool use Bool, beq, cond, not, ◌||◌
 from std.Path use Path, ap₂
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
-from Rattle.neighbor_models.crate.proofs.Keys use Upto, at-mem, kept-full, kept-more, kept-none, kept-skip, kept-swap, snoc-at
-from Rattle.neighbor_models.crate.proofs.Distances use distance-plain, same-finite, same-value
+from Rattle.neighbor_models.crate.proofs.Keys use
+    at-mem, either-true, enough-near, found-full, found-more, found-none, found-past, found-skip, found-swap, kept-more, kept-none, kept-skip,
+    kept-swap, reseen, snoc-at, to-kept
+from Rattle.neighbor_models.crate.proofs.Distances use distance-fits, distance-plain, same-finite, same-value
 from Rattle.neighbor_models.crate.proofs.Hits use nearest-rows
 from Rattle.neighbor_models.crate.proofs.Labels use found-label, relabelled
 from Rattle.neighbor_models.types use KNeighborsClassifierModel, NearestNeighbors, Neighbor
@@ -170,24 +187,24 @@ query-is : (search : NearestNeighbors) (x : Matrix) (fault : Option Error) → f
     → specs.rows_fault search x ≡ fault → specs.query_fault search x ≡ fault
 query-is search x fault wide rows = ap₂ faults.or_next wide rows
 
-pub impl-NearestNeighbors-kneighbors-loop-i-preserved : goal.impl-NearestNeighbors-kneighbors-loop-i-preserved-goal
-impl-NearestNeighbors-kneighbors-loop-i-preserved known =
+pub impl-NearestNeighbors-rows_near-loop-i-preserved : goal.impl-NearestNeighbors-rows_near-loop-i-preserved-goal
+impl-NearestNeighbors-rows_near-loop-i-preserved known =
     let model = known.args.self.now in
     let x = known.args.x.now in
     let before = known.loop-i.invariant in
-    let new = known.in_ok-nearest.field-0 in
+    let new = known.in_ok-find.field-0 in
     let Row = λ (i : ℕ) (hits : List Neighbor).
       specs.Nearest model.k model.train.height (specs.away (specs.row_of x.width x.values i) model.train.width model.train.values) hits in
     let now : Row known.loop-i.i new =
       subst (λ it. specs.Nearest model.k model.train.height (specs.away it model.train.width model.train.values) new)
-        known.row.ensures.value (known.nearest.ensures.nearest new known.in_ok-nearest.is) in
+        known.row.ensures.value (known.find.ensures.nearest new known.in_ok-find.is) in
     record {
       inside = grind default_tactic;
       long = grind default_tactic;
       clean = clean-next (λ i. specs.nearest_fault known.args.self.now (specs.row_of known.args.x.now.width known.args.x.now.values i))
         known.loop-i.i known.i.result known.i.is before.clean
         (subst (λ it. specs.nearest_fault known.args.self.now it ≡ None) known.row.ensures.value
-          (row-clean known.args.self.now known.row.result.now known.nearest.result known.in_ok-nearest.field-0 known.in_ok-nearest.is known.nearest.ensures.told));
+          (row-clean known.args.self.now known.row.result.now known.find.result known.in_ok-find.field-0 known.in_ok-find.is known.find.ensures.told));
       nearest = λ i hits at.
         elim (snoc-at known.loop-i.out new i hits (ap (λ it. get_elem? it i) (sym known.push.ensures.value) ∙ at)) [
           | inl old ↦ before.nearest i hits old
@@ -264,11 +281,34 @@ impl-NearestNeighbors-nearest-loop-index-preserved known =
         ];
     }
 
+pub nearest_first-returns : goal.nearest_first-returns-goal
+nearest_first-returns known =
+    let keys = known.into_sorted_vec-keys.result in
+    let ended : length keys ≤ known.loop-i.i → drop known.loop-i.i keys ≡ [] = λ over. grind only (drop_of_length-le, over) in
+    let made : map specs.hit_of keys ≡ known.loop-i.hits =
+      let last = known.loop-i-test.is in let all = known.len-2.ensures.value in
+      known.loop-i.invariant.made
+        ∙ ap (λ rest. known.loop-i.hits ++ map specs.hit_of rest) (ended (omega only (last, all)))
+        ∙ append-nil known.loop-i.hits in
+    let sorted : (i j : ℕ) (a b : ℕ × ℕ) → i < j → get_elem? keys i ≡ Some a → get_elem? keys j ≡ Some b → Upto a b =
+      λ i j a b less one other. let least = known.into_sorted_vec-keys.ensures.value.1 i j a b less one other in grind in
+    (keys, known.into_sorted_vec-keys.ensures.value.0, sorted, sym made)
+
+-- A heap that kept the first k keys of all rows gives the nearest rows.
+listed : (k count : ℕ) (row : List Float) (width : ℕ) (table : List Float) (heap : List (ℕ × ℕ)) (hits : List Neighbor)
+    → ((it : ℕ) → it < count → is_finite (specs.away row width table it) ≡ true
+        → from_bits (to_bits (specs.away row width table it)) ≡ specs.away row width table it)
+    → specs.Kept k count (specs.away row width table) heap → k ≤ length heap → specs.Listed heap hits
+    → specs.Nearest k count (specs.away row width table) hits
+listed k count row width table heap hits exact kept enough (keys, same, sorted, is) =
+    subst (specs.Nearest k count (specs.away row width table)) (sym is)
+      (nearest-rows k count (specs.away row width table) heap keys
+        (λ it. distance-plain row (specs.row_of width table it)) exact kept enough same sorted)
+
 pub impl-NearestNeighbors-nearest-returns-clause-nearest : goal.impl-NearestNeighbors-nearest-returns-clause-nearest-goal
 impl-NearestNeighbors-nearest-returns-clause-nearest known = λ it same.
     let model = known.args.self.now in
     let far = specs.away known.args.row.now model.train.width model.train.values in
-    let keys = known.into_sorted_vec-keys.result in
     let before = known.loop-index.invariant in
     let inside = before.inside in
     let past = known.loop-index-test.is in
@@ -276,21 +316,11 @@ impl-NearestNeighbors-nearest-returns-clause-nearest known = λ it same.
     let count : known.loop-index.index ≡ model.train.height = omega only (inside, past, height) in
     let long = known.len.ensures.value in
     let enough = known.if-len-k.is in
-    let is : it ≡ known.loop-i.hits = grind only same in
-    let ended : length keys ≤ known.loop-i.i → drop known.loop-i.i keys ≡ [] = λ over. grind only (drop_of_length-le, over) in
-    let made : map specs.hit_of keys ≡ known.loop-i.hits =
-      let last = known.loop-i-test.is in let all = known.len-3.ensures.value in
-      known.loop-i.invariant.made
-        ∙ ap (λ rest. known.loop-i.hits ++ map specs.hit_of rest) (ended (omega only (last, all)))
-        ∙ append-nil known.loop-i.hits in
-    let sorted : (i j : ℕ) (a b : ℕ × ℕ) → i < j → get_elem? keys i ≡ Some a → get_elem? keys j ≡ Some b → Upto a b =
-      λ i j a b less one other. let least = known.into_sorted_vec-keys.ensures.value.1 i j a b less one other in grind in
+    let is : it ≡ known.nearest_first.result = grind only same in
     subst (λ hits. specs.Nearest model.k model.train.height far hits) (sym is)
-     (subst (λ it. specs.Nearest model.k it far known.loop-i.hits) count
-      (subst (specs.Nearest model.k known.loop-index.index far) made
-        (nearest-rows model.k known.loop-index.index far known.loop-index.heap keys
-          (λ row. distance-plain known.args.row.now (specs.row_of model.train.width model.train.values row))
-          before.exact before.kept (omega only (long, enough)) known.into_sorted_vec-keys.ensures.value.0 sorted)))
+     (subst (λ it. specs.Nearest model.k it far known.nearest_first.result) count
+      (listed model.k known.loop-index.index known.args.row.now model.train.width model.train.values known.loop-index.heap known.nearest_first.result
+        before.exact before.kept (omega only (long, enough)) known.nearest_first.ensures.value))
 
 pub impl-NearestNeighbors-nearest-returns-clause-some : goal.impl-NearestNeighbors-nearest-returns-clause-some-goal
 impl-NearestNeighbors-nearest-returns-clause-some known = λ it same.
@@ -428,15 +458,15 @@ summed-same : (f g : ℕ → Float) (n : ℕ) → ((c : ℕ) → c < n → f c �
 summed-same f g zero same = refl
 summed-same f g (suc n) same = ap₂ (add binary64) (summed-same f g n (λ c less. same c (omega only less))) (same n omega)
 
-pub impl-KNeighborsClassifierModel-predict_proba-loop-row-init : goal.impl-KNeighborsClassifierModel-predict_proba-loop-row-init-goal
-impl-KNeighborsClassifierModel-predict_proba-loop-row-init known =
+pub impl-KNeighborsClassifierModel-shares-loop-row-init : goal.impl-KNeighborsClassifierModel-shares-loop-row-init-goal
+impl-KNeighborsClassifierModel-shares-loop-row-init known =
     ((omega, λ i less. absurd (omega only less)), ap length known.with_capacity-data.ensures.value ∙ nothing (length known.args.self.now.classes), λ i less. absurd (omega only less))
   where
     nothing : (n : ℕ) → 0 ≡ 0 * n
     nothing n = omega
 
-pub impl-KNeighborsClassifierModel-predict_proba-loop-c-preserved : goal.impl-KNeighborsClassifierModel-predict_proba-loop-c-preserved-goal
-impl-KNeighborsClassifierModel-predict_proba-loop-c-preserved known =
+pub impl-KNeighborsClassifierModel-shares-loop-c-preserved : goal.impl-KNeighborsClassifierModel-shares-loop-c-preserved-goal
+impl-KNeighborsClassifierModel-shares-loop-c-preserved known =
     let before = known.loop-c.invariant in
     let votes = known.votes-votes.result in
     let c = known.loop-c.c in
@@ -450,12 +480,12 @@ impl-KNeighborsClassifierModel-predict_proba-loop-c-preserved known =
             (known.float.ensures.value ∙ ap numeric_specs.number (sym (read-at votes c known.element-value.value numeric_specs.zero at)))
         ∙ ap (specs.summed (λ c. numeric_specs.number (numeric_specs.item votes c))) (sym (next ∙ suc-is c)) )
 
-pub impl-KNeighborsClassifierModel-predict_proba-loop-c-2-init : goal.impl-KNeighborsClassifierModel-predict_proba-loop-c-2-init-goal
-impl-KNeighborsClassifierModel-predict_proba-loop-c-2-init known =
+pub impl-KNeighborsClassifierModel-shares-loop-c-2-init : goal.impl-KNeighborsClassifierModel-shares-loop-c-2-init-goal
+impl-KNeighborsClassifierModel-shares-loop-c-2-init known =
     (omega, [], sym (append-nil known.loop-row.data), refl, λ c less. absurd (omega only less))
 
-pub impl-KNeighborsClassifierModel-predict_proba-loop-c-2-preserved : goal.impl-KNeighborsClassifierModel-predict_proba-loop-c-2-preserved-goal
-impl-KNeighborsClassifierModel-predict_proba-loop-c-2-preserved known =
+pub impl-KNeighborsClassifierModel-shares-loop-c-2-preserved : goal.impl-KNeighborsClassifierModel-shares-loop-c-2-preserved-goal
+impl-KNeighborsClassifierModel-shares-loop-c-2-preserved known =
     let before = known.loop-c-2.invariant in
     let votes = known.votes-votes.result in
     let place = known.loop-c-2.c in
@@ -479,9 +509,9 @@ impl-KNeighborsClassifierModel-predict_proba-loop-c-2-preserved known =
                     ∙ ap (λ it. numeric_specs.number (numeric_specs.item votes it)) (sym here))
         ] )
 
-pub impl-KNeighborsClassifierModel-predict_proba-loop-row-preserved :
-    goal.impl-KNeighborsClassifierModel-predict_proba-loop-row-preserved-goal
-impl-KNeighborsClassifierModel-predict_proba-loop-row-preserved known =
+pub impl-KNeighborsClassifierModel-shares-loop-row-preserved :
+    goal.impl-KNeighborsClassifierModel-shares-loop-row-preserved-goal
+impl-KNeighborsClassifierModel-shares-loop-row-preserved known =
     let before = known.loop-row.invariant in
     let self = known.args.self.now in
     let width = length self.classes in
@@ -489,7 +519,7 @@ impl-KNeighborsClassifierModel-predict_proba-loop-row-preserved known =
     let row = known.loop-row.row in
     let next = known.row-2.is in
     let votes = known.votes-votes.result in
-    let hits = known.in_ok-nearest.field-0 in
+    let hits = known.in_ok-find.field-0 in
     let rows = specs.row_of known.args.x.now.width known.args.x.now.values in
     let inner = known.loop-c-2.invariant in
     let made = inner.1 in
@@ -508,11 +538,11 @@ impl-KNeighborsClassifierModel-predict_proba-loop-row-preserved known =
     let total : known.loop-c.total ≡ specs.summed (specs.votes self.weights self.targets hits) width =
       known.loop-c.invariant.1 ∙ ap (specs.summed (λ c. numeric_specs.number (numeric_specs.item votes c))) whole
         ∙ summed-same _ _ width vote in
-    let near = known.nearest.ensures.nearest hits known.in_ok-nearest.is in
+    let near = known.find.ensures.nearest hits known.in_ok-find.is in
     ( (let test = known.loop-row-test.is in let height = known.rows-2.ensures.value in omega only (next, test, height)
       , clean-next (λ i. specs.nearest_fault self.search (rows i)) row known.row-2.result next before.0.1
         (subst (λ it. specs.nearest_fault self.search it ≡ None) known.row.ensures.value
-          (row-clean self.search known.row.result.now known.nearest.result hits known.in_ok-nearest.is known.nearest.ensures.told)))
+          (row-clean self.search known.row.result.now known.find.result hits known.in_ok-find.is known.find.ensures.told)))
     , ap length inner.2 ∙ length-append cells made ∙ table-long width row known.row-2.result cells made before.1 size next
     , λ i less. elim (below-next i row (subst (λ it. i < it) next less)) [
         | inl old ↦
@@ -530,9 +560,9 @@ impl-KNeighborsClassifierModel-predict_proba-loop-row-preserved known =
                 ∙ ap₂ (div binary64) (vote c small) total )
         ] )
 
-pub impl-KNeighborsClassifierModel-predict_proba-returns-clause-shares :
-    goal.impl-KNeighborsClassifierModel-predict_proba-returns-clause-shares-goal
-impl-KNeighborsClassifierModel-predict_proba-returns-clause-shares known it is i less =
+pub impl-KNeighborsClassifierModel-shares-returns-clause-shares :
+    goal.impl-KNeighborsClassifierModel-shares-returns-clause-shares-goal
+impl-KNeighborsClassifierModel-shares-returns-clause-shares known it is i less =
     let made = known.new.ensures.kept it is in
     let self = known.args.self.now in
     let end = known.loop-row-test.is in
@@ -546,9 +576,9 @@ impl-KNeighborsClassifierModel-predict_proba-returns-clause-shares known it is i
 
 -- ---- Predictions
 
-pub impl-ClassifierModel-for-KNeighborsClassifierModel-predict-loop-i-preserved :
-    goal.impl-ClassifierModel-for-KNeighborsClassifierModel-predict-loop-i-preserved-goal
-impl-ClassifierModel-for-KNeighborsClassifierModel-predict-loop-i-preserved known =
+pub impl-KNeighborsClassifierModel-labels-loop-i-preserved :
+    goal.impl-KNeighborsClassifierModel-labels-loop-i-preserved-goal
+impl-KNeighborsClassifierModel-labels-loop-i-preserved known =
     let before = known.loop-i.invariant in
     let self = known.args.self.now in
     let pushed = known.push.ensures.value in
@@ -557,7 +587,7 @@ impl-ClassifierModel-for-KNeighborsClassifierModel-predict-loop-i-preserved know
     let test = known.loop-i-test.is in
     let height = known.rows-2.ensures.value in
     let votes = known.votes-votes.result in
-    let hits = known.in_ok-nearest.field-0 in
+    let hits = known.in_ok-find.field-0 in
     let rows = specs.row_of known.args.x.now.width known.args.x.now.values in
     let long : length votes ≡ length self.classes = known.votes-votes.ensures.long in
     let best = known.largest.result in
@@ -571,7 +601,7 @@ impl-ClassifierModel-for-KNeighborsClassifierModel-predict-loop-i-preserved know
       clean = clean-next (λ i. specs.nearest_fault known.args.self.now.search (specs.row_of known.args.x.now.width known.args.x.now.values i))
         known.loop-i.i known.i.result known.i.is before.clean
         (subst (λ it. specs.nearest_fault known.args.self.now.search it ≡ None) known.row.ensures.value
-          (row-clean known.args.self.now.search known.row.result.now known.nearest.result known.in_ok-nearest.field-0 known.in_ok-nearest.is known.nearest.ensures.told));
+          (row-clean known.args.self.now.search known.row.result.now known.find.result known.in_ok-find.field-0 known.in_ok-find.is known.find.ensures.told));
       chosen = λ i less. elim (below-next i known.loop-i.i (subst (λ it. i < it) next less)) [
         | inl old ↦
             let it = before.chosen i old in
@@ -581,7 +611,7 @@ impl-ClassifierModel-for-KNeighborsClassifierModel-predict-loop-i-preserved know
         | inr here ↦
             ( hits, best
             , subst (λ it. specs.Nearest self.search.k self.search.train.height (specs.away it self.search.train.width self.search.train.values) hits)
-                (known.row.ensures.value ∙ ap rows (sym here)) (known.nearest.ensures.nearest hits known.in_ok-nearest.is)
+                (known.row.ensures.value ∙ ap rows (sym here)) (known.find.ensures.nearest hits known.in_ok-find.is)
             , inside
             , first-number (numeric_specs.item votes) (specs.votes self.weights self.targets hits) (length self.classes) best
                 (λ c small. known.votes-votes.ensures.votes c (subst (λ it. c < it) (sym long) small)
@@ -665,9 +695,9 @@ impl-KNeighborsRegressorModel-blend-returns known =
     sym (number-twice known.plain.result) ∙ ap numeric_specs.number (known.plain.ensures.value ∙ ap (λ it. it.0) end.1)
       ∙ ap (λ it. numeric_specs.number (specs.blended known.args.self.now.weights known.args.self.now.targets known.args.hits.now it).0) all
 
-pub impl-RegressorModel-for-KNeighborsRegressorModel-predict-loop-i-preserved :
-    goal.impl-RegressorModel-for-KNeighborsRegressorModel-predict-loop-i-preserved-goal
-impl-RegressorModel-for-KNeighborsRegressorModel-predict-loop-i-preserved known =
+pub impl-KNeighborsRegressorModel-means-loop-i-preserved :
+    goal.impl-KNeighborsRegressorModel-means-loop-i-preserved-goal
+impl-KNeighborsRegressorModel-means-loop-i-preserved known =
     let before = known.loop-i.invariant in
     let self = known.args.self.now in
     let pushed = known.push.ensures.value in
@@ -675,7 +705,7 @@ impl-RegressorModel-for-KNeighborsRegressorModel-predict-loop-i-preserved known 
     let next = known.i.is in
     let test = known.loop-i-test.is in
     let height = known.rows-2.ensures.value in
-    let hits = known.in_ok-nearest.field-0 in
+    let hits = known.in_ok-find.field-0 in
     let rows = specs.row_of known.args.x.now.width known.args.x.now.values in
     record {
       inside = omega only (next, test, height);
@@ -683,7 +713,7 @@ impl-RegressorModel-for-KNeighborsRegressorModel-predict-loop-i-preserved known 
       clean = clean-next (λ i. specs.nearest_fault known.args.self.now.search (specs.row_of known.args.x.now.width known.args.x.now.values i))
         known.loop-i.i known.i.result known.i.is before.clean
         (subst (λ it. specs.nearest_fault known.args.self.now.search it ≡ None) known.row.ensures.value
-          (row-clean known.args.self.now.search known.row.result.now known.nearest.result known.in_ok-nearest.field-0 known.in_ok-nearest.is known.nearest.ensures.told));
+          (row-clean known.args.self.now.search known.row.result.now known.find.result known.in_ok-find.field-0 known.in_ok-find.is known.find.ensures.told));
       mean = λ i less. elim (below-next i known.loop-i.i (subst (λ it. i < it) next less)) [
         | inl old ↦
             let it = before.mean i old in
@@ -694,7 +724,7 @@ impl-RegressorModel-for-KNeighborsRegressorModel-predict-loop-i-preserved known 
         | inr here ↦
             ( hits
             , subst (λ it. specs.Nearest self.search.k self.search.train.height (specs.away it self.search.train.width self.search.train.values) hits)
-                (known.row.ensures.value ∙ ap rows (sym here)) (known.nearest.ensures.nearest hits known.in_ok-nearest.is)
+                (known.row.ensures.value ∙ ap rows (sym here)) (known.find.ensures.nearest hits known.in_ok-find.is)
             , ap (λ it. numeric_specs.number (get_or it i numeric_specs.zero)) pushed
                 ∙ ap numeric_specs.number (get-last out _ i numeric_specs.zero (here ∙ sym before.long)) ∙ known.blend.ensures.value
                 ∙ ap (λ it. numeric_specs.number (specs.blended self.weights self.targets it (length it)).0) known.deref.ensures.value )
@@ -703,98 +733,86 @@ impl-RegressorModel-for-KNeighborsRegressorModel-predict-loop-i-preserved known 
 
 -- ---- Refused predictions
 
-pub impl-NearestNeighbors-kneighbors-returns-in_err-nearest-clause-told :
-    goal.impl-NearestNeighbors-kneighbors-returns-in_err-nearest-clause-told-goal
-impl-NearestNeighbors-kneighbors-returns-in_err-nearest-clause-told known = 
+pub impl-NearestNeighbors-rows_near-returns-in_err-find-clause-told :
+    goal.impl-NearestNeighbors-rows_near-returns-in_err-find-clause-told-goal
+impl-NearestNeighbors-rows_near-returns-in_err-find-clause-told known =
     query-is known.args.self.now known.args.x.now _
     (ap (λ it. faults.width_fault it known.args.x.now) (sym known.cols.ensures.value)
       ∙ width-clean known.cols.result known.args.x.now known.check_width.result known.in_ok-check_width.field-0 known.in_ok-check_width.is known.check_width.ensures.told)
-    (rows-broken known.args.self.now known.args.x.now known.loop-i.i known.in_err-nearest.field-0
+    (rows-broken known.args.self.now known.args.x.now known.loop-i.i known.in_err-find.field-0
       (let test = known.loop-i-test.is in let height = known.rows-2.ensures.value in omega only (test, height)) known.loop-i.invariant.clean
-      (subst (λ it. specs.nearest_fault known.args.self.now it ≡ Some known.in_err-nearest.field-0) known.row.ensures.value
-        (row-broken known.args.self.now known.row.result.now known.nearest.result known.in_err-nearest.field-0 known.in_err-nearest.is known.nearest.ensures.told)))
+      (subst (λ it. specs.nearest_fault known.args.self.now it ≡ Some known.in_err-find.field-0) known.row.ensures.value
+        (row-broken known.args.self.now known.row.result.now known.find.result known.in_err-find.field-0 known.in_err-find.is known.find.ensures.told)))
 
-pub impl-NearestNeighbors-kneighbors-returns-clause-told :
-    goal.impl-NearestNeighbors-kneighbors-returns-clause-told-goal
-impl-NearestNeighbors-kneighbors-returns-clause-told known = 
+pub impl-NearestNeighbors-rows_near-returns-clause-told :
+    goal.impl-NearestNeighbors-rows_near-returns-clause-told-goal
+impl-NearestNeighbors-rows_near-returns-clause-told known =
     query-is known.args.self.now known.args.x.now _
     (ap (λ it. faults.width_fault it known.args.x.now) (sym known.cols.ensures.value)
       ∙ width-clean known.cols.result known.args.x.now known.check_width.result known.in_ok-check_width.field-0 known.in_ok-check_width.is known.check_width.ensures.told)
     (rows-clean known.args.self.now known.args.x.now known.loop-i.i
       (let test = known.loop-i-test.is in let height = known.rows-2.ensures.value in omega only (test, height)) known.loop-i.invariant.clean)
 
-pub impl-ClassifierModel-for-KNeighborsClassifierModel-predict-returns-in_err-nearest :
-    goal.impl-ClassifierModel-for-KNeighborsClassifierModel-predict-returns-in_err-nearest-goal
-impl-ClassifierModel-for-KNeighborsClassifierModel-predict-returns-in_err-nearest known = record {
-  rows = λ it is. absurd (grind only is);
-  predicted = λ it is. absurd (grind only is);
-  told = query-is known.args.self.now.search known.args.x.now _
+pub impl-KNeighborsClassifierModel-labels-returns-in_err-find-clause-told :
+    goal.impl-KNeighborsClassifierModel-labels-returns-in_err-find-clause-told-goal
+impl-KNeighborsClassifierModel-labels-returns-in_err-find-clause-told known =
+  query-is known.args.self.now.search known.args.x.now _
     (ap (λ it. faults.width_fault it known.args.x.now) (sym known.cols.ensures.value)
       ∙ width-clean known.cols.result known.args.x.now known.check_width.result known.in_ok-check_width.field-0 known.in_ok-check_width.is known.check_width.ensures.told)
-    (rows-broken known.args.self.now.search known.args.x.now known.loop-i.i known.in_err-nearest.field-0
+    (rows-broken known.args.self.now.search known.args.x.now known.loop-i.i known.in_err-find.field-0
       (let test = known.loop-i-test.is in let height = known.rows-2.ensures.value in omega only (test, height)) known.loop-i.invariant.clean
-      (subst (λ it. specs.nearest_fault known.args.self.now.search it ≡ Some known.in_err-nearest.field-0) known.row.ensures.value
-        (row-broken known.args.self.now.search known.row.result.now known.nearest.result known.in_err-nearest.field-0 known.in_err-nearest.is known.nearest.ensures.told)));
-}
+      (subst (λ it. specs.nearest_fault known.args.self.now.search it ≡ Some known.in_err-find.field-0) known.row.ensures.value
+        (row-broken known.args.self.now.search known.row.result.now known.find.result known.in_err-find.field-0 known.in_err-find.is known.find.ensures.told)))
 
-pub impl-ClassifierModel-for-KNeighborsClassifierModel-predict-returns :
-    goal.impl-ClassifierModel-for-KNeighborsClassifierModel-predict-returns-goal
-impl-ClassifierModel-for-KNeighborsClassifierModel-predict-returns known = record {
-  rows = grind default_tactic;
-  predicted = grind default_tactic;
-  told = query-is known.args.self.now.search known.args.x.now _
+pub impl-KNeighborsClassifierModel-labels-returns-clause-told :
+    goal.impl-KNeighborsClassifierModel-labels-returns-clause-told-goal
+impl-KNeighborsClassifierModel-labels-returns-clause-told known =
+  query-is known.args.self.now.search known.args.x.now _
     (ap (λ it. faults.width_fault it known.args.x.now) (sym known.cols.ensures.value)
       ∙ width-clean known.cols.result known.args.x.now known.check_width.result known.in_ok-check_width.field-0 known.in_ok-check_width.is known.check_width.ensures.told)
     (rows-clean known.args.self.now.search known.args.x.now known.loop-i.i
-      (let test = known.loop-i-test.is in let height = known.rows-2.ensures.value in omega only (test, height)) known.loop-i.invariant.clean);
-}
+      (let test = known.loop-i-test.is in let height = known.rows-2.ensures.value in omega only (test, height)) known.loop-i.invariant.clean)
 
-pub impl-RegressorModel-for-KNeighborsRegressorModel-predict-returns-in_err-nearest :
-    goal.impl-RegressorModel-for-KNeighborsRegressorModel-predict-returns-in_err-nearest-goal
-impl-RegressorModel-for-KNeighborsRegressorModel-predict-returns-in_err-nearest known = record {
-  rows = λ it is. absurd (grind only is);
-  predicted = λ it is. absurd (grind only is);
-  told = query-is known.args.self.now.search known.args.x.now _
+pub impl-KNeighborsRegressorModel-means-returns-in_err-find-clause-told :
+    goal.impl-KNeighborsRegressorModel-means-returns-in_err-find-clause-told-goal
+impl-KNeighborsRegressorModel-means-returns-in_err-find-clause-told known =
+  query-is known.args.self.now.search known.args.x.now _
     (ap (λ it. faults.width_fault it known.args.x.now) (sym known.cols.ensures.value)
       ∙ width-clean known.cols.result known.args.x.now known.check_width.result known.in_ok-check_width.field-0 known.in_ok-check_width.is known.check_width.ensures.told)
-    (rows-broken known.args.self.now.search known.args.x.now known.loop-i.i known.in_err-nearest.field-0
+    (rows-broken known.args.self.now.search known.args.x.now known.loop-i.i known.in_err-find.field-0
       (let test = known.loop-i-test.is in let height = known.rows-2.ensures.value in omega only (test, height)) known.loop-i.invariant.clean
-      (subst (λ it. specs.nearest_fault known.args.self.now.search it ≡ Some known.in_err-nearest.field-0) known.row.ensures.value
-        (row-broken known.args.self.now.search known.row.result.now known.nearest.result known.in_err-nearest.field-0 known.in_err-nearest.is known.nearest.ensures.told)));
-}
+      (subst (λ it. specs.nearest_fault known.args.self.now.search it ≡ Some known.in_err-find.field-0) known.row.ensures.value
+        (row-broken known.args.self.now.search known.row.result.now known.find.result known.in_err-find.field-0 known.in_err-find.is known.find.ensures.told)))
 
-pub impl-RegressorModel-for-KNeighborsRegressorModel-predict-returns :
-    goal.impl-RegressorModel-for-KNeighborsRegressorModel-predict-returns-goal
-impl-RegressorModel-for-KNeighborsRegressorModel-predict-returns known = record {
-  rows = grind default_tactic;
-  predicted = grind default_tactic;
-  told = query-is known.args.self.now.search known.args.x.now _
+pub impl-KNeighborsRegressorModel-means-returns-clause-told :
+    goal.impl-KNeighborsRegressorModel-means-returns-clause-told-goal
+impl-KNeighborsRegressorModel-means-returns-clause-told known =
+  query-is known.args.self.now.search known.args.x.now _
     (ap (λ it. faults.width_fault it known.args.x.now) (sym known.cols.ensures.value)
       ∙ width-clean known.cols.result known.args.x.now known.check_width.result known.in_ok-check_width.field-0 known.in_ok-check_width.is known.check_width.ensures.told)
     (rows-clean known.args.self.now.search known.args.x.now known.loop-i.i
-      (let test = known.loop-i-test.is in let height = known.rows-2.ensures.value in omega only (test, height)) known.loop-i.invariant.clean);
-}
+      (let test = known.loop-i-test.is in let height = known.rows-2.ensures.value in omega only (test, height)) known.loop-i.invariant.clean)
 
-pub impl-KNeighborsClassifierModel-predict_proba-returns-in_err-nearest-clause-told :
-    goal.impl-KNeighborsClassifierModel-predict_proba-returns-in_err-nearest-clause-told-goal
-impl-KNeighborsClassifierModel-predict_proba-returns-in_err-nearest-clause-told known =
+pub impl-KNeighborsClassifierModel-shares-returns-in_err-find-clause-told :
+    goal.impl-KNeighborsClassifierModel-shares-returns-in_err-find-clause-told-goal
+impl-KNeighborsClassifierModel-shares-returns-in_err-find-clause-told known =
     let self = known.args.self.now in
     let x = known.args.x.now in
     let small : ltb (x.height * length self.classes) (2 ^ 64) ≡ true =
       grind (known.checked_mul-cells.ensures.value, known.in-Some.is, known.rows.ensures.value, known.len-width.ensures.value, known.wide_words.address_space) in
-    let checks : specs.proba_checks self x ≡ Some known.in_err-nearest.field-0 =
+    let checks : specs.proba_checks self x ≡ Some known.in_err-find.field-0 =
       ap₂ faults.or_next (ap (λ it. faults.width_fault it known.args.x.now) (sym known.cols.ensures.value)
       ∙ width-clean known.cols.result known.args.x.now known.check_width.result known.in_ok-check_width.field-0 known.in_ok-check_width.is known.check_width.ensures.told)
         (ap₂ faults.or_next (ap (λ it. specs.needs it Shape) small)
-          (rows-broken known.args.self.now.search known.args.x.now known.loop-row.row known.in_err-nearest.field-0
+          (rows-broken known.args.self.now.search known.args.x.now known.loop-row.row known.in_err-find.field-0
       (let test = known.loop-row-test.is in let height = known.rows-2.ensures.value in omega only (test, height)) known.loop-row.invariant.0.1
-      (subst (λ it. specs.nearest_fault known.args.self.now.search it ≡ Some known.in_err-nearest.field-0) known.row.ensures.value
-        (row-broken known.args.self.now.search known.row.result.now known.nearest.result known.in_err-nearest.field-0 known.in_err-nearest.is known.nearest.ensures.told)))) in
-    subst (λ it. specs.After it (specs.proba_rest self x) (Some known.in_err-nearest.field-0)) (sym checks) refl
+      (subst (λ it. specs.nearest_fault known.args.self.now.search it ≡ Some known.in_err-find.field-0) known.row.ensures.value
+        (row-broken known.args.self.now.search known.row.result.now known.find.result known.in_err-find.field-0 known.in_err-find.is known.find.ensures.told)))) in
+    subst (λ it. specs.After it (specs.proba_rest self x) (Some known.in_err-find.field-0)) (sym checks) refl
 
-pub impl-KNeighborsClassifierModel-predict_proba-returns-clause-told :
-    goal.impl-KNeighborsClassifierModel-predict_proba-returns-clause-told-goal
-impl-KNeighborsClassifierModel-predict_proba-returns-clause-told known =
+pub impl-KNeighborsClassifierModel-shares-returns-clause-told :
+    goal.impl-KNeighborsClassifierModel-shares-returns-clause-told-goal
+impl-KNeighborsClassifierModel-shares-returns-clause-told known =
     let self = known.args.self.now in
     let x = known.args.x.now in
     let cells = known.loop-row.data in
@@ -887,3 +905,775 @@ saved-impl-Snapshot-for-KNeighborsClassifierModel-to_bytes-loop-i-preserved know
         ∙ ap (λ it. known.loop-i.bytes ++ (wire.word it ++ specs.named model.classes (drop (i + 1) model.targets))) (sym value)
         ∙ ap (λ it. known.loop-i.bytes ++ it) split ∙ before.done;
     }
+
+-- ---- The index: one offer
+
+pub offer-returns-then-clause-found : goal.offer-returns-then-clause-found-goal
+offer-returns-then-clause-found known = λ seen row far some finite is fresh found.
+    let old = known.args.heap.old in
+    let top = known.in-Some.field-0.now in
+    let long = known.len.ensures.value in
+    let same = known.if-len-k.is in
+    let first : get_elem? old 0 ≡ Some top = let found = known.peek.ensures.found in let it = known.in-Some.is in grind in
+    let later : Upto top known.args.key = grind in
+    let past : (key : ℕ × ℕ) → Mem key old → Upto key (specs.key_of far row) = λ key here.
+      let upto : Upto key top = let it = known.peek.ensures.greatest in let is = known.in-Some.is in grind in
+      let one = ap (λ (it : ℕ × ℕ). it.0) is in let two = ap (λ (it : ℕ × ℕ). it.1) is in
+      omega only (upto, later, one, two) in
+    subst (boxes.Found known.args.k (boxes.also seen (row ∷ [])) far) (sym known.end-heap)
+      (found-full known.args.k far seen old found row fresh (omega only (long, same)) past)
+
+pub offer-returns-clause-found : goal.offer-returns-clause-found-goal
+offer-returns-clause-found known = λ seen row far some finite is fresh found.
+    let old = known.args.heap.old in
+    let key = specs.key_of far row in
+    let long = known.len.ensures.value in
+    let pushed : Perm known.args.heap.new (key ∷ known.if-len-k.heap) =
+      subst (λ (it : ℕ × ℕ). Perm known.args.heap.new (it ∷ known.if-len-k.heap)) is known.push.ensures.value in
+    elim known.if-len-k.branch [
+      | inl way ↦
+          let full : length old ≡ known.args.k = let it = way.if-len-k.is in omega only (long, it) in
+          let some_old : 0 < length old = omega only (full, some) in
+          let (last, parts, greatest) = popped old way.borrow-pop.new way.pop.result way.pop.ensures.contents
+            (λ last key same here. let it = way.pop.ensures.greatest last key same here in grind) some_old in
+          let sooner : specs.Before key last = elim way.after-match-peek.branch [
+            | inl seen ↦
+                let top = seen.in-Some.field-0.now in
+                let first : get_elem? old 0 ≡ Some top = let found = way.peek.ensures.found in let it = seen.in-Some.is in grind in
+                let upto = greatest top (at-mem old 0 top first) in
+                let less : specs.Before known.args.key top = grind in
+                let less' : specs.Before key top = subst (λ (it : ℕ × ℕ). specs.Before it top) is less in
+                omega only (less', upto)
+            | inr empty ↦ let found = way.peek.ensures.found in let it = empty.in-None.is in absurd (grind only (found, it, some_old))
+            ] in
+          found-swap known.args.k far seen old found row fresh finite full last way.borrow-pop.new known.args.heap.new parts greatest sooner
+            (subst (λ it. Perm known.args.heap.new (key ∷ it)) way.heap-is pushed)
+      | inr way ↦
+          let room : length old < known.args.k = let few = found.few in let it = way.if-len-k.is in omega only (long, few, it) in
+          found-more known.args.k far seen old found row fresh finite room known.args.heap.new
+            (subst (λ it. Perm known.args.heap.new (key ∷ it)) way.heap-is pushed)
+      ]
+
+-- ---- The index: boxes
+
+pub index-reach-loop-j-preserved : goal.index-reach-loop-j-preserved-goal
+index-reach-loop-j-preserved known =
+    let row = known.args.row.now in
+    let low = known.args.low.now in
+    let high = known.args.high.now in
+    let j = known.loop-j.j in
+    let q = known.element-row.value in
+    let l = known.element-low.value in
+    let less = known.loop-j-test.is in
+    let long = known.len.ensures.value in
+    let wide = known.requires.high in
+    let (h, h-at) = has_some high j (omega only (less, long, wide)) in
+    let c-is : known.if-q-low.c ≡ boxes.corner q l h = elim known.if-q-low.branch [
+      | inl way ↦ way.c-is ∙ sym (ap (λ it. cond it l (cond (lt h q) h q)) way.if-q-low.is)
+      | inr way ↦
+          let same : way.element-high.value ≡ h = let it = way.element-high.is in grind only (it, h-at) in
+          way.c-is ∙ elim way.if-high-q.branch [
+            | inl over ↦ over.c-is ∙ same ∙ sym (ap (λ it. cond it h q) (ap (λ it. lt it q) (sym same) ∙ over.if-high-q.is))
+            | inr under ↦ under.c-is ∙ sym (ap (λ it. cond it h q) (ap (λ it. lt it q) (sym same) ∙ under.if-high-q.is))
+            ] ∙ sym (ap (λ it. cond it l (cond (lt h q) h q)) way.if-q-low.is)
+      ] in
+    let gap : known.d.result ≡ sub binary64 (numeric_specs.number q) (numeric_specs.number (boxes.corner q l h)) =
+      known.d.is ∙ ap₂ (sub binary64) known.float.ensures.value (known.float-2.ensures.value ∙ ap numeric_specs.number c-is) in
+    let step = known.total.is ∙ ap (λ it. add binary64 known.loop-j.total (mul binary64 it it)) gap in
+    let Rest = λ (n : ℕ) (t : Float). numeric_specs.squares t (drop n row) (boxes.corners (drop n row) (drop n low) (drop n high)) in
+    ap (λ n. Rest n known.total.result) known.j.is ∙ ap (Rest (j + 1)) step
+      ∙ reach-step row low high j q l h known.loop-j.total known.element-row.is known.element-low.is h-at ∙ known.loop-j.invariant
+
+pub index-settled-loop-j-preserved : goal.index-settled-loop-j-preserved-goal
+index-settled-loop-j-preserved known =
+    let row = known.args.row.now in
+    let low = known.args.low.now in
+    let high = known.args.high.now in
+    let j = known.loop-j.j in
+    let q = known.element-row.value in
+    let l = known.element-low.value in
+    let h = known.element-high.value in
+    let u = sub binary64 (numeric_specs.number q) (numeric_specs.number l) in
+    let v = sub binary64 (numeric_specs.number q) (numeric_specs.number h) in
+    let a-is : known.a.result ≡ u = known.a.is ∙ ap₂ (sub binary64) known.float.ensures.value known.float-2.ensures.value in
+    let b-is : known.b.result ≡ v = known.b.is ∙ ap₂ (sub binary64) known.float-3.ensures.value known.float-4.ensures.value in
+    let sizes : lt known.abs.result known.abs-2.result ≡ lt (float_abs u) (float_abs v) =
+      ap₂ lt (known.abs.ensures.value ∙ ap float_abs a-is) (known.abs-2.ensures.value ∙ ap float_abs b-is) in
+    let d-is : known.if-abs-abs.d ≡ boxes.wide q l h = elim known.if-abs-abs.branch [
+      | inl way ↦ way.d-is ∙ b-is ∙ sym (ap (λ it. cond it v u) (sym sizes ∙ way.if-abs-abs.is))
+      | inr way ↦ way.d-is ∙ a-is ∙ sym (ap (λ it. cond it v u) (sym sizes ∙ way.if-abs-abs.is))
+      ] in
+    let step = known.total.is ∙ ap (λ it. add binary64 known.loop-j.total (mul binary64 it it)) d-is in
+    let Rest = λ (n : ℕ) (t : Float). boxes.widened t (drop n row) (drop n low) (drop n high) in
+    let before = known.loop-j.invariant in
+    let next = known.j.is in
+    ( ap (λ n. Rest n known.total.result) next ∙ ap (Rest (j + 1)) step
+        ∙ settled-step row low high j q l h known.loop-j.total known.element-row.is known.element-low.is known.element-high.is ∙ before.0
+    , λ i less.
+        let cases : (i < j) ⊎ (i ≡ j) = omega only (less, next) in
+        elim cases [
+          | inl old ↦ before.1 i old
+          | inr new ↦ ap (λ n. is_finite (numeric_specs.item row n)) new ∙ ap is_finite (item-is row j q known.element-row.is)
+              ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is
+          ] )
+
+row-item : (x : Matrix) (row column : ℕ) (cells : List Float) (v : Float) → faults.finite_fault x.values ≡ None
+    → cells ≡ numeric_specs.row_of x.width x.values row → get_elem? cells column ≡ Some v
+    → (numeric_specs.item (numeric_specs.row_of x.width x.values row) column ≡ v) × (is_finite v ≡ true)
+row-item x row column cells v clean is at =
+    let here = ap (λ it. get_elem? it column) (sym is) ∙ at in
+    (item-is (numeric_specs.row_of x.width x.values row) column v here, cell-clean x.width row column x.values v clean here)
+
+pub index-range-loop-p-init : goal.index-range-loop-p-init-goal
+index-range-loop-p-init known =
+    let x = known.args.x.now in
+    let v = known.element-value.value in
+    let (cell, real) = row-item x known.element-order.value known.args.column known.row-first.result.now v known.requires.finite known.row-first.ensures.value known.element-value.is in
+    let next = known.p.is in
+    let some = known.requires.some in
+    ( omega only next, omega only (next, some)
+    , λ q row one two at.
+        let same : q ≡ known.args.start = omega only (one, two, next) in
+        let is : row ≡ known.element-order.value = let first = known.element-order.is in let it = ap (get_elem? known.args.order.now) (sym same) ∙ at in grind only (first, it) in
+        subst (λ it. boxes.InSides v v (numeric_specs.item (numeric_specs.row_of x.width x.values it) known.args.column)) (sym is)
+          (subst (boxes.InSides v v) (sym cell) (one-value v real)) )
+
+pub index-range-loop-p-preserved : goal.index-range-loop-p-preserved-goal
+index-range-loop-p-preserved known =
+    let x = known.args.x.now in
+    let v = known.element-value-2.value in
+    let low = known.loop-p.low in
+    let high = known.loop-p.high in
+    let before = known.loop-p.invariant in
+    let (cell, real) = row-item x known.element-order-2.value known.args.column known.row-value.result.now v known.requires.finite known.row-value.ensures.value known.element-value-2.is in
+    let next = known.p-2.is in
+    let test = known.loop-p-test.is in
+    let low-is : known.if-value-low.low ≡ cond (lt v low) v low = elim known.if-value-low.branch [
+      | inl way ↦ way.low-is ∙ sym (ap (λ it. cond it v low) way.if-value-low.is)
+      | inr way ↦ way.low-is ∙ sym (ap (λ it. cond it v low) way.if-value-low.is)
+      ] in
+    let high-is : known.if-high-value.high ≡ cond (lt high v) v high = elim known.if-high-value.branch [
+      | inl way ↦ way.high-is ∙ sym (ap (λ it. cond it v high) way.if-high-value.is)
+      | inr way ↦ way.high-is ∙ sym (ap (λ it. cond it v high) way.if-high-value.is)
+      ] in
+    let Cell = λ (row : ℕ). numeric_specs.item (numeric_specs.row_of x.width x.values row) known.args.column in
+    let starts = before.0 in
+    ( omega only (next, starts), omega only (next, test)
+    , λ q row one two at.
+        let cases : (q < known.loop-p.p) ⊎ (q ≡ known.loop-p.p) = omega only (two, next) in
+        subst (λ it. boxes.InSides it known.if-high-value.high (Cell row)) (sym low-is)
+          (subst (λ it. boxes.InSides (cond (lt v low) v low) it (Cell row)) (sym high-is) (elim cases [
+            | inl old ↦ grown-old low high v (Cell row) real (before.2 q row one old at)
+            | inr new ↦
+                let is : row ≡ known.element-order-2.value = let first = known.element-order-2.is in let it = ap (get_elem? known.args.order.now) (sym new) ∙ at in grind only (first, it) in
+                let some = known.requires.some in
+                let first = before.2 known.args.start known.element-order.value (omega) starts known.element-order.is in
+                subst (boxes.InSides (cond (lt v low) v low) (cond (lt high v) v high)) (sym cell ∙ ap Cell (sym is)) (grown-new low high v real first.0 first.1)
+            ])) )
+
+pub index-bounds-loop-j-preserved : goal.index-bounds-loop-j-preserved-goal
+index-bounds-loop-j-preserved known =
+    let x = known.args.x.now in
+    let before = known.loop-j.invariant in
+    let j = known.loop-j.j in
+    let sides = known.range-sides.result in
+    let next = known.j.is in
+    let test = known.loop-j-test.is in
+    let cols = known.cols-3.ensures.value in
+    let low-long = ap length known.push.ensures.value ∙ length-append known.loop-j.low (sides.0 ∷ []) in
+    let high-long = ap length known.push-2.ensures.value ∙ length-append known.loop-j.high (sides.1 ∷ []) in
+    let one = before.1 in
+    let two = before.2 in
+    let Low = λ (n : ℕ). numeric_specs.item known.borrow-push.new n in
+    let High = λ (n : ℕ). numeric_specs.item known.borrow-push-2.new n in
+    ( omega only (next, test, cols), omega only (low-long, one, next), omega only (high-long, two, next)
+    , λ p row from to at n less.
+        let cases : (n < j) ⊎ (n ≡ j) = omega only (less, next) in
+        let cell = numeric_specs.item (numeric_specs.row_of x.width x.values row) n in
+        elim cases [
+          | inl old ↦
+              let low-same : numeric_specs.item known.loop-j.low n ≡ Low n =
+                sym (ap (λ it. numeric_specs.item it n) known.push.ensures.value ∙ get-early known.loop-j.low (sides.0 ∷ []) n numeric_specs.zero (omega only (old, one))) in
+              let high-same : numeric_specs.item known.loop-j.high n ≡ High n =
+                sym (ap (λ it. numeric_specs.item it n) known.push-2.ensures.value ∙ get-early known.loop-j.high (sides.1 ∷ []) n numeric_specs.zero (omega only (old, two))) in
+              subst (λ it. boxes.InSides it (High n) cell) low-same
+                (subst (λ it. boxes.InSides (numeric_specs.item known.loop-j.low n) it cell) high-same (before.3 p row from to at n old))
+          | inr new ↦
+              let low-same : sides.0 ≡ Low n =
+                sym (ap (λ it. numeric_specs.item it n) known.push.ensures.value ∙ get-last known.loop-j.low sides.0 n numeric_specs.zero (omega only (new, one))) in
+              let high-same : sides.1 ≡ High n =
+                sym (ap (λ it. numeric_specs.item it n) known.push-2.ensures.value ∙ get-last known.loop-j.high sides.1 n numeric_specs.zero (omega only (new, two))) in
+              subst (λ it. boxes.InSides it (High n) cell) low-same
+                (subst (λ it. boxes.InSides sides.0 it cell) high-same
+                  (subst (λ it. boxes.InSides sides.0 sides.1 (numeric_specs.item (numeric_specs.row_of x.width x.values row) it)) (sym new)
+                    (known.range-sides.ensures.value p row from to at)))
+          ] )
+
+-- ---- The index: its order and its nodes
+
+pub index-split-loop-p-init : goal.index-split-loop-p-init-goal
+index-split-loop-p-init known = let some = known.requires.some in (omega, omega, omega only some, Perm.refl known.args.order.old)
+
+pub index-split-row-requires-clause-inside : goal.index-split-row-requires-clause-inside-goal
+index-split-row-requires-clause-inside known =
+    below-moved known.args.x.now.height known.loop-p.order known.args.order.old known.loop-p.invariant.3 known.requires.rows
+      known.loop-p.p known.element-order.value known.element-order.is
+
+pub index-split-in_bounds-value : goal.index-split-in_bounds-value-goal
+index-split-in_bounds-value known =
+    let x = known.args.x.now in
+    let inside = below-moved x.height known.loop-p.order known.args.order.old known.loop-p.invariant.3 known.requires.rows
+      known.loop-p.p known.element-order.value known.element-order.is in
+    let long = ap length known.row.ensures.value ∙ row-long x.height x.width known.element-order.value x.values known.ranges.x-invariant.shape inside in
+    let column = known.widest-column.ensures.value in
+    let same = ap length known.deref.ensures.value in
+    let wide = known.bounds-low.ensures.low in omega only (long, column, same, wide)
+
+pub index-split-loop-p-preserved : goal.index-split-loop-p-preserved-goal
+index-split-loop-p-preserved known =
+    let before = known.loop-p.invariant in
+    let next = known.p.is in
+    let test = known.loop-p-test.is in
+    let one = before.0 in
+    let two = before.1 in
+    elim known.if-row-pivot.branch [
+      | inl way ↦
+          let up = way.cut-is ∙ way.cut.is in
+          let (_, _, at-one, at-other, is) = way.swap.ensures.value in
+          ( omega only (up, one), omega only (up, two, next), omega only (next, test)
+          , Perm.trans (subst (λ it. Perm it known.loop-p.order) (sym (way.order-is ∙ is)) (swap_permutes known.loop-p.order known.loop-p.cut known.loop-p.p at-one at-other)) before.3 )
+      | inr way ↦
+          let same = way.cut-is in
+          ( omega only (same, one), omega only (same, two, next), omega only (next, test)
+          , subst (λ it. Perm it known.args.order.old) (sym way.order-is) before.3 )
+      ]
+
+pub index-plant-loop-open-init : goal.index-plant-loop-open-init-goal
+index-plant-loop-open-init known =
+    let rows = known.rows.ensures.value in
+    let some = known.requires.some in
+    let open_is = known.vec!from_array-open.ensures.value ∙ ap (λ it. (0, it) ∷ []) known.vec!rows.ensures.value in
+    ( subst (λ it. Perm it (counts.counting 0 known.args.x.now.height)) (sym (known.in_order-order.ensures.value ∙ ap (counts.counting 0) rows)) (Perm.refl (counts.counting 0 known.args.x.now.height))
+    , (λ i node at. let it = ap (λ list. get_elem? list i) (sym known.new-nodes.ensures.value) ∙ at in absurd (grind only it))
+    , (λ node at. let it = ap (λ list. get_elem? list 0) (sym known.new-nodes.ensures.value) ∙ at in absurd (grind only it))
+    , (λ i part at.
+        let (first, second) = one-part known.args.x.now.height i part (ap (λ list. get_elem? list i) (sym open_is) ∙ at) in
+        (omega only (first, second, some), omega only second))
+    , (λ _. open_is) )
+  where
+    one-part : (rows i : ℕ) (part : ℕ × ℕ) → get_elem? ((0, rows) ∷ []) i ≡ Some part → (part.0 ≡ 0) × (part.1 ≡ rows)
+    one-part rows zero part at = grind only at
+    one-part rows (suc i) part at = absurd (grind only at)
+
+pub index-plant-split-cut-requires-clause-rows : goal.index-plant-split-cut-requires-clause-rows-goal
+index-plant-split-cut-requires-clause-rows known =
+    subst (specs.Below known.args.x.now.height) (sym known.deref_mut.ensures.before)
+      (order-below known.args.x.now.height known.loop-open.order known.loop-open.invariant.0)
+
+plant-part : (rows : ℕ) (parts rest : List (ℕ × ℕ)) (result : Option (ℕ × ℕ)) (part : ℕ × ℕ)
+    → ((i : ℕ) (it : ℕ × ℕ) → get_elem? parts i ≡ Some it → (it.0 < it.1) × (it.1 ≤ rows))
+    → result ≡ get_elem? parts (length parts - 1) → result ≡ Some part → (part.0 < part.1) × (part.1 ≤ rows)
+plant-part rows parts rest result part each last is = each (length parts - 1) part (sym last ∙ is)
+
+pub index-plant-split-cut-requires-clause-inside : goal.index-plant-split-cut-requires-clause-inside-goal
+index-plant-split-cut-requires-clause-inside known =
+    let rows = known.args.x.now.height in
+    let part = plant-part rows known.loop-open.open known.borrow-pop.new known.pop.result known.in-Some.field-0
+      known.loop-open.invariant.3 known.pop.ensures.last known.in-Some.is in
+    let long = order-long rows known.loop-open.order known.loop-open.invariant.0 in
+    let same = ap length known.deref_mut.ensures.before in
+    let inside = part.1 in omega only (inside, long, same)
+
+pub index-plant-loop-open-preserved : goal.index-plant-loop-open-preserved-goal
+index-plant-loop-open-preserved known =
+    let rows = known.args.x.now.height in
+    let before = known.loop-open.invariant in
+    let old = known.loop-open.open in
+    let rest = known.borrow-pop.new in
+    let part = known.in-Some.field-0 in
+    let inside = plant-part rows old rest known.pop.result part before.3 known.pop.ensures.last known.in-Some.is in
+    let node : Node = record { start = part.0; end = part.1; next = 0; leaf = known.leaf.result } in
+    let Each = λ (parts : List (ℕ × ℕ)). (i : ℕ) (it : ℕ × ℕ) → get_elem? parts i ≡ Some it → (it.0 < it.1) × (it.1 ≤ rows) in
+    let kept : Each rest = λ i it at.
+      before.3 i it (at-taken (length old - 1) i old it (ap (λ list. get_elem? list i) (sym known.pop.ensures.rest) ∙ at)) in
+    let added : (parts : List (ℕ × ℕ)) (new : ℕ × ℕ) → Each parts → (new.0 < new.1) × (new.1 ≤ rows) → Each (parts ++ (new ∷ [])) =
+      λ parts new all fine i it at. elim (place-or parts new i it at) [
+        | inl here ↦ all i it here
+        | inr last ↦ subst (λ (it : ℕ × ℕ). (it.0 < it.1) × (it.1 ≤ rows)) (sym last.1) fine
+        ] in
+    let nodes_is = known.push.ensures.value in
+    ( elim known.if-not-leaf.branch [
+        | inl way ↦ subst (λ it. Perm it (counts.counting 0 rows)) (sym way.order-is)
+            (Perm.trans (subst (λ it. Perm it known.loop-open.order) way.deref_mut.ensures.after
+              (subst (Perm way.deref_mut.result.new) way.deref_mut.ensures.before way.split-cut.ensures.same)) before.0)
+        | inr way ↦ subst (λ it. Perm it (counts.counting 0 rows)) (sym way.order-is) before.0
+        ]
+    , (λ i it at. elim (place-or known.loop-open.nodes node i it (ap (λ list. get_elem? list i) (sym nodes_is) ∙ at)) [
+        | inl here ↦ before.1 i it here
+        | inr last ↦ subst (λ (it : Node). (it.start < it.end) × (it.end ≤ rows)) (sym last.1) inside
+        ])
+    , (λ it at. elim (place-or known.loop-open.nodes node 0 it (ap (λ list. get_elem? list 0) (sym nodes_is) ∙ at)) [
+        | inl here ↦ before.2 it here
+        | inr last ↦
+            let empty = is_nil known.loop-open.nodes (sym last.0) in
+            let only_one = before.4 empty in
+            let first : part ≡ (0, rows) =
+              some-same part (0, rows) (sym known.in-Some.is ∙ known.pop.ensures.last ∙ ap (λ list. get_elem? list (length list - 1)) only_one) in
+            subst (λ (it : Node). (it.start ≡ 0) × (it.end ≡ rows)) (sym last.1)
+              (ap (λ (it : ℕ × ℕ). it.0) first, ap (λ (it : ℕ × ℕ). it.1) first)
+        ])
+    , elim known.if-not-leaf.branch [
+        | inl way ↦
+            let cut = way.split-cut.ensures.cut in
+            let low = cut.0 in let high = cut.1 in let end = inside.1 in
+            subst Each (sym (way.open-is ∙ way.push-then-not-leaf-2.ensures.value))
+              (added way.borrow-push-then-not-leaf.new (part.0, way.split-cut.result)
+                (subst Each (sym way.push-then-not-leaf.ensures.value)
+                  (added rest (way.split-cut.result, part.1) kept (high, end)))
+                (low, omega only (high, end)))
+        | inr way ↦ subst Each (sym way.open-is) kept
+        ]
+    , (λ none.
+        let long = ap length (sym nodes_is ∙ none) in
+        let two = length-append known.loop-open.nodes (node ∷ []) in absurd (omega only (long, two))) )
+  where
+    some-same : (one two : ℕ × ℕ) → Some one ≡ Some two → one ≡ two
+    some-same one two is = grind only is
+
+pub index-link-loop-i-preserved : goal.index-link-loop-i-preserved-goal
+index-link-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let i = known.i.result in
+    let was = known.element-value-2.value in
+    let old = known.loop-i.nodes in
+    let node : Node = record { start = was.start; end = was.end; next = known.loop-next.next; leaf = was.leaf } in
+    let was-at : get_elem? old i ≡ Some was = ap (λ list. get_elem? list i) (sym known.deref_mut.ensures.before) ∙ known.element-value-2.is in
+    let new : known.borrow-deref_mut.new ≡ set old i node =
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ list. set list i node) known.deref_mut.ensures.before in
+    let long = ap length new ∙ length-set old i node in
+    let Same = λ (k : ℕ) (it : Node). (was : Node) × (get_elem? old k ≡ Some was) × (it.start ≡ was.start) × (it.end ≡ was.end) in
+    let from : (k : ℕ) (it : Node) → get_elem? known.borrow-deref_mut.new k ≡ Some it → Same k it = λ k it at.
+      elim (at_set old i k node (ap (λ list. get_elem? list k) (sym new) ∙ at)) [
+        | inl here ↦ (was, ap (get_elem? old) here.0 ∙ was-at, ap (λ (it : Node). it.start) here.1, ap (λ (it : Node). it.end) here.1)
+        | inr other ↦ (it, other.1, refl, refl)
+        ] in
+    ( (let inside = before.0 in let test = known.loop-i-test.is in let step = known.i.is in omega only (inside, long, test, step))
+    , (λ rows ranged k it at.
+        let (prior, found, one, two) = from k it at in
+        let fine = before.1 rows ranged k prior found in omega only (fine, one, two))
+    , (λ rows whole it at.
+        let (prior, found, one, two) = from 0 it at in
+        let fine = before.2 rows whole prior found in (one ∙ fine.0, two ∙ fine.1)) )
+
+pub index-impl-Index-build-bounds-sides-requires-clause-rows : goal.index-impl-Index-build-bounds-sides-requires-clause-rows-goal
+index-impl-Index-build-bounds-sides-requires-clause-rows known =
+    subst (specs.Below known.args.x.now.height) (sym known.deref.ensures.value)
+      (order-below known.args.x.now.height known.plant-order.result.0 known.plant-order.ensures.once)
+
+same-node : (list : List Node) (i : ℕ) (one two : Node) → get_elem? list i ≡ Some one → get_elem? list i ≡ Some two → one ≡ two
+same-node list i one two first second = let is = sym first ∙ second in grind only is
+
+pub index-impl-Index-build-bounds-sides-requires-clause-some : goal.index-impl-Index-build-bounds-sides-requires-clause-some-goal
+index-impl-Index-build-bounds-sides-requires-clause-some known =
+    let nodes = known.borrow-link.new in
+    let i = known.loop-i.i in
+    let one = ap (λ list. get_elem? list i) (sym known.deref-2.ensures.value) ∙ known.element-value.is in
+    let two = ap (λ list. get_elem? list i) (sym known.deref-3.ensures.value) ∙ known.element-value-2.is in
+    let same = ap (λ (it : Node). it.end) (same-node nodes i known.element-value.value known.element-value-2.value one two) in
+    let fine = known.link.ensures.ranged known.args.x.now.height known.plant-order.ensures.ranged i known.element-value.value one in
+    let less = fine.0 in omega only (less, same)
+
+pub index-impl-Index-build-bounds-sides-requires-clause-inside : goal.index-impl-Index-build-bounds-sides-requires-clause-inside-goal
+index-impl-Index-build-bounds-sides-requires-clause-inside known =
+    let two = ap (λ list. get_elem? list known.loop-i.i) (sym known.deref-3.ensures.value) ∙ known.element-value-2.is in
+    let fine = known.link.ensures.ranged known.args.x.now.height known.plant-order.ensures.ranged known.loop-i.i known.element-value-2.value two in
+    let less = fine.1 in
+    let long = order-long known.args.x.now.height known.plant-order.result.0 known.plant-order.ensures.once in
+    let same = ap length known.deref.ensures.value in omega only (less, long, same)
+
+pub index-impl-Index-build-loop-i-preserved : goal.index-impl-Index-build-loop-i-preserved-goal
+index-impl-Index-build-loop-i-preserved known =
+    let x = known.args.x.now in
+    let nodes = known.borrow-link.new in
+    let order = known.plant-order.result.0 in
+    let i = known.loop-i.i in
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let a = known.element-value.value in
+    let b = known.element-value-2.value in
+    let one = ap (λ list. get_elem? list i) (sym known.deref-2.ensures.value) ∙ known.element-value.is in
+    let two = ap (λ list. get_elem? list i) (sym known.deref-3.ensures.value) ∙ known.element-value-2.is in
+    let same = same-node nodes i b a two one in
+    let low-row = known.bounds-sides.result.0 in
+    let high-row = known.bounds-sides.result.1 in
+    let low-is : known.borrow-extend_from_slice.new ≡ known.loop-i.low ++ low-row =
+      equal_appends known.extend_from_slice.ensures.value ∙ ap (λ it. known.loop-i.low ++ it) known.deref-4.ensures.value in
+    let high-is : known.borrow-extend_from_slice-2.new ≡ known.loop-i.high ++ high-row =
+      equal_appends known.extend_from_slice-2.ensures.value ∙ ap (λ it. known.loop-i.high ++ it) known.deref-5.ensures.value in
+    let low-long = before.1 in
+    let high-long = before.2 in
+    let Rows = λ (k : ℕ) (node : Node) (low high : List Float). boxes.Holds x order node.start node.end low high in
+    ( (let test = known.loop-i-test.is in let all = known.len-3.ensures.value in omega only (next, test, all))
+    , ap length low-is ∙ length-append known.loop-i.low low-row ∙ table-long x.width i known.i.result known.loop-i.low low-row low-long known.bounds-sides.ensures.low next
+    , ap length high-is ∙ length-append known.loop-i.high high-row ∙ table-long x.width i known.i.result known.loop-i.high high-row high-long known.bounds-sides.ensures.high next
+    , λ k node less at.
+        let cases : (k < i) ⊎ (k ≡ i) = omega only (less, next) in
+        elim cases [
+          | inl old ↦
+              let low-same = ap (λ it. numeric_specs.row_of x.width it k) low-is ∙ row-early x.width i k known.loop-i.low low-row low-long old in
+              let high-same = ap (λ it. numeric_specs.row_of x.width it k) high-is ∙ row-early x.width i k known.loop-i.high high-row high-long old in
+              subst (λ it. Rows k node it (numeric_specs.row_of x.width known.borrow-extend_from_slice-2.new k)) (sym low-same)
+                (subst (Rows k node (numeric_specs.row_of x.width known.loop-i.low k)) (sym high-same) (before.3 k node old at))
+          | inr new ↦
+              let low-same = ap (λ it. numeric_specs.row_of x.width it k) low-is ∙ row-last x.width i k known.loop-i.low low-row low-long new known.bounds-sides.ensures.low in
+              let high-same = ap (λ it. numeric_specs.row_of x.width it k) high-is ∙ row-last x.width i k known.loop-i.high high-row high-long new known.bounds-sides.ensures.high in
+              let is : a ≡ node = same-node nodes i a node one (ap (get_elem? nodes) (sym new) ∙ at) in
+              subst (λ it. Rows k node it (numeric_specs.row_of x.width known.borrow-extend_from_slice-2.new k)) (sym low-same)
+                (subst (Rows k node low-row) (sym high-same)
+                  (subst (λ (it : Node). Rows k it low-row high-row) is
+                    (λ p row from to found. known.bounds-sides.ensures.holds p row from (subst (λ (it : Node). p < it.end) (sym same) to)
+                      (ap (λ list. get_elem? list p) known.deref.ensures.value ∙ found))))
+          ] )
+
+pub index-impl-Index-build-returns : goal.index-impl-Index-build-returns-goal
+index-impl-Index-build-returns known =
+    let x = known.args.x.now in
+    let nodes = known.borrow-link.new in
+    let before = known.loop-i.invariant in
+    let inside = before.0 in
+    let test = known.loop-i-test.is in
+    let all = known.len-3.ensures.value in
+    let done : known.loop-i.i ≡ length nodes = omega only (inside, test, all) in
+    record {
+      once = known.plant-order.ensures.once;
+      ranged = known.link.ensures.ranged x.height known.plant-order.ensures.ranged;
+      whole = known.link.ensures.whole x.height known.plant-order.ensures.whole;
+      low = before.1 ∙ ap (λ it. it * x.width) done;
+      high = before.2 ∙ ap (λ it. it * x.width) done;
+      boxed = λ i node at. before.3 i node (let less = at_bound nodes i at in omega only (less, done)) at;
+    }
+
+-- ---- The index: a search
+
+side-is : (width i at count : ℕ) (table held got : List Float) → at ≡ i * width → table ≡ held → got ≡ drop at (take (at + width) held)
+    → length table ≡ count * width → i < count → (got ≡ numeric_specs.row_of width table i) × (length got ≡ width)
+side-is width i at count table held got start same is long less =
+    let whole : got ≡ numeric_specs.row_of width table i =
+      is ∙ window held at width ∙ ap₂ (λ a b. take width (drop a b)) start (sym same) in
+    (whole, ap length whole ∙ row-long count width i table (sym long) less)
+
+pub index-impl-Index-sides-returns-clause-low : goal.index-impl-Index-sides-returns-clause-low-goal
+index-impl-Index-sides-returns-clause-low known =
+    let self = known.args.self.now in
+    side-is known.args.width known.args.i known.at.result (length self.nodes) self.low known.deref.result.now known.index.result.now
+      known.at.is (sym known.deref.ensures.value) known.index.ensures.value known.requires.low known.requires.inside
+
+pub index-impl-Index-sides-returns-clause-high : goal.index-impl-Index-sides-returns-clause-high-goal
+index-impl-Index-sides-returns-clause-high known =
+    let self = known.args.self.now in
+    side-is known.args.width known.args.i known.at.result (length self.nodes) self.high known.deref-2.result.now known.index-2.result.now
+      known.at.is (sym known.deref-2.ensures.value) known.index-2.ensures.value known.requires.high known.requires.inside
+
+pub index-impl-Index-scan-loop-p-preserved : goal.index-impl-Index-scan-loop-p-preserved-goal
+index-impl-Index-scan-loop-p-preserved known =
+    let x = known.args.x.now in
+    let order = known.args.self.now.order in
+    let k = known.args.k in
+    let start = known.args.start in
+    let p = known.loop-p.p in
+    let far = specs.away known.args.row.now x.width x.values in
+    let before = known.loop-p.invariant in
+    let low = before.0 in
+    let next = known.p.is in
+    let test = known.loop-p-test.is in
+    let once = known.requires.once in
+    ( omega only (low, next), inl (omega only (next, test))
+    , λ seen unseen old.
+        let S = boxes.also seen (boxes.part order start p) in
+        let held : boxes.Found k S far known.loop-p.heap = before.2 seen unseen old in
+        let onward = λ (now : ℕ) (at : get_elem? order p ≡ Some now) (heap : List (ℕ × ℕ)) (found : boxes.Found k (boxes.also S (now ∷ [])) far heap).
+          reseen k far (boxes.also S (now ∷ [])) (boxes.also seen (boxes.part order start known.p.result)) heap
+            (λ row. also-next seen order start p now row low at ∙ ap (λ it. boxes.also seen (boxes.part order start it) row) (sym next)) found in
+        elim known.after-if-p-from.branch [
+          | inl way ↦
+              let now = way.element-value.value in
+              let at : get_elem? order p ≡ Some now = ap (λ list. get_elem? list p) (sym way.deref-index.ensures.value) ∙ way.element-value.is in
+              let d = way.euclidean-distance.result in
+              let value : canonicalize d ≡ far now =
+                way.euclidean-distance.ensures.value ∙ ap (specs.distance known.args.row.now) way.row.ensures.value in
+              let finite : is_finite (far now) ≡ is_finite d = ap is_finite (sym value) ∙ same-finite d in
+              subst (boxes.Found k (boxes.also seen (boxes.part order start known.p.result)) far) (sym way.heap-is)
+                (onward now at way.if-is_finite.heap (elim way.if-is_finite.branch [
+                  | inl real ↦
+                      let is : is_finite d ≡ true = sym way.is_finite.ensures.value ∙ real.if-is_finite.is in
+                      let same : d ≡ far now = sym (same-value d is) ∙ value in
+                      let outside : (p < known.args.from) ⊎ (known.args.to ≤ p) = elim way.after-if-p-from-2.branch [
+                        | inl under ↦ inl under.if-p-from.is
+                        | inr over ↦ inr over.if-p-to.is
+                        ] in
+                      let first : seen now ≡ false = (unseen p now low test at).0 outside in
+                      let second : boxes.named now (boxes.part order start p) ≡ false = part-not order once start p p now at (inr omega) in
+                      let fresh : S now ≡ false = ap₂ (λ a b. a || b) first second in
+                      subst (boxes.Found k (boxes.also S (now ∷ [])) far) (sym real.heap-is)
+                        (real.offer.ensures.found S now far known.requires.some (finite ∙ is)
+                          (λ j. (((real.to_bits.ensures.value ∙ ap to_bits same) j), now)) fresh held)
+                  | inr not_real ↦
+                      let is : is_finite d ≡ false = sym way.is_finite.ensures.value ∙ not_real.if-is_finite.is in
+                      subst (boxes.Found k (boxes.also S (now ∷ [])) far) (sym not_real.heap-is)
+                        (found-skip k far S known.loop-p.heap held now (finite ∙ is))
+                  ]))
+          | inr way ↦
+              let inside = known.requires.inside in
+              let (now, at) = has_some order p (omega only (test, inside)) in
+              let known_row : seen now ≡ true = (unseen p now low test at).1 way.if-p-from.is way.if-p-to.is in
+              let old_row : S now ≡ true = ap (λ it. it || boxes.named now (boxes.part order start p)) known_row in
+              subst (boxes.Found k (boxes.also seen (boxes.part order start known.p.result)) far) (sym way.heap-is)
+                (onward now at known.loop-p.heap (reseen k far S (boxes.also S (now ∷ [])) known.loop-p.heap (λ row. also-old S now row old_row) held))
+          ] )
+
+pub index-impl-Index-beyond-returns-clause-after : goal.index-impl-Index-beyond-returns-clause-after-goal
+index-impl-Index-beyond-returns-clause-after known = λ other is real boxed long squared-finite distance-finite key here.
+    let self = known.args.self.now in
+    let row = known.args.row.now in
+    let i = known.args.i in
+    let width = known.len-2.ensures.value in
+    let low = known.sides-low.ensures.low in
+    let high = known.sides-low.ensures.high in
+    elim known.after-if-least-ge.branch [
+      | inr way ↦ let never = sym way.value-is ∙ is in absurd (grind only never)
+      | inl way ↦
+          let root : numeric_specs.number way.plain.result ≡ sqrt binary64 (numeric_specs.number known.reach-least.result) =
+            way.plain.ensures.value ∙ way.sqrt.ensures.value ∙ ap (sqrt binary64) way.float.ensures.value in
+          let low-is : numeric_specs.row_of (length row) self.low i ≡ known.sides-low.result.0.now =
+            sym (low.0 ∙ ap (λ it. numeric_specs.row_of it self.low i) width) in
+          let high-is : numeric_specs.row_of (length row) self.high i ≡ known.sides-low.result.1.now =
+            sym (high.0 ∙ ap (λ it. numeric_specs.row_of it self.high i) width) in
+          let box = subst (λ it. boxes.Boxed (length row) it known.sides-low.result.1.now other) low-is
+            (subst (λ it. boxes.Boxed (length row) (numeric_specs.row_of (length row) self.low i) it other) high-is boxed) in
+          let bits = least-bits row known.sides-low.result.0.now known.sides-low.result.1.now other known.reach-least.result way.plain.result
+            (low.1 ∙ width) (high.1 ∙ width) long real box known.reach-least.ensures.value way.if-least-ge.is root squared-finite distance-finite in
+          let top = known.in-Some.field-0.now in
+          let upto : Upto key top = let it = known.peek-top.ensures.greatest in let found = known.in-Some.is in grind in
+          let more = way.if-to_bits-top.is in
+          let made = way.to_bits.ensures.value in
+          omega only (bits, upto, more, made)
+      ]
+
+index-below : (x : Matrix) (index : Index) → boxes.Indexes x index → specs.Below x.height index.order
+index-below x index built = order-below x.height index.order built.once
+
+index-once : (x : Matrix) (index : Index) → boxes.Indexes x index → boxes.Once index.order
+index-once x index built = order-once x.height index.order built.once
+
+pub index-impl-Index-nearest-home-from-requires-clause-ranged : goal.index-impl-Index-nearest-home-from-requires-clause-ranged-goal
+index-impl-Index-nearest-home-from-requires-clause-ranged known =
+    let built = known.requires.built in
+    subst (λ it. boxes.Ranged it known.args.self.now.nodes) (sym (order-long known.args.search.now.train.height known.args.self.now.order built.once)) built.ranged
+
+pub index-impl-Index-nearest-scan-requires-clause-rows : goal.index-impl-Index-nearest-scan-requires-clause-rows-goal
+index-impl-Index-nearest-scan-requires-clause-rows known = index-below known.args.search.now.train known.args.self.now known.requires.built
+
+pub index-impl-Index-nearest-scan-requires-clause-once : goal.index-impl-Index-nearest-scan-requires-clause-once-goal
+index-impl-Index-nearest-scan-requires-clause-once known = index-once known.args.search.now.train known.args.self.now known.requires.built
+
+pub index-impl-Index-nearest-scan-then-leaf-requires-clause-rows : goal.index-impl-Index-nearest-scan-then-leaf-requires-clause-rows-goal
+index-impl-Index-nearest-scan-then-leaf-requires-clause-rows known = index-below known.args.search.now.train known.args.self.now known.requires.built
+
+pub index-impl-Index-nearest-scan-then-leaf-requires-clause-once : goal.index-impl-Index-nearest-scan-then-leaf-requires-clause-once-goal
+index-impl-Index-nearest-scan-then-leaf-requires-clause-once known = index-once known.args.search.now.train known.args.self.now known.requires.built
+
+pub index-impl-Index-nearest-scan-then-leaf-requires-clause-inside : goal.index-impl-Index-nearest-scan-then-leaf-requires-clause-inside-goal
+index-impl-Index-nearest-scan-then-leaf-requires-clause-inside known =
+    let built = known.requires.built in
+    let at = ap (λ list. get_elem? list known.loop-i.i) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+    let fine = (built.ranged known.loop-i.i known.element-value.value at).1 in
+    let long = order-long known.args.search.now.train.height known.args.self.now.order built.once in omega only (fine, long)
+
+pub index-impl-Index-nearest-scan-2-requires-clause-rows : goal.index-impl-Index-nearest-scan-2-requires-clause-rows-goal
+index-impl-Index-nearest-scan-2-requires-clause-rows known = index-below known.args.search.now.train known.args.self.now known.requires.built
+
+pub index-impl-Index-nearest-scan-2-requires-clause-once : goal.index-impl-Index-nearest-scan-2-requires-clause-once-goal
+index-impl-Index-nearest-scan-2-requires-clause-once known = index-once known.args.search.now.train known.args.self.now known.requires.built
+
+-- The rows of the part near the query, and those at the places below `done`.
+abbrev Seen : List ℕ → (from to done : ℕ) → ℕ → Bool
+Seen order from to done = boxes.also (boxes.also (λ row. false) (boxes.part order from to)) (boxes.part order 0 done)
+
+pub index-impl-Index-nearest-loop-i-init : goal.index-impl-Index-nearest-loop-i-init-goal
+index-impl-Index-nearest-loop-i-init known =
+    let train = known.args.search.now.train in
+    let order = known.args.self.now.order in
+    let k = known.args.search.now.k in
+    let far = specs.away known.args.row.now train.width train.values in
+    let from = known.home-from.result.0 in
+    let to = known.home-from.result.1 in
+    let first = boxes.also (λ row. false) (boxes.part order from to) in
+    ( omega
+    , reseen k far first (Seen order from to 0) known.borrow-scan.new (λ row. also-none first order 0 0 row omega)
+        (known.scan.ensures.value (λ row. false) (λ p row _ _ _. ((λ _. refl), (λ _ never. absurd (omega only never))))
+          (subst (boxes.Found k (λ row. false) far) (sym known.with_capacity-heap.ensures.value) (found-none k far))) )
+
+-- Every row of a skipped box comes after the k keys in the heap.
+skipped : (train : Matrix) (index : Index) (built : boxes.Indexes train index) → train.height * train.width ≡ length train.values → (row : List Float) → length row ≡ train.width
+    → (k from to done i : ℕ) (node : Node) (heap : List (ℕ × ℕ))
+    → get_elem? index.nodes i ≡ Some node → node.start ≤ done
+    → {low high : List Float} {width : ℕ} → boxes.Settled row low high → width ≡ length row
+    → (low ≡ numeric_specs.row_of width index.low 0) × (length low ≡ width)
+    → (high ≡ numeric_specs.row_of width index.high 0) × (length high ≡ width)
+    → ((other : List Float) → boxes.Boxed (length row) (numeric_specs.row_of (length row) index.low i) (numeric_specs.row_of (length row) index.high i) other
+        → length other ≡ length row → boxes.Finite (numeric_specs.squared row other) → boxes.Finite (specs.distance row other)
+        → (key : ℕ × ℕ) → Mem key heap → key.0 < to_bits (specs.distance row other))
+    → (other : ℕ) → boxes.named other (boxes.part index.order done node.end) ≡ true
+    → is_finite (specs.away row train.width train.values other) ≡ true
+    → (key : ℕ × ℕ) → Mem key heap → specs.Before key (specs.key_of (specs.away row train.width train.values) other)
+skipped train index built shape row wide k from to done i node heap at starts {low} {high} {width} settled width-is low-is high-is after other named near key here =
+    let cells = numeric_specs.row_of train.width train.values other in
+    let (p, one, two, found) = part-yes index.order done node.end other named in
+    let inside = index-below train index built p other found in
+    let long : length cells ≡ length row = row-long train.height train.width other train.values shape inside ∙ sym wide in
+    let across : width ≡ train.width = width-is ∙ wide in
+    let boxed = built.boxed i node at p other (omega only (starts, one)) two found in
+    let (root, root-at) = has_some index.nodes 0 (let some = at_bound index.nodes i at in omega only some) in
+    let whole = built.whole root root-at in
+    let bound = at_bound index.order p found in
+    let all = order-long train.height index.order built.once in
+    let first = built.boxed 0 root root-at p other (let it = whole.0 in omega only it) (let it = whole.1 in omega only (it, bound, all)) found in
+    let low-row : numeric_specs.row_of train.width index.low 0 ≡ low = sym (low-is.0 ∙ ap (λ it. numeric_specs.row_of it index.low 0) across) in
+    let high-row : numeric_specs.row_of train.width index.high 0 ≡ high = sym (high-is.0 ∙ ap (λ it. numeric_specs.row_of it index.high 0) across) in
+    let root-box : boxes.Boxed (length row) low high cells =
+      subst (λ it. boxes.Boxed it low high cells) (sym wide)
+        (subst (λ it. boxes.Boxed train.width it high cells) low-row
+          (subst (λ it. boxes.Boxed train.width (numeric_specs.row_of train.width index.low 0) it cells) high-row first)) in
+    let squared = settled-far row low high cells (low-is.1 ∙ width-is) (high-is.1 ∙ width-is) long settled root-box in
+    inl (after cells
+      (subst (λ it. boxes.Boxed it (numeric_specs.row_of it index.low i) (numeric_specs.row_of it index.high i) cells) (sym wide) boxed)
+      long squared near key here)
+
+pub index-impl-Index-nearest-loop-i-preserved : goal.index-impl-Index-nearest-loop-i-preserved-goal
+index-impl-Index-nearest-loop-i-preserved known =
+    let train = known.args.search.now.train in
+    let self = known.args.self.now in
+    let order = self.order in
+    let built = known.requires.built in
+    let k = known.args.search.now.k in
+    let row = known.args.row.now in
+    let far = specs.away row train.width train.values in
+    let from = known.home-from.result.0 in
+    let to = known.home-from.result.1 in
+    let i = known.loop-i.i in
+    let done = known.loop-i.done in
+    let node = known.element-value.value in
+    let before = known.loop-i.invariant in
+    let held : boxes.Found k (Seen order from to done) far known.loop-i.heap = before.1 in
+    let long = order-long train.height order built.once in
+    let at : get_elem? self.nodes i ≡ Some node = ap (λ list. get_elem? list i) (sym known.deref-node.ensures.value) ∙ known.element-value.is in
+    let inside = (built.ranged i node at).1 in
+    let Fine = λ (done : ℕ) (heap : List (ℕ × ℕ)). (done ≤ length order) × boxes.Found k (Seen order from to done) far heap in
+    let made = λ (done : ℕ) (heap : List (ℕ × ℕ)) (fine : Fine done heap) (done-is : known.after-if-start-done.done ≡ done) (heap-is : known.after-if-start-done.heap ≡ heap).
+      subst (λ it. Fine it known.after-if-start-done.heap) (sym done-is) (subst (Fine done) (sym heap-is) fine) in
+    let joined = λ (heap : List (ℕ × ℕ)) (less : done < node.end) (found : boxes.Found k (boxes.also (Seen order from to done) (boxes.part order done node.end)) far heap).
+      reseen k far (boxes.also (Seen order from to done) (boxes.part order done node.end)) (Seen order from to node.end) heap
+        (λ row. also-join (boxes.also (λ row. false) (boxes.part order from to)) order 0 done node.end row omega (omega only less)) found in
+    elim known.after-if-start-done.branch [
+      | inr way ↦ made done known.loop-i.heap before way.done-is way.heap-is
+      | inl way ↦
+          let less = way.if-done-end.is in
+          elim way.if-beyond.branch [
+            | inl after ↦
+                let past = skipped train self built known.ranges.search-train-invariant.shape row known.requires.wide k from to done i node known.loop-i.heap
+                  at way.if-start-done.is
+                  (known.settled.ensures.value known.if-not-settled.is) known.len.ensures.value known.sides-low.ensures.low known.sides-low.ensures.high
+                  (λ other boxed long squared near. way.beyond.ensures.after other after.if-beyond.is
+                    (known.settled.ensures.value known.if-not-settled.is).0 boxed long squared near) in
+                made node.end known.loop-i.heap
+                  ( omega only (inside, long)
+                  , joined known.loop-i.heap less
+                      (found-past k far (Seen order from to done) known.loop-i.heap held (boxes.part order done node.end) (way.beyond.ensures.full after.if-beyond.is)
+                        (λ other named. inr (past other named))) )
+                  (way.done-is ∙ after.done-is) (way.heap-is ∙ after.heap-is)
+            | inr open_node ↦ elim open_node.if-leaf.branch [
+                | inl leaf ↦
+                    made node.end leaf.borrow-scan-then-leaf.new
+                      ( omega only (inside, long)
+                      , joined leaf.borrow-scan-then-leaf.new less
+                          (leaf.scan-then-leaf.ensures.value (Seen order from to done)
+                            (unseen-after order (index-once train self built) done node.end from to) held) )
+                      (way.done-is ∙ open_node.done-is ∙ leaf.done-is) (way.heap-is ∙ open_node.heap-is ∙ leaf.heap-is)
+                | inr inner ↦ made done known.loop-i.heap before (way.done-is ∙ open_node.done-is ∙ inner.done-is) (way.heap-is ∙ open_node.heap-is ∙ inner.heap-is)
+                ]
+            ]
+      ]
+
+-- What the heap has once every place was seen.
+every-row : (train : Matrix) (index : Index) → boxes.Indexes train index → (k from to done last : ℕ) (far : ℕ → Float) (heap : List (ℕ × ℕ))
+    → done ≤ length index.order → last ≡ length index.order
+    → boxes.Found k (boxes.also (Seen index.order from to done) (boxes.part index.order done last)) far heap
+    → specs.Kept k train.height far heap
+every-row train index built k from to done last far heap inside whole found =
+    let order = index.order in
+    let near = boxes.also (λ row. false) (boxes.part order from to) in
+    let below = index-below train index built in
+    let less : done ≤ last = omega only (inside, whole) in
+    to-kept k far train.height (Seen order from to last) heap
+      (λ row is. elim (either-true (boxes.named row (boxes.part order from to)) (boxes.named row (boxes.part order 0 last)) is) [
+        | inl one ↦ let (p, _, _, at) = part-yes order from to row one in below p row at
+        | inr two ↦ let (p, _, _, at) = part-yes order 0 last row two in below p row at
+        ])
+      (λ row low.
+        let (p, at) = order-has train.height order built.once row low in
+        let bound = at_bound order p at in
+        or-right (near row) (boxes.named row (boxes.part order 0 last)) (part-at order 0 last p row omega (omega only (bound, whole)) at))
+      (reseen k far (boxes.also (Seen order from to done) (boxes.part order done last)) (Seen order from to last) heap
+        (λ row. also-join near order 0 done last row omega less) found)
+
+pub index-impl-Index-nearest-returns-clause-nearest : goal.index-impl-Index-nearest-returns-clause-nearest-goal
+index-impl-Index-nearest-returns-clause-nearest known = λ it same.
+    let search = known.args.search.now in
+    let train = search.train in
+    let self = known.args.self.now in
+    let row = known.args.row.now in
+    let far = specs.away row train.width train.values in
+    let from = known.home-from.result.0 in
+    let to = known.home-from.result.1 in
+    let before = known.loop-i.invariant in
+    let kept = every-row train self known.requires.built search.k from to known.loop-i.done known.len-4.result far known.borrow-scan-2.new
+      before.0 known.len-4.ensures.value
+      (known.scan-2.ensures.value (Seen self.order from to known.loop-i.done)
+        (unseen-after self.order (index-once train self known.requires.built) known.loop-i.done known.len-4.result from to) before.1) in
+    let long = known.len-5.ensures.value in
+    let enough = known.if-len-k.is in
+    let is : it ≡ known.nearest_first.result = grind only same in
+    subst (specs.Nearest search.k train.height far) (sym is)
+      (listed search.k train.height row train.width train.values known.borrow-scan-2.new known.nearest_first.result
+        (λ it _ _. of_bits-to_bits binary64 (far it) (distance-fits row (specs.row_of train.width train.values it)))
+        kept (omega only (long, enough)) known.nearest_first.ensures.value)
+
+pub index-impl-Index-nearest-returns-clause-some : goal.index-impl-Index-nearest-returns-clause-some-goal
+index-impl-Index-nearest-returns-clause-some known = λ it same.
+    let long = (index-impl-Index-nearest-returns-clause-nearest known it same).amount in
+    let some = known.ranges.search-invariant.some in
+    omega only (long, some)
+
+pub index-impl-Index-nearest-returns-clause-inside : goal.index-impl-Index-nearest-returns-clause-inside-goal
+index-impl-Index-nearest-returns-clause-inside known = λ it same i hit at.
+    ((index-impl-Index-nearest-returns-clause-nearest known it same).real i hit at).0
+
+pub index-impl-Index-nearest-returns-clause-told : goal.index-impl-Index-nearest-returns-clause-told-goal
+index-impl-Index-nearest-returns-clause-told known =
+    let search = known.args.search.now in
+    let train = search.train in
+    let self = known.args.self.now in
+    let far = specs.away known.args.row.now train.width train.values in
+    let from = known.home-from.result.0 in
+    let to = known.home-from.result.1 in
+    let before = known.loop-i.invariant in
+    let kept = every-row train self known.requires.built search.k from to known.loop-i.done known.len-4.result far known.borrow-scan-2.new
+      before.0 known.len-4.ensures.value
+      (known.scan-2.ensures.value (Seen self.order from to known.loop-i.done)
+        (unseen-after self.order (index-once train self known.requires.built) known.loop-i.done known.len-4.result from to) before.1) in
+    let long = known.len-5.ensures.value in
+    let enough = known.if-len-k.is in
+    let near = enough-near far train.height known.borrow-scan-2.new kept.once kept.real in
+    let count : search.k ≤ specs.near_count far train.height = omega only (long, enough, near) in
+    let fine : ltb (specs.near_count far train.height) search.k ≡ false = grind only count in
+    ap (λ it. faults.needs (not it) Error.NonFinite) fine

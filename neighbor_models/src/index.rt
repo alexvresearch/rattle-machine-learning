@@ -1,0 +1,522 @@
+//! A tree of boxes over the training rows. A search skips each box whose
+//! nearest corner is farther than the k nearest rows so far.
+//!
+//! Only two things matter for the answer: `order` names each row once, and
+//! each box holds its rows. How the rows are split only matters for speed.
+
+use crate::{
+    euclidean, float, nearest_first, offer, KNeighborsClassifierModel, KNeighborsRegressorModel, NearestNeighbors,
+    Neighbor,
+};
+use numeric::plain;
+use std::collections::BinaryHeap;
+use tables::{ClassifierModel, Error, Matrix, RegressorModel};
+
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
+ghost { from Rattle.core.specs.Numbers.F64 use to_bits };
+ghost { use Rattle.counting.specs as counts };
+ghost { use Rattle.neighbor_models.specs.Index as boxes };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.tables.specs as faults };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from RattleIeee.Arithmetic use div };
+ghost { from RattleIeee.Compare use le };
+ghost { from RattleIeee.Float use Float, binary64 };
+ghost { from native.List use get_elem?, get_or, length };
+ghost { from std.Bool use Bool, false, true };
+ghost { from std.List use List, Mem, Perm };
+ghost { from std.Logic use ◌⊎◌ };
+ghost { from Rattle.neighbor_models.types use Neighbor };
+ghost { from std.Path use ◌≡◌ };
+
+/// Fewer rows than this are not split further.
+const LEAF: usize = 16;
+
+/// The rows at the places `start..end` of the order. `next` is the first
+/// node after this one and all nodes below it.
+#[derive(Clone, Copy, Debug, Drop)]
+struct Node {
+    start: usize,
+    end: usize,
+    next: usize,
+    leaf: bool,
+}
+
+#[derive(Clone, Debug, Drop)]
+pub(crate) struct Index {
+    order: Vec<usize>,
+    /// A node comes right before the two that split it, the lower one first.
+    nodes: Vec<Node>,
+    /// The least and the largest value in each column, a row for each node.
+    low: Vec<f64>,
+    high: Vec<f64>,
+}
+
+/// The squared distance to the nearest point of a box.
+fn reach(row: &[f64], low: &[f64], high: &[f64]) -> f64
+    requires low { length low.now ≡ length row.now }
+    requires high { length high.now ≡ length row.now }
+    ensures { numbers.number result ≡ numbers.squared row.now (boxes.corners row.now low.now high.now) }
+{
+    let mut total = float(0.0);
+    let mut j = 0usize;
+    while j < row.len() {
+        let q = row[j];
+        let c = if q < low[j] { low[j] } else if high[j] < q { high[j] } else { q };
+        let d = float(q) - float(c);
+        total = total + d * d;
+        j += 1;
+    }
+    plain(total)
+}
+
+/// Whether no squared distance to a row in the box can overflow.
+fn settled(row: &[f64], low: &[f64], high: &[f64]) -> bool
+    requires low { length low.now ≡ length row.now }
+    requires high { length high.now ≡ length row.now }
+    ensures { result ≡ true → boxes.Settled row.now low.now high.now }
+{
+    let mut total = float(0.0);
+    let mut j = 0usize;
+    while j < row.len() {
+        if !row[j].is_finite() { return false; }
+        let a = float(row[j]) - float(low[j]);
+        let b = float(row[j]) - float(high[j]);
+        let d = if a.abs() < b.abs() { b } else { a };
+        total = total + d * d;
+        j += 1;
+    }
+    plain(total).is_finite()
+}
+
+/// The least and the largest value of a column in the rows at these places.
+fn range(x: &Matrix, order: &[usize], start: usize, end: usize, column: usize) -> (f64, f64)
+    requires finite { faults.finite_fault x.now.values ≡ None }
+    requires rows { specs.Below x.now.height order.now }
+    requires some { start < end }
+    requires inside { end ≤ length order.now }
+    requires column { column < x.now.width }
+    ensures {
+        (p row : ℕ) → start ≤ p → p < end → get_elem? order.now p ≡ Some row
+          → boxes.InSides result.0 result.1 (numbers.item (numbers.row_of x.now.width x.now.values row) column)
+    }
+{
+    let first = x.row(order[start])[column];
+    let mut low = first;
+    let mut high = first;
+    let mut p = start + 1;
+    while p < end {
+        let value = x.row(order[p])[column];
+        if value < low { low = value; }
+        if high < value { high = value; }
+        p += 1;
+    }
+    (low, high)
+}
+
+/// The box of the rows at these places.
+fn bounds(x: &Matrix, order: &[usize], start: usize, end: usize) -> (Vec<f64>, Vec<f64>)
+    requires finite { faults.finite_fault x.now.values ≡ None }
+    requires rows { specs.Below x.now.height order.now }
+    requires some { start < end }
+    requires inside { end ≤ length order.now }
+    ensures low { length result.0 ≡ x.now.width }
+    ensures high { length result.1 ≡ x.now.width }
+    ensures holds { boxes.Holds x.now order.now start end result.0 result.1 }
+{
+    let mut low = Vec::with_capacity(x.cols());
+    let mut high = Vec::with_capacity(x.cols());
+    let mut j = 0usize;
+    while j < x.cols() {
+        let sides = range(x, order, start, end, j);
+        low.push(sides.0);
+        high.push(sides.1);
+        j += 1;
+    }
+    (low, high)
+}
+
+/// The column with the widest range.
+fn widest(low: &[f64], high: &[f64]) -> usize
+    requires some { 0 < length low.now }
+    requires paired { length high.now ≡ length low.now }
+    ensures { result < length low.now }
+{
+    let mut best = 0usize;
+    let mut most = float(0.0);
+    let mut j = 0usize;
+    while j < low.len() {
+        let range = float(high[j]) - float(low[j]);
+        if most < range { best = j; most = range; }
+        j += 1;
+    }
+    best
+}
+
+/// About the middle value of a column, from a few of the rows.
+fn middle(x: &Matrix, order: &[usize], start: usize, end: usize, column: usize) -> f64
+    requires rows { specs.Below x.now.height order.now }
+    requires some { start < end }
+    requires inside { end ≤ length order.now }
+    requires column { column < x.now.width }
+{
+    let mut some = Vec::with_capacity(15);
+    let step = (end - start) / 15 + 1;
+    let mut p = start;
+    while p < end {
+        some.push(x.row(order[p])[column]);
+        p = p.saturating_add(step);
+    }
+    some.sort_unstable_by(|a, b| numeric::rising(*a, *b));
+    some[some.len() / 2]
+}
+
+/// Put the rows below a middle value first, and return where the others
+/// start. Very uneven parts, as with many equal values, are cut in half.
+fn split(x: &Matrix, order: &mut [usize], start: usize, end: usize) -> usize
+    requires finite { faults.finite_fault x.now.values ≡ None }
+    requires rows { specs.Below x.now.height order.old }
+    requires some { start + 16 < end }
+    requires inside { end ≤ length order.old }
+    requires columns { 0 < x.now.width }
+    ensures same { Perm order.new order.old }
+    ensures cut { (start < result) × (result < end) }
+{
+    let (low, high) = bounds(x, order, start, end);
+    let column = widest(&low, &high);
+    let pivot = middle(x, order, start, end, column);
+    let mut cut = start;
+    let mut p = start;
+    while p < end {
+        if x.row(order[p])[column] < pivot {
+            order.swap(cut, p);
+            cut += 1;
+        }
+        p += 1;
+    }
+    let least = (end - start) / 8;
+    if cut - start < least || end - cut < least { start + (end - start) / 2 } else { cut }
+}
+
+/// Split the rows until each part is small.
+fn plant(x: &Matrix) -> (Vec<usize>, Vec<Node>)
+    requires finite { faults.finite_fault x.now.values ≡ None }
+    requires some { 0 < x.now.height }
+    requires columns { 0 < x.now.width }
+    ensures once { Perm result.0 (counts.counting 0 x.now.height) }
+    ensures ranged { boxes.Ranged x.now.height result.1 }
+    ensures whole { boxes.Whole x.now.height result.1 }
+{
+    let mut order = counting::in_order(x.rows());
+    let mut nodes = Vec::new();
+    let mut open = vec![(0usize, x.rows())];
+    while let Some((start, end)) = open.pop() {
+        let leaf = end - start <= LEAF;
+        nodes.push(Node { start, end, next: 0, leaf });
+        if !leaf {
+            let cut = split(x, &mut order, start, end);
+            open.push((cut, end));
+            open.push((start, cut));
+        }
+    }
+    (order, nodes)
+}
+
+/// Find where to go on after a node is skipped.
+fn link(nodes: &mut Vec<Node>)
+    ensures ranged { (rows : ℕ) → boxes.Ranged rows nodes.old → boxes.Ranged rows nodes.new }
+    ensures whole { (rows : ℕ) → boxes.Whole rows nodes.old → boxes.Whole rows nodes.new }
+{
+    let mut i = nodes.len();
+    while i > 0 {
+        i -= 1;
+        let end = nodes[i].end;
+        let mut next = i + 1;
+        while next < nodes.len() && nodes[next].start < end { next = nodes[next].next; }
+        nodes[i].next = next;
+    }
+}
+
+impl Index {
+    pub(crate) fn build(x: &Matrix) -> Self
+        requires finite { faults.finite_fault x.now.values ≡ None }
+        requires some { 0 < x.now.height }
+        requires columns { 0 < x.now.width }
+        ensures { boxes.Indexes x.now result }
+    {
+        let (order, nodes) = plant(x);
+        let mut nodes = nodes;
+        link(&mut nodes);
+        let mut low = Vec::with_capacity(nodes.len().saturating_mul(x.cols()));
+        let mut high = Vec::with_capacity(nodes.len().saturating_mul(x.cols()));
+        let mut i = 0usize;
+        while i < nodes.len() {
+            let sides = bounds(x, &order, nodes[i].start, nodes[i].end);
+            low.extend_from_slice(&sides.0);
+            high.extend_from_slice(&sides.1);
+            i += 1;
+        }
+        Index { order, nodes, low, high }
+    }
+
+    fn sides(&self, i: usize, width: usize) -> (&[f64], &[f64])
+        requires inside { i < length self.now.nodes }
+        requires low { length self.now.low ≡ length self.now.nodes * width }
+        requires high { length self.now.high ≡ length self.now.nodes * width }
+        ensures low { (result.0.now ≡ numbers.row_of width self.now.low i) × (length result.0.now ≡ width) }
+        ensures high { (result.1.now ≡ numbers.row_of width self.now.high i) × (length result.1.now ≡ width) }
+    {
+        let at = i * width;
+        (&self.low[at..at + width], &self.high[at..at + width])
+    }
+
+    /// The places of a small part near the query.
+    fn home(&self, row: &[f64]) -> (usize, usize)
+        requires low { length self.now.low ≡ length self.now.nodes * length row.now }
+        requires high { length self.now.high ≡ length self.now.nodes * length row.now }
+        requires ranged { boxes.Ranged (length self.now.order) self.now.nodes }
+        ensures { result.1 ≤ length self.now.order }
+    {
+        let mut i = 0usize;
+        while i < self.nodes.len() {
+            let node = self.nodes[i];
+            if node.leaf { return (node.start, node.end); }
+            let left = i + 1;
+            if left >= self.nodes.len() { return (0, 0); }
+            let right = self.nodes[left].next;
+            i = left;
+            if left < right && right < self.nodes.len() {
+                let (low, high) = self.sides(left, row.len());
+                let (more, most) = self.sides(right, row.len());
+                if reach(row, more, most) < reach(row, low, high) { i = right; }
+            }
+        }
+        (0, 0)
+    }
+
+    /// Offer the rows at the places `start..end`, without those at `from..to`.
+    fn scan(&self, x: &Matrix, k: usize, row: &[f64], heap: &mut BinaryHeap<(u64, usize)>, start: usize, end: usize, from: usize, to: usize)
+        requires some { 0 < k }
+        requires wide { length row.now ≡ x.now.width }
+        requires rows { specs.Below x.now.height self.now.order }
+        requires once { boxes.Once self.now.order }
+        requires inside { end ≤ length self.now.order }
+        ensures {
+            (seen : ℕ → Bool) → boxes.Unseen self.now.order seen start end from to
+              → boxes.Found k seen (specs.away row.now x.now.width x.now.values) heap.old
+              → boxes.Found k (boxes.also seen (boxes.part self.now.order start end)) (specs.away row.now x.now.width x.now.values) heap.new
+        }
+    {
+        let mut p = start;
+        while p < end {
+            if p < from || p >= to {
+                let index = self.order[p];
+                let distance = euclidean(row, x.row(index));
+                if distance.is_finite() { offer(heap, k, (distance.to_bits(), index)); }
+            }
+            p += 1;
+        }
+    }
+
+    /// Whether every row in this box comes after all k keys in the heap.
+    fn beyond(&self, i: usize, k: usize, row: &[f64], heap: &BinaryHeap<(u64, usize)>) -> bool
+        requires node { i < length self.now.nodes }
+        requires low { length self.now.low ≡ length self.now.nodes * length row.now }
+        requires high { length self.now.high ≡ length self.now.nodes * length row.now }
+        ensures full { result ≡ true → length heap.now ≡ k }
+        ensures after {
+            (other : List Float) → result ≡ true → boxes.AllFinite row.now
+              → boxes.Boxed (length row.now) (numbers.row_of (length row.now) self.now.low i) (numbers.row_of (length row.now) self.now.high i) other
+              → length other ≡ length row.now
+              → boxes.Finite (numbers.squared row.now other) → boxes.Finite (specs.distance row.now other)
+              → (key : ℕ × ℕ) → Mem key heap.now → key.0 < to_bits (specs.distance row.now other)
+        }
+    {
+        if heap.len() != k { return false; }
+        let Some(top) = heap.peek() else { return false; };
+        let (low, high) = self.sides(i, row.len());
+        let least = reach(row, low, high);
+        least >= f64::MIN_POSITIVE && plain(float(least).sqrt()).to_bits() > top.0
+    }
+
+    /// The same rows as a scan of the whole table finds. A query so far away
+    /// that a square could overflow does scan the table.
+    pub(crate) fn nearest(&self, search: &NearestNeighbors, row: &[f64]) -> Result<Vec<Neighbor>, Error>
+        requires wide { length row.now ≡ search.now.train.width }
+        requires built { boxes.Indexes search.now.train self.now }
+        ensures nearest {
+            (it : _) → result ≡ Ok it
+              → specs.Nearest search.now.k search.now.train.height (specs.away row.now search.now.train.width search.now.train.values) it
+        }
+        ensures some { (it : _) → result ≡ Ok it → 0 < length it }
+        ensures inside { (it : _) → result ≡ Ok it → specs.Rows search.now.train.height it }
+        ensures told { elim result [ Err error ↦ specs.nearest_fault search.now row.now ≡ Some error | Ok _ ↦ specs.nearest_fault search.now row.now ≡ None ] }
+    {
+        if self.nodes.is_empty() { return search.nearest(row); }
+        let (low, high) = self.sides(0, row.len());
+        if !settled(row, low, high) { return search.nearest(row); }
+        let x = &search.train;
+        let mut heap = BinaryHeap::with_capacity(search.k);
+        let (from, to) = self.home(row);
+        self.scan(x, search.k, row, &mut heap, from, to, 0, 0);
+        // With many columns few boxes can be skipped. Then a plain scan is
+        // faster, since it reads the table in order.
+        let mut seen = 0usize;
+        let enough = 1024 + self.order.len() / 32;
+        let mut done = 0usize;
+        let mut i = 0usize;
+        while i < self.nodes.len() {
+            if seen > enough && seen > done / 8 { return search.nearest(row); }
+            let node = self.nodes[i];
+            let mut next = i + 1;
+            if node.start <= done && done < node.end {
+                if self.beyond(i, search.k, row, &heap) {
+                    done = node.end;
+                    if node.next > next { next = node.next; }
+                } else if node.leaf {
+                    self.scan(x, search.k, row, &mut heap, done, node.end, from, to);
+                    seen = seen.saturating_add(node.end - done);
+                    done = node.end;
+                }
+            }
+            i = next;
+        }
+        self.scan(x, search.k, row, &mut heap, done, self.order.len(), from, to);
+        if heap.len() < search.k { return search.nearest(row); }
+        Ok(nearest_first(heap))
+    }
+}
+
+/// An exact search that skips most rows when there are few columns.
+#[derive(Clone, Debug, Drop)]
+pub struct IndexedNeighbors {
+    search: NearestNeighbors,
+    index: Index,
+    ghost built: { boxes.Indexes search.train index },
+}
+
+impl NearestNeighbors {
+    /// Build an index over the training rows. The results stay the same.
+    pub fn indexed(self) -> IndexedNeighbors
+        ensures { result.search ≡ self }
+    {
+        let index = Index::build(&self.train);
+        IndexedNeighbors { search: self, index }
+    }
+}
+
+impl IndexedNeighbors {
+    pub fn kneighbors(&self, x: &Matrix) -> Result<Vec<Vec<Neighbor>>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures nearest {
+            (it : _) → result ≡ Ok it → (i : ℕ) (hits : _) → get_elem? it i ≡ Some hits
+              → specs.Nearest self.now.search.k self.now.search.train.height
+                  (specs.away (specs.row_of x.now.width x.now.values i) self.now.search.train.width self.now.search.train.values) hits
+        }
+        ensures told { elim result [ Err error ↦ specs.query_fault self.now.search x.now ≡ Some error | Ok _ ↦ specs.query_fault self.now.search x.now ≡ None ] }
+    { self.search.rows_near(Some(&self.index), x) }
+
+    /// The search without its index, for saving.
+    pub fn into_search(self) -> NearestNeighbors
+        ensures { result ≡ self.search }
+    { self.search }
+}
+
+/// A classifier that finds its neighbors through an index.
+#[derive(Clone, Debug, Drop)]
+pub struct IndexedClassifier {
+    model: KNeighborsClassifierModel,
+    index: Index,
+    ghost built: { boxes.Indexes model.search.train index },
+}
+
+impl KNeighborsClassifierModel {
+    /// Build an index over the training rows. The results stay the same.
+    pub fn indexed(self) -> IndexedClassifier
+        ensures { result.model ≡ self }
+    {
+        let index = Index::build(&self.search.train);
+        IndexedClassifier { model: self, index }
+    }
+}
+
+impl IndexedClassifier {
+    pub fn kneighbors(&self, x: &Matrix) -> Result<Vec<Vec<Neighbor>>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures nearest {
+            (it : _) → result ≡ Ok it → (i : ℕ) (hits : _) → get_elem? it i ≡ Some hits
+              → specs.Nearest self.now.model.search.k self.now.model.search.train.height
+                  (specs.away (specs.row_of x.now.width x.now.values i) self.now.model.search.train.width self.now.model.search.train.values) hits
+        }
+        ensures told { elim result [ Err error ↦ specs.query_fault self.now.model.search x.now ≡ Some error | Ok _ ↦ specs.query_fault self.now.model.search x.now ≡ None ] }
+    { self.model.search.rows_near(Some(&self.index), x) }
+
+    /// One probability per class, in ascending label order.
+    pub fn predict_proba(&self, x: &Matrix) -> Result<Matrix, Error>
+        ensures size { (it : _) → result ≡ Ok it → (it.height ≡ x.now.height) × (it.width ≡ length self.now.model.classes) }
+        ensures shares {
+            (it : _) → result ≡ Ok it → (i : ℕ) → i < x.now.height → (hits : List Neighbor)
+              × specs.Nearest self.now.model.search.k self.now.model.search.train.height
+                  (specs.away (specs.row_of x.now.width x.now.values i) self.now.model.search.train.width self.now.model.search.train.values) hits
+              × ((c : ℕ) → c < it.width
+                  → numbers.number (numbers.item (specs.row_of it.width it.values i) c)
+                    ≡ div binary64 (specs.votes self.now.model.weights self.now.model.targets hits c)
+                        (specs.summed (specs.votes self.now.model.weights self.now.model.targets hits) it.width))
+        }
+        ensures told { elim result [ Err error ↦ specs.proba_refuses self.now.model x.now (Some error) | Ok _ ↦ specs.proba_refuses self.now.model x.now None ] }
+    { self.model.shares(Some(&self.index), x) }
+
+    /// The model without its index, for saving.
+    pub fn into_model(self) -> KNeighborsClassifierModel
+        ensures { result ≡ self.model }
+    { self.model }
+}
+
+impl ClassifierModel for IndexedClassifier {
+    ghost predicts = { λ self x labels. specs.Chosen self.model x labels };
+    ghost refuses = { λ self x fault. specs.query_fault self.model.search x ≡ fault };
+
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> { self.model.labels(Some(&self.index), x) }
+}
+
+/// A regressor that finds its neighbors through an index.
+#[derive(Clone, Debug, Drop)]
+pub struct IndexedRegressor {
+    model: KNeighborsRegressorModel,
+    index: Index,
+    ghost built: { boxes.Indexes model.search.train index },
+}
+
+impl KNeighborsRegressorModel {
+    /// Build an index over the training rows. The results stay the same.
+    pub fn indexed(self) -> IndexedRegressor
+        ensures { result.model ≡ self }
+    {
+        let index = Index::build(&self.search.train);
+        IndexedRegressor { model: self, index }
+    }
+}
+
+impl IndexedRegressor {
+    pub fn kneighbors(&self, x: &Matrix) -> Result<Vec<Vec<Neighbor>>, Error>
+        ensures rows { (it : _) → result ≡ Ok it → length it ≡ x.now.height }
+        ensures nearest {
+            (it : _) → result ≡ Ok it → (i : ℕ) (hits : _) → get_elem? it i ≡ Some hits
+              → specs.Nearest self.now.model.search.k self.now.model.search.train.height
+                  (specs.away (specs.row_of x.now.width x.now.values i) self.now.model.search.train.width self.now.model.search.train.values) hits
+        }
+        ensures told { elim result [ Err error ↦ specs.query_fault self.now.model.search x.now ≡ Some error | Ok _ ↦ specs.query_fault self.now.model.search x.now ≡ None ] }
+    { self.model.search.rows_near(Some(&self.index), x) }
+
+    /// The model without its index, for saving.
+    pub fn into_model(self) -> KNeighborsRegressorModel
+        ensures { result ≡ self.model }
+    { self.model }
+}
+
+impl RegressorModel for IndexedRegressor {
+    ghost predicts = { λ self x means. specs.Regression self.model x means };
+    ghost refuses = { λ self x fault. specs.query_fault self.model.search x ≡ fault };
+
+    fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> { self.model.means(Some(&self.index), x) }
+}

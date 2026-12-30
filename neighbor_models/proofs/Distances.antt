@@ -12,7 +12,9 @@ use Rattle.numeric.specs as numeric
 from RattleIeee.Arithmetic use add, div, mul, sub
 from RattleIeee.Compare use le, lt
 from RattleIeee.Float use Float, binary64, canonicalize, fin, inf, nan
-from RattleSep.Proofs.Ieee.Class use is_sign_negative-with_sign
+from RattleSep.Proofs.Ieee.Class use fits, is_sign_negative-with_sign
+from RattleSep.Proofs.Ieee.Fits use cond-fits, mul-fits, sqrt-fits
+from RattleTriples.Tests use T
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -93,3 +95,10 @@ distance-unsigned a b =
 
 pub distance-plain : (a b : List Float) → is_finite (distance a b) ≡ true → Plain (distance a b)
 distance-plain a b finite = plain-of (distance a b) finite (distance-unsigned a b)
+
+-- A distance is a 64-bit float, so its bits give it back.
+pub distance-fits : (a b : List Float) → T (fits binary64 (distance a b))
+distance-fits a b =
+    cond-fits binary64 (le tiny (numeric.squared a b) && is_finite (numeric.squared a b)) _ _
+      (sqrt-fits binary64 (numeric.squared a b))
+      (mul-fits binary64 (stretched (zero, zero) a b).1 (sqrt (stretched (zero, zero) a b).0))

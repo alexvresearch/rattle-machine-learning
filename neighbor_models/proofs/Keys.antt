@@ -2,11 +2,13 @@
 mod Keys where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
-from Rattle.neighbor_models.specs use Before, Kept, key_of
+from Rattle.neighbor_models.specs use Before, Kept, Upto, key_of, near_count
+from Rattle.neighbor_models.specs.Index use Found, also, named
 from RattleGenerated.Prelude use Some
 from RattleIeee.Float use Float
 from native.List use get_elem?, length, Perm-length-eq
-from std.Bool use false, true
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, true, ◌||◌
 from std.List use
     eq-or-mem_of_mem-cons, List, Mem, Mem-prop, mem-cons_of_mem, mem-cons_self, Nodup, Nodup-cons, Nodup-nil,
     not-mem-nil, [], ◌∷◌, ◌++◌, Perm
@@ -14,10 +16,6 @@ use std.List.Perm
 use std.Logic.Or
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
-
--- At most, in the order of keys.
-abbrev pub Upto : ℕ × ℕ → ℕ × ℕ → Type 0
-Upto a b = (a.0 < b.0) ⊎ ((a.0 ≡ b.0) × (a.1 ≤ b.1))
 
 before-trans : (a b c : ℕ × ℕ) → Before a b → Before b c → Before a c
 before-trans a b c first second = omega only (first, second)
@@ -55,132 +53,293 @@ snoc-at (first ∷ rest) last (suc i) x at = elim (snoc-at rest last i x at) [
     | inr new ↦ inr (ap suc new.0, new.1)
     ]
 
+-- ---- Any set of rows
+
+pub either-true : (a b : Bool) → a || b ≡ true → (a ≡ true) ⊎ (b ≡ true)
+either-true true b is = inl refl
+either-true false b is = inr is
+
 mod _ (k : ℕ) (far : ℕ → Float) where
-  pub kept-none : Kept k 0 far []
-  kept-none = record {
+  pub found-none : Found k (λ row. false) far []
+  found-none = record {
     few = omega;
     once = Nodup-nil;
     real = λ key here. absurd (not-mem-nil here);
-    rest = λ row never _. absurd (omega only never);
+    rest = λ row never _. absurd (grind only never);
   }
 
-  mod _ (count : ℕ) (keys : List (ℕ × ℕ)) (kept : Kept k count far keys) where
-    older : (key : ℕ × ℕ) → Mem key keys → key.1 < count
-    older key here = (kept.real key here).0
+  pub reseen : (seen more : ℕ → Bool) (keys : List (ℕ × ℕ)) → ((row : ℕ) → seen row ≡ more row) → Found k seen far keys → Found k more far keys
+  reseen seen more keys same found = record {
+    few = found.few;
+    once = found.once;
+    real = λ key here. let it = found.real key here in (sym (same key.1) ∙ it.0, it.1, it.2);
+    rest = λ row inside finite. found.rest row (same row ∙ inside) finite;
+  }
 
-    pub kept-skip : is_finite (far count) ≡ false → Kept k (count + 1) far keys
-    kept-skip none = record {
-      few = kept.few;
-      once = kept.once;
-      real = λ key here. let it = kept.real key here in (let old = it.0 in omega only old, it.1, it.2);
-      rest = λ row inside finite.
-        let cases : (row < count) ⊎ (row ≡ count) = omega only inside in
-        elim cases [
-          | inl old ↦ kept.rest row old finite
+  mod _ (seen : ℕ → Bool) (keys : List (ℕ × ℕ)) (found : Found k seen far keys) where
+    -- Rows that come after a full heap can be left out.
+    pub found-past : (rows : List ℕ) → length keys ≡ k
+        → ((row : ℕ) → named row rows ≡ true → (seen row ≡ true) ⊎ (is_finite (far row) ≡ true → (key : ℕ × ℕ) → Mem key keys → Before key (key_of far row)))
+        → Found k (also seen rows) far keys
+    found-past rows full past = record {
+      few = found.few;
+      once = found.once;
+      real = λ key here. let it = found.real key here in (ap (λ b. b || named key.1 rows) it.0, it.1, it.2);
+      rest = λ row inside finite. elim (either-true (seen row) (named row rows) inside) [
+        | inl old ↦ found.rest row old finite
+        | inr new ↦ elim (past row new) [
+            | inl old ↦ found.rest row old finite
+            | inr after ↦ inr (full, after finite)
+            ]
+        ];
+    }
+
+    mod _ (now : ℕ) where
+      one-new : (row : ℕ) → also seen [ now ] row ≡ true → (seen row ≡ true) ⊎ (row ≡ now)
+      one-new row inside = elim (either-true (seen row) (named row [ now ]) inside) [
+        | inl old ↦ inl old
+        | inr new ↦ inr (grind only new)
+        ]
+
+      still : (row : ℕ) → seen row ≡ true → also seen [ now ] row ≡ true
+      still row is = ap (λ b. b || named row [ now ]) is
+
+      now-seen : also seen [ now ] now ≡ true
+      now-seen = grind
+
+      pub found-skip : is_finite (far now) ≡ false → Found k (also seen [ now ]) far keys
+      found-skip none = record {
+        few = found.few;
+        once = found.once;
+        real = λ key here. let it = found.real key here in (still key.1 it.0, it.1, it.2);
+        rest = λ row inside finite. elim (one-new row inside) [
+          | inl old ↦ found.rest row old finite
           | inr new ↦ let same = ap (λ it. is_finite (far it)) new in absurd (grind only (same, none, finite))
           ];
-    }
+      }
 
-    -- Nothing in a full heap comes after the new key.
+      mod _ (fresh : seen now ≡ false) where
+        apart : (key : ℕ × ℕ) → Mem key keys → key.1 ≡ now → ⊥
+        apart key here same =
+            let old = (found.real key here).0 in
+            let it = ap seen same in absurd (grind only (old, it, fresh))
+
+        pub found-full : length keys ≡ k → ((key : ℕ × ℕ) → Mem key keys → Upto key (key_of far now))
+            → Found k (also seen [ now ]) far keys
+        found-full full past =
+            found-past [ now ] full (λ row new. inr (λ _ key here.
+              let is : row ≡ now = grind only new in
+              let differ = apart key here in
+              let upto = past key here in
+              subst (λ it. Before key (key_of far it)) (sym is) (omega only (differ, upto))))
+
+        mod _ (finite : is_finite (far now) ≡ true) where
+          joined : (rest new : List (ℕ × ℕ)) → Perm new (key_of far now ∷ rest) → Nodup rest
+              → ((key : ℕ × ℕ) → Mem key rest → Mem key keys)
+              → (Nodup new) × ((key : ℕ × ℕ) → Mem key new
+                  → (also seen [ now ] key.1 ≡ true) × (is_finite (far key.1) ≡ true) × (key ≡ key_of far key.1))
+          joined rest new same once within =
+              let first = λ (here : Mem (key_of far now) rest). apart (key_of far now) (within (key_of far now) here) refl in
+              ( Perm.nodup (Perm.symm same) (Nodup-cons.1 (first, once))
+              , λ key here.
+                  elim (first-or-later key (key_of far now) rest (Perm.subset same key here)) [
+                    | inl is ↦ subst (λ (it : ℕ × ℕ). (also seen [ now ] it.1 ≡ true) × (is_finite (far it.1) ≡ true) × (it ≡ key_of far it.1))
+                        (sym is) (now-seen, finite, refl)
+                    | inr later ↦ let it = found.real key (within key later) in (still key.1 it.0, it.1, it.2)
+                    ] )
+
+          pub found-more : length keys < k → (new : List (ℕ × ℕ)) → Perm new (key_of far now ∷ keys)
+              → Found k (also seen [ now ]) far new
+          found-more room new same =
+              let both = joined keys new same found.once (λ _ here. here) in
+              let long = Perm-length-eq same in
+              record {
+                few = omega only (long, room);
+                once = both.0;
+                real = both.1;
+                rest = λ row inside is.
+                  inl (Perm.subset (Perm.symm same) (key_of far row) (elim (one-new row inside) [
+                    | inl old ↦ elim (found.rest row old is) [
+                        | inl here ↦ mem-cons_of_mem (key_of far now) here
+                        | inr full ↦ let enough = full.0 in absurd (omega only (enough, room))
+                        ]
+                    | inr new ↦ subst (λ it. Mem (key_of far it) (key_of far now ∷ keys)) (sym new) mem-cons_self
+                    ]));
+              }
+
+          -- The last key leaves a full heap, and the new one comes before it.
+          pub found-swap : length keys ≡ k → (last : ℕ × ℕ) (rest new : List (ℕ × ℕ)) → Perm (last ∷ rest) keys
+              → ((key : ℕ × ℕ) → Mem key keys → Upto key last)
+              → Before (key_of far now) last
+              → Perm new (key_of far now ∷ rest)
+              → Found k (also seen [ now ]) far new
+          found-swap full last rest new parts greatest sooner same =
+              let split = Nodup-cons.0 (Perm.nodup (Perm.symm parts) found.once) in
+              let within = λ (key : ℕ × ℕ) (here : Mem key rest). Perm.subset parts key (mem-cons_of_mem last here) in
+              let both = joined rest new same split.1 within in
+              let long = Perm-length-eq same in
+              let was = Perm-length-eq parts in
+              let last_is : last ≡ key_of far last.1 = (found.real last (Perm.subset parts last mem-cons_self)).2 in
+              -- What stays comes before what left.
+              let stays : (key : ℕ × ℕ) → Mem key rest → Before key last =
+                λ key here.
+                  let cases : (key.1 ≡ last.1) ⊎ ((key.1 < last.1) ⊎ (last.1 < key.1)) = omega in
+                  elim cases [
+                    | inl same_row ↦
+                        let is : key ≡ last = (found.real key (within key here)).2 ∙ ap (key_of far) same_row ∙ sym last_is in
+                        absurd (split.0 (subst (λ it. Mem it rest) is here))
+                    | inr differ ↦ let upto = greatest key (within key here) in omega only (differ, upto)
+                    ] in
+              let all : (key : ℕ × ℕ) → Mem key new → Before key last =
+                λ key here. elim (first-or-later key (key_of far now) rest (Perm.subset same key here)) [
+                  | inl is ↦ subst (λ (it : ℕ × ℕ). Before it last) (sym is) sooner
+                  | inr later ↦ stays key later
+                  ] in
+              let whole : length new ≡ k = omega only (long, was, full) in
+              record {
+                few = omega only (long, was, full);
+                once = both.0;
+                real = both.1;
+                rest = λ row inside is.
+                  elim (one-new row inside) [
+                    | inl old ↦ elim (found.rest row old is) [
+                        | inl here ↦ elim (first-or-later (key_of far row) last rest (Perm.subset (Perm.symm parts) (key_of far row) here)) [
+                            | inl is_last ↦ inr (whole, λ key among. subst (Before key) (sym is_last) (all key among))
+                            | inr later ↦ inl (Perm.subset (Perm.symm same) (key_of far row) (mem-cons_of_mem (key_of far now) later))
+                            ]
+                        | inr after ↦ inr (whole, λ key among.
+                            let first = all key among in
+                            let second = after.1 last (Perm.subset parts last mem-cons_self) in
+                            before-trans key last (key_of far row) first second)
+                        ]
+                    | inr new_row ↦ inl (Perm.subset (Perm.symm same) (key_of far row)
+                        (subst (λ it. Mem (key_of far it) (key_of far now ∷ rest)) (sym new_row) mem-cons_self))
+                    ];
+              }
+
+  -- ---- The first rows, in their order
+
+  abbrev pub below : ℕ → ℕ → Bool
+  below count row = ltb row count
+
+  pub from-kept : (count : ℕ) (keys : List (ℕ × ℕ)) → Kept k count far keys → Found k (below count) far keys
+  from-kept count keys kept = record {
+    few = kept.few;
+    once = kept.once;
+    real = λ key here. let it = kept.real key here in (let old = it.0 in grind only old, it.1, it.2);
+    rest = λ row inside finite. kept.rest row (grind only inside) finite;
+  }
+
+  pub to-kept : (count : ℕ) (seen : ℕ → Bool) (keys : List (ℕ × ℕ)) → ((row : ℕ) → seen row ≡ true → row < count)
+      → ((row : ℕ) → row < count → seen row ≡ true) → Found k seen far keys → Kept k count far keys
+  to-kept count seen keys inside all found = record {
+    few = found.few;
+    once = found.once;
+    real = λ key here. let it = found.real key here in (inside key.1 it.0, it.1, it.2);
+    rest = λ row less finite. found.rest row (all row less) finite;
+  }
+
+  next-kept : (count : ℕ) (keys : List (ℕ × ℕ)) → Found k (also (below count) [ count ]) far keys → Kept k (count + 1) far keys
+  next-kept count keys =
+      to-kept (count + 1) (also (below count) [ count ]) keys
+        (λ row is. elim (either-true (ltb row count) (named row [ count ]) is) [
+          | inl old ↦ let less : row < count = grind only old in omega only less
+          | inr new ↦ let same : row ≡ count = grind only new in omega only same
+          ])
+        (λ row less.
+          let cases : (row < count) ⊎ (row ≡ count) = omega only less in
+          elim cases [
+            | inl old ↦ let is : ltb row count ≡ true = grind only old in ap (λ b. b || named row [ count ]) is
+            | inr new ↦ subst (λ it. also (below count) [ count ] it ≡ true) (sym new) grind
+            ])
+
+  pub kept-none : Kept k 0 far []
+  kept-none = to-kept 0 (λ row. false) [] (λ row never. absurd (grind only never)) (λ row never. absurd (omega only never)) found-none
+
+  not-below : (count : ℕ) → below count count ≡ false
+  not-below count = grind
+
+  mod _ (count : ℕ) (keys : List (ℕ × ℕ)) (kept : Kept k count far keys) where
+    pub kept-skip : is_finite (far count) ≡ false → Kept k (count + 1) far keys
+    kept-skip none = next-kept count keys (found-skip (below count) keys (from-kept count keys kept) count none)
+
     pub kept-full : length keys ≡ k → ((key : ℕ × ℕ) → Mem key keys → Upto key (key_of far count))
         → Kept k (count + 1) far keys
-    kept-full full past = record {
-      few = kept.few;
-      once = kept.once;
-      real = λ key here. let it = kept.real key here in (let old = it.0 in omega only old, it.1, it.2);
-      rest = λ row inside finite.
-        let cases : (row < count) ⊎ (row ≡ count) = omega only inside in
-        elim cases [
-          | inl old ↦ kept.rest row old finite
-          | inr new ↦ inr (full, λ key here. subst (λ it. Before key (key_of far it)) (sym new)
-              (upto-strict key (key_of far count) (past key here) (older key here)))
-          ];
-    }
+    kept-full full past = next-kept count keys (found-full (below count) keys (from-kept count keys kept) count (not-below count) full past)
 
-    mod _ (finite : is_finite (far count) ≡ true) where
-      -- The new key joins what is left of the old ones.
-      joined : (rest new : List (ℕ × ℕ)) → Perm new (key_of far count ∷ rest) → Nodup rest
-          → ((key : ℕ × ℕ) → Mem key rest → Mem key keys)
-          → (Nodup new) × ((key : ℕ × ℕ) → Mem key new
-              → (key.1 < count + 1) × (is_finite (far key.1) ≡ true) × (key ≡ key_of far key.1))
-      joined rest new same once within =
-          let fresh = λ (here : Mem (key_of far count) rest).
-            let old = older (key_of far count) (within (key_of far count) here) in absurd (omega only old) in
-          ( Perm.nodup (Perm.symm same) (Nodup-cons.1 (fresh, once))
-          , λ key here.
-              elim (first-or-later key (key_of far count) rest (Perm.subset same key here)) [
-                | inl is ↦ subst (λ (it : ℕ × ℕ). (it.1 < count + 1) × (is_finite (far it.1) ≡ true) × (it ≡ key_of far it.1))
-                    (sym is) (omega, finite, refl)
-                | inr later ↦ let it = kept.real key (within key later) in (let old = it.0 in omega only old, it.1, it.2)
-                ] )
+    pub kept-more : is_finite (far count) ≡ true → length keys < k → (new : List (ℕ × ℕ)) → Perm new (key_of far count ∷ keys)
+        → Kept k (count + 1) far new
+    kept-more finite room new same =
+        next-kept count new (found-more (below count) keys (from-kept count keys kept) count (not-below count) finite room new same)
 
-      pub kept-more : length keys < k → (new : List (ℕ × ℕ)) → Perm new (key_of far count ∷ keys)
-          → Kept k (count + 1) far new
-      kept-more room new same =
-          let both = joined keys new same kept.once (λ _ here. here) in
-          let long = Perm-length-eq same in
-          record {
-            few = omega only (long, room);
-            once = both.0;
-            real = both.1;
-            rest = λ row inside is.
-              let cases : (row < count) ⊎ (row ≡ count) = omega only inside in
-              inl (Perm.subset (Perm.symm same) (key_of far row) (elim cases [
-                | inl old ↦ elim (kept.rest row old is) [
-                    | inl here ↦ mem-cons_of_mem (key_of far count) here
-                    | inr full ↦ let enough = full.0 in absurd (omega only (enough, room))
-                    ]
-                | inr new ↦ subst (λ it. Mem (key_of far it) (key_of far count ∷ keys)) (sym new) mem-cons_self
-                ]));
-          }
+    pub kept-swap : is_finite (far count) ≡ true → length keys ≡ k → (last : ℕ × ℕ) (rest new : List (ℕ × ℕ)) → Perm (last ∷ rest) keys
+        → ((key : ℕ × ℕ) → Mem key keys → Upto key last)
+        → Before (key_of far count) last
+        → Perm new (key_of far count ∷ rest)
+        → Kept k (count + 1) far new
+    kept-swap finite full last rest new parts greatest sooner same =
+        next-kept count new
+          (found-swap (below count) keys (from-kept count keys kept) count (not-below count) finite full last rest new parts greatest sooner same)
 
-      -- The last key leaves a full heap, and the new one comes before it.
-      pub kept-swap : length keys ≡ k → (last : ℕ × ℕ) (rest new : List (ℕ × ℕ)) → Perm (last ∷ rest) keys
-          → ((key : ℕ × ℕ) → Mem key keys → Upto key last)
-          → Before (key_of far count) last
-          → Perm new (key_of far count ∷ rest)
-          → Kept k (count + 1) far new
-      kept-swap full last rest new parts greatest sooner same =
-          let split = Nodup-cons.0 (Perm.nodup (Perm.symm parts) kept.once) in
-          let within = λ (key : ℕ × ℕ) (here : Mem key rest). Perm.subset parts key (mem-cons_of_mem last here) in
-          let both = joined rest new same split.1 within in
-          let long = Perm-length-eq same in
-          let was = Perm-length-eq parts in
-          let last_is : last ≡ key_of far last.1 = (kept.real last (Perm.subset parts last mem-cons_self)).2 in
-          -- What stays comes before what left.
-          let stays : (key : ℕ × ℕ) → Mem key rest → Before key last =
-            λ key here.
-              let cases : (key.1 ≡ last.1) ⊎ ((key.1 < last.1) ⊎ (last.1 < key.1)) = omega in
-              elim cases [
-                | inl same_row ↦
-                    let is : key ≡ last = (kept.real key (within key here)).2 ∙ ap (key_of far) same_row ∙ sym last_is in
-                    absurd (split.0 (subst (λ it. Mem it rest) is here))
-                | inr differ ↦ let upto = greatest key (within key here) in omega only (differ, upto)
-                ] in
-          let all : (key : ℕ × ℕ) → Mem key new → Before key last =
-            λ key here. elim (first-or-later key (key_of far count) rest (Perm.subset same key here)) [
-              | inl is ↦ subst (λ (it : ℕ × ℕ). Before it last) (sym is) sooner
-              | inr later ↦ stays key later
-              ] in
-          let whole : length new ≡ k = omega only (long, was, full) in
-          record {
-            few = omega only (long, was, full);
-            once = both.0;
-            real = both.1;
-            rest = λ row inside is.
-              let cases : (row < count) ⊎ (row ≡ count) = omega only inside in
-              elim cases [
-                | inl old ↦ elim (kept.rest row old is) [
-                    | inl here ↦ elim (first-or-later (key_of far row) last rest (Perm.subset (Perm.symm parts) (key_of far row) here)) [
-                        | inl is_last ↦ inr (whole, λ key among. subst (Before key) (sym is_last) (all key among))
-                        | inr later ↦ inl (Perm.subset (Perm.symm same) (key_of far row) (mem-cons_of_mem (key_of far count) later))
-                        ]
-                    | inr after ↦ inr (whole, λ key among.
-                        let first = all key among in
-                        let second = after.1 last (Perm.subset parts last mem-cons_self) in
-                        before-trans key last (key_of far row) first second)
-                    ]
-                | inr new_row ↦ inl (Perm.subset (Perm.symm same) (key_of far row)
-                    (subst (λ it. Mem (key_of far it) (key_of far count ∷ rest)) (sym new_row) mem-cons_self))
-                ];
-          }
+-- ---- As many near rows as keys
+
+near-keys : (ℕ → Float) → ℕ → List (ℕ × ℕ)
+near-keys far zero = []
+near-keys far (suc n) = cond (is_finite (far n)) (key_of far n ∷ near-keys far n) (near-keys far n)
+
+cond-long : (b : Bool) (key : ℕ × ℕ) (rest : List (ℕ × ℕ)) → length (cond b (key ∷ rest) rest) ≡ cond b (suc (length rest)) (length rest)
+cond-long true _ _ = refl
+cond-long false _ _ = refl
+
+near-long : (far : ℕ → Float) (n : ℕ) → length (near-keys far n) ≡ near_count far n
+unfolding near-keys
+near-long far zero = refl
+near-long far (suc n) = cond-long (is_finite (far n)) (key_of far n) (near-keys far n)
+    ∙ ap (λ it. cond (is_finite (far n)) (suc it) it) (near-long far n)
+
+near-has : (far : ℕ → Float) (n row : ℕ) → row < n → is_finite (far row) ≡ true → Mem (key_of far row) (near-keys far n)
+unfolding near-keys
+near-has far zero row never _ = absurd (omega only never)
+near-has far (suc n) row less finite =
+    let cases : (row ≡ n) ⊎ (row < n) = omega only less in
+    elim cases [
+      | inl same ↦
+          let here : is_finite (far n) ≡ true = ap (λ it. is_finite (far it)) (sym same) ∙ finite in
+          subst (Mem (key_of far row)) (sym (ap (λ it. cond it (key_of far n ∷ near-keys far n) (near-keys far n)) here))
+            (subst (λ it. Mem (key_of far row) (key_of far it ∷ near-keys far n)) same mem-cons_self)
+      | inr old ↦
+          let later = near-has far n row old finite in
+          either-list (is_finite (far n)) (mem-cons_of_mem (key_of far n) later) later
+      ]
+  where
+    either-list : {key : ℕ × ℕ} {one two : List (ℕ × ℕ)} (b : Bool) → Mem key one → Mem key two → Mem key (cond b one two)
+    either-list true first _ = first
+    either-list false _ second = second
+
+taken : (key : ℕ × ℕ) (list : List (ℕ × ℕ)) → Mem key list → (left : List (ℕ × ℕ)) × Perm (key ∷ left) list
+taken key [] here = absurd (not-mem-nil here)
+taken key (first ∷ rest) here = elim (first-or-later key first rest here) [
+    | inl is ↦ (rest, subst (λ (it : ℕ × ℕ). Perm (it ∷ rest) (first ∷ rest)) (sym is) (Perm.refl (first ∷ rest)))
+    | inr later ↦ let (left, parts) = taken key rest later in
+        (first ∷ left, Perm.trans (Perm.swap first key left) (Perm.cons first parts))
+    ]
+
+within-long : (keys many : List (ℕ × ℕ)) → Nodup keys → ((key : ℕ × ℕ) → Mem key keys → Mem key many) → length keys ≤ length many
+within-long [] many _ _ = omega
+within-long (first ∷ rest) many once within =
+    let (left, parts) = taken first many (within first mem-cons_self) in
+    let both = Nodup-cons.0 once in
+    let shorter = within-long rest left both.1 (λ key here.
+      elim (first-or-later key first left (Perm.subset (Perm.symm parts) key (within key (mem-cons_of_mem first here)))) [
+        | inl is ↦ absurd (both.0 (subst (λ (it : ℕ × ℕ). Mem it rest) is here))
+        | inr later ↦ later
+        ]) in
+    let long = Perm-length-eq parts in omega only (shorter, long)
+
+pub enough-near : (far : ℕ → Float) (n : ℕ) (keys : List (ℕ × ℕ)) → Nodup keys
+    → ((key : ℕ × ℕ) → Mem key keys → (key.1 < n) × (is_finite (far key.1) ≡ true) × (key ≡ key_of far key.1))
+    → length keys ≤ near_count far n
+enough-near far n keys once real =
+    let few = within-long keys (near-keys far n) once (λ key here.
+      let it = real key here in subst (λ (it : ℕ × ℕ). Mem it (near-keys far n)) (sym it.2) (near-has far n key.1 it.0 it.1)) in
+    let long = near-long far n in omega only (few, long)

@@ -1,0 +1,323 @@
+-- What a box says about the rows in it.
+mod Boxes where
+use Rattle.numeric.specs as numbers
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Numbers.F64 use to_bits
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.neighbor_models.crate.proofs.Distances use direct, same-finite, same-le, same-value
+from Rattle.neighbor_models.crate.proofs.Order use
+    Between, Toward, add-mono, add-size, bits-upto, decide, gap-number, round-size, size-trans, sqrt-mono, square-mono,
+    square-size, squares-mono, term-mono
+from Rattle.neighbor_models.crate.proofs.Places use at-drop, at-taken
+from Rattle.neighbor_models.crate.proofs.Ranks use Plain, sized as plain
+from Rattle.neighbor_models.specs use distance, tiny
+from Rattle.neighbor_models.specs.Index use AllFinite, Boxed, Finite, InSides, Settled, corner, corners, wide, widened
+from Rattle.tables.specs use finite_fault
+from RattleGenerated.Prelude use None, Some
+from RattleIeee.Arithmetic use add, mul, root_twice, sqrt, sub
+from RattleIeee.Compare use eq, le, lt
+from RattleIeee.Float use Float, binary64, down, fin, inf, nan, up
+from RattleIntegers.Integer use pos
+from RattleSep.Proofs.Ieee.Chain use credit, debit, le_in, le_out
+from RattleSep.Proofs.Ieee.Class use NotNan
+from RattleSep.Proofs.Ieee.Signs use IsSize, abs, abs_size, huge, sized
+from RattleSep.Proofs.Ieee.Fits use down_pos
+from RattleTriples.Tests use T
+from native.Nat use le_of_mul-le-mul_right, mul-le-mul_right
+from native.List use drop, get_elem?, length, length-drop, length-take_of_le, take
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use Path, ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+yes : (b : Bool) → b ≡ true → T b
+yes b is = subst T (sym is) tt
+
+told : (b : Bool) → T b → b ≡ true
+told true _ = refl
+told false never = absurd never
+
+lt-le : (x y : Float) → lt x y ≡ true → T (le x y)
+lt-le x y is = yes (le x y) (grind only is)
+
+total : (x y : Float) → Finite x → Finite y → T (le x y) ⊎ T (le y x)
+total (fin s m e) (fin t n d) _ _ =
+    let a = credit s (m * up e) * down d + debit t (n * up d) * down e in
+    let b = credit t (n * up d) * down e + debit s (m * up e) * down d in
+    let cases : (a ≤ b) ⊎ (b ≤ a) = omega in
+    elim cases [
+      | inl less ↦ inl (le_in s m e t n d (omega only less))
+      | inr more ↦ inr (le_in t n d s m e (omega only more))
+      ]
+total (inf _) _ never _ = absurd (grind only never)
+total (nan _ _ _) _ never _ = absurd (grind only never)
+total (fin _ _ _) (inf _) _ never = absurd (grind only never)
+total (fin _ _ _) (nan _ _ _) _ never = absurd (grind only never)
+
+not-less : (x y : Float) → IsSize x → IsSize y → lt x y ≡ false → T (le y x)
+not-less _ _ (sized m e) (sized n d) is =
+    let more : n * up d * down e ≤ m * up e * down d = grind only is in le_in false n d false m e (omega only more)
+not-less _ _ (sized _ _) huge never = absurd (grind only never)
+not-less _ _ huge (sized _ _) _ = tt
+not-less _ _ huge huge _ = tt
+
+finite-under : (x y : Float) → IsSize x → IsSize y → T (le x y) → Finite y → Finite x
+finite-under _ _ (sized _ _) _ _ _ = refl
+finite-under _ _ huge (sized _ _) never _ = absurd never
+finite-under _ _ huge huge _ never = never
+
+plain-size : (x : Float) → IsSize x → Finite x → Plain x
+plain-size _ (sized m e) _ = plain m e
+plain-size _ huge never = absurd (grind only never)
+
+sqrt-size : (x : Float) → IsSize x → IsSize (sqrt binary64 x)
+sqrt-size _ (sized zero e) = sized 0 (pos 0)
+sqrt-size _ (sized (suc m) e) = round-size (root_twice (suc m * up e * 2 ^ 4542 / down e)) (2 ^ 2272)
+sqrt-size _ huge = huge
+
+same : (x : Float) → Finite x → T (le x x)
+same x is = elim (total x x is is) [ | inl it ↦ it | inr it ↦ it ]
+
+le-trans : (x y z : Float) → Finite x → Finite y → Finite z → T (le x y) → T (le y z) → T (le x z)
+le-trans (fin s m e) (fin t n d) (fin u k g) _ _ _ one two =
+    let first = mul-le-mul_right (down g) (le_out s m e t n d one) in
+    let second = mul-le-mul_right (down e) (le_out t n d u k g two) in
+    le_in s m e u k g (le_of_mul-le-mul_right (omega only (first, second)) (down_pos d))
+le-trans (inf _) _ _ never _ _ _ _ = absurd (grind only never)
+le-trans (nan _ _ _) _ _ never _ _ _ _ = absurd (grind only never)
+le-trans _ (inf _) _ _ never _ _ _ = absurd (grind only never)
+le-trans _ (nan _ _ _) _ _ never _ _ _ = absurd (grind only never)
+le-trans _ _ (inf _) _ _ never _ _ = absurd (grind only never)
+le-trans _ _ (nan _ _ _) _ _ never _ _ = absurd (grind only never)
+
+eq-flip : (x y : Float) → Finite x → Finite y → eq x y ≡ true → eq y x ≡ true
+eq-flip (fin false m e) (fin false n d) _ _ is = grind only is
+eq-flip (fin true m e) (fin true n d) _ _ is = grind only is
+eq-flip (fin false m e) (fin true n d) _ _ is = grind only is
+eq-flip (fin true m e) (fin false n d) _ _ is = grind only is
+eq-flip (inf _) _ never _ _ = absurd (grind only never)
+eq-flip (nan _ _ _) _ never _ _ = absurd (grind only never)
+eq-flip _ (inf _) _ never _ = absurd (grind only never)
+eq-flip _ (nan _ _ _) _ never _ = absurd (grind only never)
+
+not-below : (x y : Float) → Finite x → Finite y → lt x y ≡ false → T (le y x)
+not-below x y one two is = elim (total x y one two) [
+    | inr it ↦ it
+    | inl it ↦
+        let either : lt x y || eq x y ≡ true = told (le x y) it in
+        let level : eq x y ≡ true = grind only (either, is) in
+        let back = eq-flip x y one two level in yes (le y x) (grind only back)
+    ]
+
+-- ---- A box that grows by one value
+
+pub one-value : (v : Float) → Finite v → InSides v v v
+one-value v is = let it = told (le v v) (same v is) in (is, is, is, it, it)
+
+pub grown-old : (low high v x : Float) → Finite v → InSides low high x → InSides (cond (lt v low) v low) (cond (lt high v) v high) x
+grown-old low high v x real sides =
+    let below : Finite (cond (lt v low) v low) × (le (cond (lt v low) v low) x ≡ true) = elim (decide (lt v low)) [
+      | inl is ↦ subst (λ it. Finite it × (le it x ≡ true)) (sym (ap (λ it. cond it v low) is))
+          (real, told (le v x) (le-trans v low x real sides.0 sides.2 (lt-le v low is) (yes (le low x) sides.3)))
+      | inr is ↦ subst (λ it. Finite it × (le it x ≡ true)) (sym (ap (λ it. cond it v low) is)) (sides.0, sides.3)
+      ] in
+    let above : Finite (cond (lt high v) v high) × (le x (cond (lt high v) v high) ≡ true) = elim (decide (lt high v)) [
+      | inl is ↦ subst (λ it. Finite it × (le x it ≡ true)) (sym (ap (λ it. cond it v high) is))
+          (real, told (le x v) (le-trans x high v sides.2 sides.1 real (yes (le x high) sides.4) (lt-le high v is)))
+      | inr is ↦ subst (λ it. Finite it × (le x it ≡ true)) (sym (ap (λ it. cond it v high) is)) (sides.1, sides.4)
+      ] in
+    (below.0, above.0, sides.2, below.1, above.1)
+
+pub grown-new : (low high v : Float) → Finite v → Finite low → Finite high → InSides (cond (lt v low) v low) (cond (lt high v) v high) v
+grown-new low high v real one two =
+    let below : Finite (cond (lt v low) v low) × (le (cond (lt v low) v low) v ≡ true) = elim (decide (lt v low)) [
+      | inl is ↦ subst (λ it. Finite it × (le it v ≡ true)) (sym (ap (λ it. cond it v low) is)) (real, told (le v v) (same v real))
+      | inr is ↦ subst (λ it. Finite it × (le it v ≡ true)) (sym (ap (λ it. cond it v low) is)) (one, told (le low v) (not-below v low real one is))
+      ] in
+    let above : Finite (cond (lt high v) v high) × (le v (cond (lt high v) v high) ≡ true) = elim (decide (lt high v)) [
+      | inl is ↦ subst (λ it. Finite it × (le v it ≡ true)) (sym (ap (λ it. cond it v high) is)) (real, told (le v v) (same v real))
+      | inr is ↦ subst (λ it. Finite it × (le v it ≡ true)) (sym (ap (λ it. cond it v high) is)) (two, told (le v high) (not-below high v two real is))
+      ] in
+    (below.0, above.0, real, below.1, above.1)
+
+-- ---- The nearest place in a box
+
+corner-cell : (q low high b : Float) → Finite q → InSides low high b → Finite (corner q low high) × Between q (corner q low high) b
+corner-cell q low high b real sides = elim (decide (lt q low)) [
+    | inl under ↦ subst Goal (sym (ap (λ it. cond it low (cond (lt high q) high q)) under))
+        (sides.0, inl (lt-le q low under, yes (le low b) sides.3))
+    | inr not_under ↦ subst Goal (sym (ap (λ it. cond it low (cond (lt high q) high q)) not_under)) (elim (decide (lt high q)) [
+        | inl over ↦ subst Goal (sym (ap (λ it. cond it high q) over)) (sides.1, inr (yes (le b high) sides.4, lt-le high q over))
+        | inr not_over ↦ subst Goal (sym (ap (λ it. cond it high q) not_over)) (real, elim (total q b real sides.2) [
+            | inl less ↦ inl (same q real, less)
+            | inr more ↦ inr (more, same q real)
+            ])
+        ])
+    ]
+  where
+    Goal : Float → Type 0
+    Goal c = Finite c × Between q c b
+
+pub toward : (row low high other : List Float) → length low ≡ length row → length high ≡ length row → length other ≡ length row
+    → AllFinite row → Boxed (length row) low high other → Toward row (corners row low high) other
+toward [] low high other _ _ _ _ _ = tt
+toward (_ ∷ _) [] high other never _ _ _ _ = absurd (omega only never)
+toward (_ ∷ _) (_ ∷ _) [] other _ never _ _ _ = absurd (omega only never)
+toward (_ ∷ _) (_ ∷ _) (_ ∷ _) [] _ _ never _ _ = absurd (omega only never)
+toward (q ∷ row) (l ∷ low) (h ∷ high) (b ∷ other) one two three real boxed =
+    let cell = corner-cell q l h b (real 0 omega) (boxed 0 omega) in
+    ((real 0 omega, cell.0, (boxed 0 omega).2, cell.1)
+      , toward row low high other (omega only one) (omega only two) (omega only three)
+          (λ j less. real (suc j) (omega only less)) (λ j less. boxed (suc j) (omega only less)))
+
+-- ---- The farthest place in a box
+
+wide-cell : (q low high b : Float) → Finite q → InSides low high b
+    → T (le (abs (sub binary64 (numbers.number q) (numbers.number b))) (abs (wide q low high)))
+      × NotNan (sub binary64 (numbers.number q) (numbers.number b)) × NotNan (wide q low high)
+wide-cell q low high b real sides =
+    (elim (total q b real sides.2) [
+      | inl less ↦ size-trans (abs x) (abs v) (abs (wide q low high)) (abs_size x x-number) (abs_size v v-number) (abs_size (wide q low high) wide-number)
+          (term-mono q b high real sides.2 sides.1 (inl (less, yes (le b high) sides.4))).0 right
+      | inr more ↦ size-trans (abs x) (abs u) (abs (wide q low high)) (abs_size x x-number) (abs_size u u-number) (abs_size (wide q low high) wide-number)
+          (term-mono q b low real sides.2 sides.0 (inr (yes (le low b) sides.3, more))).0 left
+      ]
+    , x-number, wide-number)
+  where
+    x : Float
+    x = sub binary64 (numbers.number q) (numbers.number b)
+    u : Float
+    u = sub binary64 (numbers.number q) (numbers.number low)
+    v : Float
+    v = sub binary64 (numbers.number q) (numbers.number high)
+    x-number : NotNan x
+    x-number = gap-number q b real sides.2
+    u-number : NotNan u
+    u-number = gap-number q low real sides.0
+    v-number : NotNan v
+    v-number = gap-number q high real sides.1
+    same : (x : Float) → IsSize x → T (le x x)
+    same x is = elim (decide (lt x x)) [ | inl it ↦ lt-le x x it | inr it ↦ not-less x x is is it ]
+    both : NotNan (wide q low high) × T (le (abs u) (abs (wide q low high))) × T (le (abs v) (abs (wide q low high)))
+    both = elim (decide (lt (abs u) (abs v))) [
+      | inl less ↦ subst (λ it. NotNan it × T (le (abs u) (abs it)) × T (le (abs v) (abs it))) (sym (ap (λ it. cond it v u) less))
+          (v-number, lt-le (abs u) (abs v) less, same (abs v) (abs_size v v-number))
+      | inr more ↦ subst (λ it. NotNan it × T (le (abs u) (abs it)) × T (le (abs v) (abs it))) (sym (ap (λ it. cond it v u) more))
+          (u-number, same (abs u) (abs_size u u-number), not-less (abs u) (abs v) (abs_size u u-number) (abs_size v v-number) more)
+      ]
+    wide-number : NotNan (wide q low high)
+    wide-number = both.0
+    left : T (le (abs u) (abs (wide q low high)))
+    left = both.1
+    right : T (le (abs v) (abs (wide q low high)))
+    right = both.2
+
+widened-mono : (row low high other : List Float) (t u : Float) → length low ≡ length row → length high ≡ length row → length other ≡ length row
+    → AllFinite row → Boxed (length row) low high other → IsSize t → IsSize u → T (le t u)
+    → IsSize (numbers.squares t row other) × IsSize (widened u row low high) × T (le (numbers.squares t row other) (widened u row low high))
+widened-mono [] low high other t u _ _ _ _ _ one two less = (one, two, less)
+widened-mono (_ ∷ _) [] high other t u never _ _ _ _ _ _ _ = absurd (omega only never)
+widened-mono (_ ∷ _) (_ ∷ _) [] other t u _ never _ _ _ _ _ _ = absurd (omega only never)
+widened-mono (_ ∷ _) (_ ∷ _) (_ ∷ _) [] t u _ _ never _ _ _ _ _ = absurd (omega only never)
+widened-mono (q ∷ row) (l ∷ low) (h ∷ high) (b ∷ other) t u one two three real boxed t-size u-size less =
+    let (cell, first, second) = wide-cell q l h b (real 0 omega) (boxed 0 omega) in
+    let x = sub binary64 (numbers.number q) (numbers.number b) in
+    let y = wide q l h in
+    widened-mono row low high other (add binary64 t (mul binary64 x x)) (add binary64 u (mul binary64 y y))
+      (omega only one) (omega only two) (omega only three)
+      (λ j below. real (suc j) (omega only below)) (λ j below. boxed (suc j) (omega only below))
+      (add-size t (mul binary64 x x) t-size (square-size x first)) (add-size u (mul binary64 y y) u-size (square-size y second))
+      (add-mono t u (mul binary64 x x) (mul binary64 y y) t-size u-size (square-size x first) (square-size y second) less
+        (square-mono x y first second cell))
+
+pub settled-far : (row low high other : List Float) → length low ≡ length row → length high ≡ length row → length other ≡ length row
+    → Settled row low high → Boxed (length row) low high other → Finite (numbers.squared row other)
+settled-far row low high other one two three settled boxed =
+    let (first, second, less) = widened-mono row low high other numbers.zero numbers.zero one two three settled.0 boxed
+      (sized 0 (pos 0)) (sized 0 (pos 0)) tt in
+    finite-under (numbers.squared row other) (widened numbers.zero row low high) first second less settled.1
+
+-- ---- Rows that come after
+
+-- The bits of the distance to the nearest place in a box, never more than
+-- those of the distance to a row in it.
+pub least-bits : (row low high other : List Float) (least root : Float)
+    → length low ≡ length row → length high ≡ length row → length other ≡ length row
+    → AllFinite row → Boxed (length row) low high other
+    → numbers.number least ≡ numbers.squared row (corners row low high) → le tiny least ≡ true
+    → numbers.number root ≡ sqrt binary64 (numbers.number least)
+    → Finite (numbers.squared row other) → Finite (distance row other)
+    → to_bits root ≤ to_bits (distance row other)
+least-bits row low high other least root one two three real boxed least-is large root-is squared-finite distance-finite =
+    let c = numbers.squared row (corners row low high) in
+    let o = numbers.squared row other in
+    let (c-size, o-size, less) = squares-mono row (corners row low high) other numbers.zero numbers.zero
+      (sized 0 (pos 0)) (sized 0 (pos 0)) tt (toward row low high other one two three real boxed) in
+    let c-large : le tiny c ≡ true = ap (le tiny) (sym least-is) ∙ same-le tiny least ∙ large in
+    let o-large : le tiny o ≡ true = told (le tiny o) (size-trans tiny c o tiny-size c-size o-size (yes (le tiny c) c-large) less) in
+    let far : distance row other ≡ sqrt binary64 o = direct row other o-large squared-finite in
+    let roots = sqrt-mono c o c-size o-size less in
+    let o-root : Finite (sqrt binary64 o) = ap is_finite (sym far) ∙ distance-finite in
+    let c-root : Finite (sqrt binary64 c) = finite-under (sqrt binary64 c) (sqrt binary64 o) (sqrt-size c c-size) (sqrt-size o o-size) roots o-root in
+    let known : numbers.number root ≡ sqrt binary64 c = root-is ∙ ap (sqrt binary64) least-is in
+    let root-finite : Finite root = sym (same-finite root) ∙ ap is_finite known ∙ c-root in
+    let is : root ≡ sqrt binary64 c = sym (same-value root root-finite) ∙ known in
+    let bits = bits-upto (sqrt binary64 c) (sqrt binary64 o) (plain-size (sqrt binary64 c) (sqrt-size c c-size) c-root)
+      (plain-size (sqrt binary64 o) (sqrt-size o o-size) o-root) roots in
+    subst (λ it. to_bits root ≤ to_bits it) (sym far) (subst (λ it. to_bits it ≤ to_bits (sqrt binary64 o)) (sym is) bits)
+  where
+    tiny-size : IsSize tiny
+    tiny-size = sized _ _
+
+-- ---- One column of the loops
+
+pub reach-step : (row low high : List Float) (j : ℕ) (q l h t : Float)
+    → get_elem? row j ≡ Some q → get_elem? low j ≡ Some l → get_elem? high j ≡ Some h
+    → numbers.squares (add binary64 t (mul binary64 (sub binary64 (numbers.number q) (numbers.number (corner q l h)))
+          (sub binary64 (numbers.number q) (numbers.number (corner q l h)))))
+        (drop (j + 1) row) (corners (drop (j + 1) row) (drop (j + 1) low) (drop (j + 1) high))
+      ≡ numbers.squares t (drop j row) (corners (drop j row) (drop j low) (drop j high))
+reach-step row low high j q l h t one two three = rw (drop_next row j one, drop_next low j two, drop_next high j three) refl
+
+pub settled-step : (row low high : List Float) (j : ℕ) (q l h t : Float)
+    → get_elem? row j ≡ Some q → get_elem? low j ≡ Some l → get_elem? high j ≡ Some h
+    → widened (add binary64 t (mul binary64 (wide q l h) (wide q l h))) (drop (j + 1) row) (drop (j + 1) low) (drop (j + 1) high)
+      ≡ widened t (drop j row) (drop j low) (drop j high)
+settled-step row low high j q l h t one two three = rw (drop_next row j one, drop_next low j two, drop_next high j three) refl
+
+-- ---- Rows of a table
+
+pub item-is : (list : List Float) (i : ℕ) (x : Float) → get_elem? list i ≡ Some x → numbers.item list i ≡ x
+item-is [] i x at = absurd (grind only at)
+item-is (_ ∷ _) zero x at = grind only at
+item-is (_ ∷ rest) (suc i) x at = item-is rest i x at
+
+pub clean-at : (cells : List Float) (i : ℕ) (x : Float) → finite_fault cells ≡ None → get_elem? cells i ≡ Some x → Finite x
+clean-at [] i x _ at = absurd (grind only at)
+clean-at (fin s m e ∷ rest) zero x _ at = let same : fin s m e ≡ x = grind only at in ap is_finite (sym same)
+clean-at (fin s m e ∷ rest) (suc i) x clean at = clean-at rest i x clean at
+clean-at (inf _ ∷ _) i x never _ = absurd (grind only never)
+clean-at (nan _ _ _ ∷ _) i x never _ = absurd (grind only never)
+
+pub cell-clean : (width row column : ℕ) (cells : List Float) (x : Float) → finite_fault cells ≡ None
+    → get_elem? (numbers.row_of width cells row) column ≡ Some x → Finite x
+cell-clean width row column cells x clean at =
+    clean-at cells (row * width + column) x clean
+      (sym (at-drop (row * width) column cells) ∙ at-taken width column (drop (row * width) cells) x at)
+
+pub row-long : (height width row : ℕ) (cells : List Float) → height * width ≡ length cells → row < height
+    → length (numbers.row_of width cells row) ≡ width
+row-long height width row cells shape less =
+    let whole : suc row * width ≤ height * width = mul-le-mul_right width less in
+    length-take_of_le width (drop (row * width) cells)
+      (let long = length-drop (row * width) cells in omega only (long, whole, shape))
+
+none : (n : ℕ) → Path (List Float) (take n []) []
+none zero = refl
+none (suc _) = refl
+
+pub window : (list : List Float) (a k : ℕ) → drop a (take (a + k) list) ≡ take k (drop a list)
+window list zero k = ap (λ m. take m list) (let it : 0 + k ≡ k = omega in it)
+window [] (suc a) k = ap (drop (suc a)) (none (suc a + k)) ∙ sym (none k)
+window (x ∷ list) (suc a) k = ap (λ m. drop (suc a) (take m (x ∷ list))) (let it : suc a + k ≡ suc (a + k) = omega in it) ∙ window list a k

@@ -660,6 +660,48 @@ share all the weight when present. Otherwise each vote is proportional to
 inverse distance. Both models expose `kneighbors(x)`. The classifier exposes
 `classes()` and `predict_proba(x)`. Tied votes select the smallest label.
 
+#### Search with an index
+
+Without an index, each query reads every training row. `indexed()` sorts the
+rows of a fitted search, classifier or regressor into nested boxes, and a
+query then skips each box that is too far away to hold one of its `k` rows.
+
+```rust
+let model = KNeighborsRegressor::new(5).fit(&past, &minutes)?.indexed();
+let estimates = model.predict(&today)?;
+```
+
+| Before | After `indexed()` | Get it back |
+| --- | --- | --- |
+| `NearestNeighbors` | `IndexedNeighbors` | `into_search()` |
+| `KNeighborsClassifierModel` | `IndexedClassifier` | `into_model()` |
+| `KNeighborsRegressorModel` | `IndexedRegressor` | `into_model()` |
+
+**The results are the same**, including the order of equal distances, the
+weights of exact matches and every error. This is proved, rounding included:
+both forms meet the same contract. A query so far away that a square could
+overflow reads every row instead.
+
+The index helps with few columns. With 50,000 rows and 300 queries, one run
+each under translated Linux x86-64 took:
+
+| Columns | Every row | Index |
+| ---: | ---: | ---: |
+| 2 | 64 ms | 0.6 ms |
+| 5 | 76 ms | 2.5 ms |
+| 8 | 87 ms | 11–13 ms |
+| 10 | 92 ms | 50 ms |
+| 12 | 103 ms | 107 ms |
+| 20 | 138 ms | 163 ms |
+| 50 | 313–340 ms | 374 ms |
+
+Building it took 11 to 187 ms. A query that can't skip enough soon goes back
+to reading every row, which limits the loss.
+
+Files hold the training rows and no index. Save `into_model()`, and call
+`indexed()` again after loading. See
+[indexed_neighbors.rt](examples/indexed_neighbors.rt).
+
 ### Clustering
 
 [learning::cluster](cluster_models/src/lib.rt) exports `KMeans::new(k)`.
