@@ -1,0 +1,163 @@
+-- Platt's sigmoid calibration.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌
+from Rattle.calibration.types use Sigmoid, SigmoidCalibration
+use Rattle.core.specs as core
+from Rattle.core.specs.Numbers.F64 use abs
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.counting.specs use count
+use Rattle.joint_models.specs as joint
+from Rattle.joint_models.types use MultinomialLogistic, MultinomialLogisticModel
+from Rattle.numeric.specs use item, number
+from Rattle.numeric.specs use zero as nought
+from Rattle.scores.specs use Pair, Undecided, float, half
+from Rattle.tables.specs use needs
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use InvalidModel, InvalidParameter, NonFinite
+use Rattle.wire.specs as wire
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Compare use le, lt
+from RattleIeee.Float use Float, binary64, neg
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub usual_tolerance : Float
+usual_tolerance = joint.usual_tolerance
+
+abbrev pub numbers_of : List Float → List Float
+numbers_of = joint.numbers_of
+
+-- ---- The fit: every score twice, once for each label
+
+abbrev pub twice : List Float → List Float
+twice [] = []
+twice (score ∷ rest) = score ∷ score ∷ twice rest
+
+abbrev pub sides : List Float → List ℕ
+sides [] = []
+sides (_ ∷ rest) = 0 ∷ 1 ∷ sides rest
+
+-- One less the target counts for the negative label, the target for the positive.
+abbrev pub shares : Float → Float → ℕ → List ℕ → List Float
+shares low high positive [] = []
+shares low high positive (label ∷ rest) =
+    let target = cond (eqb label positive) high low in
+    sub binary64 (float 1) target ∷ target ∷ shares low high positive rest
+
+-- What the positives aim at: one more hit than there are, out of two more rows.
+abbrev pub upper : ℕ → Float
+upper hits = div binary64 (add binary64 (float hits) (float 1)) (add binary64 (float hits) (float 2))
+
+-- What the negatives aim at.
+abbrev pub under : ℕ → Float
+under misses = div binary64 (float 1) (add binary64 (float misses) (float 2))
+
+abbrev pub aims : ℕ → List ℕ → List Float
+aims positive actual = shares (under (length actual - count positive actual)) (upper (count positive actual)) positive actual
+
+-- Multinomial logistic regression without a penalty.
+abbrev pub Solver : SigmoidCalibration → MultinomialLogistic → Type 0
+Solver self solver =
+    (solver.alpha ≡ nought) × (solver.max_iter ≡ self.max_iter) × (solver.tolerance ≡ self.tolerance) × (solver.weights ≡ joint.equal)
+
+abbrev pub Table : List Float → Matrix → Type 0
+Table scores x = (x.height ≡ 2 * length scores) × (x.width ≡ 1) × (x.values ≡ twice scores)
+
+-- The second class's intercept and slope less the first's.
+abbrev pub offset : MultinomialLogisticModel → Float
+offset model = sub binary64 (number (item model.weights 1)) (number (item model.weights 0))
+
+abbrev pub steepness : MultinomialLogisticModel → Float
+steepness model =
+    let k = length model.classes in
+    sub binary64 (number (item model.weights (k + 1))) (number (item model.weights k))
+
+abbrev pub contrast_fault : MultinomialLogisticModel → Option Error
+contrast_fault model = needs (is_finite (offset model) && is_finite (steepness model)) NonFinite
+
+abbrev pub Calibrated : SigmoidCalibration → List ℕ → List Float → Sigmoid → Type 0
+Calibrated self actual scores it =
+    Pair actual it.negative it.positive
+      × ((solver : MultinomialLogistic) × (x : Matrix) × (weights : List Float) × (model : MultinomialLogisticModel)
+          × Solver self solver × Table scores x × (numbers_of weights ≡ aims it.positive actual)
+          × joint.Fitted solver (joint.dense (record { now = x })) (sides scores) weights model
+          × (number it.intercept ≡ offset model) × (number it.slope ≡ steepness model) × (it.training ≡ model.training))
+      × (it.cutoff ≡ half)
+
+-- The labels or scores can't be used, the fit fails, or its numbers are too far apart.
+abbrev pub Uncalibrated : SigmoidCalibration → List ℕ → List Float → Error → Type 0
+Uncalibrated self actual scores error =
+    Undecided actual scores error
+      ⊎ ((low high : ℕ) × Pair actual low high
+          × (solver : MultinomialLogistic) × (x : Matrix) × (weights : List Float)
+          × Solver self solver × Table scores x × (numbers_of weights ≡ aims high actual)
+          × (joint.Refused solver (joint.dense (record { now = x })) (sides scores) weights (Some error)
+              ⊎ ((model : MultinomialLogisticModel)
+                  × joint.Fitted solver (joint.dense (record { now = x })) (sides scores) weights model
+                  × (contrast_fault model ≡ Some error))))
+
+-- ---- The curve
+
+abbrev pub chance : Float → Bool
+chance value = le nought value && le value joint.one
+
+abbrev pub parts_fault : ℕ → ℕ → Float → Float → Float → Option Error
+parts_fault negative positive intercept slope cutoff =
+    needs (ltb negative positive && is_finite intercept && is_finite slope && chance cutoff) InvalidModel
+
+abbrev pub cutoff_fault : Float → Option Error
+cutoff_fault cutoff = needs (chance cutoff) InvalidParameter
+
+abbrev pub height : Sigmoid → Float → Float
+height self score = add binary64 (number self.intercept) (mul binary64 (number self.slope) (number score))
+
+abbrev pub heights : Sigmoid → List Float → List Float
+heights self [] = []
+heights self (score ∷ rest) = height self score ∷ heights self rest
+
+abbrev pub tail : Float → Float
+tail z = number (core.exp_model.exp64 (neg (abs z)))
+
+-- 1 / (1 + exp(-z)), from whichever side keeps the exponential small.
+abbrev pub sigmoid : Float → Float
+sigmoid z =
+    cond (lt z nought) (div binary64 (tail z) (add binary64 (float 1) (tail z)))
+      (div binary64 (float 1) (add binary64 (float 1) (tail z)))
+
+abbrev pub curve : Sigmoid → List Float → List Float
+curve self [] = []
+curve self (score ∷ rest) = sigmoid (height self score) ∷ curve self rest
+
+abbrev pub decided : Sigmoid → List Float → List ℕ
+decided self [] = []
+decided self (chance ∷ rest) = cond (le (number self.cutoff) chance) self.positive self.negative ∷ decided self rest
+
+-- ---- Bytes: "RSC1", both labels, the intercept, the slope and the cutoff
+
+abbrev pub Parts : Type 0
+Parts = ℕ × ℕ × Float × Float × Float
+
+abbrev pub saved : ℕ → ℕ → Float → Float → Float → List ℕ
+saved negative positive intercept slope cutoff =
+    (82 ∷ 83 ∷ 67 ∷ 49 ∷ []) ++ wire.word negative ++ wire.word positive ++ wire.packed (intercept ∷ slope ∷ cutoff ∷ [])
+
+abbrev pub read : List ℕ → Option Parts
+read bytes =
+    wire.and_then (wire.next_exact (82 ∷ 83 ∷ 67 ∷ 49 ∷ []) bytes) (λ start.
+      wire.and_then (wire.next_size start) (λ negative.
+        wire.and_then (wire.next_size negative.1) (λ positive.
+          wire.and_then (wire.next_number positive.1) (λ intercept.
+            wire.and_then (wire.next_number intercept.1) (λ slope.
+              wire.and_then (wire.next_number slope.1) (λ cutoff.
+                cond (eqb (length cutoff.1) 0) (Some (negative.0, positive.0, intercept.0, slope.0, cutoff.0)) None))))))
+
+abbrev pub weigh : Option Parts → Option Error
+weigh None = Some InvalidModel
+weigh (Some it) = parts_fault it.0 it.1 it.2 it.3 it.4
+
+abbrev pub bytes_fault : List ℕ → Option Error
+bytes_fault bytes = weigh (read bytes)

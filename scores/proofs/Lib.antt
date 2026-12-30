@@ -1,5 +1,6 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Cuts
 pub mod Ranks
 pub mod Rows
 use Rattle.scores.crate.needs {𝓁} as goal
@@ -7,7 +8,7 @@ use Rattle.scores.specs as specs
 use Rattle.counting.specs as counts
 use Rattle.numeric.specs as numbers
 use Rattle.tables.specs as faults
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌*◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌*◌, ◌^◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
 from Rattle.scores.types use ClassScores
@@ -15,6 +16,7 @@ from Rattle.scores.crate.proofs.Ranks use
     all-marked, area-of, by-score, lower-start, marked-at, marked-next, none-tied, num, ordered, ranked-next, ranked-start, tally-step
 use Rattle.numeric.specs.Order as order
 from Rattle.core.specs.Lemmas.Lists use moves_to
+use Rattle.scores.crate.proofs.Cuts as cuts
 from Rattle.scores.crate.proofs.Rows use
     averaged, away-length, gaps-length, labels-snoc, read, snoc-at, take-next, total-snoc
 from RattleGenerated.Prelude use Err, None, Ok, Some
@@ -144,8 +146,8 @@ classification_report-returns-clause-same known = λ it same label.
     subst (λ names. counts.Among label names ↔ counts.Among label (known.args.actual.now ++ known.args.predicted.now))
       (sym (ap specs.labels classes ∙ all)) (known.tallies-found.ensures.same label)
 
-pub positive_label-returns : goal.positive_label-returns-goal
-positive_label-returns known = λ it same.
+pub label_pair-returns : goal.label_pair-returns-goal
+label_pair-returns known = λ it same.
     let actual = known.args.actual.now in
     let first = known.element-actual.value in
     let second = known.loop-i.second in
@@ -155,12 +157,12 @@ positive_label-returns known = λ it same.
     let past = known.loop-i-test.is in
     let seen : (i value : ℕ) → get_elem? actual i ≡ Some value → (value ≡ first) ⊎ (value ≡ second) =
       λ i value at. done.seen i value (omega only (at_bound actual i at, long, past)) at in
-    subst (specs.Binary actual) (sym is) (elim known.if-first-second.branch [
-      | inl way ↦ subst (specs.Binary actual) (sym way.value-is)
-          (first, way.if-first-second.is, (0, done.first), done.second, seen)
-      | inr way ↦ subst (specs.Binary actual) (sym way.value-is)
-          ( second
-          , omega only (way.if-first-second.is, known.if-second-first-2.is)
+    let Is : ℕ × ℕ → Type 0 = λ it. specs.Pair actual it.0 it.1 in
+    subst Is (sym is) (elim known.if-first-second.branch [
+      | inl way ↦ subst Is (sym way.value-is)
+          (way.if-first-second.is, (0, done.first), done.second, seen)
+      | inr way ↦ subst Is (sym way.value-is)
+          ( omega only (way.if-first-second.is, known.if-second-first-2.is)
           , done.second, (0, done.first)
           , λ i value at. elim (seen i value at) [ | inl one ↦ inr one | inr two ↦ inl two ] )
       ])
@@ -411,8 +413,8 @@ roc_auc_score-returns-clause-ranked known it is =
           ∙ ap₂ (λ a b. div binary64 known.loop-i-2.wins (mul binary64 a b)) known.count-4.ensures.value known.count-5.ensures.value))
         area )
 
-pub decisions-returns-clause-told : goal.decisions-returns-clause-told-goal
-decisions-returns-clause-told known =
+pub two_labels-returns-clause-told : goal.two_labels-returns-clause-told-goal
+two_labels-returns-clause-told known =
     let scores = known.args.scores.now in
     let actual = known.args.actual.now in
     let test = known.loop-i-test.is in
@@ -420,10 +422,10 @@ decisions-returns-clause-told known =
     let over : drop known.loop-i.i scores ≡ [] = drop_of_length-le scores (omega only (test, long)) in
     let clean : faults.finite_fault scores ≡ None = grind (known.loop-i.invariant.clean, over) in
     let checked : specs.scored_fault actual scores ≡ None = grind (known.paired.ensures.told, clean) in
-    elim known.match-positive_label.branch [
+    elim known.match-label_pair.branch [
       | inl way ↦ subst (λ it. elim it [ Err error ↦ specs.Undecided actual scores error | Ok _ ↦ specs.scored_fault actual scores ≡ None ]) (sym way.value-is) checked
       | inr way ↦ subst (λ it. elim it [ Err error ↦ specs.Undecided actual scores error | Ok _ ↦ specs.scored_fault actual scores ≡ None ]) (sym way.value-is)
-          (inr (checked, refl, known.positive_label.ensures.none way.in-None.is))
+          (inr (checked, refl, known.label_pair.ensures.none way.in-None.is))
     ]
 
 pub balanced_accuracy-loop-i-preserved : goal.balanced_accuracy-loop-i-preserved-goal
@@ -472,3 +474,235 @@ balanced_accuracy-returns-clause-exact known = λ it same.
     ( found.labels, found.support, found.hits, proof.ascending, proof.same, proof.support, proof.hits
     , grind only (same, all, done.used, done.recalled, known.plain.ensures.value, known.count-2.ensures.value,
         known.at_least_one.ensures.value) )
+
+pub chances-mark-loop-i-preserved : goal.chances-mark-loop-i-preserved-goal
+chances-mark-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let actual = known.args.actual.now in
+    let scores = known.args.probabilities.now in
+    let high = known.args.positive in
+    let before = known.loop-i.invariant in
+    let pushed = known.push.ensures.value in
+    let next = known.i.is in
+    let row : specs.Row = (known.element-probabilities.value, eqb known.element-actual.value high) in
+    let test = known.loop-i-test.is in
+    let size = known.len-2.ensures.value in
+    record {
+      inside = omega only (test, size, next);
+      long = ap length pushed ∙ length-append known.loop-i.rows [ row ] ∙ ap (λ it. it + 1) before.long ∙ sym next;
+      rows =
+        ap₂ (λ it at. it ++ specs.marked high (drop at actual) (drop at scores)) pushed (next ∙ plus-one i)
+          ∙ append_assoc known.loop-i.rows [ row ] (specs.marked high (drop (suc i) actual) (drop (suc i) scores))
+          ∙ ap (λ it. known.loop-i.rows ++ it)
+              (sym (marked-next high actual scores i known.element-actual.value known.element-probabilities.value
+                known.element-actual.is known.element-probabilities.is))
+          ∙ before.rows;
+    }
+
+pub chances-mark-returns : goal.chances-mark-returns-goal
+chances-mark-returns known =
+    all-marked known.args.positive known.args.actual.now known.args.probabilities.now known.loop-i.i known.loop-i.rows
+      (subst (λ it. it ≤ known.loop-i.i) known.len-2.ensures.value known.loop-i-test.is) known.loop-i.invariant.rows
+
+pub chances-best_cutoff-sort_unstable_by-requires : goal.chances-best_cutoff-sort_unstable_by-requires-goal
+chances-best_cutoff-sort_unstable_by-requires known state x y _ first second =
+    let high = known.in_ok-positive.field-0 in
+    let actual = known.args.actual.now in
+    let scores = known.args.probabilities.now in
+    let start = known.deref_mut.ensures.before ∙ known.mark-order.ensures.value in
+    let finite = known.chances-positive.ensures.finite high known.in_ok-positive.is in
+    record { lower = ( finite-real x.0 (finite first.0 x.0 (marked-at high actual scores first.0 x (ap (λ it. get_elem? it first.0) (sym start) ∙ first.1)))
+    , finite-real y.0 (finite second.0 y.0 (marked-at high actual scores second.0 y (ap (λ it. get_elem? it second.0) (sym start) ∙ second.1))) ); }
+
+pub chances-best_cutoff-overflow_sub-negatives : goal.chances-best_cutoff-overflow_sub-negatives-goal
+chances-best_cutoff-overflow_sub-negatives known =
+    let rows = known.borrow-deref_mut.new in
+    let few = cuts.yes-less rows in
+    grind only (few, known.positives-positives.ensures.value, known.deref.ensures.value, known.len.ensures.value)
+
+pub chances-best_cutoff-loop-i-init : goal.chances-best_cutoff-loop-i-init-goal
+chances-best_cutoff-loop-i-init known =
+    let high = known.in_ok-positive.field-0 in
+    let actual = known.args.actual.now in
+    let scores = known.args.probabilities.now in
+    let rows = known.borrow-deref_mut.new in
+    let is = known.in_ok-positive.is in
+    let told = known.chances-positive.ensures in
+    let small : length scores < 2 ^ 64 = grind in
+    let facts = cuts.prepared known.args.goal high actual scores known.deref_mut.result.old known.deref_mut.result.new rows
+      (told.same high is) (told.binary high is) (told.finite high is) small
+      (known.deref_mut.ensures.before ∙ known.mark-order.ensures.value)
+      known.deref_mut.ensures.after known.sort_unstable_by.ensures.moves
+      (known.sort_unstable_by.ensures.sorts (λ x y. order.rising x.0 y.0) (by-score, λ before two result after reached made. (λ less. sym made.lower ∙ less, λ less. made.lower ∙ less))) in
+    let first = known.element-value.value in
+    let at : get_elem? rows 0 ≡ Some first = grind only (known.element-value.is, known.deref-cutoff.ensures.value) in
+    let again : first ≡ known.element-value-2.value = grind only (at, known.element-value-2.is, known.deref-2.ensures.value) in
+    let under : known.if-deref.under ≡ specs.tally specs.yes (take 1 rows) =
+      (elim known.if-deref.branch [
+        | inl way ↦ way.under-is ∙ sym (ap (λ it. cond it 1 0) (ap specs.yes again ∙ way.if-deref.is))
+        | inr way ↦ way.under-is ∙ sym (ap (λ it. cond it 1 0) (ap specs.yes again ∙ way.if-deref.is))
+      ]) ∙ cuts.first-under rows first at in
+    let ones : known.positives-positives.result ≡ specs.tally specs.yes rows =
+      known.positives-positives.ensures.value ∙ ap (λ it. specs.tally specs.yes it) known.deref.ensures.value in
+    let others : known.negatives.result ≡ specs.tally specs.no-row rows =
+      known.negatives.is ∙ ap₂ (λ a b. a - b) known.len.ensures.value ones ∙ cuts.no-is rows in
+    let worths = known.rate-best.ensures.value
+      ∙ ap₂ (λ p n. specs.worth known.args.goal p n p n) ones others in
+    record { facts = facts; from = omega; inside = at_bound rows 0 at; under = under;
+      chosen = subst (cuts.Chosen known.args.goal rows 1 first.0) (sym worths)
+        (cuts.chosen-start known.args.goal rows first facts.0 facts.1 at (facts.3 first.0)); }
+
+pub chances-reliability-loop-b-preserved : goal.chances-reliability-loop-b-preserved-goal
+chances-reliability-loop-b-preserved known =
+    let before = known.loop-b.invariant in
+    let old = known.loop-b.out in
+    let pushed = known.push.ensures.value in
+    let next = known.b.is in
+    record {
+      inside = grind only (next, known.loop-b-test.is, before.inside);
+      made = ( ap length pushed ∙ length-append old [ known.gather.result ] ∙ ap (λ it. it + 1) before.made.0 ∙ sym next
+             , λ b bin at. elim (cuts.added-at old known.gather.result b bin (ap (λ it. get_elem? it b) (sym pushed) ∙ at)) [
+                 | inl there ↦ before.made.1 b bin there
+                 | inr new ↦ subst (λ it. specs.IsBin known.mark-rows.result known.args.bins it bin) (sym (new.1 ∙ before.made.0))
+                     (subst (specs.IsBin known.mark-rows.result known.args.bins known.loop-b.b) (sym new.0)
+                       (subst (λ it. specs.IsBin it known.args.bins known.loop-b.b known.gather.result) known.deref.ensures.value known.gather.ensures.value))
+               ] );
+    }
+
+nothing : (n : ℕ) → n + 0 ≡ n
+nothing n = omega
+
+pub chances-best_cutoff-loop-i-preserved : goal.chances-best_cutoff-loop-i-preserved-goal
+chances-best_cutoff-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let rows = known.borrow-deref_mut.new in
+    let now = known.loop-i.invariant in
+    let x = known.element-value-3.value in
+    let y = known.element-value-4.value in
+    let one : get_elem? rows (i - 1) ≡ Some x = grind only (known.element-value-3.is, known.deref-3.ensures.value) in
+    let two : get_elem? rows i ≡ Some y = grind only (known.element-value-4.is, known.deref-4.ensures.value) in
+    let ones : known.positives-positives.result ≡ specs.tally specs.yes rows =
+      known.positives-positives.ensures.value ∙ ap (λ it. specs.tally specs.yes it) known.deref.ensures.value in
+    let others : known.negatives.result ≡ specs.tally specs.no-row rows =
+      known.negatives.is ∙ ap₂ (λ a b. a - b) known.len.ensures.value ones ∙ cuts.no-is rows in
+    let goal = known.args.goal in
+    let next : known.i.result ≡ suc i = known.i.is ∙ plus-one i in
+    let again : y ≡ known.element-value-5.value = grind only (two, known.element-value-5.is, known.deref-5.ensures.value) in
+    let step = tally-step specs.yes rows i y two in
+    let under : known.if-deref-2.under ≡ specs.tally specs.yes (take known.i.result rows) =
+      (elim known.if-deref-2.branch [
+        | inl way ↦ way.under-is ∙ way.under.is ∙ ap₂ (λ a b. a + b) now.under (sym (ap (λ it. cond it 1 0) (ap specs.yes again ∙ way.if-deref-2.is)))
+        | inr way ↦ way.under-is ∙ sym (nothing known.loop-i.under) ∙ ap₂ (λ a b. a + b) now.under (sym (ap (λ it. cond it 1 0) (ap specs.yes again ∙ way.if-deref-2.is)))
+      ]) ∙ sym step ∙ ap (λ it. specs.tally specs.yes (take it rows)) (sym next) in
+    let chosen : cuts.Chosen goal rows (suc i) known.if-deref-deref.cutoff known.if-deref-deref.best = elim known.if-deref-deref.branch [
+      | inl way ↦
+        let up = cuts.rises-at rows i x y now.facts.0 now.facts.1 now.from one two way.if-deref-deref.is in
+        let value : way.rate-value.result ≡ specs.earned goal rows y.0 =
+          way.rate-value.ensures.value
+            ∙ ap₂ (λ p n. specs.worth goal p n (p - known.loop-i.under) (n - (i - known.loop-i.under))) ones others
+            ∙ cuts.earned-at goal rows i known.loop-i.under y.0 now.inside up now.under in
+        elim way.if-not-value-best.branch [
+          | inl took ↦
+            let row : y ≡ took.element-value-5.value =
+              grind only (two, took.element-value-5.is, took.deref-cutoff-then-not-value-best.ensures.value) in
+            subst (λ c. cuts.Chosen goal rows (suc i) c known.if-deref-deref.best)
+              (sym (way.cutoff-is ∙ took.cutoff-is ∙ sym (ap (λ it. it.0) row)))
+              (subst (cuts.Chosen goal rows (suc i) y.0) (sym (way.best-is ∙ took.best-is))
+                (cuts.chosen-take goal rows i known.loop-i.cutoff known.loop-i.best way.rate-value.result y now.facts.1 now.facts.3
+                  two up value took.if-not-value-best.is now.chosen))
+          | inr keep ↦
+            subst (λ c. cuts.Chosen goal rows (suc i) c known.if-deref-deref.best) (sym (way.cutoff-is ∙ keep.cutoff-is))
+              (subst (cuts.Chosen goal rows (suc i) known.loop-i.cutoff) (sym (way.best-is ∙ keep.best-is))
+                (cuts.chosen-keep goal rows i known.loop-i.cutoff known.loop-i.best way.rate-value.result y two value
+                  keep.if-not-value-best.is now.chosen))
+        ]
+      | inr way ↦
+        subst (λ c. cuts.Chosen goal rows (suc i) c known.if-deref-deref.best) (sym way.cutoff-is)
+          (subst (cuts.Chosen goal rows (suc i) known.loop-i.cutoff) (sym way.best-is)
+            (cuts.same-at goal rows i known.loop-i.cutoff known.loop-i.best x y now.facts.0 now.facts.1 now.from one two
+              way.if-deref-deref.is now.chosen))
+    ] in
+    record {
+      facts = now.facts;
+      from = omega only next;
+      inside = grind only (next, known.loop-i-test.is, known.len-2.ensures.value, at_bound rows i two);
+      under = under;
+      chosen = subst (λ it. cuts.Chosen goal rows it known.if-deref-deref.cutoff known.if-deref-deref.best) (sym next) chosen;
+    }
+
+pub chances-best_cutoff-overflow_sub-value : goal.chances-best_cutoff-overflow_sub-value-goal
+chances-best_cutoff-overflow_sub-value known =
+    let i = known.loop-i.i in
+    let rows = known.borrow-deref_mut.new in
+    let now = known.loop-i.invariant in
+    let x = known.element-value-3.value in
+    let y = known.element-value-4.value in
+    let one : get_elem? rows (i - 1) ≡ Some x = grind only (known.element-value-3.is, known.deref-3.ensures.value) in
+    let two : get_elem? rows i ≡ Some y = grind only (known.element-value-4.is, known.deref-4.ensures.value) in
+    let ones : known.positives-positives.result ≡ specs.tally specs.yes rows =
+      known.positives-positives.ensures.value ∙ ap (λ it. specs.tally specs.yes it) known.deref.ensures.value in
+    let others : known.negatives.result ≡ specs.tally specs.no-row rows =
+      known.negatives.is ∙ ap₂ (λ a b. a - b) known.len.ensures.value ones ∙ cuts.no-is rows in
+    let less = cuts.passed-less rows i known.loop-i.under y.0 now.inside
+      (cuts.rises-at rows i x y now.facts.0 now.facts.1 now.from one two known.if-deref-deref.is) now.under in
+    omega only (less, ones)
+
+pub chances-best_cutoff-overflow_sub-value-then-deref-deref : goal.chances-best_cutoff-overflow_sub-value-then-deref-deref-goal
+chances-best_cutoff-overflow_sub-value-then-deref-deref known =
+    let i = known.loop-i.i in
+    let rows = known.borrow-deref_mut.new in
+    let now = known.loop-i.invariant in
+    let x = known.element-value-3.value in
+    let y = known.element-value-4.value in
+    let one : get_elem? rows (i - 1) ≡ Some x = grind only (known.element-value-3.is, known.deref-3.ensures.value) in
+    let two : get_elem? rows i ≡ Some y = grind only (known.element-value-4.is, known.deref-4.ensures.value) in
+    let ones : known.positives-positives.result ≡ specs.tally specs.yes rows =
+      known.positives-positives.ensures.value ∙ ap (λ it. specs.tally specs.yes it) known.deref.ensures.value in
+    let others : known.negatives.result ≡ specs.tally specs.no-row rows =
+      known.negatives.is ∙ ap₂ (λ a b. a - b) known.len.ensures.value ones ∙ cuts.no-is rows in
+    let less = cuts.passed-less rows i known.loop-i.under y.0 now.inside
+      (cuts.rises-at rows i x y now.facts.0 now.facts.1 now.from one two known.if-deref-deref.is) now.under in
+    omega only (less)
+
+pub chances-best_cutoff-overflow_sub-value-then-deref-deref-2 : goal.chances-best_cutoff-overflow_sub-value-then-deref-deref-2-goal
+chances-best_cutoff-overflow_sub-value-then-deref-deref-2 known =
+    let i = known.loop-i.i in
+    let rows = known.borrow-deref_mut.new in
+    let now = known.loop-i.invariant in
+    let x = known.element-value-3.value in
+    let y = known.element-value-4.value in
+    let one : get_elem? rows (i - 1) ≡ Some x = grind only (known.element-value-3.is, known.deref-3.ensures.value) in
+    let two : get_elem? rows i ≡ Some y = grind only (known.element-value-4.is, known.deref-4.ensures.value) in
+    let ones : known.positives-positives.result ≡ specs.tally specs.yes rows =
+      known.positives-positives.ensures.value ∙ ap (λ it. specs.tally specs.yes it) known.deref.ensures.value in
+    let others : known.negatives.result ≡ specs.tally specs.no-row rows =
+      known.negatives.is ∙ ap₂ (λ a b. a - b) known.len.ensures.value ones ∙ cuts.no-is rows in
+    let less = cuts.passed-less rows i known.loop-i.under y.0 now.inside
+      (cuts.rises-at rows i x y now.facts.0 now.facts.1 now.from one two known.if-deref-deref.is) now.under in
+    omega only (less, others)
+
+pub chances-best_cutoff-overflow_add-under : goal.chances-best_cutoff-overflow_add-under-goal
+chances-best_cutoff-overflow_add-under known =
+    let i = known.loop-i.i in
+    let rows = known.borrow-deref_mut.new in
+    let now = known.loop-i.invariant in
+    let few = cuts.yes-less (take i rows) in
+    let long = cuts.length-take rows i now.inside in
+    let short : i < 2 ^ 63 = grind in
+    omega only (few, long, short, now.under, known.wide_words.address_space)
+
+pub chances-best_cutoff-returns-clause-best : goal.chances-best_cutoff-returns-clause-best-goal
+chances-best_cutoff-returns-clause-best known it is =
+    let high = known.in_ok-positive.field-0 in
+    let now = known.loop-i.invariant in
+    let rows = known.borrow-deref_mut.new in
+    let best : known.plain.result ≡ it.score = grind only is in
+    let cut : known.loop-i.cutoff ≡ it.cutoff = grind only is in
+    let marks = specs.marked high known.args.actual.now known.args.probabilities.now in
+    let found = cuts.chosen-best known.args.goal marks rows known.loop-i.i known.loop-i.cutoff known.loop-i.best now.facts.2
+      (subst (λ it. it ≤ known.loop-i.i) known.len-2.ensures.value known.loop-i-test.is) now.chosen in
+    ( high
+    , known.chances-positive.ensures.binary high known.in_ok-positive.is
+    , subst (λ c. specs.Best known.args.goal marks c (numbers.number it.score)) cut
+        (subst (specs.Best known.args.goal marks known.loop-i.cutoff)
+          (sym known.plain.ensures.value ∙ ap numbers.number best) found) )

@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.scores.crate.given {𝓁} as goal
 use Rattle.scores.specs as specs
+use Rattle.scores.crate.proofs.Cuts as cuts
 use Rattle.counting.specs as counts
 use Rattle.numeric.specs as numbers
 use Rattle.tables.specs as faults
@@ -11,7 +12,7 @@ from native.List use drop, get_elem?, length, take
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from RattleIeee.Compare use eq, lt
 from RattleIeee.Float use Float
-from std.Bool use not, true
+from std.Bool use not, true, ◌&&◌
 from std.List use List, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -39,8 +40,8 @@ classification_report = record {
   };
 }
 
-abbrev pub positive_label : goal.positive_label-given {0}
-positive_label = record {
+abbrev pub label_pair : goal.label_pair-given {0}
+label_pair = record {
   loop-i = λ now. record {
     begun : 0 < now.i;
     inside : now.i ≤ length now.actual.now;
@@ -51,8 +52,8 @@ positive_label = record {
   };
 }
 
-abbrev pub decisions : goal.decisions-given {0}
-decisions = record {
+abbrev pub two_labels : goal.two_labels-given {0}
+two_labels = record {
   loop-i = λ now. record {
     inside : now.i ≤ length now.scores.now;
     clean : faults.finite_fault (drop now.i now.scores.now) ≡ faults.finite_fault now.scores.now;
@@ -134,5 +135,74 @@ r2_score = record {
     inside : now.i ≤ length now.actual.now;
     same : specs.shares now.origin (length now.actual.now) now.offset (drop now.i now.actual.now)
       ≡ specs.shares now.origin (length now.actual.now) numbers.zero now.actual.now;
+  };
+}
+
+abbrev pub chances-chances : goal.chances-chances-given {0}
+chances-chances = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.probabilities.now;
+    clean : specs.chance_fault (drop now.i now.probabilities.now) ≡ specs.chance_fault now.probabilities.now;
+  };
+}
+
+abbrev pub chances-mark : goal.chances-mark-given {0}
+chances-mark = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.probabilities.now;
+    long : length now.rows ≡ now.i;
+    rows : now.rows ++ specs.marked now.positive (drop now.i now.actual.now) (drop now.i now.probabilities.now)
+      ≡ specs.marked now.positive now.actual.now now.probabilities.now;
+  };
+}
+
+abbrev pub chances-brier_score : goal.chances-brier_score-given {0}
+chances-brier_score = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.probabilities.now;
+    same : specs.strayed now.positive now.total (drop now.i now.actual.now) (drop now.i now.probabilities.now)
+      ≡ specs.strayed now.positive numbers.zero now.actual.now now.probabilities.now;
+  };
+}
+
+abbrev pub chances-positives : goal.chances-positives-given {0}
+chances-positives = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.rows.now;
+    few : now.found ≤ now.i;
+    same : now.found + specs.tally (λ row. row.1) (drop now.i now.rows.now) ≡ specs.tally (λ row. row.1) now.rows.now;
+  };
+}
+
+abbrev pub chances-best_cutoff : goal.chances-best_cutoff-given {0}
+chances-best_cutoff = record {
+  loop-i = λ now. record {
+    facts : cuts.Prepared now.goal (specs.marked now.positive now.actual.now now.probabilities.now) now.order;
+    from : 1 ≤ now.i;
+    inside : now.i ≤ length now.order;
+    under : now.under ≡ specs.tally specs.yes (take now.i now.order);
+    chosen : cuts.Chosen now.goal now.order now.i now.cutoff now.best;
+  };
+}
+
+abbrev pub chances-reliability : goal.chances-reliability-given {0}
+chances-reliability = record {
+  loop-b = λ now. record {
+    inside : now.b ≤ now.bins;
+    made : specs.Binned now.rows now.bins now.b now.out;
+  };
+}
+
+abbrev pub chances-gather : goal.chances-gather-given {0}
+chances-gather = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.rows.now;
+    few : (now.found ≤ now.i) × (now.positives ≤ now.found);
+    found : now.found + specs.tally (specs.inside now.bins now.b) (drop now.i now.rows.now)
+      ≡ specs.tally (specs.inside now.bins now.b) now.rows.now;
+    own : now.positives + specs.tally (λ row. specs.inside now.bins now.b row && row.1) (drop now.i now.rows.now)
+      ≡ specs.tally (λ row. specs.inside now.bins now.b row && row.1) now.rows.now;
+    sum : specs.gathered now.bins now.b now.sum (drop now.i now.rows.now)
+      ≡ specs.gathered now.bins now.b numbers.zero now.rows.now;
   };
 }

@@ -398,6 +398,36 @@ scikit-learn's `LinearSVC` with `C = 1 / alpha` has the same loss but also
 penalizes the intercept. The two agree when its `intercept_scaling` is large.
 The proofs cover the same points as for the logistic model, for every line.
 
+### Probability calibration
+
+On `main`, `learning::calibration::SigmoidCalibration` turns the scores of
+any two-class model into probabilities. Fit it on rows that the model
+didn't train on. The [example](examples/calibration.rt) uses four separate
+sets of rows: for the model, the curve, the cutoff and the report.
+
+- `new()` stops when both parts of the gradient are within `1e-8`, or after
+  100 Newton steps. `with_solver(max_iter, tolerance)` changes that.
+- `fit(actual, scores)` returns a `Sigmoid`. The larger of the two labels is
+  positive. It refuses unequal lengths, no rows, scores that aren't finite
+  and any number of labels other than two. `training()` gives the steps
+  and whether the fit settled.
+- `Sigmoid::probabilities(scores)` is `1 / (1 + exp(-(intercept + slope *
+  score)))`. `predict(scores)` gives the positive label where that is at
+  least the cutoff, which starts at one half.
+- `with_cutoff(cutoff)` sets a cutoff between zero and one. Find one with
+  [`best_cutoff`](#metrics).
+- `Sigmoid::from_parts(negative, positive, intercept, slope, cutoff)`
+  rebuilds a curve. `to_bytes()` keeps both labels and the cutoff.
+
+Positives aim at `(p + 1) / (p + 2)` and negatives at `1 / (n + 2)`, for `p`
+positives and `n` negatives. That is Platt's rule, so scores that separate
+the labels still give a finite curve. The curve matches a separate Newton
+solve to `1e-9` and scikit-learn 1.8's to `1e-6`.
+
+It's proved that the curve comes from the
+[logistic fit](#one-logistic-model-for-all-classes) on those targets, what
+each probability, label and refusal is, and that a saved curve loads again.
+
 ### Multinomial naive Bayes
 
 On `main`, use `learning::linear::MultinomialNB::new(alpha)` for counts
@@ -818,6 +848,17 @@ predictions or scores. Both inputs must have the same nonzero length.
 - `roc_auc_score` and `log_loss` require two actual classes. The larger label
   is positive. Equal scores receive half credit for AUC. Log loss validates
   probabilities in `[0, 1]` and clips the endpoints at machine epsilon.
+- On `main`, `brier_score(actual, probabilities)` is the mean squared distance
+  from one for the larger label and from zero for the smaller.
+- On `main`, `best_cutoff(actual, probabilities, goal)` tries every probability
+  as the cutoff for `Goal::Accuracy`, `Goal::BalancedAccuracy` or `Goal::F1`.
+  Rows at or above the cutoff count as positive. It's proved that no other
+  probability scores higher and that every larger one scores lower.
+- On `main`, `reliability(actual, probabilities, bins)` counts the rows and
+  positives in equal ranges of probability and gives each range's mean
+  probability. A range includes its lower edge, and the last includes one.
+- On `main`, `two_labels(actual, scores)` checks both inputs and returns the
+  two labels, the smaller first.
 - `mean_absolute_error`, `mean_squared_error`, `root_mean_squared_error`
   and `r2_score` accept numeric targets. R² requires at least two rows.
   Constant targets score 1 for exact predictions and 0 otherwise.
@@ -838,6 +879,7 @@ features after encoding.
 | [`OneOf<A, B>`](pipelines/src/families.rt) | `RMO1` | Which kind it is, then a nested snapshot of that model. |
 | [`ClassificationTree`, `RegressionTree`](tree_models/src/saved.rt) | `RMT1` | Breadth-first nodes, feature importances, split thresholds and leaf values or class probabilities. |
 | [`ClassificationForest`, `RegressionForest`](tree_models/src/saved.rt) | `RFC1`, `RFR1` | Trees in prediction order. Importances are recomputed on load. |
+| [`Sigmoid`](calibration/src/saved.rt) | `RSC1` | Both labels, the intercept, the slope and the cutoff. Solver history is omitted. |
 | [`KMeansModel`](cluster_models/src/saved.rt) | `RKM1` | Centers, training assignments, inertia, iteration count and convergence. |
 | [`NearestNeighbors`, `KNeighborsClassifierModel`, `KNeighborsRegressorModel`](neighbor_models/src/saved.rt) | `RNS1`, `RNC1`, `RNR1` | **Training rows in order**, neighbor count, weights and any supervised targets. |
 
@@ -853,7 +895,7 @@ wrote and give the same model back:
 
 | Fitted type | Loads again |
 | --- | --- |
-| Linear, clustering and neighbor models | Always. Solver history isn't stored. |
+| Linear, clustering and neighbor models, calibration curves | Always. Solver history isn't stored. |
 | `FittedPipeline<M>` | When `M` does and each step has as many columns as the estimator. |
 | `FittedMixed<M>` | When `M` does and the estimator takes the width that the schema lays out. |
 | `OneOf<A, B>` | When the model it holds does. |

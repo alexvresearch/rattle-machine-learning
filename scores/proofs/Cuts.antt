@@ -1,0 +1,431 @@
+-- Trying every probability as the cutoff, from the lowest to the highest.
+mod Cuts where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌, ◌*◌
+use Rattle.numeric.specs.Order as order
+from Rattle.numeric.specs.Signs use div-unsigned, Unsigned
+from Rattle.counting.specs use Among
+from Rattle.scores.crate.proofs.Ranks use
+    Real, Sorted, all-taken, by-score, ordered, num, tally-both, tally-front, tally-moved, tally-one, tally-same, tally-split, take-at
+from Rattle.scores.specs use
+    Beaten, Best, Binary, Finite, Row, earned, float, half, marked, no-row, reaching, tally, worth, yes
+from Rattle.scores.types use chances-Goal
+from Rattle.scores.types.chances-Goal use Accuracy, BalancedAccuracy, F1
+from Rattle.core.specs.Lemmas.Lists use moves_to
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Traits.Cmp use IsSorted
+from RattleGenerated.Prelude use Some
+from RattleIeee.Arithmetic use add, div, mul, unlike
+from RattleIeee.Compare use eq, le, lt
+from RattleIeee.Float use Float, binary64, fin, is_nan, is_sign_negative, with_sign
+from RattleIeee.Round use round
+from RattleIntegers.Integer use pos
+from RattleSep.Proofs.Ieee.Chain use lt_of_lt_of_le
+from RattleSep.Proofs.Ieee.Class use IsFinite, NotNan, NotZero, is_finite, is_infinite, is_sign_negative-with_sign, is_zero
+from RattleSep.Proofs.Ieee.Compare use finite_abs_le, nonzero_above
+from RattleSep.Proofs.Ieee.Nan use div_finite_nonzero, is_nan-add, is_nan-mul, is_nan-round
+from RattleSep.Proofs.Ieee.Numbers use is_false
+from RattleSep.Proofs.Ieee.Order use round_mono
+from RattleSep.Proofs.Ieee.Signs use with_sign-round
+from RattleTriples.Tests use T
+from native.Bool use eqb
+from native.List use get_elem?, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌, Permᴰ
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+-- Counts are finite, and only a count of nothing is zero.
+count-finite : (n : ℕ) → n ≤ 2 ^ 66 → IsFinite (float n)
+unfolding is_finite
+count-finite n small =
+    finite_abs_le (float n) (float (2 ^ 66)) tt
+      (subst (λ it. T (le it (float (2 ^ 66)))) (sym (with_sign-round false binary64 false n 1))
+        (round_mono binary64 n 1 (2 ^ 66) 1 omega omega (omega only small)))
+
+count-some : (n : ℕ) → 0 < n → NotZero (float n)
+unfolding is_zero
+count-some n some =
+    nonzero_above (fin false 0 (pos 0)) (float n) tt
+      (lt_of_lt_of_le (fin false 0 (pos 0)) (float 1) (float n) tt
+        (round_mono binary64 1 1 n 1 omega omega (omega only some)))
+
+count-real : (n : ℕ) → NotNan (float n)
+count-real n = subst (λ it. T (not it)) (sym (is_nan-round binary64 false n 1)) tt
+
+count-plus : (n : ℕ) → Unsigned (float n)
+count-plus n =
+    ap is_sign_negative (sym (with_sign-round false binary64 false n 1)) ∙ is_sign_negative-with_sign false (float n)
+
+ratio-real : (a b : ℕ) → 0 < b → b ≤ 2 ^ 66 → is_nan (div binary64 (float a) (float b)) ≡ false
+ratio-real a b some small =
+    is_false _ (div_finite_nonzero binary64 (float a) (float b) (count-real a) (count-finite b small) (count-some b some))
+
+sum-real : (x y : Float) → is_nan x ≡ false → is_nan y ≡ false → Unsigned x → Unsigned y → is_nan (add binary64 x y) ≡ false
+sum-real x y nx ny sx sy = is_nan-add binary64 x y ∙ none (is_infinite x) (is_infinite y)
+  where
+    none : (a b : Bool) → (is_nan x || is_nan y || a && b && unlike (is_sign_negative x) (is_sign_negative y)) ≡ false
+    none a b = grind only (nx, ny, sx, sy)
+
+halved-real : (x : Float) → is_nan x ≡ false → is_nan (mul binary64 half x) ≡ false
+unfolding is_infinite is_zero
+halved-real x nx = is_nan-mul binary64 half x ∙ grind only nx
+
+pub worth-real : (goal : chances-Goal) (p n h m : ℕ) → 0 < p → 0 < n → p + n < 2 ^ 64 → h ≤ p → m ≤ n
+    → is_nan (worth goal p n h m) ≡ false
+worth-real Accuracy p n h m some other small _ _ = ratio-real (h + (n - m)) (p + n) (omega only some) (omega only small)
+worth-real BalancedAccuracy p n h m some other small _ _ =
+    let one = ratio-real h p some (omega only small) in
+    let two = ratio-real (n - m) n other (omega only small) in
+    halved-real _ (sum-real _ _ one two
+      (div-unsigned (float h) (float p) (count-plus h) (count-plus p))
+      (div-unsigned (float (n - m)) (float n) (count-plus (n - m)) (count-plus n)))
+worth-real F1 p n h m some other small less fewer =
+    ratio-real (h + h) (p + h + m) (omega only some) (omega only (small, less, fewer))
+
+-- Each row of a kind is under the cutoff or reaches it.
+halves : (k l : Bool) → num k ≡ num (k && l) + num (k && not l)
+halves true true = refl
+halves true false = refl
+halves false _ = refl
+
+abbrev under : (Row → Bool) → Float → Row → Bool
+under kind cutoff row = kind row && lt row.0 cutoff
+
+parted : (kind : Row → Bool) (rows : List Row) (cutoff : Float)
+    → tally kind rows ≡ tally (under kind cutoff) rows + tally (reaching kind cutoff) rows
+parted kind rows cutoff =
+    tally-split kind (under kind cutoff) (reaching kind cutoff) rows (λ _ x _. halves (kind x) (lt x.0 cutoff))
+
+pub reach-less : (kind : Row → Bool) (rows : List Row) (cutoff : Float)
+    → tally (reaching kind cutoff) rows ≤ tally kind rows
+reach-less kind rows cutoff = let parts = parted kind rows cutoff in omega only parts
+
+pub earned-real : (goal : chances-Goal) (rows : List Row) (cutoff : Float)
+    → 0 < tally yes rows → 0 < tally no-row rows → length rows < 2 ^ 64
+    → is_nan (earned goal rows cutoff) ≡ false
+earned-real goal rows cutoff some other small =
+    let both = tally-both rows in
+    worth-real goal (tally yes rows) (tally no-row rows) (tally (reaching yes cutoff) rows) (tally (reaching no-row cutoff) rows)
+      some other (omega only (both, small)) (reach-less yes rows cutoff) (reach-less no-row rows cutoff)
+
+and-true : (a b : Bool) → b ≡ true → a && b ≡ a
+and-true true b is = is
+and-true false b is = refl
+
+and-false : (a b : Bool) → b ≡ false → a && b ≡ false
+and-false true b is = is
+and-false false b is = refl
+
+split : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+split a b = omega
+
+-- Where the probability rises, exactly the rows before are under the new one.
+abbrev pub Rises : List Row → ℕ → Float → Type 0
+Rises rows i s =
+    ((a : ℕ) (x : Row) → a < i → get_elem? rows a ≡ Some x → lt x.0 s ≡ true)
+      × ((a : ℕ) (x : Row) → i ≤ a → get_elem? rows a ≡ Some x → lt x.0 s ≡ false)
+
+pub rises : (rows : List Row) (i : ℕ) (x y : Row) → Sorted rows → Real rows
+    → get_elem? rows i ≡ Some x → get_elem? rows (suc i) ≡ Some y → lt x.0 y.0 ≡ true → Rises rows (suc i) y.0
+rises rows i x y sorted sound at next up = (low, high)
+  where
+    low : (a : ℕ) (z : Row) → a < suc i → get_elem? rows a ≡ Some z → lt z.0 y.0 ≡ true
+    low a z less found = elim (split a i) [
+      | inr last ↦
+          let same : a ≡ i = omega only (last, less) in
+          let equal : x ≡ z = grind only (at, found, same) in
+          subst (λ it. lt it.0 y.0 ≡ true) equal up
+      | inl before ↦ decide (lt z.0 y.0) refl before
+      ]
+      where
+        decide : (b : Bool) → lt z.0 y.0 ≡ b → a < i → lt z.0 y.0 ≡ true
+        decide true is _ = is
+        decide false is before =
+            let never = order.not-below-trans y.0 z.0 x.0 (sound (suc i) y next) (sound a z found) (sound i x at)
+                  is (sorted a i z x before found at) in
+            absurd (grind only (never, up))
+    high : (a : ℕ) (z : Row) → suc i ≤ a → get_elem? rows a ≡ Some z → lt z.0 y.0 ≡ false
+    high a z less found = elim (split (suc i) a) [
+      | inl after ↦ sorted (suc i) a y z after next found
+      | inr here ↦
+          let same : a ≡ suc i = omega only (here, less) in
+          let equal : y ≡ z = grind only (next, found, same) in
+          subst (λ it. lt it.0 y.0 ≡ false) equal
+            (order.eq-not-below y.0 y.0 (order.eq-self y.0 (sound (suc i) y next)))
+      ]
+
+under-front : (kind : Row → Bool) (rows : List Row) (i : ℕ) (s : Float) → Rises rows i s
+    → tally (under kind s) rows ≡ tally kind (take i rows)
+under-front kind rows i s up =
+    tally-front (under kind s) rows i (λ a x less at. and-false (kind x) (lt x.0 s) (up.1 a x less at))
+      ∙ tally-same (under kind s) kind (take i rows) (λ a x at.
+          let inside = take-at rows i a x at in and-true (kind x) (lt x.0 s) (up.0 a x inside.0 inside.1))
+
+pub length-take : {A : Type 0} (list : List A) (i : ℕ) → i ≤ length list → length (take i list) ≡ i
+length-take [] zero _ = refl
+length-take [] (suc i) less = absurd (omega only less)
+length-take (_ ∷ _) zero _ = refl
+length-take (_ ∷ rest) (suc i) less = ap suc (length-take rest i (omega only less))
+
+-- So the counts at a rise follow from the positives passed so far.
+pub earned-at : (goal : chances-Goal) (rows : List Row) (i passed : ℕ) (s : Float) → i ≤ length rows → Rises rows i s
+    → passed ≡ tally yes (take i rows)
+    → worth goal (tally yes rows) (tally no-row rows) (tally yes rows - passed) (tally no-row rows - (i - passed))
+      ≡ earned goal rows s
+earned-at goal rows i passed s inside up so-far =
+    let first = under-front yes rows i s up in
+    let second = under-front no-row rows i s up in
+    let one = parted yes rows s in
+    let two = parted no-row rows s in
+    let both = tally-both (take i rows) in
+    let long = length-take rows i inside in
+    ap₂ (worth goal (tally yes rows) (tally no-row rows))
+      (omega only (first, one, so-far)) (omega only (first, second, two, both, long, so-far))
+
+pub passed-less : (rows : List Row) (i passed : ℕ) (s : Float) → i ≤ length rows → Rises rows i s
+    → passed ≡ tally yes (take i rows) → (passed ≤ tally yes rows) × (passed ≤ i) × (i - passed ≤ tally no-row rows)
+passed-less rows i passed s inside up so-far =
+    let first = under-front yes rows i s up in
+    let second = under-front no-row rows i s up in
+    let one = parted yes rows s in
+    let two = parted no-row rows s in
+    let both = tally-both (take i rows) in
+    let long = length-take rows i inside in
+    (omega only (first, one, so-far), omega only (both, long, so-far), omega only (second, two, both, long, so-far))
+
+-- The best cutoff among the first i rows.
+abbrev pub Chosen : chances-Goal → List Row → ℕ → Float → Float → Type 0
+Chosen goal rows i cutoff best =
+    ((a : ℕ) × (x : Row) × (a < i) × (get_elem? rows a ≡ Some x) × (x.0 ≡ cutoff))
+      × (best ≡ earned goal rows cutoff)
+      × ((a : ℕ) (x : Row) → a < i → get_elem? rows a ≡ Some x → Beaten goal rows cutoff best x.0)
+
+not-self : (x : Float) → is_nan x ≡ false → lt x x ≡ false
+not-self x nx = order.eq-not-below x x (order.eq-self x nx)
+
+itself : (goal : chances-Goal) (rows : List Row) (s best : Float) → best ≡ earned goal rows s
+    → is_nan s ≡ false → is_nan best ≡ false → Beaten goal rows s best s
+itself goal rows s best same ns nb =
+    ( ap (lt best) (sym same) ∙ not-self best nb
+    , λ never. absurd (let none = not-self s ns in grind only (never, none)) )
+
+at-first : (rows : List Row) (x z : Row) (a : ℕ) → a < 1 → get_elem? rows 0 ≡ Some x → get_elem? rows a ≡ Some z → x ≡ z
+at-first rows x z a less at found =
+    let same : a ≡ 0 = omega only less in grind only (at, found, same)
+
+pub chosen-start : (goal : chances-Goal) (rows : List Row) (first : Row) → Sorted rows → Real rows
+    → get_elem? rows 0 ≡ Some first
+    → is_nan (earned goal rows first.0) ≡ false
+    → Chosen goal rows 1 first.0 (worth goal (tally yes rows) (tally no-row rows) (tally yes rows) (tally no-row rows))
+chosen-start goal rows first sorted sound at real =
+    ( (0, first, omega, at, refl)
+    , same
+    , λ a x less found. subst (λ it. Beaten goal rows first.0 _ it.0) (at-first rows first x a less at found)
+        (itself goal rows first.0 _ same (sound 0 first at) (ap is_nan same ∙ real)) )
+  where
+    low : (a : ℕ) (x : Row) → get_elem? rows a ≡ Some x → lt x.0 first.0 ≡ false
+    low a x found = elim (split 0 a) [
+      | inl after ↦ sorted 0 a first x after at found
+      | inr here ↦ subst (λ it. lt it.0 first.0 ≡ false) (at-first rows first x a (omega only here) at found)
+          (not-self first.0 (sound 0 first at))
+      ]
+    all : (kind : Row → Bool) → tally kind rows ≡ tally (reaching kind first.0) rows
+    all kind = sym (tally-same (reaching kind first.0) kind rows (λ a x found.
+      and-true (kind x) (not (lt x.0 first.0)) (ap not (low a x found))))
+    same : worth goal (tally yes rows) (tally no-row rows) (tally yes rows) (tally no-row rows) ≡ earned goal rows first.0
+    same = ap₂ (worth goal (tally yes rows) (tally no-row rows)) (all yes) (all no-row)
+
+older : (goal : chances-Goal) (rows : List Row) (i : ℕ) (cutoff best : Float) (y : Row)
+    → get_elem? rows i ≡ Some y
+    → ((a : ℕ) (x : Row) → a < i → get_elem? rows a ≡ Some x → Beaten goal rows cutoff best x.0)
+    → Beaten goal rows cutoff best y.0
+    → (a : ℕ) (x : Row) → a < suc i → get_elem? rows a ≡ Some x → Beaten goal rows cutoff best x.0
+older goal rows i cutoff best y at before now a x less found = elim (split a i) [
+  | inl low ↦ before a x low found
+  | inr last ↦
+      let same : a ≡ i = omega only (last, less) in
+      let equal : y ≡ x = grind only (at, found, same) in
+      subst (λ it. Beaten goal rows cutoff best it.0) equal now
+]
+
+-- A probability equal to the one before changes nothing.
+pub chosen-same : (goal : chances-Goal) (rows : List Row) (i : ℕ) (cutoff best : Float) (x y : Row) → Sorted rows → Real rows
+    → get_elem? rows i ≡ Some x → get_elem? rows (suc i) ≡ Some y → lt x.0 y.0 ≡ false
+    → Chosen goal rows (suc i) cutoff best → Chosen goal rows (suc (suc i)) cutoff best
+chosen-same goal rows i cutoff best x y sorted sound at next flat before =
+    let from = before.0 in
+    let less = from.2 in
+    ( (from.0, from.1, omega only less, from.3, from.4)
+    , before.1
+    , older goal rows (suc i) cutoff best y next before.2
+        ( ap (lt best) (sym worths) ∙ was.0
+        , λ up. ap (λ it. lt it best) (sym worths)
+            ∙ was.1 (order.below-eq cutoff y.0 x.0 nx up (order.eq-swap y.0 x.0 ∙ same)) ) )
+  where
+    nx : is_nan x.0 ≡ false
+    nx = sound i x at
+    ny : is_nan y.0 ≡ false
+    ny = sound (suc i) y next
+    was : Beaten goal rows cutoff best x.0
+    was = before.2 i x omega at
+    back : lt y.0 x.0 ≡ false
+    back = sorted i (suc i) x y omega at next
+    same : eq x.0 y.0 ≡ true
+    same = order.not-apart x.0 y.0 nx ny flat back
+    cut : (z : Row) → is_nan z.0 ≡ false → lt z.0 x.0 ≡ lt z.0 y.0
+    cut z nz = decide (lt z.0 x.0) (lt z.0 y.0) refl refl
+      where
+        decide : (a b : Bool) → lt z.0 x.0 ≡ a → lt z.0 y.0 ≡ b → lt z.0 x.0 ≡ lt z.0 y.0
+        decide true true one two = one ∙ sym two
+        decide false false one two = one ∙ sym two
+        decide true false one two = let never = order.below-eq z.0 x.0 y.0 ny one same in absurd (grind only (never, two))
+        decide false true one two =
+            let never = order.below-eq z.0 y.0 x.0 nx two (order.eq-swap y.0 x.0 ∙ same) in absurd (grind only (never, one))
+    alike : (kind : Row → Bool) → tally (reaching kind x.0) rows ≡ tally (reaching kind y.0) rows
+    alike kind = tally-same (reaching kind x.0) (reaching kind y.0) rows (λ a z found.
+      ap (λ it. kind z && not it) (cut z (sound a z found)))
+    worths : earned goal rows x.0 ≡ earned goal rows y.0
+    worths = ap₂ (worth goal (tally yes rows) (tally no-row rows)) (alike yes) (alike no-row)
+
+pub chosen-keep : (goal : chances-Goal) (rows : List Row) (i : ℕ) (cutoff best value : Float) (y : Row)
+    → get_elem? rows i ≡ Some y → value ≡ earned goal rows y.0 → lt value best ≡ true
+    → Chosen goal rows i cutoff best → Chosen goal rows (suc i) cutoff best
+chosen-keep goal rows i cutoff best value y at same worse before =
+    let from = before.0 in
+    let less = from.2 in
+    let down = ap (λ it. lt it best) (sym same) ∙ worse in
+    ( (from.0, from.1, omega only less, from.3, from.4)
+    , before.1
+    , older goal rows i cutoff best y at before.2 (order.below-not-above (earned goal rows y.0) best down, λ _. down) )
+
+pub chosen-take : (goal : chances-Goal) (rows : List Row) (i : ℕ) (cutoff best value : Float) (y : Row)
+    → Real rows → ((s : Float) → is_nan (earned goal rows s) ≡ false)
+    → get_elem? rows i ≡ Some y → Rises rows i y.0 → value ≡ earned goal rows y.0 → lt value best ≡ false
+    → Chosen goal rows i cutoff best → Chosen goal rows (suc i) y.0 value
+chosen-take goal rows i cutoff best value y sound real at up same better before =
+    ( (i, y, omega, at, refl)
+    , same
+    , older goal rows i y.0 value y at
+        (λ a x less found.
+          ( order.not-below-trans (earned goal rows x.0) best value (real x.0) (ap is_nan before.1 ∙ real cutoff)
+              (ap is_nan same ∙ real y.0) (before.2 a x less found).0 better
+          , λ never.
+              let other = order.below-not-above x.0 y.0 (up.0 a x less found) in
+              absurd (grind only (never, other)) ))
+        (itself goal rows y.0 value same (sound i y at) (ap is_nan same ∙ real y.0)) )
+
+pub chosen-best : (goal : chances-Goal) (old rows : List Row) (i : ℕ) (cutoff best : Float) → Permᴰ old rows
+    → length rows ≤ i → Chosen goal rows i cutoff best → Best goal old cutoff best
+chosen-best goal old rows i cutoff best moves less before =
+    let from = before.0 in
+    let there = moves_to back from.0 from.1 from.3 in
+    ( (there.0, from.1, there.1, from.4)
+    , before.1 ∙ sym (worths cutoff)
+    , λ a x at.
+        let here = moves_to moves a x at in
+        let short = at_bound rows here.0 here.1 in
+        let last = before.2 here.0 x (omega only (short, less)) here.1 in
+        subst (λ it. (lt best it ≡ false) × (lt cutoff x.0 ≡ true → lt it best ≡ true)) (sym (worths x.0)) last )
+  where
+    back : Permᴰ rows old
+    back = Permᴰ.symm moves
+    worths : (s : Float) → earned goal old s ≡ earned goal rows s
+    worths s =
+        ap₂ (λ p n. worth goal p n (tally (reaching yes s) old) (tally (reaching no-row s) old))
+            (tally-moved yes moves) (tally-moved no-row moves)
+          ∙ ap₂ (worth goal (tally yes rows) (tally no-row rows))
+              (tally-moved (reaching yes s) moves) (tally-moved (reaching no-row s) moves)
+
+-- Both labels mean that both kinds of rows are there.
+marked-has : (high : ℕ) (labels : List ℕ) (scores : List Float) (i label : ℕ) → length labels ≡ length scores
+    → get_elem? labels i ≡ Some label → (s : Float) × (get_elem? (marked high labels scores) i ≡ Some (s, eqb label high))
+marked-has high [] scores i label same at = absurd (grind only at)
+marked-has high (_ ∷ _) [] i label same at = absurd (omega only same)
+marked-has high (a ∷ rest) (b ∷ more) zero label same at =
+    let equal : a ≡ label = grind only at in (b, ap (λ it. Some (b, eqb it high)) equal)
+marked-has high (a ∷ rest) (b ∷ more) (suc i) label same at = marked-has high rest more i label (omega only same) at
+
+unequal : (a b : ℕ) → a < b → eqb a b ≡ false
+unequal a b less = grind (less)
+
+alike : (a : ℕ) → eqb a a ≡ true
+alike a = grind
+
+pub both-kinds : (high : ℕ) (labels : List ℕ) (scores : List Float) → length labels ≡ length scores → Binary labels high
+    → (0 < tally yes (marked high labels scores)) × (0 < tally no-row (marked high labels scores))
+both-kinds high labels scores same split =
+    let low = split.0 in
+    let one = marked-has high labels scores split.1.2.0 high same split.1.2.1 in
+    let two = marked-has high labels scores split.1.1.0 low same split.1.1.1 in
+    ( tally-one yes (marked high labels scores) split.1.2.0 (one.0, eqb high high) one.1 (alike high)
+    , tally-one no-row (marked high labels scores) split.1.1.0 (two.0, eqb low high) two.1 (ap not (unequal low high split.1.0)) )
+
+pub marked-long : (high : ℕ) (labels : List ℕ) (scores : List Float) → length labels ≡ length scores
+    → length (marked high labels scores) ≡ length scores
+marked-long high [] [] same = refl
+marked-long high [] (_ ∷ _) same = absurd (omega only same)
+marked-long high (_ ∷ _) [] same = absurd (omega only same)
+marked-long high (_ ∷ rest) (_ ∷ more) same = ap suc (marked-long high rest more (omega only same))
+
+pub same-length : {A : Type 0} {one two : List A} → Permᴰ one two → length one ≡ length two
+same-length Permᴰ.nil = refl
+same-length (Permᴰ.cons _ rest) = ap suc (same-length rest)
+same-length (Permᴰ.swap _ _) = refl
+same-length (Permᴰ.trans one two) = same-length one ∙ same-length two
+
+-- What the search knows about the rows once they are in order.
+abbrev pub Prepared : chances-Goal → List Row → List Row → Type 0
+Prepared goal old rows =
+    Sorted rows × Real rows × Permᴰ old rows × ((s : Float) → is_nan (earned goal rows s) ≡ false)
+
+pub prepared : (goal : chances-Goal) (high : ℕ) (labels : List ℕ) (scores : List Float) (old new rows : List Row)
+    → length labels ≡ length scores → Binary labels high → Finite scores → length scores < 2 ^ 64
+    → old ≡ marked high labels scores → new ≡ rows → Permᴰ old new → IsSorted (λ x y. order.rising x.0 y.0) new
+    → Prepared goal (marked high labels scores) rows
+prepared goal high labels scores old new rows same binary finite small first last moves sorted =
+    let facts = ordered high labels scores old new rows first last moves sorted finite in
+    let kinds = both-kinds high labels scores same binary in
+    let long = marked-long high labels scores same in
+    let size = same-length facts.2 in
+    ( facts.0, facts.1, facts.2
+    , λ s. earned-real goal rows s
+        (subst (λ it. 0 < it) (tally-moved yes facts.2) kinds.0)
+        (subst (λ it. 0 < it) (tally-moved no-row facts.2) kinds.1)
+        (omega only (small, long, size)) )
+
+pub first-under : (rows : List Row) (first : Row) → get_elem? rows 0 ≡ Some first → cond first.1 1 0 ≡ tally yes (take 1 rows)
+first-under [] first at = absurd (grind only at)
+first-under (x ∷ _) first at = let same : x ≡ first = grind only at in
+    ap num (ap yes (sym same)) ∙ (let it : num x.1 ≡ tally yes [ x ] = omega in it)
+
+pub added-at : {A : Type 0} (list : List A) (last : A) (i : ℕ) (x : A)
+    → get_elem? (list ++ [ last ]) i ≡ Some x → (get_elem? list i ≡ Some x) ⊎ ((x ≡ last) × (i ≡ length list))
+added-at [] last zero x at = inr (grind only at, refl)
+added-at [] last (suc i) x at = absurd (grind only at)
+added-at (first ∷ rest) last zero x at = inl at
+added-at (first ∷ rest) last (suc i) x at = elim (added-at rest last i x at) [
+  | inl old ↦ inl old
+  | inr new ↦ inr (new.0, ap suc new.1)
+]
+
+at-same : (rows : List Row) (i : ℕ) (x : Row) → get_elem? rows (suc i - 1) ≡ Some x → get_elem? rows i ≡ Some x
+at-same rows i x at = subst (λ it. get_elem? rows it ≡ Some x) omega at
+
+pub rises-at : (rows : List Row) (i : ℕ) (x y : Row) → Sorted rows → Real rows → 1 ≤ i
+    → get_elem? rows (i - 1) ≡ Some x → get_elem? rows i ≡ Some y → lt x.0 y.0 ≡ true → Rises rows i y.0
+rises-at rows zero x y _ _ from _ _ _ = absurd (omega only from)
+rises-at rows (suc i) x y sorted sound _ at next up = rises rows i x y sorted sound (at-same rows i x at) next up
+
+pub same-at : (goal : chances-Goal) (rows : List Row) (i : ℕ) (cutoff best : Float) (x y : Row) → Sorted rows → Real rows
+    → 1 ≤ i → get_elem? rows (i - 1) ≡ Some x → get_elem? rows i ≡ Some y → lt x.0 y.0 ≡ false
+    → Chosen goal rows i cutoff best → Chosen goal rows (suc i) cutoff best
+same-at goal rows zero cutoff best x y _ _ from _ _ _ _ = absurd (omega only from)
+same-at goal rows (suc i) cutoff best x y sorted sound _ at next flat before =
+    chosen-same goal rows i cutoff best x y sorted sound (at-same rows i x at) next flat before
+
+pub yes-less : (rows : List Row) → tally yes rows ≤ length rows
+yes-less rows = let both = tally-both rows in omega only both
+
+pub no-is : (rows : List Row) → length rows - tally yes rows ≡ tally no-row rows
+no-is rows = let both = tally-both rows in omega only both

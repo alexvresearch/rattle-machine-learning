@@ -1,0 +1,210 @@
+//! How good probabilities are, and where to cut them.
+
+use crate::{count, decisions, float, Float};
+use numeric::plain;
+use std::num::casts::FloatCast;
+use tables::Error;
+
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok };
+ghost { from RattleIeee.Arithmetic use div };
+ghost { from RattleIeee.Float use binary64, is_nan };
+ghost { from native.List use length };
+ghost { from std.Bool use false, not };
+ghost { from std.Path use ◌≡◌ };
+
+/// What a cutoff should make as large as possible.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum Goal {
+    Accuracy,
+    BalancedAccuracy,
+    F1,
+}
+
+/// Rows with a probability of at least `cutoff` count as positive.
+#[derive(Clone, Copy, Debug, Drop, PartialEq)]
+pub struct Cutoff {
+    pub cutoff: f64,
+    pub score: f64,
+}
+
+/// Rows whose probabilities fall in the same range.
+#[derive(Clone, Copy, Debug, Drop, PartialEq)]
+pub struct Bin {
+    pub rows: usize,
+    pub positives: usize,
+    /// The mean probability, or zero without rows.
+    pub mean: f64,
+}
+
+/// The positive label, once every probability is between zero and one.
+fn chances(actual: &[usize], probabilities: &[f64]) -> Result<usize, Error>
+    ensures same { (it : _) → result ≡ Ok it → length actual.now ≡ length probabilities.now }
+    ensures some { (it : _) → result ≡ Ok it → 0 < length actual.now }
+    ensures binary { (it : _) → result ≡ Ok it → specs.Binary actual.now it }
+    ensures finite { (it : _) → result ≡ Ok it → specs.Finite probabilities.now }
+    ensures told { specs.Told actual.now probabilities.now result }
+{
+    let positive = decisions(actual, probabilities)?;
+    let mut i = 0usize;
+    while i < probabilities.len() {
+        if probabilities[i] < 0.0 || probabilities[i] > 1.0 { return Err(Error::InvalidParameter); }
+        i += 1;
+    }
+    Ok(positive)
+}
+
+/// Each probability, and whether its row is positive.
+fn mark(actual: &[usize], probabilities: &[f64], positive: usize) -> Vec<(f64, bool)>
+    requires same { length actual.now ≡ length probabilities.now }
+    ensures { result ≡ specs.marked positive actual.now probabilities.now }
+{
+    let mut rows = Vec::with_capacity(probabilities.len());
+    let mut i = 0usize;
+    while i < probabilities.len() {
+        rows.push((probabilities[i], actual[i] == positive));
+        i += 1;
+    }
+    rows
+}
+
+/// Mean squared distance between each probability and what happened, counting
+/// the larger label as one and the smaller as zero.
+pub fn brier_score(actual: &[usize], probabilities: &[f64]) -> Result<f64, Error>
+    ensures exact {
+        (it : _) → result ≡ Ok it
+        → (high : ℕ) × specs.Binary actual.now high
+          × (numbers.number it
+              ≡ div binary64 (specs.strayed high numbers.zero actual.now probabilities.now) (specs.float (length actual.now)))
+    }
+    ensures told { specs.Told actual.now probabilities.now result }
+{
+    let positive = chances(actual, probabilities)?;
+    let mut total = float(0.0);
+    let mut i = 0usize;
+    while i < probabilities.len() {
+        let gap = float(probabilities[i]) - float(if actual[i] == positive { 1.0 } else { 0.0 });
+        total = total + gap * gap;
+        i += 1;
+    }
+    Ok(plain(total / count(actual.len())))
+}
+
+/// The score when `hits` of `positives` and `misses` of `negatives` are called positive.
+fn rate(goal: Goal, positives: usize, negatives: usize, hits: usize, misses: usize) -> Float
+    requires hits { hits ≤ positives }
+    requires misses { misses ≤ negatives }
+    requires fits { positives + negatives < 18446744073709551616 }
+    ensures { result ≡ specs.worth goal positives negatives hits misses }
+{
+    match goal {
+        Goal::Accuracy => count(hits + (negatives - misses)) / count(positives + negatives),
+        Goal::BalancedAccuracy => float(0.5) * (count(hits) / count(positives) + count(negatives - misses) / count(negatives)),
+        Goal::F1 => {
+            let called = positives as u128 + hits as u128 + misses as u128;
+            let top: Float = FloatCast::cast(hits as u128 + hits as u128);
+            let bottom: Float = FloatCast::cast(called);
+            top / bottom
+        }
+    }
+}
+
+/// Try every probability as the cutoff. Ties go to the largest one.
+pub fn best_cutoff(actual: &[usize], probabilities: &[f64], goal: Goal) -> Result<Cutoff, Error>
+    ensures best {
+        (it : _) → result ≡ Ok it
+        → (high : ℕ) × specs.Binary actual.now high
+          × specs.Best goal (specs.marked high actual.now probabilities.now) it.cutoff (numbers.number it.score)
+    }
+    ensures told { specs.Told actual.now probabilities.now result }
+{
+    let positive = chances(actual, probabilities)?;
+    let mut order = mark(actual, probabilities, positive);
+    order.sort_unstable_by(
+        |a, b|
+            requires { (is_nan a.now.0 ≡ false) × (is_nan b.now.0 ≡ false) }
+            ensures { result ≡ numbers.rising a.now.0 b.now.0 }
+            { numeric::rising_numbers(a.0, b.0) },
+    );
+    let positives = positives(&order);
+    let negatives = order.len() - positives;
+
+    // At first every row is called positive. Then count those under the cutoff.
+    let mut best = rate(goal, positives, negatives, positives, negatives);
+    let mut cutoff = order[0].0;
+    let mut under = if order[0].1 { 1usize } else { 0usize };
+    let mut i = 1usize;
+    while i < order.len() {
+        if order[i - 1].0 < order[i].0 {
+            let value = rate(goal, positives, negatives, positives - under, negatives - (i - under));
+            if !(value < best) {
+                best = value;
+                cutoff = order[i].0;
+            }
+        }
+        if order[i].1 { under += 1; }
+        i += 1;
+    }
+    Ok(Cutoff { cutoff, score: plain(best) })
+}
+
+fn positives(rows: &[(f64, bool)]) -> usize
+    ensures { result ≡ specs.tally (λ row. row.1) rows.now }
+{
+    let mut found = 0usize;
+    let mut i = 0usize;
+    while i < rows.len() {
+        if rows[i].1 { found += 1; }
+        i += 1;
+    }
+    found
+}
+
+/// Sort rows into `bins` equal ranges of probability, for comparing the mean
+/// probability of each range with its share of positives. Bin `j` holds
+/// `j / bins` up to but not including `(j + 1) / bins`, and the last also one.
+pub fn reliability(actual: &[usize], probabilities: &[f64], bins: usize) -> Result<Vec<Bin>, Error>
+    ensures exact {
+        (it : _) → result ≡ Ok it
+        → (high : ℕ) × specs.Binary actual.now high
+          × specs.Binned (specs.marked high actual.now probabilities.now) bins bins it
+    }
+    ensures told { specs.BinsTold actual.now probabilities.now bins result }
+{
+    let positive = chances(actual, probabilities)?;
+    if bins == 0 { return Err(Error::InvalidParameter); }
+    let rows = mark(actual, probabilities, positive);
+    let mut out = Vec::with_capacity(bins);
+    let mut b = 0usize;
+    while b < bins {
+        out.push(gather(&rows, bins, b));
+        b += 1;
+    }
+    Ok(out)
+}
+
+fn gather(rows: &[(f64, bool)], bins: usize, b: usize) -> Bin
+    requires inside { b < bins }
+    ensures { specs.IsBin rows.now bins b result }
+{
+    let low = count(b) / count(bins);
+    let high = count(b + 1) / count(bins);
+    let last = b + 1 == bins;
+    let mut found = 0usize;
+    let mut positives = 0usize;
+    let mut sum = float(0.0);
+    let mut i = 0usize;
+    while i < rows.len() {
+        let (value, own) = rows[i];
+        let p = float(value);
+        if !(p < low) && (last || p < high) {
+            found += 1;
+            if own { positives += 1; }
+            sum = sum + p;
+        }
+        i += 1;
+    }
+    let mean = if found == 0 { 0.0 } else { plain(sum / count(found)) };
+    Bin { rows: found, positives, mean }
+}

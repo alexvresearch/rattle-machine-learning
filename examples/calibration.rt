@@ -1,0 +1,59 @@
+// Predict which machines fail. Fit, calibrate, choose a cutoff and report,
+// each on rows of its own.
+use learning::{Classifier, Matrix};
+use learning::calibration::{Sigmoid, SigmoidCalibration};
+use learning::linear::LinearSvm;
+use learning::metrics::{accuracy, best_cutoff, brier_score, f1_score, log_loss, reliability, Goal};
+use learning::persistence::Snapshot;
+
+// Made-up machines: hours of use, vibration, and 1 if the machine failed.
+fn machines(rows: usize, seed: usize) -> (Matrix, Vec<usize>) {
+    let mut state = seed;
+    let mut next = || {
+        state = (state * 48271) % 2147483647;
+        state as f64 / 2147483647.0
+    };
+    let mut cells = Vec::new();
+    let mut failed = Vec::new();
+    for _ in 0..rows {
+        let (hours, vibration) = (next() * 4.0, next() * 2.0);
+        let risk = 1.0 / (1.0 + (6.0 - 1.5 * hours - 1.0 * vibration).exp());
+        cells.push(hours);
+        cells.push(vibration);
+        failed.push(if next() < risk { 1 } else { 0 });
+    }
+    (Matrix::new(rows, 2, cells).unwrap(), failed)
+}
+
+fn main() {
+    let (x, y) = machines(400, 11);
+    let model = LinearSvm::new(1.0).fit(&x, &y).unwrap();
+    let margins = |x: &Matrix| model.decision_scores(x).unwrap().data().to_vec();
+
+    // The margins aren't probabilities. Learn the curve on new rows.
+    let (x, y) = machines(300, 22);
+    let curve = SigmoidCalibration::new().fit(&y, &margins(&x)).unwrap();
+    println!("chance = sigmoid({:.3} + {:.3} * margin)", curve.intercept(), curve.slope());
+
+    // Failures are rare, so choose the cutoff with the best F1 on other rows.
+    let (x, y) = machines(300, 33);
+    let chances = curve.probabilities(&margins(&x)).unwrap();
+    let best = best_cutoff(&y, &chances, Goal::F1).unwrap();
+    let curve = curve.with_cutoff(best.cutoff).unwrap();
+    println!("cutoff {:.3} with F1 {:.3}", best.cutoff, best.score);
+
+    // The labels and the cutoff are saved with the curve.
+    let curve = Sigmoid::from_bytes(&curve.to_bytes()).unwrap();
+
+    // Report on rows that nothing was chosen from.
+    let (x, y) = machines(500, 44);
+    let scores = margins(&x);
+    let chances = curve.probabilities(&scores).unwrap();
+    let labels = curve.predict(&scores).unwrap();
+    println!("Brier score {:.4}, log loss {:.4}", brier_score(&y, &chances).unwrap(), log_loss(&y, &chances).unwrap());
+    println!("accuracy {:.3}, F1 {:.3}", accuracy(&y, &labels).unwrap(), f1_score(&y, &labels, 1).unwrap());
+    println!("rows  mean chance  share that failed");
+    for bin in reliability(&y, &chances, 5).unwrap() {
+        if bin.rows > 0 { println!("{:4}  {:11.3}  {:.3}", bin.rows, bin.mean, bin.positives as f64 / bin.rows as f64); }
+    }
+}

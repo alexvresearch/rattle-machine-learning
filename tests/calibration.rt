@@ -1,0 +1,119 @@
+//! Probability curves, cutoffs and reliability. The expected numbers come
+//! from a separate Newton solve in NumPy and from scikit-learn 1.8.0.
+
+use learning::Error;
+use learning::calibration::{Sigmoid, SigmoidCalibration};
+use learning::metrics::{best_cutoff, brier_score, reliability, Goal};
+use learning::persistence::Snapshot;
+
+const S: [f64; 16] = [-2.1, -1.4, -1.0, -0.6, -0.3, -0.1, 0.2, 0.2, 0.5, 0.8, 1.1, 1.9, 2.4, -0.8, 0.05, 1.0];
+const Y: [usize; 16] = [3, 3, 3, 8, 3, 3, 8, 3, 8, 3, 8, 8, 8, 3, 8, 8];
+const Q: [f64; 10] = [0.1, 0.4, 0.35, 0.8, 0.4, 0.9, 0.0, 1.0, 0.6, 0.6];
+const Z: [usize; 10] = [0, 0, 1, 1, 1, 1, 0, 1, 0, 1];
+
+fn close(a: f64, b: f64, within: f64) { assert!((a - b).abs() <= within, "{a} is not {b}"); }
+
+fn main() {
+    let task = SigmoidCalibration::new().with_solver(100, 1e-11);
+    let curve = task.fit(&Y, &S).unwrap();
+    assert_eq!(curve.labels(), (3, 8));
+    close(curve.intercept(), -0.11795454701201051, 1e-9);
+    close(curve.slope(), 1.1376866526577223, 1e-9);
+    assert_eq!(curve.training().map(|it| it.1), Some(true));
+    let p = curve.probabilities(&S).unwrap();
+    let expected = [
+        0.0753621828, 0.1530708884, 0.2217251479, 0.3099043438, 0.3871612583, 0.4423270319, 0.5273683139, 0.5273683139,
+        0.6108505284, 0.688302397, 0.7564843752, 0.8853044218, 0.9316613195, 0.2634518738, 0.4847371898, 0.7349204136,
+    ];
+    for i in 0usize..16 { close(p[i], expected[i], 1e-9); }
+    close(brier_score(&Y, &p).unwrap(), 0.15681510972225166, 1e-9);
+
+    // Scores that separate the labels still give a finite curve.
+    let apart = task.fit(&[0, 0, 1, 1], &[-1.0, -2.0, 3.0, 4.0]).unwrap();
+    close(apart.intercept(), -0.42671681084308405, 1e-9);
+    close(apart.slope(), 0.42671681084308394, 1e-9);
+    // Swapping the labels turns the curve around.
+    let back = task.fit(&Y.iter().map(|y| 11 - *y).collect::<Vec<usize>>(), &S).unwrap();
+    close(back.slope(), -curve.slope(), 1e-8);
+    close(back.intercept(), -curve.intercept(), 1e-8);
+
+    // Choose a cutoff on other rows, then label with it.
+    let best = |goal: Goal| best_cutoff(&Z, &Q, goal).unwrap();
+    let (a, b, f) = (best(Goal::Accuracy), best(Goal::BalancedAccuracy), best(Goal::F1));
+    assert_eq!(a.cutoff, 0.35); close(a.score, 0.8, 1e-15);
+    // 0.35 gives the same balanced accuracy, and ties go to the larger cutoff.
+    assert_eq!(b.cutoff, 0.8); close(b.score, 0.75, 1e-15);
+    assert_eq!(f.cutoff, 0.35); close(f.score, 6.0 / 7.0, 1e-15);
+    let strict = curve.clone().with_cutoff(b.cutoff).unwrap();
+    assert_eq!(strict.cutoff(), 0.8);
+    let kept: Vec<usize> = expected.iter().map(|p| if *p >= 0.8 { 8 } else { 3 }).collect();
+    assert_eq!(strict.predict(&S), Ok(kept));
+    // A probability equal to the cutoff is positive.
+    let even = Sigmoid::from_parts(3, 8, 0.0, 1.0, 0.5).unwrap();
+    assert_eq!(even.predict(&[0.0, -0.1]), Ok(vec![8, 3]));
+    assert_eq!(even.probabilities(&[0.0, 800.0, -800.0]), Ok(vec![0.5, 1.0, 0.0]));
+
+    // Every cutoff agrees with a count from scratch, on many small tables.
+    let mut state = 17usize;
+    let mut next = |n: usize| { state = (state * 1103 + 12345) % 1048576; state / 7 % n };
+    for _ in 0..300 {
+        let n = 2 + next(9);
+        let q: Vec<f64> = (0..n).map(|_| next(5) as f64 / 4.0).collect();
+        let mut z: Vec<usize> = (0..n).map(|_| next(2)).collect();
+        z[0] = 0; z[1] = 1;
+        for goal in [Goal::Accuracy, Goal::BalancedAccuracy, Goal::F1] {
+            let found = best_cutoff(&z, &q, goal).unwrap();
+            let score = |t: f64| {
+                let (mut tp, mut fp, mut p) = (0.0, 0.0, 0.0);
+                for i in 0..n {
+                    if z[i] == 1 { p += 1.0; }
+                    if q[i] >= t { if z[i] == 1 { tp += 1.0; } else { fp += 1.0; } }
+                }
+                let m = n as f64 - p;
+                match goal {
+                    Goal::Accuracy => (tp + (m - fp)) / n as f64,
+                    Goal::BalancedAccuracy => 0.5 * (tp / p + (m - fp) / m),
+                    Goal::F1 => (tp + tp) / (p + tp + fp),
+                }
+            };
+            assert_eq!(found.score, score(found.cutoff));
+            for t in &q { assert!(if *t > found.cutoff { score(*t) < found.score } else { score(*t) <= found.score }); }
+        }
+    }
+
+    close(brier_score(&Z, &Q).unwrap(), 0.15225, 1e-15);
+    let bins = reliability(&Z, &Q, 4).unwrap();
+    let counts: Vec<(usize, usize)> = bins.iter().map(|b| (b.rows, b.positives)).collect();
+    // 0 and 0.1, then 0.35, 0.4, 0.4, then 0.6 twice, then 0.8, 0.9 and 1.
+    assert_eq!(counts, vec![(2, 0), (3, 2), (2, 1), (3, 3)]);
+    for (bin, mean) in bins.iter().zip([0.05, 1.15 / 3.0, 0.6, 0.9]) { close(bin.mean, mean, 1e-15); }
+    // An edge belongs to the range above it, and an empty range has mean zero.
+    let edges = reliability(&[0, 1, 1], &[0.25, 0.5, 1.0], 4).unwrap();
+    assert_eq!(edges.iter().map(|b| b.rows).collect::<Vec<usize>>(), vec![0, 1, 1, 1]);
+    assert_eq!(edges[0].mean, 0.0);
+
+    // A saved curve keeps its labels and cutoff.
+    let bytes = strict.to_bytes();
+    assert_eq!(bytes.len(), 44);
+    let loaded = Sigmoid::from_bytes(&bytes).unwrap();
+    assert_eq!((loaded.labels(), loaded.cutoff(), loaded.training()), ((3, 8), 0.8, None));
+    assert_eq!(loaded.probabilities(&S), strict.probabilities(&S));
+    assert_eq!(loaded.to_bytes(), bytes);
+    for cut in 0..bytes.len() { assert!(Sigmoid::from_bytes(&bytes[..cut]).is_err()); }
+
+    let fails = |y: &[usize], s: &[f64]| task.fit(y, s).unwrap_err();
+    assert_eq!(fails(&[1, 2], &[0.0]), Error::LengthMismatch);
+    assert_eq!(fails(&[], &[]), Error::Empty);
+    assert_eq!(fails(&[4, 4], &[0.0, 1.0]), Error::InvalidLabel);
+    assert_eq!(fails(&[1, 2, 3], &[0.0, 1.0, 2.0]), Error::InvalidLabel);
+    assert_eq!(fails(&[1, 2], &[0.0, f64::NAN]), Error::NonFinite);
+    assert_eq!(SigmoidCalibration::new().with_solver(0, 1e-8).fit(&Y, &S).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(best_cutoff(&[1, 1], &[0.5, 0.5], Goal::F1).unwrap_err(), Error::InvalidLabel);
+    assert_eq!(brier_score(&[0, 1], &[0.5, 1.5]).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(reliability(&[0, 1], &[0.5, 0.5], 0).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(curve.clone().with_cutoff(1.5).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(Sigmoid::from_parts(8, 3, 0.0, 1.0, 0.5).unwrap_err(), Error::InvalidModel);
+    assert_eq!(Sigmoid::from_parts(3, 8, 0.0, 1.0, f64::NAN).unwrap_err(), Error::InvalidModel);
+    assert_eq!(Sigmoid::from_parts(3, 8, 0.0, 1e300, 0.5).unwrap().probabilities(&[1e300]), Err(Error::NonFinite));
+    println!("ok calibration");
+}

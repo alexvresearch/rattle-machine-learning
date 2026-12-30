@@ -3,6 +3,9 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
+mod chances;
+
+pub use chances::{best_cutoff, brier_score, reliability, Bin, Cutoff, Goal};
 use numeric::plain;
 use std::num::MaybeNan;
 use std::num::casts::FloatCast;
@@ -222,9 +225,9 @@ pub fn classification_report(actual: &[usize], predicted: &[usize]) -> Result<Cl
     })
 }
 
-/// The larger of exactly two labels.
-fn positive_label(actual: &[usize]) -> Option<usize>
-    ensures { (it : _) → result ≡ Some it → specs.Binary actual.now it }
+/// Exactly two labels, the smaller first.
+fn label_pair(actual: &[usize]) -> Option<(usize, usize)>
+    ensures { (it : _) → result ≡ Some it → specs.Pair actual.now it.0 it.1 }
     ensures none { result ≡ None → (high : ℕ) → specs.Binary actual.now high → ⊥ }
 {
     if actual.is_empty() { return None; }
@@ -240,12 +243,14 @@ fn positive_label(actual: &[usize]) -> Option<usize>
         i += 1;
     }
     if second == first { return None; }
-    Some(if first < second { second } else { first })
+    Some(if first < second { (first, second) } else { (second, first) })
 }
 
-fn decisions(actual: &[usize], scores: &[f64]) -> Result<usize, Error>
+/// Both labels, the smaller first, if there are exactly two. The scores must
+/// be finite and as many as the labels.
+pub fn two_labels(actual: &[usize], scores: &[f64]) -> Result<(usize, usize), Error>
     ensures same { (it : _) → result ≡ Ok it → length actual.now ≡ length scores.now }
-    ensures binary { (it : _) → result ≡ Ok it → specs.Binary actual.now it }
+    ensures pair { (it : _) → result ≡ Ok it → specs.Pair actual.now it.0 it.1 }
     ensures finite { (it : _) → result ≡ Ok it → specs.Finite scores.now }
     ensures told { elim result [ Err error ↦ specs.Undecided actual.now scores.now error | Ok _ ↦ specs.scored_fault actual.now scores.now ≡ None ] }
 {
@@ -255,10 +260,21 @@ fn decisions(actual: &[usize], scores: &[f64]) -> Result<usize, Error>
         if !scores[i].is_finite() { return Err(Error::NonFinite); }
         i += 1;
     }
-    match positive_label(actual) {
-        Some(label) => Ok(label),
+    match label_pair(actual) {
+        Some(labels) => Ok(labels),
         None => Err(Error::InvalidLabel),
     }
+}
+
+/// The larger label.
+fn decisions(actual: &[usize], scores: &[f64]) -> Result<usize, Error>
+    ensures same { (it : _) → result ≡ Ok it → length actual.now ≡ length scores.now }
+    ensures binary { (it : _) → result ≡ Ok it → specs.Binary actual.now it }
+    ensures finite { (it : _) → result ≡ Ok it → specs.Finite scores.now }
+    ensures told { elim result [ Err error ↦ specs.Undecided actual.now scores.now error | Ok _ ↦ specs.scored_fault actual.now scores.now ≡ None ] }
+{
+    let labels = two_labels(actual, scores)?;
+    Ok(labels.1)
 }
 
 /// Binary ROC AUC. Larger labels are positive. A tied pair scores one half.

@@ -1,0 +1,349 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.calibration.crate.needs {𝓁} as goal
+use Rattle.calibration.specs as specs
+use Rattle.numeric.specs as numbers
+use Rattle.joint_models.specs as joint
+use Rattle.counting.specs as counts
+use Rattle.tables.specs as faults
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.joint_models.types use MultinomialLogisticModel
+from Rattle.tables.types use Matrix
+from Rattle.numeric.specs use item, number
+from Rattle.numeric.specs.Finite use number-finite
+from Rattle.scores.specs use scored_fault
+from Rattle.tables.specs use finite_fault, infinite_fault, new_fault
+from Rattle.tables.specs.Faults use finite-kept, new-sized, says-err, told-err
+from Rattle.tables.specs.Stored use Kept
+from Rattle.tables.types use Error
+from Rattle.tables.types.Error use InvalidModel
+from Rattle.wire.specs.Again use exact-again, number-again, size-again
+use Rattle.wire.specs as wire
+from Rattle.core.specs.Numbers.F64 use to_bits
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleGenerated.Prelude use Err, None, Ok, Some
+from RattleIeee.Arithmetic use add, div, sub
+from RattleIeee.Float use Float, binary64, fin, inf, nan
+from native.List use drop, drop_of_length-le, get_elem?, length, length-append, take
+from std.Bool use true
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- A finite number with a known canonical form is that form.
+pub finite-same : (x y : Float) → numbers.number x ≡ y → is_finite x ≡ true → x ≡ y
+finite-same (fin _ _ _) y same _ = same
+finite-same (inf _) y same _ = same
+finite-same (nan _ _ _) y same never = absurd (grind only never)
+
+pub numbers-snoc : (values : List Float) (value : Float)
+    → specs.numbers_of (values ++ [ value ]) ≡ specs.numbers_of values ++ [ numbers.number value ]
+numbers-snoc [] value = refl
+numbers-snoc (first ∷ rest) value = ap (λ it. numbers.number first ∷ it) (numbers-snoc rest value)
+
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, append-nil, append_assoc, numbers-snoc, number-finite, finite-same)
+
+-- ---- The doubled rows
+
+twice-long : (scores : List Float) → length (specs.twice scores) ≡ 2 * length scores
+twice-long [] = refl
+twice-long (_ ∷ rest) = let deep = twice-long rest in omega only deep
+
+twice-clean : (scores : List Float) → finite_fault scores ≡ None → finite_fault (specs.twice scores) ≡ None
+twice-clean [] fine = refl
+twice-clean (first ∷ rest) fine = decide (is_finite first) refl (twice-clean rest)
+  where
+    decide : (b : std.Bool.Bool) → is_finite first ≡ b → (finite_fault rest ≡ None → finite_fault (specs.twice rest) ≡ None)
+      → finite_fault (specs.twice (first ∷ rest)) ≡ None
+    decide true is more = let deep = more (grind only (fine, is)) in grind only (deep, is)
+    decide std.Bool.false is _ = absurd (grind only (fine, is))
+
+table-fine : (rows : ℕ) (cells scores : List Float) → rows ≡ length cells → cells ≡ specs.twice scores → finite_fault scores ≡ None
+    → new_fault rows 1 cells ≡ None
+table-fine rows cells scores long same fine =
+    new-sized rows 1 cells omega (omega only long)
+      ∙ finite-kept cells (ap finite_fault same ∙ twice-clean scores fine)
+
+whole : {A : Type 0} (all front : List A) {back : List A} → back ≡ [] → front ++ back ≡ all → front ≡ all
+whole all front none same = sym (append-nil front) ∙ ap (λ it. front ++ it) (sym none) ∙ same
+
+pub doubled-returns-in_err-x-clause-sure : goal.doubled-returns-in_err-x-clause-sure-goal
+doubled-returns-in_err-x-clause-sure known error _ =
+    let scores = known.args.scores.now in
+    let done = known.loop-i.invariant in
+    let past = subst (λ it. it ≤ known.loop-i.i) known.len-n.ensures.value known.loop-i-test.is in
+    let cells = whole (specs.twice scores) known.loop-i.cells (ap specs.twice (drop_of_length-le scores past)) done.cells in
+    let fine = table-fine known.len-rows.result known.loop-i.cells scores known.len-rows.ensures.value cells known.requires.clean in
+    let broken = told-err _ known.new-x.result known.in_err-x.field-0 known.in_err-x.is known.new-x.ensures.told in
+    absurd (grind only (fine, broken))
+
+pub doubled-returns-clause-unnamed-2 : goal.doubled-returns-clause-unnamed-2-goal
+doubled-returns-clause-unnamed-2 known it is =
+    let scores = known.args.scores.now in
+    let actual = known.args.actual.now in
+    let done = known.loop-i.invariant in
+    let past = subst (λ it. it ≤ known.loop-i.i) known.len-n.ensures.value known.loop-i-test.is in
+    let past-2 = subst (λ it. it ≤ known.loop-i.i) (sym known.requires.same) past in
+    let nothing = drop_of_length-le scores past in
+    let cells = whole (specs.twice scores) known.loop-i.cells (ap specs.twice nothing) done.cells in
+    let kept = known.new-x.ensures.kept known.in_ok-x.field-0 known.in_ok-x.is in
+    let parts : (known.in_ok-x.field-0, known.loop-i.sides, known.loop-i.shares) ≡ it = grind only is in
+    subst (λ (it : Matrix × List ℕ × List Float). (it.0.height ≡ 2 * length scores) × (it.0.width ≡ 1) × (it.0.values ≡ specs.twice scores)
+          × (it.1 ≡ specs.sides scores)
+          × (specs.numbers_of it.2 ≡ specs.shares (number known.args.low) (number known.args.high) known.args.positive actual)) parts
+      ( kept.0 ∙ known.len-rows.ensures.value ∙ ap length cells ∙ twice-long scores
+      , kept.1
+      , kept.2 ∙ cells
+      , whole (specs.sides scores) known.loop-i.sides (ap specs.sides nothing) done.sides
+      , whole (specs.shares (number known.args.low) (number known.args.high) known.args.positive actual)
+          (specs.numbers_of known.loop-i.shares)
+          (ap (specs.shares (number known.args.low) (number known.args.high) known.args.positive) (drop_of_length-le actual past-2)) done.shares )
+
+-- ---- The two classes
+
+taken-item : (w : List Float) (k i : ℕ) (x : Float) → get_elem? (take k w) i ≡ Some x → item w i ≡ x
+taken-item [] zero i x at = absurd (grind only at)
+taken-item [] (suc k) i x at = absurd (grind only at)
+taken-item (_ ∷ _) zero i x at = absurd (grind only at)
+taken-item (first ∷ rest) (suc k) zero x at = grind only at
+taken-item (first ∷ rest) (suc k) (suc i) x at = taken-item rest k i x at
+
+at-item : (w : List Float) (i : ℕ) (x : Float) → get_elem? w i ≡ Some x → item w i ≡ x
+at-item [] i x at = absurd (grind only at)
+at-item (first ∷ rest) zero x at = grind only at
+at-item (first ∷ rest) (suc i) x at = at-item rest i x at
+
+dropped-item : (w : List Float) (k i : ℕ) (x : Float) → get_elem? (drop k w) i ≡ Some x → item w (k + i) ≡ x
+dropped-item [] zero i x at = absurd (grind only at)
+dropped-item [] (suc k) i x at = absurd (grind only at)
+dropped-item (first ∷ rest) zero zero x at = grind only at
+dropped-item (first ∷ rest) zero (suc i) x at =
+    let same : 0 + suc i ≡ suc i = omega in ap (item (first ∷ rest)) same ∙ at-item rest i x at
+dropped-item (first ∷ rest) (suc k) i x at =
+    let same : suc k + i ≡ suc (k + i) = omega in ap (item (first ∷ rest)) same ∙ dropped-item rest k i x at
+
+offset-of : (model : MultinomialLogisticModel) (a b : Float)
+    → get_elem? (take (length model.classes) model.weights) 1 ≡ Some a → get_elem? (take (length model.classes) model.weights) 0 ≡ Some b
+    → sub binary64 (number a) (number b) ≡ specs.offset model
+offset-of model a b one two =
+    sym (ap₂ (λ x y. sub binary64 (number x) (number y))
+      (taken-item model.weights (length model.classes) 1 a one) (taken-item model.weights (length model.classes) 0 b two))
+
+steepness-of : (model : MultinomialLogisticModel) (a b : Float)
+    → get_elem? (drop (length model.classes) model.weights) 1 ≡ Some a → get_elem? (drop (length model.classes) model.weights) 0 ≡ Some b
+    → sub binary64 (number a) (number b) ≡ specs.steepness model
+steepness-of model a b one two =
+    let k = length model.classes in
+    let same : k + 0 ≡ k = omega in
+    sym (ap₂ (λ x y. sub binary64 (number x) (number y))
+      (dropped-item model.weights k 1 a one) (ap (item model.weights) (sym same) ∙ dropped-item model.weights k 0 b two))
+
+pub contrast-returns : goal.contrast-returns-goal
+contrast-returns known it is =
+    let model = known.args.model.now in
+    let inside = known.intercepts-intercepts.ensures.value in
+    let across = known.coefficients-coefficients.ensures.value in
+    let offset : number known.plain-intercept.result ≡ specs.offset model =
+      known.plain-intercept.ensures.value ∙ ap₂ (sub binary64) known.float.ensures.value known.float-2.ensures.value
+        ∙ offset-of model known.element-intercepts.value known.element-intercepts-2.value
+            (ap (λ it. get_elem? it 1) (sym inside) ∙ known.element-intercepts.is) (ap (λ it. get_elem? it 0) (sym inside) ∙ known.element-intercepts-2.is) in
+    let steepness : number known.plain-slope.result ≡ specs.steepness model =
+      known.plain-slope.ensures.value ∙ ap₂ (sub binary64) known.float-3.ensures.value known.float-4.ensures.value
+        ∙ steepness-of model known.element-coefficients.value known.element-coefficients-2.value
+            (ap (λ it. get_elem? it 1) (sym across) ∙ known.element-coefficients.is) (ap (λ it. get_elem? it 0) (sym across) ∙ known.element-coefficients-2.is) in
+    let one = number-finite known.plain-intercept.result in
+    let two = number-finite known.plain-slope.result in
+    let parts : (known.plain-intercept.result, known.plain-slope.result) ≡ it = grind only is in
+    let level : is_finite known.plain-intercept.result ≡ true = grind in
+    let steady : is_finite known.plain-slope.result ≡ true = grind in
+    subst (λ (it : Float × Float). (number it.0 ≡ specs.offset model) × (number it.1 ≡ specs.steepness model)
+      × (is_finite it.0 ≡ true) × (is_finite it.1 ≡ true)) parts (offset, steepness, level, steady)
+
+pub contrast-returns-clause-told : goal.contrast-returns-clause-told-goal
+contrast-returns-clause-told known =
+    let model = known.args.model.now in
+    let inside = known.intercepts-intercepts.ensures.value in
+    let across = known.coefficients-coefficients.ensures.value in
+    let offset : number known.plain-intercept.result ≡ specs.offset model =
+      known.plain-intercept.ensures.value ∙ ap₂ (sub binary64) known.float.ensures.value known.float-2.ensures.value
+        ∙ offset-of model known.element-intercepts.value known.element-intercepts-2.value
+            (ap (λ it. get_elem? it 1) (sym inside) ∙ known.element-intercepts.is) (ap (λ it. get_elem? it 0) (sym inside) ∙ known.element-intercepts-2.is) in
+    let steepness : number known.plain-slope.result ≡ specs.steepness model =
+      known.plain-slope.ensures.value ∙ ap₂ (sub binary64) known.float-3.ensures.value known.float-4.ensures.value
+        ∙ steepness-of model known.element-coefficients.value known.element-coefficients-2.value
+            (ap (λ it. get_elem? it 1) (sym across) ∙ known.element-coefficients.is) (ap (λ it. get_elem? it 0) (sym across) ∙ known.element-coefficients-2.is) in
+    let one = number-finite known.plain-intercept.result in
+    let two = number-finite known.plain-slope.result in
+    let level : is_finite known.plain-intercept.result ≡ true = grind in
+    let steady : is_finite known.plain-slope.result ≡ true = grind in
+    grind only (offset, steepness, one, two, level, steady)
+
+pub contrast-returns-then-not-is_finite-clause-told : goal.contrast-returns-then-not-is_finite-clause-told-goal
+contrast-returns-then-not-is_finite-clause-told known =
+    let model = known.args.model.now in
+    let inside = known.intercepts-intercepts.ensures.value in
+    let across = known.coefficients-coefficients.ensures.value in
+    let offset : number known.plain-intercept.result ≡ specs.offset model =
+      known.plain-intercept.ensures.value ∙ ap₂ (sub binary64) known.float.ensures.value known.float-2.ensures.value
+        ∙ offset-of model known.element-intercepts.value known.element-intercepts-2.value
+            (ap (λ it. get_elem? it 1) (sym inside) ∙ known.element-intercepts.is) (ap (λ it. get_elem? it 0) (sym inside) ∙ known.element-intercepts-2.is) in
+    let steepness : number known.plain-slope.result ≡ specs.steepness model =
+      known.plain-slope.ensures.value ∙ ap₂ (sub binary64) known.float-3.ensures.value known.float-4.ensures.value
+        ∙ steepness-of model known.element-coefficients.value known.element-coefficients-2.value
+            (ap (λ it. get_elem? it 1) (sym across) ∙ known.element-coefficients.is) (ap (λ it. get_elem? it 0) (sym across) ∙ known.element-coefficients-2.is) in
+    let one = number-finite known.plain-intercept.result in
+    let two = number-finite known.plain-slope.result in
+    elim known.after-if-not-is_finite-2.branch [
+      | inl way ↦
+        let broken : is_finite known.plain-intercept.result ≡ std.Bool.false =
+          grind only (known.is_finite.ensures.value, way.if-not-is_finite.is) in
+        grind only (offset, steepness, one, two, broken)
+      | inr way ↦
+        let broken : is_finite known.plain-slope.result ≡ std.Bool.false =
+          grind only (way.is_finite-else-not-is_finite.ensures.value, way.if-not-is_finite-else-not-is_finite.is) in
+        grind only (offset, steepness, one, two, broken)
+    ]
+
+pub impl-SigmoidCalibration-fit-returns-in_err-model-clause-told : goal.impl-SigmoidCalibration-fit-returns-in_err-model-clause-told-goal
+impl-SigmoidCalibration-fit-returns-in_err-model-clause-told known =
+    let actual = known.args.actual.now in
+    let scores = known.args.scores.now in
+    let self = known.args.self.now in
+    let negative = known.in_ok-negative.field-0.0 in
+    let positive = known.in_ok-negative.field-0.1 in
+    let pair = known.two_labels-negative.ensures.pair known.in_ok-negative.field-0 known.in_ok-negative.is in
+    let made = known.doubled-x.ensures.unnamed-2 known.in_ok-x.field-0 known.in_ok-x.is in
+    let solver = known.with_solver.result in
+    let set : specs.Solver self solver = grind only (known.with_solver.ensures.value, known.new.ensures.value) in
+    let hits = known.tally-hits.ensures.value in
+    let x = known.in_ok-x.field-0.0 in
+    let weights = known.in_ok-x.field-0.2 in
+    let aims : specs.numbers_of weights ≡ specs.aims positive actual =
+      made.4 ∙ ap₂ (λ a b. specs.shares a b positive actual)
+        (known.plain-low.ensures.value
+          ∙ ap₂ (div binary64) known.float-3.ensures.value (ap₂ (add binary64) known.count-3.ensures.value known.float-4.ensures.value)
+          ∙ ap₂ (λ n h. specs.under (n - h)) known.len.ensures.value hits)
+        (known.plain-high.ensures.value
+          ∙ ap₂ (div binary64) (ap₂ (add binary64) known.count.ensures.value known.float.ensures.value)
+              (ap₂ (add binary64) known.count-2.ensures.value known.float-2.ensures.value)
+          ∙ ap specs.upper hits) in
+    let error = known.in_err-model.field-0 in
+    let refused : joint.Refused solver (joint.dense (record { now = x })) (specs.sides scores) weights (Some error) =
+      subst (λ y. joint.Refused solver (joint.dense (record { now = x })) y weights (Some error)) (known.deref.ensures.value ∙ made.3)
+        (subst (λ w. joint.Refused solver (joint.dense (record { now = x })) known.deref.result.now w (Some error)) known.deref-2.ensures.value
+          (says-err (joint.Refused solver (joint.dense (record { now = x })) known.deref.result.now known.deref-2.result.now)
+            known.fit_weighted-model.result error known.in_err-model.is known.fit_weighted-model.ensures.told)) in
+    inr (negative, positive, pair, solver, x, weights, set, (made.0, made.1, made.2), aims, inl refused)
+
+pub impl-SigmoidCalibration-fit-returns-in_err-intercept-clause-told : goal.impl-SigmoidCalibration-fit-returns-in_err-intercept-clause-told-goal
+impl-SigmoidCalibration-fit-returns-in_err-intercept-clause-told known =
+    let actual = known.args.actual.now in
+    let scores = known.args.scores.now in
+    let self = known.args.self.now in
+    let negative = known.in_ok-negative.field-0.0 in
+    let positive = known.in_ok-negative.field-0.1 in
+    let pair = known.two_labels-negative.ensures.pair known.in_ok-negative.field-0 known.in_ok-negative.is in
+    let made = known.doubled-x.ensures.unnamed-2 known.in_ok-x.field-0 known.in_ok-x.is in
+    let solver = known.with_solver.result in
+    let set : specs.Solver self solver = grind only (known.with_solver.ensures.value, known.new.ensures.value) in
+    let hits = known.tally-hits.ensures.value in
+    let x = known.in_ok-x.field-0.0 in
+    let weights = known.in_ok-x.field-0.2 in
+    let aims : specs.numbers_of weights ≡ specs.aims positive actual =
+      made.4 ∙ ap₂ (λ a b. specs.shares a b positive actual)
+        (known.plain-low.ensures.value
+          ∙ ap₂ (div binary64) known.float-3.ensures.value (ap₂ (add binary64) known.count-3.ensures.value known.float-4.ensures.value)
+          ∙ ap₂ (λ n h. specs.under (n - h)) known.len.ensures.value hits)
+        (known.plain-high.ensures.value
+          ∙ ap₂ (div binary64) (ap₂ (add binary64) known.count.ensures.value known.float.ensures.value)
+              (ap₂ (add binary64) known.count-2.ensures.value known.float-2.ensures.value)
+          ∙ ap specs.upper hits) in
+    let model = known.in_ok-model.field-0 in
+    let fitted : joint.Fitted solver (joint.dense (record { now = x })) (specs.sides scores) weights model =
+      subst (λ y. joint.Fitted solver (joint.dense (record { now = x })) y weights model) (known.deref.ensures.value ∙ made.3)
+        (subst (λ w. joint.Fitted solver (joint.dense (record { now = x })) known.deref.result.now w model) known.deref-2.ensures.value
+          (known.fit_weighted-model.ensures.fitted model known.in_ok-model.is)) in
+    inr (negative, positive, pair, solver, x, weights, set, (made.0, made.1, made.2), aims
+      , inr (model, fitted, told-err (specs.contrast_fault model) known.contrast-intercept.result known.in_err-intercept.field-0
+          known.in_err-intercept.is known.contrast-intercept.ensures.told))
+
+pub impl-SigmoidCalibration-fit-returns-clause-fitted : goal.impl-SigmoidCalibration-fit-returns-clause-fitted-goal
+impl-SigmoidCalibration-fit-returns-clause-fitted known it is =
+    let actual = known.args.actual.now in
+    let scores = known.args.scores.now in
+    let self = known.args.self.now in
+    let negative = known.in_ok-negative.field-0.0 in
+    let positive = known.in_ok-negative.field-0.1 in
+    let pair = known.two_labels-negative.ensures.pair known.in_ok-negative.field-0 known.in_ok-negative.is in
+    let made = known.doubled-x.ensures.unnamed-2 known.in_ok-x.field-0 known.in_ok-x.is in
+    let solver = known.with_solver.result in
+    let set : specs.Solver self solver = grind only (known.with_solver.ensures.value, known.new.ensures.value) in
+    let hits = known.tally-hits.ensures.value in
+    let x = known.in_ok-x.field-0.0 in
+    let weights = known.in_ok-x.field-0.2 in
+    let aims : specs.numbers_of weights ≡ specs.aims positive actual =
+      made.4 ∙ ap₂ (λ a b. specs.shares a b positive actual)
+        (known.plain-low.ensures.value
+          ∙ ap₂ (div binary64) known.float-3.ensures.value (ap₂ (add binary64) known.count-3.ensures.value known.float-4.ensures.value)
+          ∙ ap₂ (λ n h. specs.under (n - h)) known.len.ensures.value hits)
+        (known.plain-high.ensures.value
+          ∙ ap₂ (div binary64) (ap₂ (add binary64) known.count.ensures.value known.float.ensures.value)
+              (ap₂ (add binary64) known.count-2.ensures.value known.float-2.ensures.value)
+          ∙ ap specs.upper hits) in
+    let model = known.in_ok-model.field-0 in
+    let fitted : joint.Fitted solver (joint.dense (record { now = x })) (specs.sides scores) weights model =
+      subst (λ y. joint.Fitted solver (joint.dense (record { now = x })) y weights model) (known.deref.ensures.value ∙ made.3)
+        (subst (λ w. joint.Fitted solver (joint.dense (record { now = x })) known.deref.result.now w model) known.deref-2.ensures.value
+          (known.fit_weighted-model.ensures.fitted model known.in_ok-model.is)) in
+    let numbers = known.contrast-intercept.ensures.value known.in_ok-intercept.field-0 known.in_ok-intercept.is in
+    let trained = fitted.5 in
+    let rounds = known.iterations.ensures.some (fitted.1, fitted.2) trained in
+    let settled = known.converged.ensures.some (fitted.1, fitted.2) trained in
+    let training : known.after-match.training ≡ model.training = elim known.after-match.branch [
+      | inl way ↦
+        let one : way.in-Some.field-0 ≡ fitted.1 = grind only (way.in-Some.is, rounds) in
+        let two : way.in-Some-2.field-0 ≡ fitted.2 = grind only (way.in-Some-2.is, settled) in
+        way.training-is ∙ ap₂ (λ (a : ℕ) (b : std.Bool.Bool). Some (a, b)) one two ∙ sym trained
+      | inr way ↦ absurd (elim way.not-in-Some.branch [
+          | inl gone ↦ grind only (gone.in-None.is, rounds)
+          | inr gone ↦ grind only (gone.in-None-2.is, settled)
+        ])
+    ] in
+    let same : _ ≡ it = grind only is in
+    subst (specs.Calibrated self actual scores) same
+      (pair, (solver, x, weights, model, set, (made.0, made.1, made.2), aims, fitted, numbers.0, numbers.1, training), refl)
+
+-- ---- Bytes
+
+abbrev Low : ℕ → Type 0
+Low value = value < 2 ^ 64
+
+read-again : (a b : ℕ) (c d e : Float) → Low a → Low b → Kept c → Kept d → Kept e
+    → specs.read (specs.saved a b c d e) ≡ Some (a, b, c, d, e)
+read-again a b c d e la lb kc kd ke = grind only (exact-again, size-again, number-again, append_assoc, append-nil, la, lb, kc, kd, ke)
+
+chance-finite : (value : Float) → specs.chance value ≡ true → is_finite value ≡ true
+chance-finite (fin _ _ _) _ = refl
+chance-finite (inf std.Bool.false) is = absurd (grind only is)
+chance-finite (inf true) is = absurd (grind only is)
+chance-finite (nan _ _ _) is = absurd (grind only is)
+
+pub saved-impl-Snapshot-for-Sigmoid-to_bytes-returns : goal.saved-impl-Snapshot-for-Sigmoid-to_bytes-returns-goal
+saved-impl-Snapshot-for-Sigmoid-to_bytes-returns known =
+    let self = known.args.self.now in
+    let result = known.borrow-floats.new in
+    let is : result ≡ specs.saved self.negative self.positive self.intercept self.slope self.cutoff = grind (auto, append-nil, append_assoc) in
+    let whole = known.ranges.self-invariant in
+    let read : specs.read result ≡ Some (self.negative, self.positive, self.intercept, self.slope, self.cutoff) =
+      ap specs.read is ∙ read-again self.negative self.positive self.intercept self.slope self.cutoff
+        known.put_size.ensures.small known.put_size-2.ensures.small
+        (known.ranges.self-intercept.0, whole.level) (known.ranges.self-slope.0, whole.steady)
+        (known.ranges.self-cutoff.0, chance-finite self.cutoff whole.inside) in
+    record {
+      saved = is;
+      again = λ _. ( ap specs.weigh read ∙ grind (whole.apart, whole.level, whole.steady, whole.inside)
+                   , ( record { negative = self.negative; positive = self.positive; intercept = self.intercept; slope = self.slope; cutoff = self.cutoff; training = None; }
+                     , is, (refl, read), (refl, refl, refl, refl, refl), λ width takes. takes ) );
+    }

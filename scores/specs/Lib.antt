@@ -1,13 +1,14 @@
 use Rattle.counting.specs as counts
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.F64 use abs
 from Rattle.core.specs.Numbers.F64.Plain use greatest, is_finite, least
 use Rattle.core.specs as core
 from Rattle.counting.specs use Among, both, count, pairs
 from Rattle.numeric.specs use item, number
 from Rattle.numeric.specs use zero as nought
-from Rattle.scores.types use ClassificationReport, ClassScores
-from RattleGenerated.Prelude use None, Option, Some
+from Rattle.scores.types use ClassificationReport, ClassScores, chances-Bin, chances-Goal
+from Rattle.scores.types.chances-Goal use Accuracy, BalancedAccuracy, F1
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
 from Rattle.tables.specs use finite_fault, or_next
 from Rattle.tables.types use Error
 from Rattle.tables.types.Error use Empty, InvalidLabel, InvalidParameter, LengthMismatch
@@ -98,10 +99,13 @@ Averaged it =
       × (number it.macro_f1 ≡ average (λ row. row.f1) it.classes)
 
 -- Every label is `high` or one lower label, and both occur.
-abbrev pub Binary : List ℕ → ℕ → Type 0
-Binary values high =
-    (low : ℕ) × (low < high) × Among low values × Among high values
+abbrev pub Pair : List ℕ → ℕ → ℕ → Type 0
+Pair values low high =
+    (low < high) × Among low values × Among high values
       × ((i value : ℕ) → get_elem? values i ≡ Some value → (value ≡ low) ⊎ (value ≡ high))
+
+abbrev pub Binary : List ℕ → ℕ → Type 0
+Binary values high = (low : ℕ) × Pair values low high
 
 abbrev pub gaps : List Float → List Float → List Float
 gaps [] _ = []
@@ -290,3 +294,76 @@ determination_fault actual predicted =
         (or_next (finite_fault (gaps actual predicted))
           (cond (eq (peak nought (gaps actual predicted)) nought) None
             (or_next (finite_fault (distances actual)) (finite_fault [ determination actual predicted ])))))
+
+abbrev pub Told : {A : Type 0} → List ℕ → List Float → Result A Error → Type 0
+Told actual values result = elim result [
+  | Err error ↦ LossRefused actual values error
+  | Ok _ ↦ (scored_fault actual values ≡ None) × (chance_fault values ≡ None)
+]
+
+-- Brier score: the squared distances from what happened, added in order.
+abbrev pub strayed : ℕ → Float → List ℕ → List Float → Float
+strayed _ total [] _ = total
+strayed _ total (_ ∷ _) [] = total
+strayed high total (label ∷ rest) (value ∷ more) =
+    let gap = sub binary64 (number value) (cond (eqb label high) (float 1) nought) in
+    strayed high (add binary64 total (mul binary64 gap gap)) rest more
+
+-- A goal's score when so many of the positives and negatives are called positive.
+abbrev pub worth : chances-Goal → ℕ → ℕ → ℕ → ℕ → Float
+worth Accuracy positives negatives hits misses = ratio (hits + (negatives - misses)) (positives + negatives)
+worth BalancedAccuracy positives negatives hits misses =
+    mul binary64 half (add binary64 (ratio hits positives) (ratio (negatives - misses) negatives))
+worth F1 positives negatives hits misses = ratio (hits + hits) (positives + hits + misses)
+
+abbrev pub yes : Row → Bool
+yes row = row.1
+
+abbrev pub no-row : Row → Bool
+no-row row = not row.1
+
+-- Rows of one kind that a cutoff calls positive.
+abbrev pub reaching : (Row → Bool) → Float → Row → Bool
+reaching kind cutoff row = kind row && not (lt row.0 cutoff)
+
+abbrev pub earned : chances-Goal → List Row → Float → Float
+earned goal rows cutoff =
+    worth goal (tally yes rows) (tally no-row rows) (tally (reaching yes cutoff) rows) (tally (reaching no-row cutoff) rows)
+
+-- No other probability does better as the cutoff, and larger ones do worse.
+abbrev pub Beaten : chances-Goal → List Row → Float → Float → Float → Type 0
+Beaten goal rows cutoff score other =
+    (lt score (earned goal rows other) ≡ false) × (lt cutoff other ≡ true → lt (earned goal rows other) score ≡ true)
+
+abbrev pub Best : chances-Goal → List Row → Float → Float → Type 0
+Best goal rows cutoff score =
+    ((i : ℕ) × (row : Row) × (get_elem? rows i ≡ Some row) × (row.0 ≡ cutoff))
+      × (score ≡ earned goal rows cutoff)
+      × ((i : ℕ) (row : Row) → get_elem? rows i ≡ Some row → Beaten goal rows cutoff score row.0)
+
+-- Bin b holds b / bins up to but not including (b + 1) / bins. The last also holds one.
+abbrev pub inside : ℕ → ℕ → Row → Bool
+inside bins b row =
+    not (lt (number row.0) (ratio b bins)) && (eqb (b + 1) bins || lt (number row.0) (ratio (b + 1) bins))
+
+abbrev pub gathered : ℕ → ℕ → Float → List Row → Float
+gathered _ _ total [] = total
+gathered bins b total (row ∷ rest) =
+    gathered bins b (cond (inside bins b row) (add binary64 total (number row.0)) total) rest
+
+abbrev pub IsBin : List Row → ℕ → ℕ → chances-Bin → Type 0
+IsBin rows bins b bin =
+    (bin.rows ≡ tally (inside bins b) rows)
+      × (bin.positives ≡ tally (λ row. inside bins b row && row.1) rows)
+      × (number bin.mean ≡ cond (eqb bin.rows 0) nought (div binary64 (gathered bins b nought rows) (float bin.rows)))
+
+abbrev pub Binned : List Row → ℕ → ℕ → List chances-Bin → Type 0
+Binned rows bins n out =
+    (length out ≡ n) × ((b : ℕ) (bin : _) → get_elem? out b ≡ Some bin → IsBin rows bins b bin)
+
+abbrev pub BinsTold : {A : Type 0} → List ℕ → List Float → ℕ → Result A Error → Type 0
+BinsTold actual values bins result = elim result [
+  | Err error ↦ LossRefused actual values error
+      ⊎ ((scored_fault actual values ≡ None) × (chance_fault values ≡ None) × (bins ≡ 0) × (error ≡ InvalidParameter))
+  | Ok _ ↦ (scored_fault actual values ≡ None) × (chance_fault values ≡ None) × (0 < bins)
+]

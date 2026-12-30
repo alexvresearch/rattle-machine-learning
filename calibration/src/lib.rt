@@ -1,0 +1,265 @@
+//! Turn the scores of a two-class model into probabilities.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod saved;
+
+use joint_models::{MultinomialLogistic, MultinomialLogisticModel};
+use numeric::plain;
+use scores::two_labels;
+use std::num::MaybeNan;
+use std::num::casts::FloatCast;
+use tables::{Error, Matrix};
+
+ghost { use Rattle.counting.specs as counts };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.scores.specs as scored };
+ghost { use Rattle.tables.specs as faults };
+ghost { from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌≤◌ };
+ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use length };
+ghost { from std.Bool use true };
+ghost { from std.Path use ◌≡◌ };
+
+type Float = MaybeNan<f64>;
+
+#[inline(always)]
+fn float(value: f64) -> Float
+    ensures { result ≡ numbers.number value }
+{ MaybeNan::new(value) }
+
+#[inline(always)]
+fn count(value: usize) -> Float
+    ensures { result ≡ scored.float value }
+{ FloatCast::cast(value) }
+
+/// Fits a probability curve to scores that the model didn't train on.
+#[derive(Clone, Debug, Drop)]
+pub struct SigmoidCalibration {
+    max_iter: usize,
+    tolerance: f64,
+}
+
+impl SigmoidCalibration {
+    pub fn new() -> Self
+        ensures { (result.max_iter ≡ 100) × (result.tolerance ≡ specs.usual_tolerance) }
+    { Self { max_iter: 100, tolerance: 1e-8 } }
+
+    /// Stop when both components of the gradient are within tolerance.
+    pub fn with_solver(mut self, max_iter: usize, tolerance: f64) -> Self
+        ensures { (result.max_iter ≡ max_iter) × (result.tolerance ≡ tolerance) }
+    {
+        self.max_iter = max_iter;
+        self.tolerance = tolerance;
+        self
+    }
+
+    /// Fit on held-out scores and their labels. The larger of the two labels
+    /// is positive. Targets sit slightly inside zero and one (Platt 1999), so
+    /// scores that separate the labels still give a finite curve.
+    pub fn fit(&self, actual: &[usize], scores: &[f64]) -> Result<Sigmoid, Error>
+        ensures fitted { (it : _) → result ≡ Ok it → specs.Calibrated self.now actual.now scores.now it }
+        ensures told {
+            elim result [
+              | Err error ↦ specs.Uncalibrated self.now actual.now scores.now error
+              | Ok _ ↦ scored.scored_fault actual.now scores.now ≡ None
+              ]
+        }
+    {
+        let (negative, positive) = two_labels(actual, scores)?;
+        let hits = tally(actual, positive);
+        let high = plain((count(hits) + float(1.0)) / (count(hits) + float(2.0)));
+        let low = plain(float(1.0) / (count(actual.len() - hits) + float(2.0)));
+        let (x, sides, shares) = doubled(actual, scores, positive, low, high)?;
+        let model = MultinomialLogistic::new(0.0).with_solver(self.max_iter, self.tolerance).fit_weighted(&x, &sides, &shares)?;
+        let (intercept, slope) = contrast(&model)?;
+        let training = match (model.iterations(), model.converged()) {
+            (Some(rounds), Some(settled)) => Some((rounds, settled)),
+            _ => None,
+        };
+        Ok(Sigmoid { negative, positive, intercept, slope, cutoff: 0.5, training })
+    }
+}
+
+fn tally(labels: &[usize], label: usize) -> usize
+    ensures { result ≡ counts.count label labels.now }
+    ensures few { result ≤ length labels.now }
+{
+    let mut found = 0usize;
+    let mut i = 0usize;
+    while i < labels.len() {
+        if labels[i] == label { found += 1; }
+        i += 1;
+    }
+    found
+}
+
+/// Each row counts for both labels, by how likely its target makes them.
+fn doubled(actual: &[usize], scores: &[f64], positive: usize, low: f64, high: f64) -> Result<(Matrix, Vec<usize>, Vec<f64>), Error>
+    requires same { length actual.now ≡ length scores.now }
+    requires clean { faults.finite_fault scores.now ≡ None }
+    ensures sure { (error : _) → result ≡ Err error → ⊥ }
+    ensures {
+        (it : _) → result ≡ Ok it
+        → (it.0.height ≡ 2 * length scores.now) × (it.0.width ≡ 1) × (it.0.values ≡ specs.twice scores.now)
+          × (it.1 ≡ specs.sides scores.now)
+          × (specs.numbers_of it.2 ≡ specs.shares (numbers.number low) (numbers.number high) positive actual.now)
+    }
+{
+    let n = scores.len();
+    let mut cells = Vec::with_capacity(n);
+    let mut sides = Vec::with_capacity(n);
+    let mut shares = Vec::with_capacity(n);
+    let mut i = 0usize;
+    while i < n {
+        let target = if actual[i] == positive { high } else { low };
+        cells.push(scores[i]);
+        cells.push(scores[i]);
+        sides.push(0usize);
+        sides.push(1usize);
+        shares.push(plain(float(1.0) - float(target)));
+        shares.push(target);
+        i += 1;
+    }
+    let rows = cells.len();
+    let x = Matrix::new(rows, 1, cells)?;
+    Ok((x, sides, shares))
+}
+
+/// How far the second class's line is from the first's.
+fn contrast(model: &MultinomialLogisticModel) -> Result<(f64, f64), Error>
+    requires one { model.now.width ≡ 1 }
+    ensures {
+        (it : _) → result ≡ Ok it
+        → (numbers.number it.0 ≡ specs.offset model.now) × (numbers.number it.1 ≡ specs.steepness model.now)
+          × (is_finite it.0 ≡ true) × (is_finite it.1 ≡ true)
+    }
+    ensures told {
+        elim result [
+          | Err error ↦ specs.contrast_fault model.now ≡ Some error
+          | Ok _ ↦ specs.contrast_fault model.now ≡ None
+          ]
+    }
+{
+    let intercepts = model.intercepts();
+    let coefficients = model.coefficients();
+    let intercept = plain(float(intercepts[1]) - float(intercepts[0]));
+    let slope = plain(float(coefficients[1]) - float(coefficients[0]));
+    if !intercept.is_finite() || !slope.is_finite() { return Err(Error::NonFinite); }
+    Ok((intercept, slope))
+}
+
+/// `1 / (1 + exp(-(intercept + slope * score)))`, and the cutoff for labels.
+#[derive(Clone, Debug, Drop)]
+pub struct Sigmoid {
+    negative: usize,
+    positive: usize,
+    intercept: f64,
+    slope: f64,
+    cutoff: f64,
+    training: Option<(usize, bool)>,
+    ghost apart: { negative < positive },
+    ghost level: { is_finite intercept ≡ true },
+    ghost steady: { is_finite slope ≡ true },
+    ghost inside: { specs.chance cutoff ≡ true },
+}
+
+fn chance(value: f64) -> bool
+    ensures { result ≡ specs.chance value }
+{ value >= 0.0 && value <= 1.0 }
+
+impl Sigmoid {
+    /// The negative label must be the smaller, both numbers must be finite,
+    /// and the cutoff must be between zero and one.
+    pub fn from_parts(negative: usize, positive: usize, intercept: f64, slope: f64, cutoff: f64) -> Result<Self, Error>
+        ensures kept {
+            (it : _) → result ≡ Ok it
+            → (it.negative ≡ negative) × (it.positive ≡ positive) × (it.intercept ≡ intercept) × (it.slope ≡ slope)
+              × (it.cutoff ≡ cutoff) × (it.training ≡ None)
+        }
+        ensures told { elim result [ Err error ↦ specs.parts_fault negative positive intercept slope cutoff ≡ Some error | Ok _ ↦ specs.parts_fault negative positive intercept slope cutoff ≡ None ] }
+    {
+        if negative >= positive || !intercept.is_finite() || !slope.is_finite() || !chance(cutoff) {
+            return Err(Error::InvalidModel);
+        }
+        Ok(Self { negative, positive, intercept, slope, cutoff, training: None })
+    }
+
+    /// The same curve with another cutoff between zero and one.
+    pub fn with_cutoff(self, cutoff: f64) -> Result<Self, Error>
+        ensures kept {
+            (it : _) → result ≡ Ok it
+            → (it.negative ≡ self.negative) × (it.positive ≡ self.positive) × (it.intercept ≡ self.intercept)
+              × (it.slope ≡ self.slope) × (it.training ≡ self.training) × (it.cutoff ≡ cutoff)
+        }
+        ensures told { elim result [ Err error ↦ specs.cutoff_fault cutoff ≡ Some error | Ok _ ↦ specs.cutoff_fault cutoff ≡ None ] }
+    {
+        if !chance(cutoff) { return Err(Error::InvalidParameter); }
+        let Self { negative, positive, intercept, slope, training, .. } = self;
+        Ok(Self { negative, positive, intercept, slope, cutoff, training })
+    }
+
+    /// The negative label, then the positive one.
+    pub fn labels(&self) -> (usize, usize)
+        ensures { result ≡ (self.now.negative, self.now.positive) }
+    { (self.negative, self.positive) }
+
+    pub fn intercept(&self) -> f64
+        ensures { result ≡ self.now.intercept }
+    { self.intercept }
+
+    pub fn slope(&self) -> f64
+        ensures { result ≡ self.now.slope }
+    { self.slope }
+
+    pub fn cutoff(&self) -> f64
+        ensures { result ≡ self.now.cutoff }
+    { self.cutoff }
+
+    /// Newton steps, and whether the gradient came within the tolerance.
+    /// Loaded curves have no training history.
+    pub fn training(&self) -> Option<(usize, bool)>
+        ensures { result ≡ self.now.training }
+    { self.training }
+
+    /// The probability of the positive label for each score.
+    pub fn probabilities(&self, scores: &[f64]) -> Result<Vec<f64>, Error>
+        ensures curve { (it : _) → result ≡ Ok it → specs.numbers_of it ≡ specs.curve self.now scores.now }
+        ensures told { elim result [ Err error ↦ faults.finite_fault (specs.heights self.now scores.now) ≡ Some error | Ok _ ↦ faults.finite_fault (specs.heights self.now scores.now) ≡ None ] }
+    {
+        let mut out = Vec::with_capacity(scores.len());
+        let mut i = 0usize;
+        while i < scores.len() {
+            let z = plain(float(self.intercept) + float(self.slope) * float(scores[i]));
+            if !z.is_finite() { return Err(Error::NonFinite); }
+            out.push(plain(sigmoid(z)));
+            i += 1;
+        }
+        Ok(out)
+    }
+
+    /// The positive label where the probability is at least the cutoff.
+    pub fn predict(&self, scores: &[f64]) -> Result<Vec<usize>, Error>
+        ensures labels { (it : _) → result ≡ Ok it → it ≡ specs.decided self.now (specs.curve self.now scores.now) }
+        ensures told { elim result [ Err error ↦ faults.finite_fault (specs.heights self.now scores.now) ≡ Some error | Ok _ ↦ faults.finite_fault (specs.heights self.now scores.now) ≡ None ] }
+    {
+        let chances = self.probabilities(scores)?;
+        let mut out = Vec::with_capacity(chances.len());
+        let mut i = 0usize;
+        while i < chances.len() {
+            out.push(if float(chances[i]) >= float(self.cutoff) { self.positive } else { self.negative });
+            i += 1;
+        }
+        Ok(out)
+    }
+}
+
+fn sigmoid(z: f64) -> Float
+    ensures { result ≡ specs.sigmoid z }
+{
+    let tail = float((-z.abs()).exp());
+    let one = float(1.0);
+    if z < 0.0 { tail / (one + tail) } else { one / (one + tail) }
+}

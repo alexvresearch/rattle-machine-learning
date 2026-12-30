@@ -11,6 +11,7 @@ linear_models counting,numeric,tables,wire,matrices,squares
 joint_models counting,newton_steps,numeric,tables,wire
 reductions numeric,scaling,tables,matrices,spectra
 scores counting,numeric,tables
+calibration counting,joint_models,numeric,scores,tables,wire
 neighbor_models counting,numeric,tables,wire
 cluster_models counting,draws,numeric,tables,wire
 tree_models counting,draws,numeric,tables,wire

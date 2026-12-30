@@ -1,0 +1,46 @@
+//! The byte form of a probability curve.
+
+use crate::Sigmoid;
+use tables::Error;
+use wire::{floats, put_size, Reader, Snapshot};
+
+ghost { from RattleGenerated.Prelude use None, Some, ⊤ };
+ghost { from std.Path use ◌≡◌ };
+
+impl Snapshot for Sigmoid {
+    ghost saves = { λ self bytes. bytes ≡ specs.saved self.negative self.positive self.intercept self.slope self.cutoff };
+    ghost refuses = { λ bytes fault. specs.bytes_fault bytes ≡ fault };
+    // The bytes don't say how the training went.
+    ghost loads = {
+        λ bytes self. (self.training ≡ None)
+          × (specs.read bytes ≡ Some (self.negative, self.positive, self.intercept, self.slope, self.cutoff))
+    };
+    ghost takes = { λ self width. width ≡ 1 };
+    ghost whole = { λ _. ⊤ };
+    ghost like = {
+        λ self loaded. (loaded.negative ≡ self.negative) × (loaded.positive ≡ self.positive)
+          × (loaded.intercept ≡ self.intercept) × (loaded.slope ≡ self.slope) × (loaded.cutoff ≡ self.cutoff)
+    };
+
+    fn input_width(&self) -> usize { 1 }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = vec![b'R', b'S', b'C', b'1'];
+        put_size(&mut bytes, self.negative);
+        put_size(&mut bytes, self.positive);
+        floats(&mut bytes, &[self.intercept, self.slope, self.cutoff]);
+        bytes
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        r.expect(&[b'R', b'S', b'C', b'1'])?;
+        let negative = r.size()?;
+        let positive = r.size()?;
+        let intercept = r.number()?;
+        let slope = r.number()?;
+        let cutoff = r.number()?;
+        if !r.left.is_empty() { return Err(Error::InvalidModel); }
+        Sigmoid::from_parts(negative, positive, intercept, slope, cutoff)
+    }
+}

@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- [Turn scores into probabilities](API.md#probability-calibration) with
+  `SigmoidCalibration`. `best_cutoff` finds the cutoff with the highest
+  accuracy, balanced accuracy or F1. `brier_score` and `reliability` check
+  the probabilities.
+
 - [Fit a linear support vector machine](API.md#linear-support-vector-machine)
   with `LinearSvm`, on dense or sparse rows, with sample and class weights.
 
