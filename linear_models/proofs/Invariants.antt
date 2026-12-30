@@ -3,6 +3,9 @@ mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.linear_models.crate.given {𝓁} as goal
 use Rattle.linear_models.specs as specs
 use Rattle.linear_models.specs.Descent as descent
+use Rattle.linear_models.specs.Counts as grows
+use Rattle.linear_models.specs.Online as online
+from Rattle.tables.types use Matrix
 use Rattle.numeric.specs as numbers
 use Rattle.tables.specs as faults
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
@@ -14,7 +17,7 @@ from RattleGenerated.Prelude use None, Some
 from Rattle.core.specs.Numbers.F64 use abs
 from std.Bool use false, true
 from native.List use drop, get_elem?, get_or, length
-from std.List use ◌++◌
+from std.List use List, ◌++◌
 from std.Logic use ◌⊎◌, ◌≢◌
 from std.Path use ◌≡◌
 
@@ -267,6 +270,81 @@ abbrev pub bayes-impl-Classifier-for-MultinomialNB-fit : goal.bayes-impl-Classif
 bayes-impl-Classifier-for-MultinomialNB-fit = record {
   loop-i = λ now. (now.i ≤ length now.classes) × (length now.models ≡ now.i)
     × specs.Components now.x.now now.y.now now.self.now.alpha now.classes now.models;
+}
+
+abbrev pub counts-rising : goal.counts-rising-given {0}
+counts-rising = record {
+  loop-i = λ now. (1 ≤ now.i) × ((j a b : ℕ) → suc j < now.i → get_elem? now.classes.now j ≡ Some a
+    → get_elem? now.classes.now (suc j) ≡ Some b → a < b);
+}
+
+abbrev pub counts-within : goal.counts-within-given {0}
+counts-within = record {
+  loop-i = λ now. (now.i ≤ length now.support.now) × ((c : ℕ) → c < now.i → get_or now.support.now c 0 ≤ now.rows);
+}
+
+abbrev pub counts-add : goal.counts-add-given {0}
+counts-add = record {
+  loop-j = λ now. record {
+    long : length now.cells.old ≡ length now.args.cells.old;
+    done : (j : ℕ) → j < now.j → numbers.number (get_or now.cells.old j numbers.zero)
+      ≡ grows.plus (numbers.number (get_or now.args.cells.old j numbers.zero)) (get_or now.row.now j numbers.zero);
+    still : (j : ℕ) → now.j ≤ j → get_or now.cells.old j numbers.zero ≡ get_or now.args.cells.old j numbers.zero;
+  };
+}
+
+abbrev pub counts-joined : goal.counts-joined-given {0}
+counts-joined = record {
+  loop-i = λ now. (now.i ≤ length now.old.now) × (length now.out ≡ now.i)
+    × ((c : ℕ) → c < now.i → get_or now.out c 0 ≡ get_or now.old.now c 0 + get_or now.more.now c 0);
+}
+
+abbrev pub counts-grown : goal.counts-grown-given {0}
+counts-grown = record {
+  loop-i = λ now. (now.i ≤ length now.places.now) × (length now.out ≡ length now.cells.now)
+    × grows.Grown now.cells.now now.x.now now.places.now now.count now.i now.out;
+}
+
+abbrev pub counts-totals : goal.counts-totals-given {0}
+counts-totals = record {
+  loop-j = λ now. (now.j ≤ length now.cells.now) × (length now.bins ≡ now.j)
+    × ((x : Matrix) (y : List ℕ) (label : ℕ) (alpha : _) → grows.Counted x y label alpha now.cells.now
+        → (now.bins ≡ specs.bins x y label alpha now.j) × (now.mass ≡ specs.mass x y label alpha now.j));
+}
+
+abbrev pub counts-impl-MultinomialNBCounts-model : goal.counts-impl-MultinomialNBCounts-model-given {0}
+counts-impl-MultinomialNBCounts-model = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.self.now.classes;
+    long : length now.models ≡ now.i;
+    seen : (c : ℕ) → c < now.i → 0 < get_or now.self.now.support c 0;
+    fitted : (x : Matrix) (y : List ℕ) → grows.Holds now.self.now x y → specs.Components x y now.self.now.alpha now.self.now.classes now.models;
+  };
+}
+
+abbrev pub online-shift : goal.online-shift-given {0}
+online-shift = record {
+  loop-j = λ now. record {
+    long : length now.weights.old ≡ length now.args.weights.old;
+    inside : now.j ≤ length now.row.now;
+    done : (j : ℕ) → j < now.j → numbers.number (get_or now.weights.old j numbers.zero)
+      ≡ online.shift now.keep now.pull (numbers.number (get_or now.args.weights.old j numbers.zero)) (get_or now.row.now j numbers.zero);
+    still : (j : ℕ) → now.j ≤ j → get_or now.weights.old j numbers.zero ≡ get_or now.args.weights.old j numbers.zero;
+  };
+}
+
+abbrev pub online-impl-Walker-walked : goal.online-impl-Walker-walked-given {0}
+online-impl-Walker-walked = record {
+  loop-i = λ now. (now.i ≤ length now.targets.now) × (length now.line.weights ≡ length now.self.now.line.weights)
+    × (online.state now.line ≡ online.walk now.logistic now.self.now.sgd.rate now.self.now.sgd.alpha now.self.now.sgd.fading
+        now.x.now now.targets.now now.self.now.steps (online.state now.self.now.line) now.i);
+}
+
+abbrev pub online-sides : goal.online-sides-given {0}
+online-sides = record {
+  loop-i = λ now. (now.i ≤ length now.y.now) × (length now.out ≡ now.i)
+    × ((i label : ℕ) → i < now.i → get_elem? now.y.now i ≡ Some label →
+        ((label ≡ get_or now.classes.now 0 0) ⊎ (label ≡ get_or now.classes.now 1 0)) × (get_elem? now.out i ≡ Some (online.side now.classes.now label)));
 }
 
 abbrev pub gaussian-variance : goal.gaussian-variance-given {0}

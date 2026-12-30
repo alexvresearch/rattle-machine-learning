@@ -1,0 +1,577 @@
+-- A state that has counted some rows gives the model that a fit gives for them.
+from RattleGenerated.Prelude use ThisTarget
+mod Batches {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.linear_models.crate.needs {𝓁} as goal
+use Rattle.linear_models.specs as specs
+use Rattle.linear_models.specs.Counts as grows
+from Rattle.linear_models.crate.proofs.Growing use
+    at-either, by-places, count-both, count-few, counted-among, feature-late, finite-both, nonnegative-both, rising-all
+use Rattle.counting.specs as counting
+use Rattle.numeric.specs as numbers
+from Rattle.numeric.specs.Blocks use block-inside, block-outside, room, rows-apart
+from Rattle.numeric.specs.Rows use place-or
+use Rattle.tables.specs as faults
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use InvalidModel, NonFinite
+from Rattle.linear_models.types use LogisticModel
+from Rattle.linear_models.types use counts-MultinomialNBCounts as Counts
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from RattleIeee.Arithmetic use add
+from RattleIeee.Float use Float, binary64
+from native.Bool use eqb
+from native.List use
+    drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-drop, get_or-replicate, get_or-set-ne, get_or-set_same, get_or-take, length,
+    length-append, length-drop, length-set, length-take_of_le, replicate, set, take
+from native.Nat use mul-le-mul_right
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub ruleset default_tactic = (auto, length-append, length-drop, length-set)
+
+read : {A : Type 0} (list : List A) (i : ℕ) (x default : A) → get_elem? list i ≡ Some x → get_or list i default ≡ x
+read list i x default at = let same = get_elem?-eq-get_or list default (at_bound list i at) in grind only (same, at)
+
+nones : (size j : ℕ) → ◌≡◌ {A = ℕ} (get_or (replicate size 0) j 0) 0
+unfolding replicate
+nones zero j = refl
+nones (suc size) zero = refl
+nones (suc size) (suc j) = nones size j
+
+evens : (size j : ℕ) (value : Float) → j < size → get_or (replicate size value) j numbers.zero ≡ value
+unfolding replicate
+evens zero j value less = absurd (omega only less)
+evens (suc size) zero value less = refl
+evens (suc size) (suc j) value less = evens size j value (omega only less)
+
+inside-cell : (c k j width : ℕ) → c < k → j < width → c * width + j < k * width
+inside-cell c k j width small less = let wide = mul-le-mul_right width small in let step : suc c * width ≡ c * width + width = grind in omega only (wide, step, less)
+
+pub alike-finite : (size : ℕ) (value : Float) → is_finite value ≡ true → faults.finite_fault (replicate size value) ≡ None
+unfolding replicate
+alike-finite zero value fine = refl
+alike-finite (suc size) value fine =
+    ap (λ it. cond it (faults.finite_fault (replicate size value)) (Some NonFinite)) fine ∙ alike-finite size value fine
+
+-- ---- Starting
+
+pub counts-rising-returns-clause-yes_so : goal.counts-rising-returns-clause-yes_so-goal
+counts-rising-returns-clause-yes_so known _ =
+    rising-all known.args.classes.now (λ j a b inside one two.
+      known.loop-i.invariant.1 j a b (omega only (inside, known.loop-i-test.is, known.len.ensures.value)) one two)
+
+pub counts-impl-MultinomialNB-start-invariant_of-result : goal.counts-impl-MultinomialNB-start-invariant_of-result-goal
+counts-impl-MultinomialNB-start-invariant_of-result known =
+    let bins = known.in_ok-bins.field-0 in
+    let kept = known.new-bins.ensures.kept bins known.in_ok-bins.is in
+    let classes : known.to_vec.result ≡ known.args.classes.now = all_equal same-number _ _ known.to_vec.ensures.value in
+    let long = ap length classes in
+    record {
+      smooth = grind only (known.valid.ensures.value, known.if-not-valid.is, known.smoothing.ensures.value);
+      ascending = subst counting.Ascending (sym classes) (known.rising.ensures.yes_so known.if-not-rising.is);
+      many = omega only (long, known.if-len-lt2.is, known.len.ensures.value);
+      paired = omega only (long, known.vec!from_zero.ensures.len, known.vec!len.ensures.value);
+      tall = omega only (long, kept.0, known.len-3.ensures.value);
+      few = λ c. let none = ap (λ it. get_or it c 0) known.vec!from_zero.ensures.elements ∙ nones known.vec!len.result c in omega only none;
+      fine = ap faults.finite_fault
+          (kept.2 ∙ equal_copies (replicate known.in-Some.field-0 known.vec!smoothing.result) known.vec!from_elem.result known.vec!from_elem.ensures.elements)
+        ∙ alike-finite known.in-Some.field-0 known.vec!smoothing.result
+            (grind only (known.valid.ensures.value, known.if-not-valid.is, known.vec!smoothing.ensures.value));
+    }
+
+pub counts-impl-MultinomialNB-start-returns-clause-started : goal.counts-impl-MultinomialNB-start-returns-clause-started-goal
+counts-impl-MultinomialNB-start-returns-clause-started known it is =
+    let bins = known.in_ok-bins.field-0 in
+    let kept = known.new-bins.ensures.kept bins known.in_ok-bins.is in
+    let classes : known.to_vec.result ≡ known.args.classes.now = all_equal same-number _ _ known.to_vec.ensures.value in
+    let width = known.args.features in
+    let alpha = known.args.self.now.alpha in
+    let filled : bins.values ≡ replicate known.in-Some.field-0 alpha =
+      kept.2 ∙ equal_copies (replicate known.in-Some.field-0 known.vec!smoothing.result) known.vec!from_elem.result known.vec!from_elem.ensures.elements
+        ∙ ap (replicate known.in-Some.field-0) known.vec!smoothing.ensures.value in
+    let cells : known.in-Some.field-0 ≡ length known.args.classes.now * width =
+      grind only (known.checked_mul-cells.ensures.value, known.in-Some.is, known.len-2.ensures.value) in
+    let state : Counts = record { alpha = known.smoothing.result; classes = known.to_vec.result; rows = 0;
+        support = known.vec!from_zero.result; bins = bins } in
+    let same : state ≡ it = grind only is in
+    subst (λ (it : Counts). (it.alpha ≡ alpha) × (it.classes ≡ known.args.classes.now) × grows.Holds it (grows.none width) []) same
+      ( known.smoothing.ensures.value, classes
+      , ( sym kept.1, (let none : 0 * width ≡ 0 = omega in none), refl, refl, refl
+        , (λ i v at. absurd (grind only at)), (λ label among. absurd (let at = among.1 in grind only at))
+        , λ c label at.
+            ( ap (λ it. get_or it c 0) known.vec!from_zero.ensures.elements ∙ nones known.vec!len.result c
+            , λ j less. ap (λ it. numbers.number (get_or it (c * width + j) numbers.zero)) filled
+                ∙ ap numbers.number (evens known.in-Some.field-0 (c * width + j) alpha
+                    (let inside = inside-cell c (length known.args.classes.now) j width
+                        (let there = at_bound known.to_vec.result c at in let long = ap length classes in omega only (there, long)) less in
+                     omega only (inside, cells)))
+                ∙ ap numbers.number (sym known.smoothing.ensures.value) ) ) )
+
+-- ---- Adding a batch
+
+pub counts-add-loop-j-preserved : goal.counts-add-loop-j-preserved-goal
+counts-add-loop-j-preserved known =
+    let before = known.loop-j.invariant in
+    let next = known.j.is in
+    let j = known.loop-j.j in
+    let old = known.loop-j.cells in
+    let new = known.plain-cells.result in
+    let held = read old j known.element-cells.value numbers.zero known.element-cells.is in
+    let cell = read known.args.row.now j known.element-row.value numbers.zero known.element-row.is in
+    let start = before.still j omega in
+    record {
+      long = length-set old j new ∙ before.long;
+      done = λ i inside.
+        let cases : (i < j) ⊎ (i ≡ j) = omega only (inside, next) in
+        elim cases [
+          | inl early ↦ ap numbers.number (get_or-set-ne old j i new numbers.zero (λ same. absurd (omega only (same, early)))) ∙ before.done i early
+          | inr here ↦
+              ap (λ it. numbers.number (get_or (set old j new) it numbers.zero)) here
+                ∙ ap numbers.number (get_or-set_same old j new numbers.zero (at_bound old j known.element-cells.is))
+                ∙ known.plain-cells.ensures.value
+                ∙ ap₂ (add binary64) (known.float.ensures.value ∙ ap numbers.number (sym held ∙ start)) (known.float-2.ensures.value ∙ ap numbers.number (sym cell))
+                ∙ ap (λ it. grows.plus (numbers.number (get_or known.args.cells.old it numbers.zero)) (get_or known.args.row.now it numbers.zero)) (sym here)
+          ];
+      still = λ i after. get_or-set-ne old j i new numbers.zero (λ same. absurd (omega only (same, after, next)))
+        ∙ before.still i (omega only (after, next));
+    }
+
+pub counts-joined-overflow_add-old : goal.counts-joined-overflow_add-old-goal
+counts-joined-overflow_add-old known =
+    let i = known.loop-i.i in
+    let one = read known.args.old.now i known.element-old.value 0 known.element-old.is in
+    let two = read known.args.more.now i known.element-more.value 0 known.element-more.is in
+    let fits = known.requires.room i in
+    let words = known.wide_words.address_space in
+    omega only (one, two, fits, words)
+
+pub counts-joined-loop-i-preserved : goal.counts-joined-loop-i-preserved-goal
+counts-joined-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let before = known.loop-i.invariant in
+    let one = read known.args.old.now i known.element-old.value 0 known.element-old.is in
+    let two = read known.args.more.now i known.element-more.value 0 known.element-more.is in
+    let pushed = known.push.ensures.value in
+    let last = known.element-old.value + known.element-more.value in
+    let long = before.1 in
+    ( omega only (at_bound known.args.old.now i known.element-old.is, known.i.is)
+    , ap length pushed ∙ length-append known.loop-i.out [ last ] ∙ ap (◌+ 1) long ∙ sym known.i.is
+    , λ c less.
+        let cases : (c < i) ⊎ (c ≡ i) = omega only (less, known.i.is) in
+        ap (λ it. get_or it c 0) pushed ∙ elim cases [
+          | inl old ↦ front known.loop-i.out last c (omega only (old, long)) ∙ before.2 c old
+          | inr here ↦ back known.loop-i.out last c (omega only (here, long)) ∙ ap₂ (λ a b. a + b) (sym one) (sym two)
+              ∙ ap (λ it. get_or known.args.old.now it 0 + get_or known.args.more.now it 0) (sym here)
+          ] )
+  where
+    front : (list : List ℕ) (last c : ℕ) → c < length list → get_or (list ++ [ last ]) c 0 ≡ get_or list c 0
+    front [] last c less = absurd (omega only less)
+    front (a ∷ rest) last zero less = refl
+    front (a ∷ rest) last (suc c) less = front rest last c (omega only less)
+    back : (list : List ℕ) (last c : ℕ) → c ≡ length list → get_or (list ++ [ last ]) c 0 ≡ last
+    back [] last zero is = refl
+    back [] last (suc c) is = absurd (omega only is)
+    back (a ∷ rest) last zero is = absurd (omega only is)
+    back (a ∷ rest) last (suc c) is = back rest last c (omega only is)
+
+past-end : (list : List ℕ) (c : ℕ) → length list ≤ c → get_or list c 0 ≡ 0
+past-end [] c most = refl
+past-end (a ∷ rest) zero most = absurd (omega only most)
+past-end (a ∷ rest) (suc c) most = past-end rest c (omega only most)
+
+pub counts-joined-returns-clause-sums : goal.counts-joined-returns-clause-sums-goal
+counts-joined-returns-clause-sums known c =
+    let before = known.loop-i.invariant in
+    let end : known.loop-i.i ≡ length known.args.old.now = omega only (known.loop-i-test.is, known.len-2.ensures.value, before.0) in
+    let cases : (c < known.loop-i.i) ⊎ (known.loop-i.i ≤ c) = omega in
+    elim cases [
+      | inl old ↦ before.2 c old
+      | inr after ↦
+          let none = past-end known.loop-i.out c (omega only (before.1, after)) in
+          let one = past-end known.args.old.now c (omega only (end, after)) in
+          let two = past-end known.args.more.now c (let paired = known.requires.paired in omega only (paired, end, after)) in
+          omega only (none, one, two)
+      ]
+
+-- One more row, added to the row of cells at `id`.
+grown-next : (cells : List Float) (x : Matrix) (places : List ℕ) (k n id : ℕ) (old new part row : List Float)
+    → id < k → length old ≡ k * x.width → length part ≡ x.width → get_or places n 0 ≡ id
+    → grows.Grown cells x places k n old
+    → ((j : ℕ) → j < x.width → numbers.number (get_or part j numbers.zero)
+        ≡ grows.plus (numbers.number (get_or (drop (id * x.width) (take (id * x.width + x.width) old)) j numbers.zero)) (get_or row j numbers.zero))
+    → row ≡ numbers.row_of x.width x.values n
+    → new ≡ (take (id * x.width) (take (id * x.width + x.width) old) ++ part) ++ drop (id * x.width + x.width) old
+    → grows.Grown cells x places k (suc n) new
+grown-next cells x places k n id old new part row inside long short is before added row-is made c j c_small j_small =
+    let width = x.width in
+    let fits : id * width + width ≤ length old = room id k width (length old) inside long in
+    let ends : id * width + length part ≡ id * width + width = omega only short in
+    let shown : (i : ℕ) → get_or new i numbers.zero
+        ≡ get_or ((take (id * width) (take (id * width + width) old) ++ part) ++ drop (id * width + width) old) i numbers.zero =
+      λ i. ap (λ it. get_or it i numbers.zero) made in
+    let base = numbers.number (get_or cells (c * width + j) numbers.zero) in
+    let so-far = grows.later base x places c j n in
+    let cell = numbers.item (numbers.row_of width x.values n) j in
+    elim (same_or_not c id) [
+      | inl same ↦
+          let start : id * width ≡ c * width = ap (λ it. it * width) (sym same) in
+          ap (λ it. numbers.number (get_or new (it + j) numbers.zero)) (sym start)
+            ∙ ap numbers.number (shown (id * width + j) ∙ block-inside old part (id * width) (id * width + width) omega fits ends j (omega only (short, j_small)))
+            ∙ added j j_small
+            ∙ ap₂ grows.plus
+                (ap numbers.number (get_or-drop (id * width) (take (id * width + width) old) j numbers.zero
+                    ∙ get_or-take (id * width + width) old (id * width + j) numbers.zero (omega only j_small)
+                    ∙ ap (λ it. get_or old (it + j) numbers.zero) start) ∙ before c j c_small j_small)
+                (ap (λ it. get_or it j numbers.zero) row-is)
+            ∙ sym (ap (λ it. cond it (grows.plus so-far cell) so-far) (let hit : eqb c (get_or places n 0) ≡ true = grind only (is, same) in hit))
+      | inr other ↦
+          ap numbers.number (shown (c * width + j)
+              ∙ block-outside old part (id * width) (id * width + width) omega fits ends (c * width + j) (rows-apart c id width j other j_small))
+            ∙ before c j c_small j_small
+            ∙ sym (ap (λ it. cond it (grows.plus so-far cell) so-far) (let miss : eqb c (get_or places n 0) ≡ false = grind only (is, other) in miss))
+      ]
+
+pub counts-grown-loop-i-init : goal.counts-grown-loop-i-init-goal
+counts-grown-loop-i-init known =
+    let copied : known.to_vec-out.result ≡ known.args.cells.now = all_equal same-number _ _ known.to_vec-out.ensures.value in
+    (omega, ap length copied, λ c j _ _. ap (λ it. numbers.number (get_or it (c * known.args.x.now.width + j) numbers.zero)) copied)
+
+pub counts-grown-loop-i-preserved : goal.counts-grown-loop-i-preserved-goal
+counts-grown-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let id = known.element-places.value in
+    let x = known.args.x.now in
+    let places = known.args.places.now in
+    let width : known.cols-width.result ≡ x.width = known.cols-width.ensures.value in
+    let small : id < known.args.count = known.requires.inside known.loop-i.i id known.element-places.is in
+    let after : known.i.result ≡ suc known.loop-i.i = omega only next in
+    let start : known.start.result ≡ id * x.width = known.start.is ∙ ap (λ it. id * it) width in
+    let end : known.start.result + known.cols-width.result ≡ id * x.width + x.width = omega only (start, width) in
+    let lent = known.index.ensures.value in
+    let old = known.loop-i.out in
+    let cells : length old ≡ known.args.count * x.width = before.1 ∙ known.requires.cells in
+    let part_old : known.index.result.old ≡ drop (id * x.width) (take (id * x.width + x.width) old) =
+      lent.0 ∙ ap (λ it. drop known.start.result (take (known.start.result + known.cols-width.result) it)) known.deref_mut.ensures.before
+        ∙ ap (λ it. drop known.start.result (take it old)) end ∙ ap (λ it. drop it (take (id * x.width + x.width) old)) start in
+    let made : known.borrow-deref_mut.new
+        ≡ (take (id * x.width) (take (id * x.width + x.width) old) ++ known.borrow.new) ++ drop (id * x.width + x.width) old =
+      sym known.deref_mut.ensures.after ∙ lent.1
+        ∙ ap (λ it. (take known.start.result (take (known.start.result + known.cols-width.result) it) ++ known.index.result.new)
+            ++ drop (known.start.result + known.cols-width.result) it) known.deref_mut.ensures.before
+        ∙ ap (λ it. (take known.start.result (take (known.start.result + known.cols-width.result) old) ++ it)
+            ++ drop (known.start.result + known.cols-width.result) old) known.end-value
+        ∙ ap (λ it. (take known.start.result (take it old) ++ known.borrow.new) ++ drop it old) end
+        ∙ ap (λ it. (take it (take (id * x.width + x.width) old) ++ known.borrow.new) ++ drop (id * x.width + x.width) old) start in
+    let part_long : length known.borrow.new ≡ x.width =
+      let fits = room id known.args.count x.width (length old) small cells in
+      let up = length-take_of_le (id * x.width + x.width) old fits in
+      let down = length-drop (id * x.width) (take (id * x.width + x.width) old) in
+      let part = ap length part_old in
+      let same = known.borrow.length in
+      omega only (up, down, part, same) in
+    let row_long : length known.row.result.now ≡ x.width =
+      let below = at_bound places known.loop-i.i known.element-places.is in
+      let paired = known.requires.paired in
+      let up = room known.loop-i.i x.height x.width (length x.values) (omega only (below, paired)) (sym known.ranges.x-invariant.shape) in
+      let down = length-drop (known.loop-i.i * x.width) x.values in
+      ap length known.row.ensures.value ∙ length-take_of_le x.width (drop (known.loop-i.i * x.width) x.values) (omega only (up, down)) in
+    ( omega only (at_bound places known.loop-i.i known.element-places.is, next)
+    , sym (ap length known.deref_mut.ensures.after) ∙ known.deref_mut.range-last_length ∙ ap length known.deref_mut.ensures.before ∙ before.1
+    , subst (λ it. grows.Grown known.args.cells.now x places known.args.count it known.borrow-deref_mut.new) (sym after)
+        (grown-next known.args.cells.now x places known.args.count known.loop-i.i id old known.borrow-deref_mut.new known.borrow.new known.row.result.now
+          small cells part_long (read places known.loop-i.i id 0 known.element-places.is) before.2
+          (λ j less. known.add.ensures.cells j (omega only (less, row_long))
+            ∙ ap (λ it. grows.plus (numbers.number (get_or it j numbers.zero)) (get_or known.row.result.now j numbers.zero)) part_old)
+          known.row.ensures.value made) )
+
+pub counts-impl-MultinomialNBCounts-update-grown-requires-clause-inside :
+    goal.counts-impl-MultinomialNBCounts-update-grown-requires-clause-inside-goal
+counts-impl-MultinomialNBCounts-update-grown-requires-clause-inside known i place at =
+    let decodes = known.places-places.ensures.decodes known.in-Some.field-0 known.in-Some.is in
+    let there : get_elem? known.in-Some.field-0 i ≡ Some place = ap (λ it. get_elem? it i) (sym known.deref-2.ensures.value) ∙ at in
+    let y = known.args.y.now in
+    let some = get_elem?-eq-get_or y 0 (let below = at_bound known.in-Some.field-0 i there in let long = decodes.0 in omega only (below, long)) in
+    let found = decodes.1 i (get_or y i 0) some in
+    let same : found.0 ≡ place = let is = found.1 in grind only (is, there) in
+    let inside = at_bound known.deref.result.now found.0 found.2 in
+    let long = ap length known.deref.ensures.value in
+    omega only (same, inside, long, known.len-3.ensures.value)
+
+pub counts-impl-MultinomialNBCounts-update-returns-clause-counted : goal.counts-impl-MultinomialNBCounts-update-returns-clause-counted-goal
+counts-impl-MultinomialNBCounts-update-returns-clause-counted known _ before labels held =
+    let self = known.args.self.old in
+    let x = known.args.x.now in
+    let y = known.args.y.now in
+    let bins = known.in_ok-bins.field-0 in
+    let kept = known.new-bins.ensures.kept bins known.in_ok-bins.is in
+    let places = known.in-Some.field-0 in
+    let decodes : counting.Decodes self.classes places y =
+      subst (λ it. counting.Decodes it places y) known.deref.ensures.value (known.places-places.ensures.decodes places known.in-Some.is) in
+    let tall : x.height ≡ length y = known.check_fit.ensures.same known.in_ok-check_fit.is ∙ known.len.ensures.value in
+    let wide : x.width ≡ before.width = known.check_width.ensures.same known.in_ok-check_width.is ∙ known.cols.ensures.value ∙ sym held.0 in
+    let fine : faults.finite_fault x.values ≡ None = grind only (known.check_fit.ensures.told, known.in_ok-check_fit.is) in
+    let counts : specs.Nonnegative x.values = subst specs.Nonnegative known.data.ensures.value
+        (known.check_counts.ensures.checked known.in_ok-check_counts.field-0 known.in_ok-check_counts.is) in
+    let rows : known.in-Some-checked_add.field-0 ≡ self.rows + length y =
+      grind only (known.checked_add-rows.ensures.value, known.in-Some-checked_add.is, known.len-2.ensures.value) in
+    let both = length-append before.values x.values in
+    let more = length-append labels y in
+    let split : (before.height + x.height) * before.width ≡ before.height * before.width + x.height * before.width = grind in
+    let mine : x.height * before.width ≡ length x.values = ap (λ it. x.height * it) (sym wide) ∙ known.ranges.x-invariant.shape in
+    let columns : bins.width ≡ self.bins.width = kept.1 ∙ known.cols-2.ensures.value in
+    let grown = known.grown.ensures.grown in
+    let taken : known.deref-2.result.now ≡ places = known.deref-2.ensures.value in
+    let one : (c label : ℕ) → get_elem? self.classes c ≡ Some label
+        → (get_or known.joined-support.result c 0 ≡ counting.count label (labels ++ y))
+          × ((j : ℕ) → j < before.width → numbers.number (get_or bins.values (c * before.width + j) numbers.zero)
+              ≡ specs.feature (grows.under before x) (labels ++ y) label j self.alpha (before.height + x.height)) =
+      λ c label at.
+        let old = held.7 c label at in
+        let inside : c < known.len-3.result = let there = at_bound self.classes c at in omega only (there, known.len-3.ensures.value) in
+        ( known.joined-support.ensures.sums c
+            ∙ ap₂ (λ a b. a + b)
+                (ap (λ it. get_or it c 0) known.deref-3.ensures.value ∙ old.0)
+                (ap (λ it. get_or it c 0) known.deref-5.ensures.value
+                  ∙ known.tally.ensures.counted c label (ap (λ it. get_elem? it c) known.deref-4.ensures.value ∙ at))
+            ∙ sym (count-both label labels y)
+        , λ j less.
+            ap (λ it. numbers.number (get_or it (c * before.width + j) numbers.zero)) kept.2
+              ∙ ap (λ w. numbers.number (get_or known.grown.result (c * w + j) numbers.zero)) (sym wide)
+              ∙ grown c j inside (omega only (less, wide))
+              ∙ ap₂ (λ base marks. grows.later base x marks c j x.height)
+                  (ap₂ (λ list w. numbers.number (get_or list (c * w + j) numbers.zero)) known.data-2.ensures.value wide ∙ old.1 j less) taken
+              ∙ by-places (specs.feature before labels label j self.alpha before.height) x self.classes places y c label j
+                  known.ranges.self-invariant.ascending decodes at x.height (omega only tall)
+              ∙ sym (feature-late before x labels y label j self.alpha held.1 held.2 wide x.height) ) in
+    subst (λ (it : Counts). grows.Holds it (grows.under before x) (labels ++ y)) (sym known.end-self)
+      ( held.0 ∙ sym columns
+      , omega only (split, held.1, mine, both)
+      , omega only (held.2, tall, more)
+      , omega only (rows, held.3, more)
+      , finite-both before.values x.values held.4 fine
+      , nonnegative-both before.values x.values held.5 counts
+      , (λ label among. elim (at-either labels y among.0 label among.1) [
+          | inl early ↦ held.6 label (among.0, early)
+          | inr late ↦ let found = decodes.1 late.0 label late.1 in (found.0, found.2)
+          ])
+      , one )
+
+-- ---- The model of what was counted
+
+pub counts-totals-loop-j-preserved : goal.counts-totals-loop-j-preserved-goal
+counts-totals-loop-j-preserved known =
+    let before = known.loop-j.invariant in
+    let j = known.loop-j.j in
+    let cells = known.args.cells.now in
+    let next : known.j.result ≡ suc j = omega only known.j.is in
+    let pushed = known.push.ensures.value in
+    let inside = at_bound cells j known.element-cells.is in
+    ( omega only (inside, next)
+    , ap length pushed ∙ length-append known.loop-j.bins [ known.float.result ] ∙ ap (◌+ 1) before.1 ∙ sym known.j.is
+    , λ x y label alpha counted.
+        let so-far = before.2 x y label alpha counted in
+        let cell : numbers.number known.element-cells.value ≡ specs.feature x y label j alpha x.height =
+          ap numbers.number (sym (read cells j known.element-cells.value numbers.zero known.element-cells.is))
+            ∙ counted.1 j (let long = counted.0 in omega only (inside, long)) in
+        ( pushed ∙ ap₂ (λ list it. list ++ [ it ]) so-far.0 (known.float.ensures.value ∙ cell) ∙ ap (specs.bins x y label alpha) (sym next)
+        , known.mass.is ∙ ap₂ (add binary64) so-far.1 (known.float-2.ensures.value ∙ cell) ∙ ap (specs.mass x y label alpha) (sym next) ) )
+
+pub counts-scorer-returns-clause-refused : goal.counts-scorer-returns-clause-refused-goal
+counts-scorer-returns-clause-refused known error is =
+    elim known.match-from_parts.branch [
+      | inl way ↦ absurd (grind only (way.value-is, is))
+      | inr way ↦
+          ( grind only (way.value-is, is)
+          , λ x y label alpha counted support rows.
+              let sums = known.totals-bins.ensures.sums x y label alpha counted in
+              let weights = known.weights-coefficients.ensures in
+              let top = known.count.ensures.value ∙ ap specs.float support in
+              let bottom = known.count-2.ensures.value ∙ ap specs.float rows in
+              ( known.weights-coefficients.result, known.log_ratio-prior.result
+              , ( weights.long ∙ ap length known.deref.ensures.value ∙ known.totals-bins.ensures.long ∙ counted.0
+                , rw (known.deref.ensures.value, sums.0, sums.1) at weights.exact
+                , rw (top, bottom) at known.log_ratio-prior.ensures.value )
+              , way.in-Err.field-0, grind only (known.from_parts.ensures.told, way.in-Err.is) ) )
+      ]
+
+pub counts-impl-MultinomialNBCounts-model-returns-then-deref-eq0-clause-refused :
+    goal.counts-impl-MultinomialNBCounts-model-returns-then-deref-eq0-clause-refused-goal
+counts-impl-MultinomialNBCounts-model-returns-then-deref-eq0-clause-refused known error is =
+    inl ( (let same = is in grind only same), known.loop-i.i, omega only (known.loop-i-test.is, known.len-2.ensures.value)
+        , ap (λ it. get_or it known.loop-i.i 0) (sym known.deref.ensures.value)
+            ∙ read known.deref.result.now known.loop-i.i known.element-value.value 0 known.element-value.is ∙ known.if-deref-eq0.is )
+
+-- What the state holds for one class is what a fit counts for its label.
+counted-row : (self : Counts) (x : Matrix) (y : List ℕ) (c label : ℕ) (row : List Float) → grows.Holds self x y
+    → get_elem? self.classes c ≡ Some label → c < self.bins.height → self.bins.height * self.bins.width ≡ length self.bins.values
+    → row ≡ take self.bins.width (drop (c * self.bins.width) self.bins.values) → grows.Counted x y label self.alpha row
+counted-row self x y c label row held at inside shape is =
+    let width = self.bins.width in
+    let cells = self.bins.values in
+    let up = room c self.bins.height width (length cells) inside (sym shape) in
+    let down = length-drop (c * width) cells in
+    ( ap length is ∙ length-take_of_le width (drop (c * width) cells) (omega only (up, down)) ∙ sym held.0
+    , λ j less.
+        ap (λ it. numbers.number (get_or it j numbers.zero)) is
+          ∙ ap numbers.number (get_or-take width (drop (c * width) cells) j numbers.zero (let wide = held.0 in omega only (less, wide))
+              ∙ get_or-drop (c * width) cells j numbers.zero)
+          ∙ ap (λ w. numbers.number (get_or cells (c * w + j) numbers.zero)) (sym held.0)
+          ∙ (held.7 c label at).1 j less )
+
+seen-classes : (self : Counts) (x : Matrix) (y : List ℕ) → grows.Holds self x y → counting.Ascending self.classes
+    → ((c : ℕ) → c < length self.classes → 0 < get_or self.support c 0) → specs.Classes self.classes y
+seen-classes self x y held rising seen =
+    ( rising
+    , λ label.
+        ( (λ among. let some = seen among.0 (at_bound self.classes among.0 among.1) in
+            let same = (held.7 among.0 label among.1).0 in counted-among label y (omega only (some, same)))
+        , λ among. held.6 label among ) )
+
+some-rows : (self : Counts) (x : Matrix) (y : List ℕ) → grows.Holds self x y → 1 < length self.classes
+    → ((c : ℕ) → c < length self.classes → 0 < get_or self.support c 0) → 0 < length y
+some-rows self x y held many seen =
+    let label = get_or self.classes 0 0 in
+    let some = seen 0 (omega only many) in
+    let same = (held.7 0 label (get_elem?-eq-get_or self.classes 0 (omega only many))).0 in
+    let few = count-few label y in
+    omega only (some, same, few)
+
+fit-clear : (x : Matrix) (n : ℕ) → x.height ≡ n → 0 < n → faults.finite_fault x.values ≡ None → faults.fit_fault n x ≡ None
+fit-clear x n tall some fine =
+    let one : eqb x.height 0 ≡ false = let apart : x.height ≢ 0 = (λ none. absurd (omega only (none, tall, some))) in grind only apart in
+    let two : eqb x.height n ≡ true = grind only tall in
+    grind only (one, two, fine)
+
+pub counts-impl-MultinomialNBCounts-model-loop-i-preserved : goal.counts-impl-MultinomialNBCounts-model-loop-i-preserved-goal
+counts-impl-MultinomialNBCounts-model-loop-i-preserved known =
+    let self = known.args.self.now in
+    let i = known.loop-i.i in
+    let before = known.loop-i.invariant in
+    let model = known.in_ok-scorer.field-0 in
+    let pushed = known.push.ensures.value in
+    let inside : i < length self.classes = omega only (known.loop-i-test.is, known.len-2.ensures.value) in
+    let label = get_or self.classes i 0 in
+    let at = get_elem?-eq-get_or self.classes 0 inside in
+    let support : known.element-value-2.value ≡ get_or self.support i 0 =
+      sym (read known.deref-2.result.now i known.element-value-2.value 0 known.element-value-2.is) ∙ ap (λ it. get_or it i 0) known.deref-2.ensures.value in
+    let same : known.element-value.value ≡ get_or self.support i 0 =
+      sym (read known.deref.result.now i known.element-value.value 0 known.element-value.is) ∙ ap (λ it. get_or it i 0) known.deref.ensures.value in
+    record {
+      inside = omega only (inside, known.i.is);
+      long = ap length pushed ∙ length-append known.loop-i.models [ model ] ∙ ap (◌+ 1) before.long ∙ sym known.i.is;
+      seen = λ c less.
+        let cases : (c < i) ⊎ (c ≡ i) = omega only (less, known.i.is) in
+        elim cases [
+          | inl old ↦ before.seen c old
+          | inr here ↦ subst (λ it. 0 < get_or self.support it 0) (sym here) (omega only (same, known.if-deref-eq0.is))
+          ];
+      fitted = λ x y held k member there. elim (place-or known.loop-i.models model k member (ap (λ it. get_elem? it k) (sym pushed) ∙ there)) [
+        | inl old ↦ before.fitted x y held k member old
+        | inr new ↦
+            let made = known.scorer.ensures.fitted model known.in_ok-scorer.is x y label self.alpha
+              (counted-row self x y i label known.row.result.now held at (let tall = known.ranges.self-invariant.tall in omega only (inside, tall))
+                known.ranges.self-bins-invariant.shape known.row.ensures.value)
+              (support ∙ (held.7 i label at).0) held.3 in
+            subst (λ it. specs.Component x y (get_or self.classes it 0) self.alpha member) (sym (new.0 ∙ before.long))
+              (subst (λ it. specs.Component x y label self.alpha it) (sym new.1) made)
+        ];
+    }
+
+pub counts-impl-MultinomialNBCounts-model-returns-in_err-scorer-clause-refused :
+    goal.counts-impl-MultinomialNBCounts-model-returns-in_err-scorer-clause-refused-goal
+counts-impl-MultinomialNBCounts-model-returns-in_err-scorer-clause-refused known error is =
+    let self = known.args.self.now in
+    let i = known.loop-i.i in
+    let inside : i < length self.classes = omega only (known.loop-i-test.is, known.len-2.ensures.value) in
+    let label = get_or self.classes i 0 in
+    let at = get_elem?-eq-get_or self.classes 0 inside in
+    let support : known.element-value-2.value ≡ get_or self.support i 0 =
+      sym (read known.deref-2.result.now i known.element-value-2.value 0 known.element-value-2.is) ∙ ap (λ it. get_or it i 0) known.deref-2.ensures.value in
+    let same : known.element-value.value ≡ get_or self.support i 0 =
+      sym (read known.deref.result.now i known.element-value.value 0 known.element-value.is) ∙ ap (λ it. get_or it i 0) known.deref.ensures.value in
+    let bad = known.scorer.ensures.refused known.in_err-scorer.field-0 known.in_err-scorer.is in
+    let equal : known.in_err-scorer.field-0 ≡ error = grind only is in
+    inr (λ x y held.
+      let count = (held.7 i label at).0 in
+      inr (inr (inr (inl
+        ( label, counted-among label y (omega only (same, count, known.if-deref-eq0.is)), sym equal ∙ bad.0
+        , bad.1 x y label self.alpha
+            (counted-row self x y i label known.row.result.now held at (let tall = known.ranges.self-invariant.tall in omega only (inside, tall))
+              known.ranges.self-bins-invariant.shape known.row.ensures.value)
+            (support ∙ count) held.3 )))))
+
+pub counts-impl-MultinomialNBCounts-model-returns-in_err-scorer-2-clause-refused :
+    goal.counts-impl-MultinomialNBCounts-model-returns-in_err-scorer-2-clause-refused-goal
+counts-impl-MultinomialNBCounts-model-returns-in_err-scorer-2-clause-refused known error is =
+    let self = known.args.self.now in
+    let before = known.loop-i.invariant in
+    let end : known.loop-i.i ≡ length self.classes = omega only (known.loop-i-test.is, known.len-2.ensures.value, before.inside) in
+    let classes : known.clone.result ≡ self.classes = all_equal same-number _ _ known.clone.ensures.value in
+    let equal : known.in_err-scorer-2.field-0 ≡ error = grind only is in
+    let checked = known.from_parts-scorer.ensures.checked in
+    let bad : (known.in_err-scorer-2.field-0 ≡ InvalidModel) × (specs.Compatible known.clone.result known.loop-i.models → ⊥) =
+      subst (λ it. elim it as (λ _. Type 0) [
+          | Err error ↦ (error ≡ InvalidModel) × (specs.Compatible known.clone.result known.loop-i.models → ⊥)
+          | Ok _ ↦ specs.Compatible known.clone.result known.loop-i.models
+          ]) known.in_err-scorer-2.is checked in
+    inr (λ x y held. inr (inr (inr (inr
+      ( self.classes, known.loop-i.models
+      , seen-classes self x y held known.ranges.self-invariant.ascending (λ c less. before.seen c (omega only (less, end)))
+      , before.long ∙ end, before.fitted x y held, sym equal ∙ bad.0
+      , λ fine. bad.1 (subst (λ it. specs.Compatible it known.loop-i.models) (sym classes) fine) )))))
+
+pub counts-impl-MultinomialNBCounts-model-returns-clause-fitted : goal.counts-impl-MultinomialNBCounts-model-returns-clause-fitted-goal
+counts-impl-MultinomialNBCounts-model-returns-clause-fitted known it is x y held =
+    let self = known.args.self.now in
+    let before = known.loop-i.invariant in
+    let end : known.loop-i.i ≡ length self.classes = omega only (known.loop-i-test.is, known.len-2.ensures.value, before.inside) in
+    let classes : known.clone.result ≡ self.classes = all_equal same-number _ _ known.clone.ensures.value in
+    let scored = known.in_ok-scorer-2.field-0 in
+    let kept = known.from_parts-scorer.ensures.kept scored known.in_ok-scorer-2.is in
+    let model : known.of.result ≡ it = grind only is in
+    let same : it.scorer ≡ scored = ap (λ it. it.scorer) (sym model) ∙ known.of.ensures.value in
+    let seen : (c : ℕ) → c < length self.classes → 0 < get_or self.support c 0 = λ c less. before.seen c (omega only (less, end)) in
+    let many = known.ranges.self-invariant.many in
+    let some = some-rows self x y held many seen in
+    rw (same, kept.0 ∙ classes, kept.1)
+      ( (fit-clear x (length y) held.2 some held.4, known.ranges.self-invariant.smooth.0, known.ranges.self-invariant.smooth.1, held.5)
+      , seen-classes self x y held known.ranges.self-invariant.ascending seen, many, before.long ∙ end, before.fitted x y held )
+
+-- ---- Saving and loading
+
+pub counts-within-loop-i-preserved : goal.counts-within-loop-i-preserved-goal
+counts-within-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let support = known.args.support.now in
+    let value = read support i known.element-support.value 0 known.element-support.is in
+    ( omega only (at_bound support i known.element-support.is, known.i.is)
+    , λ c less.
+        let cases : (c < i) ⊎ (c ≡ i) = omega only (less, known.i.is) in
+        elim cases [
+          | inl old ↦ known.loop-i.invariant.1 c old
+          | inr here ↦ subst (λ it. get_or support it 0 ≤ known.args.rows) (sym here) (omega only (value, known.if-support-rows.is))
+          ] )
+
+pub counts-within-returns-then-support-rows-clause-not_so : goal.counts-within-returns-then-support-rows-clause-not_so-goal
+counts-within-returns-then-support-rows-clause-not_so known _ all =
+    let i = known.loop-i.i in
+    let value = read known.args.support.now i known.element-support.value 0 known.element-support.is in
+    let few = all i in
+    omega only (value, few, known.if-support-rows.is)
+
+pub counts-within-returns-clause-yes_so : goal.counts-within-returns-clause-yes_so-goal
+counts-within-returns-clause-yes_so known _ c =
+    let support = known.args.support.now in
+    let cases : (c < known.loop-i.i) ⊎ (length support ≤ c) = omega only (known.loop-i-test.is, known.len.ensures.value) in
+    elim cases [
+      | inl inside ↦ known.loop-i.invariant.1 c inside
+      | inr after ↦ let none = past-end support c after in omega only none
+      ]

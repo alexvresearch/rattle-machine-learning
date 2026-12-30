@@ -3,10 +3,12 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
+mod batches;
 mod saved;
 mod seeding;
 mod silhouette;
 
+pub use batches::KMeansBatches;
 pub use silhouette::silhouette_score;
 
 use draws::Draws;
@@ -16,7 +18,7 @@ use std::num::casts::FloatCast;
 use tables::{Error, Matrix};
 
 ghost { use Rattle.numeric.specs as numbers };
-ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌ };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { use Rattle.tables.specs as faults };
 ghost { use Rattle.tables.types as tables_types };
@@ -328,9 +330,23 @@ fn means(x: &Matrix, labels: &[usize], k: usize, cells: usize) -> Vec<f64>
     ensures long { length result ≡ cells }
     ensures means { specs.Means x.now.width x.now.values labels.now k x.now.height result }
 {
+    extend(x, labels, vec![0.0; cells], vec![0usize; k]).0
+}
+
+/// Fold each row into the mean of its cluster. `counts` says how many rows
+/// each mean is over already.
+fn extend(x: &Matrix, labels: &[usize], means: Vec<f64>, counts: Vec<usize>) -> (Vec<f64>, Vec<usize>)
+    requires paired { length labels.now ≡ x.now.height }
+    requires cells { length means ≡ length counts * x.now.width }
+    requires named { specs.Below (length counts) labels.now }
+    requires room { (c : ℕ) → get_or counts c 0 + length labels.now < 2 ^ 64 }
+    ensures long { (length result.0 ≡ length means) × (length result.1 ≡ length counts) }
+    ensures counted { (c : ℕ) → c < length counts → get_or result.1 c 0 ≡ get_or counts c 0 + specs.size labels.now c x.now.height }
+    ensures means { specs.Extended means counts x.now.width x.now.values labels.now (length counts) x.now.height result.0 }
+{
     let width = x.cols();
-    let mut means = vec![0.0; cells];
-    let mut counts = vec![0usize; k];
+    let mut means = means;
+    let mut counts = counts;
     let mut i = 0usize;
     while i < labels.len() {
         let id = labels[i];
@@ -339,7 +355,7 @@ fn means(x: &Matrix, labels: &[usize], k: usize, cells: usize) -> Vec<f64>
         blend(&mut means[start..start + width], x.row(i), count(counts[id]));
         i += 1;
     }
-    means
+    (means, counts)
 }
 
 /// Fold one more row into a mean over `size` rows, this one included.

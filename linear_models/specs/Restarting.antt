@@ -1,0 +1,147 @@
+-- A saved online model is read back as the same model.
+mod Restarting where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.F64 use to_bits
+use Rattle.linear_models.specs.Online as specs
+from Rattle.linear_models.types use online-SgdClassifier as Sides, online-SgdRegressor as Numbers, online-Walker as Walker
+from Rattle.tables.specs.Stored use AllKept, Kept
+use Rattle.wire.specs as wire
+from Rattle.wire.specs.Again use exact-again, number-again, numbers-again, size-again
+from Rattle.wire.specs.Saved use packed-long
+from RattleGenerated.Prelude use None, Some
+from RattleIeee.Float use Float
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+none : (n : ℕ) → 0 < n → eqb n 0 ≡ false
+none zero some = absurd (omega only some)
+none (suc n) some = grind
+
+mark-small : (fading : Bool) → specs.mark fading < 2 ^ 64
+mark-small true = omega
+mark-small false = omega
+
+mark-two : (fading : Bool) → ltb (specs.mark fading) 2 ≡ true
+mark-two true = refl
+mark-two false = refl
+
+mark-back : (fading : Bool) → eqb (specs.mark fading) 1 ≡ fading
+mark-back true = refl
+mark-back false = refl
+
+fits : (width left : ℕ) (fading : Bool) → 0 < width → width * 8 ≡ left → specs.sizes_fit width (specs.mark fading) left ≡ true
+fits width left fading some same =
+    let a : eqb width 0 ≡ false = none width some in
+    let b : eqb (width * 8) left ≡ true = (eqb-eq-true_iff (width * 8) left).1 same in
+    let c = mark-two fading in
+    grind only (a, b, c)
+
+-- The steps of the reader, from the last to the first.
+abbrev done : (steps seed fading : ℕ) → (rate alpha intercept : Float) → List Float × List ℕ → wire.Parsed Walker
+done steps seed fading rate alpha intercept weights =
+    Some (record {
+      sgd = record { rate = rate; alpha = alpha; fading = eqb fading 1; seed = seed };
+      line = record { intercept = intercept; weights = weights.0 };
+      steps = steps;
+    }, weights.1)
+
+abbrev started : (width steps seed fading : ℕ) → (rate alpha : Float) → Float × List ℕ → wire.Parsed Walker
+started width steps seed fading rate alpha intercept =
+    cond (specs.sizes_fit width fading (length intercept.1))
+      (wire.and_then (wire.next_many wire.next_number width intercept.1) (done steps seed fading rate alpha intercept.0)) None
+
+abbrev kept : (width steps seed fading : ℕ) → Float → Float × List ℕ → wire.Parsed Walker
+kept width steps seed fading rate alpha = wire.and_then (wire.next_number alpha.1) (started width steps seed fading rate alpha.0)
+
+abbrev paced : (width steps seed fading : ℕ) → Float × List ℕ → wire.Parsed Walker
+paced width steps seed fading rate = wire.and_then (wire.next_number rate.1) (kept width steps seed fading rate.0)
+
+abbrev faded : (width steps seed : ℕ) → ℕ × List ℕ → wire.Parsed Walker
+faded width steps seed fading = wire.and_then (wire.next_number fading.1) (paced width steps seed fading.0)
+
+abbrev drawn : (width steps : ℕ) → ℕ × List ℕ → wire.Parsed Walker
+drawn width steps seed = wire.and_then (wire.next_size seed.1) (faded width steps seed.0)
+
+abbrev walked : ℕ → ℕ × List ℕ → wire.Parsed Walker
+walked width steps = wire.and_then (wire.next_size steps.1) (drawn width steps.0)
+
+abbrev across : ℕ × List ℕ → wire.Parsed Walker
+across width = wire.and_then (wire.next_size width.1) (walked width.0)
+
+pub walker-again : (it : Walker) → 0 < length it.line.weights → length it.line.weights < 2 ^ 64 → it.steps < 2 ^ 64 → it.sgd.seed < 2 ^ 64
+    → Kept it.sgd.rate → Kept it.sgd.alpha → Kept it.line.intercept → AllKept it.line.weights
+    → specs.next_walker (specs.walker_bytes it) ≡ Some (it, [])
+walker-again it some width-small steps-small seed-small rate alpha intercept weights =
+    let width = length it.line.weights in
+    let steps = it.steps in
+    let seed = it.sgd.seed in
+    let mark = specs.mark it.sgd.fading in
+    let body = wire.packed it.line.weights in
+    let from-intercept = wire.word (to_bits it.line.intercept) ++ body in
+    let from-alpha = wire.word (to_bits it.sgd.alpha) ++ from-intercept in
+    let from-rate = wire.word (to_bits it.sgd.rate) ++ from-alpha in
+    let from-fading = wire.word mark ++ from-rate in
+    let from-seed = wire.word seed ++ from-fading in
+    let from-steps = wire.word steps ++ from-seed in
+    let long : width * 8 ≡ length body = let one = packed-long it.line.weights in omega only one in
+    ap (λ it. wire.and_then it across) (size-again width from-steps width-small)
+      ∙ ap (λ it. wire.and_then it (walked width)) (size-again steps from-seed steps-small)
+      ∙ ap (λ it. wire.and_then it (drawn width steps)) (size-again seed from-fading seed-small)
+      ∙ ap (λ it. wire.and_then it (faded width steps seed)) (size-again mark from-rate (mark-small it.sgd.fading))
+      ∙ ap (λ it. wire.and_then it (paced width steps seed mark)) (number-again it.sgd.rate from-alpha rate)
+      ∙ ap (λ read. wire.and_then read (kept width steps seed mark it.sgd.rate)) (number-again it.sgd.alpha from-intercept alpha)
+      ∙ ap (λ read. wire.and_then read (started width steps seed mark it.sgd.rate it.sgd.alpha)) (number-again it.line.intercept body intercept)
+      ∙ ap (λ fine. cond fine (wire.and_then (wire.next_many wire.next_number width body) (done steps seed mark it.sgd.rate it.sgd.alpha it.line.intercept)) None)
+          (fits width (length body) it.sgd.fading some long)
+      ∙ ap (λ left. wire.and_then (wire.next_many wire.next_number width left) (done steps seed mark it.sgd.rate it.sgd.alpha it.line.intercept))
+          (sym (append-nil body))
+      ∙ ap (λ read. wire.and_then read (done steps seed mark it.sgd.rate it.sgd.alpha it.line.intercept)) (numbers-again it.line.weights [] weights)
+      ∙ ap (λ fading. Some (record {
+            sgd = record { rate = it.sgd.rate; alpha = it.sgd.alpha; fading = fading; seed = seed }; line = it.line; steps = steps;
+          }, [])) (mark-back it.sgd.fading)
+
+abbrev regressed : Walker × List ℕ → wire.Parsed Numbers
+regressed it = Some (record { walker = it.0 }, it.1)
+
+abbrev pub numbers_next : List ℕ → wire.Parsed Numbers
+numbers_next start = wire.and_then (specs.next_walker start) regressed
+
+pub numbers-again-too : (it : Numbers) → specs.next_walker (specs.walker_bytes it.walker) ≡ Some (it.walker, [])
+    → specs.numbers_decoded (specs.numbers_saved it) ≡ Some (it, [])
+numbers-again-too it read =
+    ap (λ it. wire.and_then it numbers_next) (exact-again (82 ∷ 83 ∷ 82 ∷ 49 ∷ []) (specs.walker_bytes it.walker))
+      ∙ ap (λ it. wire.and_then it regressed) read
+
+abbrev paired : (first second : ℕ) → Walker × List ℕ → wire.Parsed Sides
+paired first second it = Some (record { classes = first ∷ second ∷ []; walker = it.0 }, it.1)
+
+abbrev seconded : ℕ → ℕ × List ℕ → wire.Parsed Sides
+seconded first second = wire.and_then (specs.next_walker second.1) (paired first second.0)
+
+abbrev firsted : ℕ × List ℕ → wire.Parsed Sides
+firsted first = wire.and_then (wire.next_size first.1) (seconded first.0)
+
+abbrev named : List ℕ → wire.Parsed Sides
+named start = wire.and_then (wire.next_size start) firsted
+
+two : (list : List ℕ) → length list ≡ 2 → get_or list 0 0 ∷ get_or list 1 0 ∷ [] ≡ list
+two [] long = absurd (omega only long)
+two (a ∷ []) long = absurd (omega only long)
+two (a ∷ b ∷ []) long = refl
+two (a ∷ b ∷ c ∷ rest) long = absurd (omega only long)
+
+pub sides-again : (it : Sides) → length it.classes ≡ 2 → get_or it.classes 0 0 < 2 ^ 64 → get_or it.classes 1 0 < 2 ^ 64
+    → specs.next_walker (specs.walker_bytes it.walker) ≡ Some (it.walker, [])
+    → specs.sides_decoded (specs.sides_saved it) ≡ Some (it, [])
+sides-again it long first-small second-small read =
+    let first = get_or it.classes 0 0 in
+    let second = get_or it.classes 1 0 in
+    let body = specs.walker_bytes it.walker in
+    ap (λ it. wire.and_then it named) (exact-again (82 ∷ 83 ∷ 76 ∷ 49 ∷ []) (wire.word first ++ wire.word second ++ body))
+      ∙ ap (λ it. wire.and_then it firsted) (size-again first (wire.word second ++ body) first-small)
+      ∙ ap (λ it. wire.and_then it (seconded first)) (size-again second body second-small)
+      ∙ ap (λ it. wire.and_then it (paired first second)) read
+      ∙ ap (λ (classes : List ℕ). Some (record { classes = classes; walker = it.walker }, [])) (two it.classes long)

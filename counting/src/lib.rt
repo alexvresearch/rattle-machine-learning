@@ -118,6 +118,24 @@ pub fn encode(values: &[usize]) -> (Vec<usize>, Vec<usize>)
     (classes, ids)
 }
 
+/// The place of each value in `classes`, or none when one isn't there.
+pub fn places(classes: &[usize], values: &[usize]) -> Option<Vec<usize>>
+    requires ascending { specs.Ascending classes.now }
+    ensures decodes { (it : _) → result ≡ Some it → specs.Decodes classes.now it values.now }
+    ensures missing { result ≡ None → (label : ℕ) × specs.Among label values.now × (specs.Among label classes.now → ⊥) }
+{
+    let mut out = Vec::with_capacity(values.len());
+    let mut i = 0usize;
+    while i < values.len() {
+        match classes.binary_search(&values[i]) {
+            Ok(id) => out.push(id),
+            Err(_) => return None,
+        }
+        i += 1;
+    }
+    Some(out)
+}
+
 /// Add one to a cell.
 #[inline]
 fn bump(counts: &mut Vec<Vec<usize>>, row: usize, column: usize)
@@ -169,7 +187,7 @@ pub fn confusion(actual: &[usize], predicted: &[usize]) -> (Vec<usize>, Vec<Vec<
 }
 
 /// How many values each label has. Labels are ascending and cover the values.
-fn tally(labels: &[usize], values: &[usize]) -> Vec<usize>
+pub fn tally(labels: &[usize], values: &[usize]) -> Vec<usize>
     requires ascending { specs.Ascending labels.now }
     requires known { (label : ℕ) → specs.Among label values.now → specs.Among label labels.now }
     ensures long { length result ≡ length labels.now }

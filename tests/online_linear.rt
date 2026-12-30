@@ -1,0 +1,128 @@
+//! Online linear models against scikit-learn 1.8 and against themselves in one pass.
+use learning::linear::{Sgd, SgdClassifier, SgdRegressor};
+use learning::persistence::Snapshot;
+use learning::{ClassifierModel, Error, Matrix, RegressorModel};
+
+const X: [f64; 180] = [-0.802, -1.324, -0.248, 0.42, 1.136, 0.11, -0.553, -0.785, 0.749, 1.635, 0.273, -1.233, -0.958, 1.6, 0.203, -1.732, -0.084, -1.163, -0.629, -0.488, -0.713, 0.553, -0.063, -0.589, 0.41, 0.83, -1.643, -0.257, -0.981, -0.173, -1.289, 0.021, -0.038, -0.304, -1.048, -0.396, -1.091, -1.355, 0.225, -1.109, 1.17, 0.717, -1.998, 0.272, -1.102, 0.033, 0.044, -1.988, -0.233, -0.256, 0.962, -1.181, 0.738, -1.099, -0.331, -0.84, 1.449, 0.568, 2.432, 0.642, 0.845, 0.841, -0.607, -0.07, 1.35, -0.397, 0.189, -0.021, 0.609, -0.365, -0.152, 0.242, 0.103, -0.865, 0.896, -1.298, -1.201, -1.282, 0.967, -0.361, -0.971, -1.136, 0.421, -1.055, -1.272, 0.614, -1.197, -0.322, -0.007, -0.445, -0.054, 1.339, -0.517, -1.259, -1.837, -0.205, -0.352, 0.265, -0.464, -0.479, -0.721, -0.52, 0.16, -0.38, 0.1, 1.901, 0.479, -1.576, 1.734, 0.348, -0.941, 0.907, 0.018, -0.615, -0.634, -0.993, 0.048, 1.069, -0.325, 0.421, 1.876, -1.215, 0.258, -0.306, -1.059, -1.026, -0.015, 0.434, -0.532, 0.054, 0.722, 0.297, 0.869, 0.461, 0.488, 1.827, 0.623, 0.129, 0.71, -0.919, -0.338, 0.793, 0.631, 1.548, 0.01, -1.462, 1.947, 1.093, -1.059, 1.376, 0.032, -1.814, -0.42, -0.509, 1.591, -0.792, -0.254, -0.277, -0.379, -0.914, 0.219, 1.077, 0.624, -0.927, -1.15, 0.119, -0.707, -0.63, -1.68, 1.95, 0.917, -0.974, 0.908, 1.342, -2.39, -0.549, -0.388, 0.648, -0.121, -0.23];
+const Y: [f64; 60] = [2.015, -0.702, 2.031, 1.938, -3.928, -2.042, 0.278, 1.304, -1.163, 2.238, -1.192, 2.181, 1.799, -2.894, -3.367, -0.145, 1.342, -3.231, 2.503, -2.846, -0.072, -2.514, 1.272, 0.578, 3.151, 0.413, 2.454, -2.294, -3.104, -0.01, -2.141, 2.555, -0.504, 1.197, 1.864, 1.791, 2.125, 1.631, 1.76, 3.156, 6.35, 1.827, -0.329, -0.382, 1.307, 2.376, 3.216, 1.411, 4.698, 4.906, 4.05, -3.536, 0.658, -0.68, 2.878, 1.923, -5.189, -1.861, -2.009, 1.732];
+const LABELS: [usize; 60] = [7, 7, 7, 7, 2, 2, 2, 7, 2, 7, 2, 7, 7, 2, 2, 2, 7, 2, 7, 2, 7, 2, 7, 7, 7, 2, 7, 2, 2, 7, 2, 7, 2, 7, 7, 7, 7, 7, 7, 7, 7, 7, 2, 2, 7, 7, 7, 7, 7, 7, 7, 2, 2, 2, 7, 7, 2, 2, 2, 7];
+const LINE_FIXED: [f64; 4] = [0.6964252330009458, 1.483549865428122, -1.9483007214347534, 0.48289680834001664];
+const SIDE_FIXED: [f64; 4] = [0.4811593036632904, 1.144406676831202, -1.1310718896018248, 0.3615707636091159];
+const LINE_FADING: [f64; 4] = [0.40893601352454123, 0.9385293435390417, -1.328626891439091, 0.25537732988997125];
+const SIDE_FADING: [f64; 4] = [0.12343479558285862, 0.25684142280224254, -0.27894826524716604, 0.09039614691563995];
+
+fn table(values: &[f64]) -> Matrix {
+    Matrix::new(values.len() / 3, 3, values.to_vec()).unwrap()
+}
+
+fn close(line: &[f64], intercept: f64, expected: &[f64; 4]) {
+    assert!((intercept - expected[0]).abs() < 1e-13);
+    for j in 0..3 { assert!((line[j] - expected[j + 1]).abs() < 1e-13); }
+}
+
+fn bits(line: &[f64], intercept: f64, steps: usize) -> (Vec<u64>, u64, usize) {
+    (line.iter().map(|v| v.to_bits()).collect(), intercept.to_bits(), steps)
+}
+
+fn line(it: &SgdRegressor) -> (Vec<u64>, u64, usize) { bits(it.coefficients(), it.intercept(), it.steps()) }
+fn side(it: &SgdClassifier) -> (Vec<u64>, u64, usize) { bits(it.coefficients(), it.intercept(), it.steps()) }
+
+fn main() {
+    let x = table(&X);
+    for fading in [false, true] {
+        let sgd = if fading { Sgd::new(0.05, 0.01).fading() } else { Sgd::new(0.05, 0.01) };
+        let mut whole = sgd.regressor(3).unwrap();
+        let mut parts = sgd.regressor(3).unwrap();
+        let mut both = sgd.classifier([2, 7], 3).unwrap();
+        let mut pieces = sgd.classifier([2, 7], 3).unwrap();
+        for pass in 0..3 {
+            whole.update(&x, &Y).unwrap();
+            both.update(&x, &LABELS).unwrap();
+            let size = [1, 7, 23][pass];
+            let mut at = 0;
+            while at < Y.len() {
+                let end = Y.len().min(at + size);
+                let part = table(&X[at * 3..end * 3]);
+                parts.update(&part, &Y[at..end]).unwrap();
+                pieces.update(&part, &LABELS[at..end]).unwrap();
+                at = end;
+            }
+            assert!(line(&whole) == line(&parts));
+            assert!(side(&both) == side(&pieces));
+        }
+        assert_eq!(whole.steps(), 180);
+        close(whole.coefficients(), whole.intercept(), if fading { &LINE_FADING } else { &LINE_FIXED });
+        close(both.coefficients(), both.intercept(), if fading { &SIDE_FADING } else { &SIDE_FIXED });
+        let numbers = whole.model().predict(&x).unwrap();
+        let labels = both.model().predict(&x).unwrap();
+        assert_eq!(numbers.len(), 60);
+        assert!(labels.iter().zip(&LABELS).filter(|(a, b)| a == b).count() > 50);
+
+        // Epochs shuffle. The seed decides the order.
+        let mut one = sgd.clone().with_seed(4).regressor(3).unwrap();
+        let mut same = sgd.clone().with_seed(4).regressor(3).unwrap();
+        let mut other = sgd.clone().with_seed(5).regressor(3).unwrap();
+        for _ in 0..40 {
+            one.epoch(&x, &Y).unwrap();
+            same.epoch(&x, &Y).unwrap();
+            other.epoch(&x, &Y).unwrap();
+        }
+        assert!(line(&one) == line(&same));
+        assert!(line(&one) != line(&other));
+        if !fading { assert!((one.coefficients()[1] + 2.0).abs() < 0.1); }
+
+        // A refused batch changes nothing, not even the draws.
+        let before = line(&one);
+        let mut nan = X.to_vec();
+        nan[170] = f64::NAN;
+        assert_eq!(one.update(&table(&nan), &Y), Err(Error::NonFinite));
+        assert_eq!(one.epoch(&table(&nan), &Y), Err(Error::NonFinite));
+        let mut far = Y.to_vec();
+        far[59] = f64::MAX;
+        assert_eq!(one.update(&table(&[1e300; 180]), &far), Err(Error::NonFinite));
+        assert_eq!(one.epoch(&table(&[1e300; 180]), &far), Err(Error::NonFinite));
+        far[59] = f64::INFINITY;
+        assert_eq!(one.update(&x, &far), Err(Error::NonFinite));
+        assert_eq!(one.update(&x, &Y[1..]), Err(Error::LengthMismatch));
+        assert_eq!(one.update(&Matrix::new(0, 3, vec![]).unwrap(), &[]), Err(Error::Empty));
+        assert_eq!(one.update(&Matrix::new(1, 2, vec![1., 2.]).unwrap(), &[1.]), Err(Error::FeatureMismatch));
+        assert!(line(&one) == before);
+        // A saved state carries on with the same draws and step sizes.
+        let bytes = one.to_bytes();
+        let mut loaded = SgdRegressor::from_bytes(&bytes).unwrap();
+        assert!(loaded.to_bytes() == bytes);
+        for end in 0..bytes.len() { assert_eq!(SgdRegressor::from_bytes(&bytes[..end]).map(|_| ()), Err(Error::InvalidModel)); }
+        for value in [2u8, 255] {
+            let mut wrong = bytes.clone();
+            wrong[28] = value;
+            assert_eq!(SgdRegressor::from_bytes(&wrong).map(|_| ()), Err(Error::InvalidModel));
+        }
+        one.epoch(&x, &Y).unwrap();
+        same.epoch(&x, &Y).unwrap();
+        loaded.epoch(&x, &Y).unwrap();
+        assert!(line(&one) == line(&same));
+        assert!(line(&one) == line(&loaded));
+        let bytes = both.to_bytes();
+        let mut again = SgdClassifier::from_bytes(&bytes).unwrap();
+        for end in 0..bytes.len() { assert_eq!(SgdClassifier::from_bytes(&bytes[..end]).map(|_| ()), Err(Error::InvalidModel)); }
+        assert_eq!(SgdClassifier::from_bytes(&loaded.to_bytes()).map(|_| ()), Err(Error::InvalidModel));
+        both.epoch(&x, &LABELS).unwrap();
+        again.epoch(&x, &LABELS).unwrap();
+        assert!(side(&both) == side(&again) && again.classes() == [2, 7]);
+        assert_eq!(both.update(&x, &[2; 60]), Ok(()));
+        let before = side(&both);
+        let mut wrong = LABELS.to_vec();
+        wrong[59] = 3;
+        assert_eq!(both.update(&x, &wrong), Err(Error::InvalidLabel));
+        assert_eq!(both.epoch(&x, &wrong), Err(Error::InvalidLabel));
+        assert!(side(&both) == before);
+    }
+    let bad = |rate: f64, alpha: f64| Sgd::new(rate, alpha).regressor(1).map(|_| ());
+    for (rate, alpha) in [(0., 0.), (-1., 0.), (f64::NAN, 0.), (f64::INFINITY, 0.), (1., -1.), (1., f64::NAN), (2., 0.5)] {
+        assert_eq!(bad(rate, alpha), Err(Error::InvalidParameter));
+    }
+    assert_eq!(bad(2., 0.49), Ok(()));
+    assert_eq!(Sgd::new(0.1, 0.).regressor(0).map(|_| ()), Err(Error::Shape));
+    assert_eq!(Sgd::new(0.1, 0.).classifier([3, 3], 1).map(|_| ()), Err(Error::InvalidLabel));
+    println!("ok online linear models");
+}

@@ -1,0 +1,37 @@
+//! Learn delivery times from each day's orders. The city slows down on day 6.
+use learning::linear::{Sgd, SgdRegressor};
+use learning::persistence::Snapshot;
+use learning::{Matrix, RegressorModel};
+
+/// Distance in kilometers and number of stops, and the minutes it took.
+fn orders(day: usize) -> (Matrix, Vec<f64>) {
+    let pace = if day < 6 { 3. } else { 5. };
+    let mut cells = Vec::new();
+    let mut minutes = Vec::new();
+    for i in 0..60 {
+        let distance = ((i * 7 + day) % 10) as f64;
+        let stops = ((i * 3 + day) % 4) as f64;
+        // Center the columns so that steps of the same size suit both.
+        cells.push((distance - 4.5) / 3.);
+        cells.push(stops - 1.5);
+        minutes.push(10. + pace * distance + 4. * stops);
+    }
+    (Matrix::new(60, 2, cells).unwrap(), minutes)
+}
+
+fn main() {
+    let mut saved = Sgd::new(0.05, 0.).regressor(2).unwrap().to_bytes();
+    let mut errors = Vec::new();
+    for day in 0..12 {
+        // Each day is a new process that starts from yesterday's file.
+        let mut model = SgdRegressor::from_bytes(&saved).unwrap();
+        let (x, minutes) = orders(day);
+        let expected = model.model().predict(&x).unwrap();
+        let error = expected.iter().zip(&minutes).map(|(a, b)| (a - b).abs()).sum::<f64>() / 60.;
+        println!("day {day:2}: off by {error:5.2} minutes before learning");
+        errors.push(error);
+        model.update(&x, &minutes).unwrap();
+        saved = model.to_bytes();
+    }
+    assert!(errors[5] < 0.5 && errors[6] > 4. && errors[11] < 0.5);
+}

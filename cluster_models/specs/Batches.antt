@@ -1,0 +1,76 @@
+-- Centers that move with each batch of rows, and how they're saved.
+mod Batches where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.cluster_models.specs use Extended, assign_fault, homes, size
+from Rattle.cluster_models.types use batches-KMeansBatches as State
+from Rattle.tables.specs use all_finite, finite_fault, fit_fault, new_fault, or_next, width_fault
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use InvalidModel, Shape
+use Rattle.wire.specs as wire
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Float use Float
+from native.Bool use eqb
+from native.List use get_or, length
+from std.Bool use Bool, cond, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- The centers and counts after the rows of x have joined the nearest of the old centers.
+abbrev pub Joined : State → Matrix → List ℕ → State → Type 0
+Joined old x labels new =
+    (labels ≡ homes x.width x.values x.height old.centers.height old.centers.values)
+      × (new.centers.height ≡ old.centers.height) × (new.centers.width ≡ old.centers.width) × (new.rows ≡ old.rows + x.height)
+      × ((c : ℕ) → c < old.centers.height → get_or new.counts c 0 ≡ get_or old.counts c 0 + size labels c x.height)
+      × Extended old.centers.values old.counts x.width x.values labels old.centers.height x.height new.centers.values
+
+abbrev pub table : (height width : ℕ) → List Float → Matrix
+table height width values = record { height = height; width = width; values = values; finite = true }
+
+abbrev pub Refused : State → Matrix → Error → Type 0
+Refused old x error =
+    (fit_fault x.height x ≡ Some error)
+      ⊎ (width_fault old.centers.width x ≡ Some error)
+      ⊎ ((error ≡ Shape) × (2 ^ 64 ≤ old.rows + x.height))
+      ⊎ (assign_fault x.width x.values x.height old.centers.height old.centers.values ≡ Some error)
+      ⊎ ((cells : List Float)
+          × Extended old.centers.values old.counts x.width x.values (homes x.width x.values x.height old.centers.height old.centers.values)
+              old.centers.height x.height cells
+          × (or_next (new_fault old.centers.height x.width cells) (finite_fault cells) ≡ Some error))
+
+abbrev pub query_fault : State → Matrix → Option Error
+query_fault self x =
+    or_next (width_fault self.centers.width x) (assign_fault x.width x.values x.height self.centers.height self.centers.values)
+
+-- ---- The saved state
+
+abbrev pub saved : State → List ℕ
+saved it =
+    82 ∷ 75 ∷ 66 ∷ 49 ∷ wire.word it.centers.height ++ wire.word it.centers.width ++ wire.word it.rows
+      ++ wire.words it.counts ++ wire.packed it.centers.values
+
+abbrev pub sizes_fit : (k width left : ℕ) → Bool
+sizes_fit k width left = not (eqb k 0) && not (eqb width 0) && eqb ((k * width + k) * 8) left
+
+abbrev pub decoded : List ℕ → wire.Parsed State
+decoded bytes =
+    wire.and_then (wire.next_exact (82 ∷ 75 ∷ 66 ∷ 49 ∷ []) bytes) (λ start.
+      wire.and_then (wire.next_size start) (λ k.
+        wire.and_then (wire.next_size k.1) (λ width.
+          wire.and_then (wire.next_size width.1) (λ rows.
+            cond (sizes_fit k.0 width.0 (length rows.1))
+              (wire.and_then (wire.next_many wire.next_size k.0 rows.1) (λ counts.
+                wire.and_then (wire.next_many wire.next_number (k.0 * width.0) counts.1) (λ cells.
+                  Some (record {
+                    centers = record { height = k.0; width = width.0; values = cells.0; finite = all_finite cells.0 };
+                    counts = counts.0; rows = rows.0;
+                  }, cells.1))))
+              None))))
+
+-- No center has more rows than were seen.
+abbrev pub Sensible : State → Type 0
+Sensible it = (c : ℕ) → get_or it.counts c 0 ≤ it.rows
+
+abbrev pub Unreadable : List ℕ → Option Error → Type 0
+Unreadable bytes None = (it : State) × (decoded bytes ≡ Some (it, [])) × Sensible it
+Unreadable bytes (Some error) = (error ≡ InvalidModel) × ((it : State) → decoded bytes ≡ Some (it, []) → Sensible it → ⊥)

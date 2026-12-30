@@ -1,0 +1,29 @@
+//! Learn from each day's support tickets, and stop in between.
+use learning::linear::{MultinomialNB, MultinomialNBCounts};
+use learning::persistence::Snapshot;
+use learning::{ClassifierModel, Error, Matrix};
+
+const BILLING: usize = 12;
+const ACCOUNT: usize = 37;
+
+fn main() {
+    // Columns count occurrences of invoice, refund, password and login.
+    let monday = Matrix::new(2, 4, vec![2., 1., 0., 0.,  0., 0., 2., 1.]).unwrap();
+    let tuesday = Matrix::new(3, 4, vec![1., 2., 0., 0.,  0., 0., 1., 2.,  0., 1., 0., 0.]).unwrap();
+
+    let mut counts = MultinomialNB::new(1.).start(&[BILLING, ACCOUNT], 4).unwrap();
+    counts.update(&monday, &[BILLING, ACCOUNT]).unwrap();
+    // Keep these bytes in a file overnight.
+    let saved = counts.to_bytes();
+
+    let mut counts = MultinomialNBCounts::from_bytes(&saved).unwrap();
+    // One wrong label refuses the whole batch, and nothing is counted.
+    assert_eq!(counts.update(&tuesday, &[BILLING, ACCOUNT, 99]), Err(Error::InvalidLabel));
+    assert_eq!(counts.rows(), 2);
+    counts.update(&tuesday, &[BILLING, ACCOUNT, BILLING]).unwrap();
+
+    let new = Matrix::new(2, 4, vec![0., 1., 2., 1.,  1., 1., 0., 0.]).unwrap();
+    let queues = counts.model().unwrap().predict(&new).unwrap();
+    assert_eq!(queues, vec![ACCOUNT, BILLING]);
+    println!("{} tickets in {} bytes, new ones go to queues {queues:?}", counts.rows(), saved.len());
+}

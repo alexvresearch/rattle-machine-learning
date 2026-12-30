@@ -1,0 +1,143 @@
+-- Counting a second table after a first is counting both at once.
+mod Growing where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+use Rattle.counting.specs as counting
+from Rattle.linear_models.specs use Nonnegative, feature, observed
+from Rattle.linear_models.specs.Counts use later, under
+from Rattle.numeric.specs use item, row_of
+from Rattle.numeric.specs.Rows use get-early, row-early
+from Rattle.tables.specs use finite_fault
+from Rattle.tables.types use Matrix
+from Rattle.tables.types.Error use NonFinite
+from RattleGenerated.Prelude use None, Some
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-append_right, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+drop-past : {A : Type 0} (first next : List A) (n : ℕ) → drop (length first + n) (first ++ next) ≡ drop n next
+drop-past [] next n = ap (λ k. drop k next) (let it : 0 + n ≡ n = omega in it)
+drop-past (one ∷ first) next n =
+    ap (λ k. drop k (one ∷ first ++ next)) (let it : suc (length first) + n ≡ suc (length first + n) = omega in it) ∙ drop-past first next n
+
+pub row-late : (width count i : ℕ) (first next : List Float) → length first ≡ count * width
+    → row_of width (first ++ next) (count + i) ≡ row_of width next i
+row-late width count i first next long =
+    let split : (count + i) * width ≡ count * width + i * width = grind in
+    ap (λ k. take width (drop k (first ++ next))) (let it : (count + i) * width ≡ length first + i * width = omega only (split, long) in it)
+      ∙ ap (take width) (drop-past first next (i * width))
+
+label-late : (first next : List ℕ) (count i : ℕ) → count ≡ length first → get_or (first ++ next) (count + i) 0 ≡ get_or next i 0
+label-late first next count i long =
+    get_or-append_right first next 0 (count + i) (omega only long)
+      ∙ ap (λ k. get_or next k 0) (let it : count + i - length first ≡ i = omega only long in it)
+
+mod _ (first next : Matrix) (labels more : List ℕ) (label j : ℕ) (alpha : Float)
+    (shape : first.height * first.width ≡ length first.values) (paired : first.height ≡ length labels)
+    (wide : next.width ≡ first.width) where
+  feature-early : (i : ℕ) → i ≤ first.height → feature (under first next) (labels ++ more) label j alpha i ≡ feature first labels label j alpha i
+  feature-early zero most = refl
+  feature-early (suc i) most =
+      ap₂ (λ total actual. observed total label actual (item (row_of first.width (first.values ++ next.values) i) j))
+          (feature-early i (omega only most)) (get-early labels more i 0 (omega only (most, paired)))
+        ∙ ap (λ row. observed (feature first labels label j alpha i) label (get_or labels i 0) (item row j))
+            (row-early first.width first.height i first.values next.values (sym shape) (omega only most))
+
+  pub feature-late : (i : ℕ) → feature (under first next) (labels ++ more) label j alpha (first.height + i)
+      ≡ later (feature first labels label j alpha first.height) next more label j i
+  feature-late zero = ap (feature (under first next) (labels ++ more) label j alpha) (let it : first.height + 0 ≡ first.height = omega in it)
+      ∙ feature-early first.height omega
+  feature-late (suc i) =
+      ap (feature (under first next) (labels ++ more) label j alpha) (let it : first.height + suc i ≡ suc (first.height + i) = omega in it)
+        ∙ ap₂ (λ total actual. observed total label actual (item (row_of first.width (first.values ++ next.values) (first.height + i)) j))
+            (feature-late i) (label-late labels more first.height i paired)
+        ∙ ap (λ row. observed (later (feature first labels label j alpha first.height) next more label j i) label (get_or more i 0) (item row j))
+            (row-late first.width first.height i first.values next.values (sym shape) ∙ ap (λ w. row_of w next.values i) (sym wide))
+
+-- A label's place among ascending classes stands for the label.
+pub by-places : (base : Float) (x : Matrix) (classes places y : List ℕ) (c label j : ℕ) → counting.Ascending classes
+    → counting.Decodes classes places y → get_elem? classes c ≡ Some label
+    → (n : ℕ) → n ≤ length y → later base x places c j n ≡ later base x y label j n
+by-places base x classes places y c label j rising decodes at zero most = refl
+by-places base x classes places y c label j rising decodes at (suc n) most =
+    let value = get_or y n 0 in
+    let there = decodes.1 n value (get_elem?-eq-get_or y 0 (omega only most)) in
+    let id = there.0 in
+    let held : get_or places n 0 ≡ id =
+      let same = get_elem?-eq-get_or places 0 (at_bound places n there.1) in let is = there.1 in grind only (same, is) in
+    let test : eqb c (get_or places n 0) ≡ eqb label value =
+      ap (eqb c) held ∙
+        (let cases : (c < id) ⊎ ((c ≡ id) ⊎ (id < c)) = omega in
+         elim cases [
+           | inl before ↦ let up = rising c id label value before at there.2 in grind only (before, up)
+           | inr rest ↦ elim rest [
+               | inl same ↦ let equal : label ≡ value = let is = there.2 in grind only (same, is, at) in grind only (same, equal)
+               | inr after ↦ let up = rising id c value label after there.2 at in grind only (after, up)
+               ]
+           ]) in
+    ap₂ (λ total hit. cond hit (observed total 0 0 (item (row_of x.width x.values n) j)) total)
+      (by-places base x classes places y c label j rising decodes at n (omega only most)) test
+
+pub count-both : (label : ℕ) (first next : List ℕ) → counting.count label (first ++ next) ≡ counting.count label first + counting.count label next
+count-both label [] next = omega
+count-both label (a ∷ rest) next = let later_ = count-both label rest next in omega only later_
+
+pub at-either : {A : Type 0} (first next : List A) (i : ℕ) (value : A) → get_elem? (first ++ next) i ≡ Some value
+    → (get_elem? first i ≡ Some value) ⊎ ((k : ℕ) × (get_elem? next k ≡ Some value))
+at-either [] next i value at = inr (i, at)
+at-either (a ∷ rest) next zero value at = inl at
+at-either (a ∷ rest) next (suc i) value at = at-either rest next i value at
+
+pub nonnegative-both : (first next : List Float) → Nonnegative first → Nonnegative next → Nonnegative (first ++ next)
+nonnegative-both first next one two i v at = elim (at-either first next i v at) [
+    | inl early ↦ one i v early
+    | inr late ↦ two late.0 v late.1
+    ]
+
+pub finite-both : (first next : List Float) → finite_fault first ≡ None → finite_fault next ≡ None → finite_fault (first ++ next) ≡ None
+finite-both [] next fine more = more
+finite-both (x ∷ rest) next fine more = by-case (λ early. finite-both rest next early more) (is_finite x) refl
+  where
+    by-case : (finite_fault rest ≡ None → finite_fault (rest ++ next) ≡ None) → (it : Bool) → is_finite x ≡ it → finite_fault (x ∷ rest ++ next) ≡ None
+    by-case both true is = ap (λ it. cond it (finite_fault (rest ++ next)) (Some NonFinite)) is
+      ∙ both (sym (ap (λ it. cond it (finite_fault rest) (Some NonFinite)) is) ∙ fine)
+    by-case both false is = absurd (grind only (is, fine))
+
+pub counted-among : (label : ℕ) (y : List ℕ) → 0 < counting.count label y → counting.Among label y
+counted-among label [] some = absurd (omega only some)
+counted-among label (a ∷ rest) some = by-case (counted-among label rest) (eqb a label) refl
+  where
+    by-case : (0 < counting.count label rest → counting.Among label rest) → (it : Bool) → eqb a label ≡ it → counting.Among label (a ∷ rest)
+    by-case more true is = (0, ap (λ it. Some it) (let same : a ≡ label = grind only is in same))
+    by-case more false is =
+      let none : ◌≡◌ {A = ℕ} (cond (eqb a label) 1 0) 0 = ap (λ it. cond it 1 0) is in
+      let found = more (omega only (some, none)) in (suc found.0, found.1)
+
+pub count-few : (label : ℕ) (y : List ℕ) → counting.count label y ≤ length y
+count-few label [] = omega
+count-few label (a ∷ rest) =
+    let before = count-few label rest in let first = at-most-one (eqb a label) in omega only (before, first)
+  where
+    at-most-one : (it : Bool) → cond it 1 0 ≤ 1
+    at-most-one true = omega
+    at-most-one false = omega
+
+-- Labels that rise from each place to the next rise throughout.
+pub rising-all : (list : List ℕ) → ((j a b : ℕ) → suc j < length list → get_elem? list j ≡ Some a → get_elem? list (suc j) ≡ Some b → a < b)
+    → counting.Ascending list
+rising-all list steps i zero x y before first second = absurd (omega only before)
+rising-all list steps i (suc j) x y before first second =
+    let inside = at_bound list (suc j) second in
+    let at = get_elem?-eq-get_or list 0 (let it : j < length list = omega only inside in it) in
+    let last = steps j (get_or list j 0) y inside at second in
+    let cases : (i < j) ⊎ (i ≡ j) = omega only before in
+    elim cases [
+      | inl early ↦ let up = rising-all list steps i j x (get_or list j 0) early first at in omega only (up, last)
+      | inr same ↦ let equal : x ≡ get_or list j 0 = grind only (same, first, at) in omega only (equal, last)
+      ]

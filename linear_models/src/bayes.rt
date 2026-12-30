@@ -10,7 +10,9 @@ ghost { from Rattle.tables.types use InvalidParameter, FeatureMismatch, NonFinit
 ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use get_elem?, length };
-ghost { from std.Bool use true, false };
+ghost { from std.Bool use true, false, not, ◌&&◌ };
+ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
+ghost { from RattleIeee.Compare use le };
 ghost { from std.Logic use ◌⊎◌ };
 ghost { from std.Path use ◌≡◌ };
 
@@ -24,6 +26,15 @@ impl MultinomialNB {
     pub fn new(alpha: f64) -> Self
         ensures { result.alpha ≡ alpha }
     { Self { alpha } }
+
+    pub(crate) fn smoothing(&self) -> f64
+        ensures { result ≡ self.now.alpha }
+    { self.alpha }
+
+    /// Whether alpha is finite and above zero.
+    pub(crate) fn valid(&self) -> bool
+        ensures { result ≡ (is_finite self.now.alpha && not (le self.now.alpha numbers.zero)) }
+    { self.alpha.is_finite() && !(self.alpha <= 0.0) }
 }
 
 /// One linear log score per class. Only the margins are used.
@@ -32,7 +43,7 @@ pub struct MultinomialNBModel {
     scorer: OneVsRestModel,
 }
 
-fn check_counts(values: &[f64]) -> Result<(), Error>
+pub(crate) fn check_counts(values: &[f64]) -> Result<(), Error>
     ensures checked { (it : _) → result ≡ Ok it → specs.Nonnegative values.now }
     ensures refused { (error : _) → result ≡ Err error → (error ≡ InvalidParameter) × (specs.Nonnegative values.now → ⊥) }
 {
@@ -90,7 +101,7 @@ pub(crate) fn log_ratio(top: Float, bottom: Float) -> f64
     plain(float(plain(top).ln()) - float(plain(bottom).ln()))
 }
 
-fn weights(bins: &[Float], mass: Float) -> Vec<f64>
+pub(crate) fn weights(bins: &[Float], mass: Float) -> Vec<f64>
     ensures long { length result ≡ length bins.now }
     ensures exact { specs.LogWeights bins.now mass result }
 {
@@ -141,6 +152,10 @@ impl Classifier for MultinomialNB {
 }
 
 impl MultinomialNBModel {
+    pub(crate) fn of(scorer: OneVsRestModel) -> Self
+        ensures { result.scorer ≡ scorer }
+    { Self { scorer } }
+
     pub fn classes(&self) -> &[usize]
         ensures { result.now ≡ self.now.scorer.classes }
     { self.scorer.classes() }

@@ -1,0 +1,62 @@
+-- Replacing one row of a table leaves every other row as it was.
+mod Blocks where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+use Rattle.numeric.specs as numbers
+from RattleIeee.Float use Float
+from native.Nat use mul-le-mul_right
+from native.List use
+    drop, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-take, length, length-append, length-take_of_le, take
+from std.List use List, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ◌≡◌, ◌∙◌, ap
+
+-- One block of a table is replaced.
+mod _ (table part : List Float) (start end : ℕ) (fits : start ≤ end) (all : end ≤ length table)
+    (long : start + length part ≡ end) where
+  abbrev pub Whole : List Float
+  Whole = (take start (take end table) ++ part) ++ drop end table
+
+  pub first-long : length (take start (take end table)) ≡ start
+  first-long = let up = length-take_of_le end table all in length-take_of_le start (take end table) (omega only (fits, up))
+
+  pub both-long : length (take start (take end table) ++ part) ≡ end
+  both-long = let first = first-long in let sum = length-append (take start (take end table)) part in omega only (first, sum, long)
+
+  pub block-inside : (j : ℕ) → j < length part → get_or Whole (start + j) numbers.zero ≡ get_or part j numbers.zero
+  block-inside j small =
+      let first = first-long in
+      let both = both-long in
+      let shift : start + j - length (take start (take end table)) ≡ j = omega only first in
+      get_or-append (take start (take end table) ++ part) (drop end table) numbers.zero (start + j) (omega only (both, long, small))
+        ∙ get_or-append_right (take start (take end table)) part numbers.zero (start + j) (omega only first)
+        ∙ ap (λ it. get_or part it numbers.zero) shift
+
+  pub block-outside : (i : ℕ) → (i < start) ⊎ (end ≤ i) → get_or Whole i numbers.zero ≡ get_or table i numbers.zero
+  block-outside i where_ =
+      let first = first-long in
+      let both = both-long in
+      elim where_ [
+      | inl before ↦
+          get_or-append (take start (take end table) ++ part) (drop end table) numbers.zero i (omega only (both, before, fits))
+            ∙ get_or-append (take start (take end table)) part numbers.zero i (omega only (first, before))
+            ∙ get_or-take start (take end table) i numbers.zero before
+            ∙ get_or-take end table i numbers.zero (omega only (before, fits))
+      | inr after ↦
+          let rest = i - length (take start (take end table) ++ part) in
+          let shift : end + rest ≡ i = omega only (both, after) in
+          get_or-append_right (take start (take end table) ++ part) (drop end table) numbers.zero i (omega only (both, after))
+            ∙ get_or-drop end table rest numbers.zero
+            ∙ ap (λ it. get_or table it numbers.zero) shift
+      ]
+
+-- Different rows of a table don't overlap.
+pub rows-apart : (c id width j : ℕ) → c ≢ id → j < width → (c * width + j < id * width) ⊎ (id * width + width ≤ c * width + j)
+rows-apart c id width j other small =
+    let cases : (suc c ≤ id) ⊎ (suc id ≤ c) = omega only other in
+    elim cases [
+      | inl before ↦ let wide = mul-le-mul_right width before in inl (grind only (wide, small))
+      | inr after ↦ let wide = mul-le-mul_right width after in inr (grind only wide)
+      ]
+
+pub room : (id k width all : ℕ) → id < k → all ≡ k * width → id * width + width ≤ all
+room id k width all inside cells = let wide = mul-le-mul_right width inside in grind only (wide, cells)

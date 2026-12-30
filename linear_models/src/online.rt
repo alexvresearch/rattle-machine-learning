@@ -1,0 +1,459 @@
+//! Linear models that learn from one row at a time.
+use crate::{Float, LogisticModel, RidgeModel, all_finite, count, float, sigmoid};
+use numeric::{linear, plain};
+use tables::{Error, Matrix};
+use wire::{Reader, Snapshot, floats, put_size};
+
+ghost { use Rattle.linear_models.specs.Online as online };
+ghost { use Rattle.linear_models.specs.Counts as grows };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.counting.specs as counts };
+ghost { use Rattle.tables.specs as faults };
+ghost { use Rattle.tables.types as tables_types };
+ghost { from Rattle.tables.types use InvalidLabel, InvalidModel };
+ghost { from std.Logic use ◌⊎◌ };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some, ⊤ };
+ghost { from native.Bool use eqb };
+ghost { from native.List use get_or, length };
+ghost { from std.Bool use false, true };
+ghost { from std.List use List, [], ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// How to take steps. Each row moves the weights against the slope of its
+/// own loss plus `alpha / 2` times the squared weights.
+#[derive(Clone, Debug, Drop)]
+pub struct Sgd {
+    rate: f64,
+    alpha: f64,
+    fading: bool,
+    seed: u64,
+}
+
+impl Sgd {
+    /// Steps of a fixed size. `alpha` keeps the slopes small, and can be zero.
+    pub fn new(rate: f64, alpha: f64) -> Self
+        ensures { (result.rate ≡ rate) × (result.alpha ≡ alpha) × (result.fading ≡ false) × (result.seed ≡ 0) }
+    { Self { rate, alpha, fading: false, seed: 0 } }
+
+    /// Divide the size of step number `t` by the square root of `t`.
+    pub fn fading(mut self) -> Self
+        ensures { (result.rate ≡ self.rate) × (result.alpha ≡ self.alpha) × (result.fading ≡ true) × (result.seed ≡ self.seed) }
+    {
+        self.fading = true;
+        self
+    }
+
+    /// Set where the order of rows in `epoch` starts.
+    pub fn with_seed(mut self, seed: u64) -> Self
+        ensures { (result.rate ≡ self.rate) × (result.alpha ≡ self.alpha) × (result.fading ≡ self.fading) × (result.seed ≡ seed) }
+    {
+        self.seed = seed;
+        self
+    }
+
+    /// Whether the numbers are finite, the rate is above zero, `alpha` isn't
+    /// below it, and no step shrinks a slope past zero.
+    fn valid(&self) -> bool
+        ensures { result ≡ online.valid self.now }
+    {
+        self.rate.is_finite() && !(self.rate <= 0.0) && self.alpha.is_finite() && !(self.alpha < 0.0)
+            && float(self.rate) * float(self.alpha) < float(1.0)
+    }
+
+    fn walker(&self, features: usize) -> Result<Walker, Error>
+        ensures started {
+            (it : _) → result ≡ Ok it → (it.sgd ≡ self.now) × ((logistic : _) → online.Learned logistic it (grows.none features) [])
+        }
+        ensures told {
+            elim result [ Err error ↦ online.start_fault self.now features ≡ Some error | Ok _ ↦ online.start_fault self.now features ≡ None ]
+        }
+    {
+        if !self.valid() { return Err(Error::InvalidParameter); }
+        if features == 0 { return Err(Error::Shape); }
+        Ok(Walker { sgd: self.clone(), line: Line { intercept: 0.0, weights: vec![0.0; features] }, steps: 0 })
+    }
+
+    /// Start a least-squares model with all weights at zero.
+    pub fn regressor(&self, features: usize) -> Result<SgdRegressor, Error>
+        ensures started {
+            (it : _) → result ≡ Ok it → (it.walker.sgd ≡ self.now) × online.Learned false it.walker (grows.none features) []
+        }
+        ensures told {
+            elim result [ Err error ↦ online.start_fault self.now features ≡ Some error | Ok _ ↦ online.start_fault self.now features ≡ None ]
+        }
+    {
+        Ok(SgdRegressor { walker: self.walker(features)? })
+    }
+
+    /// Start a logistic model of two labels, the smaller one first.
+    pub fn classifier(&self, classes: [usize; 2], features: usize) -> Result<SgdClassifier, Error>
+        ensures started {
+            (it : _) → result ≡ Ok it → (it.classes ≡ classes) × (it.walker.sgd ≡ self.now)
+              × online.Learned true it.walker (grows.none features) []
+        }
+        ensures told {
+            elim result [
+              | Err error ↦ online.pair_fault self.now classes features ≡ Some error
+              | Ok _ ↦ online.pair_fault self.now classes features ≡ None
+              ]
+        }
+    {
+        if classes[0] >= classes[1] { return Err(Error::InvalidLabel); }
+        Ok(SgdClassifier { classes, walker: self.walker(features)? })
+    }
+}
+
+/// An intercept and one weight per feature.
+#[derive(Clone, Debug, Drop)]
+struct Line {
+    intercept: f64,
+    weights: Vec<f64>,
+}
+
+/// The settings with the draw state, the weights, and how many steps so far.
+#[derive(Clone, Debug, Drop)]
+struct Walker {
+    sgd: Sgd,
+    line: Line,
+    steps: usize,
+    ghost ruled: { online.valid sgd ≡ true },
+    ghost some: { 0 < length line.weights },
+    ghost fine: { online.line_fault line ≡ None },
+}
+
+/// Scale every weight, then take away a part of the row.
+fn shift(weights: &mut [f64], row: &[f64], keep: Float, pull: Float)
+    requires paired { length row.now ≡ length weights.old }
+    ensures long { length weights.new ≡ length weights.old }
+    ensures shifted { online.numbered weights.new ≡ online.shifted keep pull (online.numbered weights.old) row.now }
+{
+    let mut j = 0usize;
+    while j < row.len() {
+        weights[j] = plain(float(weights[j]) * keep - pull * float(row[j]));
+        j += 1;
+    }
+}
+
+impl Line {
+    /// The step for one row. `size` is the step size.
+    fn step(&mut self, row: &[f64], target: f64, logistic: bool, size: Float, alpha: f64)
+        requires paired { length row.now ≡ length self.old.weights }
+        ensures long { length self.new.weights ≡ length self.old.weights }
+        ensures stepped { online.state self.new ≡ online.step logistic alpha size row.now target (online.state self.old) }
+    {
+        let score = linear(self.intercept, &self.weights, row);
+        let guess = if logistic { sigmoid(score) } else { float(score) };
+        let pull = size * (guess - float(target));
+        shift(&mut self.weights, row, float(1.0) - size * float(alpha), pull);
+        self.intercept = plain(float(self.intercept) - pull);
+    }
+}
+
+impl Walker {
+    /// The size of step number `t`.
+    fn size(&self, t: usize) -> Float
+        ensures { result ≡ online.size self.now.sgd.rate self.now.sgd.fading t }
+    {
+        if self.sgd.fading { float(self.sgd.rate) / count(t).sqrt() } else { float(self.sgd.rate) }
+    }
+
+    /// Where the rows lead, in their order.
+    fn walked(&self, x: &Matrix, targets: &[f64], logistic: bool) -> Line
+        requires paired { length targets.now ≡ x.now.height }
+        requires wide { x.now.width ≡ length self.now.line.weights }
+        requires room { self.now.steps + length targets.now < 2 ^ 64 }
+        ensures long { length result.weights ≡ length self.now.line.weights }
+        ensures follows { online.follows self.now logistic x.now targets.now result }
+    {
+        let mut line = self.line.clone();
+        let mut i = 0usize;
+        while i < targets.len() {
+            line.step(x.row(i), targets[i], logistic, self.size(self.steps + i + 1), self.sgd.alpha);
+            i += 1;
+        }
+        line
+    }
+
+    /// Take a step for every row, or none at all.
+    fn update(&mut self, x: &Matrix, targets: &[f64], logistic: bool) -> Result<(), Error>
+        ensures kept { (error : _) → result ≡ Err error → self.new ≡ self.old }
+        ensures refused { (error : _) → result ≡ Err error → online.Refused self.old logistic x.now targets.now error }
+        ensures steady { self.new.sgd ≡ self.old.sgd }
+        ensures learned {
+            result ≡ Ok tt → (before : tables_types.Matrix) (so_far : List _) → online.Learned logistic self.old before so_far
+              → online.Learned logistic self.new (grows.under before x.now) (so_far ++ targets.now)
+        }
+    {
+        x.check_fit(targets.len())?;
+        x.check_width(self.line.weights.len())?;
+        if !all_finite(targets) { return Err(Error::NonFinite); }
+        let Some(steps) = self.steps.checked_add(targets.len()) else { return Err(Error::Shape); };
+        let line = self.walked(x, targets, logistic);
+        if !line.intercept.is_finite() || !all_finite(&line.weights) { return Err(Error::NonFinite); }
+        self.line = line;
+        self.steps = steps;
+        Ok(())
+    }
+
+    /// The same for the rows in an order drawn from the seed. The next epoch
+    /// draws another order.
+    fn epoch(&mut self, x: &Matrix, targets: &[f64], logistic: bool) -> Result<(), Error>
+        ensures kept { (error : _) → result ≡ Err error → self.new ≡ self.old }
+        ensures moved {
+            result ≡ Ok tt → self.new.sgd ≡ record {
+              rate = self.old.sgd.rate; alpha = self.old.sgd.alpha; fading = self.old.sgd.fading; seed = online.next_seed self.old.sgd.seed;
+            }
+        }
+        ensures learned {
+            result ≡ Ok tt → (before : tables_types.Matrix) (so_far : List _) → online.Learned logistic self.old before so_far
+              → online.Learned logistic self.new
+                  (grows.under before (online.mixed x.now (online.order (length targets.now) self.old.sgd.seed)))
+                  (so_far ++ counts.gathered targets.now 1 (online.order (length targets.now) self.old.sgd.seed))
+        }
+    {
+        x.check_fit(targets.len())?;
+        let mut order = counting::in_order(targets.len());
+        counting::shuffle(&mut order, self.sgd.seed);
+        let moved = x.select(&order)?;
+        let picked = counting::gather(targets, 1, &order);
+        self.update(&moved, &picked, logistic)?;
+        self.sgd.seed = draws::Draws::new(self.sgd.seed).next();
+        Ok(())
+    }
+}
+
+/// Least squares, one row at a time.
+#[derive(Clone, Debug, Drop)]
+pub struct SgdRegressor {
+    walker: Walker,
+}
+
+impl SgdRegressor {
+    pub fn coefficients(&self) -> &[f64]
+        ensures { result.now ≡ self.now.walker.line.weights }
+    { &self.walker.line.weights }
+
+    pub fn intercept(&self) -> f64
+        ensures { result ≡ self.now.walker.line.intercept }
+    { self.walker.line.intercept }
+
+    /// How many rows it has learned from, with repeats.
+    pub fn steps(&self) -> usize
+        ensures { result ≡ self.now.walker.steps }
+    { self.walker.steps }
+
+    /// Learn from each row in turn. After an error nothing has changed.
+    pub fn update(&mut self, x: &Matrix, y: &[f64]) -> Result<(), Error>
+        ensures kept { (error : _) → result ≡ Err error → self.new ≡ self.old }
+        ensures refused { (error : _) → result ≡ Err error → online.Refused self.old.walker false x.now y.now error }
+        ensures learned {
+            result ≡ Ok tt → (before : tables_types.Matrix) (so_far : List _) → online.Learned false self.old.walker before so_far
+              → online.Learned false self.new.walker (grows.under before x.now) (so_far ++ y.now)
+        }
+    {
+        self.walker.update(x, y, false)
+    }
+
+    /// Learn from every row once, in a shuffled order.
+    pub fn epoch(&mut self, x: &Matrix, y: &[f64]) -> Result<(), Error>
+        ensures kept { (error : _) → result ≡ Err error → self.new ≡ self.old }
+        ensures learned {
+            result ≡ Ok tt → (before : tables_types.Matrix) (so_far : List _) → online.Learned false self.old.walker before so_far
+              → online.Learned false self.new.walker
+                  (grows.under before (online.mixed x.now (online.order (length y.now) self.old.walker.sgd.seed)))
+                  (so_far ++ counts.gathered y.now 1 (online.order (length y.now) self.old.walker.sgd.seed))
+        }
+    {
+        self.walker.epoch(x, y, false)
+    }
+
+    /// The model so far.
+    pub fn model(&self) -> RidgeModel
+        ensures { (result.coefficients ≡ self.now.walker.line.weights) × (result.intercept ≡ self.now.walker.line.intercept) }
+    {
+        RidgeModel { coefficients: self.walker.line.weights.clone(), intercept: self.walker.line.intercept }
+    }
+}
+
+/// Logistic regression for two labels, one row at a time.
+#[derive(Clone, Debug, Drop)]
+pub struct SgdClassifier {
+    classes: [usize; 2],
+    walker: Walker,
+    ghost ordered: { get_or classes 0 0 < get_or classes 1 0 },
+}
+
+/// One for the second class and zero for the first, or none for any other label.
+fn sides(classes: &[usize; 2], y: &[usize]) -> Option<Vec<f64>>
+    ensures sided { (it : _) → result ≡ Some it → online.Sided classes.now y.now it }
+    ensures strange { result ≡ None → online.Strange classes.now y.now }
+{
+    let mut out = Vec::with_capacity(y.len());
+    let mut i = 0usize;
+    while i < y.len() {
+        if y[i] == classes[0] { out.push(0.0); } else if y[i] == classes[1] { out.push(1.0); } else { return None; }
+        i += 1;
+    }
+    Some(out)
+}
+
+impl SgdClassifier {
+    pub fn classes(&self) -> &[usize]
+        ensures { result.now ≡ self.now.classes }
+    { &self.classes }
+
+    pub fn coefficients(&self) -> &[f64]
+        ensures { result.now ≡ self.now.walker.line.weights }
+    { &self.walker.line.weights }
+
+    pub fn intercept(&self) -> f64
+        ensures { result ≡ self.now.walker.line.intercept }
+    { self.walker.line.intercept }
+
+    /// How many rows it has learned from, with repeats.
+    pub fn steps(&self) -> usize
+        ensures { result ≡ self.now.walker.steps }
+    { self.walker.steps }
+
+    /// Learn from each row in turn. After an error nothing has changed.
+    pub fn update(&mut self, x: &Matrix, y: &[usize]) -> Result<(), Error>
+        ensures kept { (error : _) → result ≡ Err error → self.new ≡ self.old }
+        ensures refused {
+            (error : _) → result ≡ Err error → ((error ≡ InvalidLabel) × online.Strange self.old.classes y.now)
+              ⊎ ((targets : List _) × online.Sided self.old.classes y.now targets × online.Refused self.old.walker true x.now targets error)
+        }
+        ensures steady { self.new.classes ≡ self.old.classes }
+        ensures learned {
+            result ≡ Ok tt → (targets : List _) × online.Sided self.old.classes y.now targets
+              × ((before : tables_types.Matrix) (so_far : List _) → online.Learned true self.old.walker before so_far
+                → online.Learned true self.new.walker (grows.under before x.now) (so_far ++ targets))
+        }
+    {
+        let Some(targets) = sides(&self.classes, y) else { return Err(Error::InvalidLabel); };
+        self.walker.update(x, &targets, true)
+    }
+
+    /// Learn from every row once, in a shuffled order.
+    pub fn epoch(&mut self, x: &Matrix, y: &[usize]) -> Result<(), Error>
+        ensures kept { (error : _) → result ≡ Err error → self.new ≡ self.old }
+        ensures steady { self.new.classes ≡ self.old.classes }
+        ensures learned {
+            result ≡ Ok tt → (targets : List _) × online.Sided self.old.classes y.now targets
+              × ((before : tables_types.Matrix) (so_far : List _) → online.Learned true self.old.walker before so_far
+                → online.Learned true self.new.walker
+                    (grows.under before (online.mixed x.now (online.order (length targets) self.old.walker.sgd.seed)))
+                    (so_far ++ counts.gathered targets 1 (online.order (length targets) self.old.walker.sgd.seed)))
+        }
+    {
+        let Some(targets) = sides(&self.classes, y) else { return Err(Error::InvalidLabel); };
+        self.walker.epoch(x, &targets, true)
+    }
+
+    /// The model so far.
+    pub fn model(&self) -> LogisticModel
+        ensures line {
+            (result.linear.coefficients ≡ self.now.walker.line.weights) × (result.linear.intercept ≡ self.now.walker.line.intercept)
+        }
+        ensures classes { (result.classes ≡ self.now.classes) × (result.training ≡ None) }
+    {
+        let linear = RidgeModel { coefficients: self.walker.line.weights.clone(), intercept: self.walker.line.intercept };
+        LogisticModel { linear, classes: self.classes, training: None }
+    }
+}
+
+// Both models save this part last, so that its size is known before a weight is read.
+impl Walker {
+    fn save(&self, bytes: &mut Vec<u8>)
+        ensures { bytes.new ≡ bytes.old ++ online.walker_bytes self.now }
+    {
+        put_size(bytes, self.line.weights.len());
+        put_size(bytes, self.steps);
+        put_size(bytes, self.sgd.seed as usize);
+        put_size(bytes, if self.sgd.fading { 1 } else { 0 });
+        floats(bytes, &[self.sgd.rate, self.sgd.alpha, self.line.intercept]);
+        floats(bytes, &self.line.weights);
+    }
+
+    fn load(r: &mut Reader) -> Result<Walker, Error>
+        ensures held { (it : _) → result ≡ Ok it → r.old.left.now ≡ online.walker_bytes it ++ r.new.left.now }
+        ensures given { (it : _) → result ≡ Ok it → online.next_walker r.old.left.now ≡ Some (it, r.new.left.now) }
+        ensures told {
+            (error : _) → result ≡ Err error → (error ≡ InvalidModel)
+              × ((it : _) (rest : List ℕ) → online.next_walker r.old.left.now ≡ Some (it, rest) → online.valid it.sgd ≡ true → ⊥)
+        }
+    {
+        let width = r.size()?;
+        let steps = r.size()?;
+        let seed = r.size()?;
+        let fading = r.size()?;
+        let rate = r.number()?;
+        let alpha = r.number()?;
+        let intercept = r.number()?;
+        let Some(size) = width.checked_mul(8) else { return Err(Error::InvalidModel); };
+        if width == 0 || fading > 1 || size != r.left.len() { return Err(Error::InvalidModel); }
+        let weights = r.vector(width)?;
+        let sgd = Sgd { rate, alpha, fading: fading == 1, seed: seed as u64 };
+        if !sgd.valid() { return Err(Error::InvalidModel); }
+        Ok(Walker { sgd, line: Line { intercept, weights }, steps })
+    }
+}
+
+impl Snapshot for SgdRegressor {
+    ghost saves = { λ self bytes. bytes ≡ online.numbers_saved self };
+    ghost whole = { λ _. ⊤ };
+    ghost loads = { λ bytes self. online.numbers_decoded bytes ≡ Some (self, []) };
+    ghost takes = { λ self width. width ≡ length self.walker.line.weights };
+    ghost refuses = { online.NumbersUnreadable };
+    ghost keeps = { λ _ rows. rows ≡ false };
+
+    fn keeps_rows(&self) -> bool { false }
+
+    fn input_width(&self) -> usize { self.walker.line.weights.len() }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = vec![b'R', b'S', b'R', b'1'];
+        self.walker.save(&mut bytes);
+        bytes
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        r.expect(&[b'R', b'S', b'R', b'1'])?;
+        let walker = Walker::load(&mut r)?;
+        if !r.left.is_empty() { return Err(Error::InvalidModel); }
+        Ok(Self { walker })
+    }
+}
+
+impl Snapshot for SgdClassifier {
+    ghost saves = { λ self bytes. bytes ≡ online.sides_saved self };
+    ghost whole = { λ _. ⊤ };
+    ghost loads = { λ bytes self. online.sides_decoded bytes ≡ Some (self, []) };
+    ghost takes = { λ self width. width ≡ length self.walker.line.weights };
+    ghost refuses = { online.SidesUnreadable };
+    ghost keeps = { λ _ rows. rows ≡ false };
+
+    fn keeps_rows(&self) -> bool { false }
+
+    fn input_width(&self) -> usize { self.walker.line.weights.len() }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = vec![b'R', b'S', b'L', b'1'];
+        put_size(&mut bytes, self.classes[0]);
+        put_size(&mut bytes, self.classes[1]);
+        self.walker.save(&mut bytes);
+        bytes
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        r.expect(&[b'R', b'S', b'L', b'1'])?;
+        let first = r.size()?;
+        let second = r.size()?;
+        if first >= second { return Err(Error::InvalidModel); }
+        let walker = Walker::load(&mut r)?;
+        if !r.left.is_empty() { return Err(Error::InvalidModel); }
+        Ok(Self { classes: [first, second], walker })
+    }
+}

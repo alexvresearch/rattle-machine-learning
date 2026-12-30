@@ -29,7 +29,7 @@ from Rattle.counting.crate.proofs.Counts use among-snoc-is, count-few, count-nex
 from Rattle.counting.crate.proofs.Orders use length-counting, positions-perm, shuffled-perm, shuffled-step
 from Rattle.counting.crate.proofs.Tables use
     bumped-few, bumped-square, pairs-next, read, tabulated, zeros-cell, zeros-square
-from RattleGenerated.Prelude use Err, None, Ok, Some, not
+from RattleGenerated.Prelude use Err, None, Ok, Result, Some, not
 from native.Bool use eqb
 from native.List use drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, length, length-set, length-take_of_le, Perm-length-eq, replicate, set,
     take, take-append-drop, drop, drop-take
@@ -95,6 +95,58 @@ encode-loop-i-preserved known =
                   ∙ ap (λ it. Some it) (sym is) )
           ];
     }
+
+-- A search among ascending labels finds the label or shows that it is missing.
+found-label : (classes : List ℕ) (label : ℕ) (result : Result ℕ ℕ) → specs.Ascending classes
+    → (IsSorted nat_cmp classes → search.Finds (λ x. nat_cmp x label) classes result)
+    → ((id : ℕ) → result ≡ Ok id → get_elem? classes id ≡ Some label)
+      × ((id : ℕ) → result ≡ Err id → specs.Among label classes → ⊥)
+found-label classes label result rising finds =
+    let found = finds (λ i j x y before first second. let up = rising i j x y before first second in grind only up) in
+    ( λ id is. let there = subst (λ it. search.Finds (λ x. nat_cmp x label) classes it) is found in
+        there.0.1 ∙ ap (λ it. Some it) (let tie = there.0.2 in grind only tie)
+    , λ id is listed. let apart = subst (λ it. search.Finds (λ x. nat_cmp x label) classes it) is found in
+        let sides : (listed.0 < id) ⊎ (id ≤ listed.0) = omega in
+        elim sides [
+          | inl before ↦ let less = apart.0 listed.0 label before listed.1 in absurd (grind only less)
+          | inr after ↦ let more = apart.1 listed.0 label after listed.1 in absurd (grind only more)
+          ] )
+
+pub places-loop-i-preserved : goal.places-loop-i-preserved-goal
+places-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let long = before.long in
+    let pushed = known.push.ensures.value in
+    let next = known.i.is in
+    record {
+      inside = grind default_tactic;
+      long = grind default_tactic;
+      done = λ j value early at.
+        let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega only (early, next) in
+        elim cases [
+          | inl old ↦
+              let found = before.done j value old at in
+              ( found.0
+              , ap (λ it. get_elem? it j) pushed
+                  ∙ at_front known.loop-i.out [ known.in-Ok.field-0 ] j (omega only (old, long)) ∙ found.1
+              , found.2 )
+          | inr now ↦
+              let is : value ≡ known.element-values.value = grind only (at, now, known.element-values.is) in
+              ( known.in-Ok.field-0
+              , ap (λ it. get_elem? it j) pushed
+                  ∙ ap (λ it. get_elem? (known.loop-i.out ++ [ known.in-Ok.field-0 ]) it) (now ∙ sym long)
+                  ∙ at_end known.loop-i.out known.in-Ok.field-0
+              , (found-label known.args.classes.now known.element-values.value known.binary_search.result known.requires.ascending
+                    known.binary_search.ensures.finds).0 known.in-Ok.field-0 known.in-Ok.is
+                  ∙ ap (λ it. Some it) (sym is) )
+          ];
+    }
+
+pub places-returns-in-Err-clause-missing : goal.places-returns-in-Err-clause-missing-goal
+places-returns-in-Err-clause-missing known _ =
+    ( known.element-values.value, (known.loop-i.i, known.element-values.is)
+    , (found-label known.args.classes.now known.element-values.value known.binary_search.result known.requires.ascending
+        known.binary_search.ensures.finds).1 known.in-Err.field-0 known.in-Err.is )
 
 pub bump-in_bounds-value-2 : goal.bump-in_bounds-value-2-goal
 bump-in_bounds-value-2 known =

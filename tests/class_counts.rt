@@ -1,0 +1,120 @@
+//! Counting batches gives the same model as one fit on every row.
+use learning::linear::{MultinomialNB, MultinomialNBCounts};
+use learning::persistence::Snapshot;
+use learning::{Classifier, ClassifierModel, Error, Matrix};
+
+#[derive(Drop)]
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self, below: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        ((self.0 >> 11) % below as u64) as usize
+    }
+}
+
+fn same(one: &[f64], two: &[f64]) {
+    assert_eq!(one.len(), two.len());
+    for (a, b) in one.iter().zip(two) { assert_eq!(a.to_bits(), b.to_bits()); }
+}
+
+fn whole(state: &MultinomialNBCounts) -> (usize, Vec<usize>, Vec<u64>) {
+    (state.rows(), state.class_rows().to_vec(), state.feature_counts().data().iter().map(|v| v.to_bits()).collect())
+}
+
+fn main() {
+    let mut random = Random(0x9e3779b97f4a7c15);
+    let mut models = 0;
+    for _ in 0..300 {
+        let width = 1 + random.next(6);
+        let rows = 2 + random.next(40);
+        let count = 2 + random.next(4);
+        let classes: Vec<usize> = (0..count).map(|c| c * 7 + random.next(7)).collect();
+        // Fractions, so that a different order of sums would show.
+        let cells: Vec<f64> = (0..rows * width).map(|_| random.next(1000) as f64 / 7.0).collect();
+        let labels: Vec<usize> = (0..rows).map(|_| classes[random.next(count)]).collect();
+        let x = Matrix::new(rows, width, cells.clone()).unwrap();
+        let estimator = MultinomialNB::new(0.1 + random.next(30) as f64 / 10.0);
+        let mut state = estimator.start(&classes, width).unwrap();
+        let mut at = 0;
+        while at < rows {
+            let end = rows.min(at + 1 + random.next(9));
+            let part = Matrix::new(end - at, width, cells[at * width..end * width].to_vec()).unwrap();
+            state.update(&part, &labels[at..end]).unwrap();
+            at = end;
+            // Stopping and loading in between changes nothing.
+            if random.next(3) == 0 {
+                let bytes = state.to_bytes();
+                state = MultinomialNBCounts::from_bytes(&bytes).unwrap();
+                assert!(state.to_bytes() == bytes);
+            }
+            assert_eq!(state.rows(), at);
+        }
+        let missing = classes.iter().any(|c| !labels.contains(c));
+        if missing {
+            assert_eq!(state.model().unwrap_err(), Error::InvalidLabel);
+            continue;
+        }
+        let one = state.model().unwrap();
+        let two = estimator.fit(&x, &labels).unwrap();
+        assert_eq!(one.classes(), two.classes());
+        for i in 0..rows {
+            same(&one.joint_log_scores(x.row(i)).unwrap(), &two.joint_log_scores(x.row(i)).unwrap());
+        }
+        assert_eq!(one.predict(&x).unwrap(), two.predict(&x).unwrap());
+        models += 1;
+
+    }
+    assert!(models > 150);
+
+    // A refused batch changes nothing, even if its first rows are fine.
+    let mut state = MultinomialNB::new(1.0).start(&[3, 9], 2).unwrap();
+    assert_eq!(state.model().unwrap_err(), Error::InvalidLabel);
+    let good = Matrix::new(2, 2, vec![1., 2., 3., 4.]).unwrap();
+    state.update(&good, &[9, 3]).unwrap();
+    let before = whole(&state);
+    let nan = Matrix::new(2, 2, vec![1., 2., f64::NAN, 4.]).unwrap();
+    let below = Matrix::new(2, 2, vec![1., 2., -1., 4.]).unwrap();
+    let wide = Matrix::new(1, 3, vec![1., 2., 3.]).unwrap();
+    let none = Matrix::new(0, 2, vec![]).unwrap();
+    let huge = Matrix::new(2, 2, vec![f64::MAX, 0., f64::MAX, 0.]).unwrap();
+    assert_eq!(state.update(&nan, &[3, 9]), Err(Error::NonFinite));
+    assert_eq!(state.update(&below, &[3, 9]), Err(Error::InvalidParameter));
+    assert_eq!(state.update(&wide, &[3]), Err(Error::FeatureMismatch));
+    assert_eq!(state.update(&none, &[]), Err(Error::Empty));
+    assert_eq!(state.update(&good, &[3]), Err(Error::LengthMismatch));
+    assert_eq!(state.update(&good, &[3, 4]), Err(Error::InvalidLabel));
+    assert_eq!(state.update(&huge, &[3, 3]), Err(Error::NonFinite));
+    assert!(whole(&state) == before);
+    assert_eq!(state.feature_counts().data(), &[4., 5., 2., 3.]);
+    assert_eq!(state.class_rows(), &[1, 1]);
+
+    // Files that are cut short or hold a state that can't be are refused.
+    let bytes = state.to_bytes();
+    assert_eq!(state.input_width(), 2);
+    assert!(!state.keeps_rows());
+    for size in 0..bytes.len() {
+        assert_eq!(MultinomialNBCounts::from_bytes(&bytes[..size]).unwrap_err(), Error::InvalidModel);
+    }
+    // Words after the name: classes, width, rows, alpha, labels, class rows, cells.
+    let word = |at: usize, value: u64| {
+        let mut bad = bytes.clone();
+        bad[4 + 8 * at..12 + 8 * at].copy_from_slice(&value.to_le_bytes());
+        MultinomialNBCounts::from_bytes(&bad).map(|_| ())
+    };
+    assert_eq!(word(4, 3), Ok(()));
+    for (at, value) in [(0, 1), (0, u64::MAX), (1, 0), (1, 3), (2, 0), (3, 0), (3, f64::NAN.to_bits()), (4, 9), (5, 3), (6, 3), (8, f64::INFINITY.to_bits())] {
+        assert_eq!(word(at, value), Err(Error::InvalidModel));
+    }
+
+    let start = |alpha: f64, classes: &[usize], width: usize| MultinomialNB::new(alpha).start(classes, width).map(|_| ());
+    assert_eq!(start(0.0, &[0, 1], 1), Err(Error::InvalidParameter));
+    assert_eq!(start(f64::NAN, &[0, 1], 1), Err(Error::InvalidParameter));
+    assert_eq!(start(1.0, &[0], 1), Err(Error::InvalidLabel));
+    assert_eq!(start(1.0, &[1, 0], 1), Err(Error::InvalidLabel));
+    assert_eq!(start(1.0, &[1, 1], 1), Err(Error::InvalidLabel));
+    assert_eq!(start(1.0, &[0, 1], 0), Err(Error::Shape));
+    println!("ok class counts, {models} models");
+}

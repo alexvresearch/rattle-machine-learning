@@ -1,4 +1,6 @@
 pub mod Again
+pub mod Batches
+pub mod Resuming
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌%◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.F64 use rounded, to_bits
 from Rattle.core.specs.Numbers.F64.Plain use greatest, least
@@ -78,6 +80,20 @@ abbrev pub Means : (width : ℕ) (table : List Float) (labels : List ℕ) (count
 Means width table labels count rows centers =
     (c j : ℕ) → c < count → j < width
       → number (get_or centers (c * width + j) numbers.zero) ≡ mean width table labels c j rows
+
+-- The same running mean when it starts as the mean of `seen` earlier rows.
+abbrev pub carried : (base : Float) (seen width : ℕ) (table : List Float) (labels : List ℕ) (c j : ℕ) → ℕ → Float
+carried base seen width table labels c j zero = base
+carried base seen width table labels c j (suc n) =
+    cond (eqb (get_or labels n 0) c)
+      (toward (carried base seen width table labels c j n) (get_or table (n * width + j) numbers.zero) (seen + size labels c (suc n)))
+      (carried base seen width table labels c j n)
+
+abbrev pub Extended : (old : List Float) (seen : List ℕ) (width : ℕ) (table : List Float) (labels : List ℕ) (count rows : ℕ) → List Float → Type 0
+Extended old seen width table labels count rows new =
+    (c j : ℕ) → c < count → j < width
+      → number (get_or new (c * width + j) numbers.zero)
+          ≡ carried (number (get_or old (c * width + j) numbers.zero)) (get_or seen c 0) width table labels c j rows
 
 -- The items at 0..count.
 abbrev pub listed : {A : Type 0} → (ℕ → A) → ℕ → List A

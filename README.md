@@ -101,6 +101,8 @@ fn main() {
 | Turn margins into probabilities and choose a cutoff (main) | [calibration.rt](examples/calibration.rt) | [Probability calibration](API.md#probability-calibration) |
 | Fit three products together and weight some orders (main) | [multinomial.rt](examples/multinomial.rt) | [One logistic model for all classes](API.md#one-logistic-model-for-all-classes) |
 | Route tickets from token counts (main) | [naive_bayes.rt](examples/naive_bayes.rt) | [Multinomial naive Bayes](API.md#multinomial-naive-bayes) |
+| Learn from each day's tickets (main) | [daily_tickets.rt](examples/daily_tickets.rt) | [Count in batches](API.md#count-in-batches) |
+| Follow a relation that changes over time (main) | [online.rt](examples/online.rt) | [One row at a time](API.md#one-row-at-a-time) |
 | Classify parts by continuous measurements (main) | [gaussian.rt](examples/gaussian.rt) | [Gaussian naive Bayes](API.md#gaussian-naive-bayes) |
 | Replace four columns with two | [reduce.rt](examples/reduce.rt) | [Fewer columns](API.md#fewer-columns) |
 | Compare K-means starts on data with outliers | [cluster_starts.rt](examples/cluster_starts.rt) | [Starting centers](docs/README.md#choose-k-means-starting-centers) |

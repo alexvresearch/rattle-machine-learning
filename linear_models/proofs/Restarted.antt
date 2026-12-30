@@ -1,0 +1,142 @@
+-- A saved online model carries on where it stopped.
+from RattleGenerated.Prelude use ThisTarget
+mod Restarted {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.linear_models.crate.needs {𝓁} as goal
+use Rattle.linear_models.specs.Online as online
+from Rattle.linear_models.specs.Restarting use numbers-again-too, sides-again, walker-again
+from Rattle.linear_models.types use
+    online-SgdClassifier as Sides, online-SgdRegressor as Numbers, online-Walker as Walker
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+use Rattle.tables.specs as faults
+from Rattle.tables.specs.Stored use Kept, kept-of
+use Rattle.wire.specs as wire
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleGenerated.Prelude use None, Some
+from RattleIeee.Float use Float
+from native.Bool use eqb
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+read : {A : Type 0} (list : List A) (i : ℕ) (x default : A) → get_elem? list i ≡ Some x → get_or list i default ≡ x
+read list i x default at = let same = get_elem?-eq-get_or list default (at_bound list i at) in grind only (same, at)
+
+first-fine : (first : Float) (rest : List Float) → faults.finite_fault (first ∷ rest) ≡ None → is_finite first ≡ true
+first-fine first rest clean = grind only clean
+
+rest-fine : (first : Float) (rest : List Float) → faults.finite_fault (first ∷ rest) ≡ None → faults.finite_fault rest ≡ None
+rest-fine first rest clean = grind only clean
+
+rate-fine : (it : Walker) → online.valid it.sgd ≡ true → is_finite it.sgd.rate ≡ true
+rate-fine it good = grind only good
+
+alpha-fine : (it : Walker) → online.valid it.sgd ≡ true → is_finite it.sgd.alpha ≡ true
+alpha-fine it good = grind only good
+
+mark-same : (n : ℕ) → n ≤ 1 → online.mark (eqb n 1) ≡ n
+mark-same zero small = refl
+mark-same (suc zero) small = refl
+mark-same (suc (suc n)) small = absurd (omega only small)
+
+pub online-impl-Walker-2-save-returns : goal.online-impl-Walker-2-save-returns-goal
+online-impl-Walker-2-save-returns known =
+    let mark : known.if-fading.value ≡ online.mark known.args.self.now.sgd.fading = elim known.if-fading.branch [
+        | inl way ↦ way.value-is ∙ sym (ap online.mark way.if-fading.is)
+        | inr way ↦ way.value-is ∙ sym (ap online.mark way.if-fading.is)
+        ] in
+    grind (auto, append-nil, append_assoc)
+
+pub online-impl-Walker-2-load-returns-clause-held : goal.online-impl-Walker-2-load-returns-clause-held-goal
+online-impl-Walker-2-load-returns-clause-held known it is =
+    let mark = mark-same known.in_ok-fading.field-0 known.if-fading-gt1.is in
+    let a = known.size-width.ensures.held known.in_ok-width.field-0 known.in_ok-width.is in
+    let b = known.size-steps.ensures.held known.in_ok-steps.field-0 known.in_ok-steps.is in
+    let c = known.size-seed.ensures.held known.in_ok-seed.field-0 known.in_ok-seed.is in
+    let d = known.size-fading.ensures.held known.in_ok-fading.field-0 known.in_ok-fading.is in
+    let e = known.number-rate.ensures.held known.in_ok-rate.field-0 known.in_ok-rate.is in
+    let f = known.number-alpha.ensures.held known.in_ok-alpha.field-0 known.in_ok-alpha.is in
+    let g = known.number-intercept.ensures.held known.in_ok-intercept.field-0 known.in_ok-intercept.is in
+    let h = known.vector-weights.ensures.held known.in_ok-weights.field-0 known.in_ok-weights.is in
+    let long = known.vector-weights.ensures.long known.in_ok-weights.field-0 known.in_ok-weights.is in
+    grind only (is, mark, a, b, c, d, e, f, g, h, long, append_assoc)
+
+pub online-impl-Snapshot-for-SgdRegressor-to_bytes-returns : goal.online-impl-Snapshot-for-SgdRegressor-to_bytes-returns-goal
+online-impl-Snapshot-for-SgdRegressor-to_bytes-returns known =
+    let self = known.args.self.now in
+    let walker = self.walker in
+    let holds = known.ranges.self-walker-invariant in
+    let words = known.wide_words.address_space in
+    let long = known.ranges.self-walker-line-weights-facts.0 in
+    let saves : known.borrow-save.new ≡ online.numbers_saved self = grind auto in
+    let inner = walker-again walker holds.some (omega only (long, words)) (let small = known.ranges.self-walker-steps in omega only (small, words))
+          known.ranges.self-walker-sgd-seed
+          (known.ranges.self-walker-sgd-rate.0, rate-fine walker holds.ruled) (known.ranges.self-walker-sgd-alpha.0, alpha-fine walker holds.ruled)
+          (known.ranges.self-walker-line-intercept.0, first-fine walker.line.intercept walker.line.weights holds.fine)
+          (kept-of {𝓁} walker.line.weights known.ranges.self-walker-line-weights-facts.1 (rest-fine walker.line.intercept walker.line.weights holds.fine)) in
+    let back = ap online.numbers_decoded saves ∙ numbers-again-too self inner in
+    record { saved = saves; again = λ _. ((self, back, holds.ruled), (self, saves, back, refl, λ width is. is)) }
+
+pub online-impl-Snapshot-for-SgdClassifier-to_bytes-returns : goal.online-impl-Snapshot-for-SgdClassifier-to_bytes-returns-goal
+online-impl-Snapshot-for-SgdClassifier-to_bytes-returns known =
+    let self = known.args.self.now in
+    let walker = self.walker in
+    let holds = known.ranges.self-walker-invariant in
+    let words = known.wide_words.address_space in
+    let long = known.ranges.self-walker-line-weights-facts.0 in
+    let first = read self.classes 0 known.element-self-classes.value 0 known.element-self-classes.is in
+    let second = read self.classes 1 known.element-self-classes-2.value 0 known.element-self-classes-2.is in
+    let saves : known.borrow-save.new ≡ online.sides_saved self = grind (auto, append-nil, append_assoc) in
+    let inner = walker-again walker holds.some (omega only (long, words)) (let small = known.ranges.self-walker-steps in omega only (small, words))
+          known.ranges.self-walker-sgd-seed
+          (known.ranges.self-walker-sgd-rate.0, rate-fine walker holds.ruled) (known.ranges.self-walker-sgd-alpha.0, alpha-fine walker holds.ruled)
+          (known.ranges.self-walker-line-intercept.0, first-fine walker.line.intercept walker.line.weights holds.fine)
+          (kept-of {𝓁} walker.line.weights known.ranges.self-walker-line-weights-facts.1 (rest-fine walker.line.intercept walker.line.weights holds.fine)) in
+    let back = ap online.sides_decoded saves
+          ∙ sides-again self known.ranges.self-classes-length
+              (let small = known.ranges-self-classes.value in omega only (first, small, words))
+              (let small = known.ranges-self-classes-2.value in omega only (second, small, words)) inner in
+    record { saved = saves; again = λ _. ((self, back, (known.ranges.self-invariant.ordered, holds.ruled)), (self, saves, back, refl, λ width is. is)) }
+
+pub online-impl-Snapshot-for-SgdRegressor-from_bytes-returns : goal.online-impl-Snapshot-for-SgdRegressor-from_bytes-returns-goal
+online-impl-Snapshot-for-SgdRegressor-from_bytes-returns known =
+    let walker = known.in_ok-walker.field-0 in
+    let state : Numbers = record { walker = walker } in
+    let given = known.load-walker.ensures.given walker known.in_ok-walker.is in
+    let held = known.load-walker.ensures.held walker known.in_ok-walker.is in
+    let back : online.numbers_decoded known.args.bytes.now ≡ Some (state, []) = grind auto in
+    record {
+      given = λ it is. let same : state ≡ it = grind only is in back ∙ ap (λ it. Some (it, [])) same;
+      loaded = λ it is.
+        let begin = known.new-r.ensures.value in
+        let name = known.expect.ensures.held known.in_ok-expect.is in
+        let none = known.is_empty.ensures.value in
+        let end = known.if-not-is_empty.is in
+        grind only (is, begin, name, held, none, end, append-nil, append_assoc);
+      told = (state, back, known.ranges-value-field-0.walker-invariant.ruled);
+    }
+
+pub online-impl-Snapshot-for-SgdClassifier-from_bytes-returns : goal.online-impl-Snapshot-for-SgdClassifier-from_bytes-returns-goal
+online-impl-Snapshot-for-SgdClassifier-from_bytes-returns known =
+    let walker = known.in_ok-walker.field-0 in
+    let state : Sides = record { classes = known.in_ok-first.field-0 ∷ known.in_ok-second.field-0 ∷ []; walker = walker } in
+    let given = known.load-walker.ensures.given walker known.in_ok-walker.is in
+    let held = known.load-walker.ensures.held walker known.in_ok-walker.is in
+    let back : online.sides_decoded known.args.bytes.now ≡ Some (state, []) = grind auto in
+    record {
+      given = λ it is. let same : state ≡ it = grind only is in back ∙ ap (λ it. Some (it, [])) same;
+      loaded = λ it is.
+        let begin = known.new-r.ensures.value in
+        let name = known.expect.ensures.held known.in_ok-expect.is in
+        let first = known.size-first.ensures.held known.in_ok-first.field-0 known.in_ok-first.is in
+        let second = known.size-second.ensures.held known.in_ok-second.field-0 known.in_ok-second.is in
+        let none = known.is_empty.ensures.value in
+        let end = known.if-not-is_empty.is in
+        grind only (is, begin, name, first, second, held, none, end, append-nil, append_assoc);
+      told = (state, back, (known.if-first-second.is, known.ranges-value-field-0-3.walker-invariant.ruled));
+    }

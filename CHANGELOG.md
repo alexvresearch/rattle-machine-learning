@@ -7,6 +7,11 @@
 - [Conventions](API.md#conventions) for tables, labels, missing values and
   the order of errors are written down. A test makes every public call of
   0.6.0 and gets the same numbers.
+- Learn from rows as they arrive, save the state and carry on later.
+  [Count rows in batches](API.md#count-in-batches) for multinomial naive
+  Bayes, fit a line or a logistic model [one row at a time](API.md#one-row-at-a-time),
+  or [move K-means centers with each batch](API.md#move-the-centers-with-each-batch).
+  A refused batch changes nothing.
 - [Search neighbors with an index](API.md#search-with-an-index). `indexed()`
   on a fitted search, classifier or regressor gives the same results without
   reading every row. It's about 100 times faster at two columns and doesn't

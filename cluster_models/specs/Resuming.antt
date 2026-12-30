@@ -1,0 +1,87 @@
+-- Saved batch centers are read back as the same centers.
+mod Resuming where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+use Rattle.cluster_models.specs.Batches as specs
+from Rattle.cluster_models.types use batches-KMeansBatches as State
+from Rattle.tables.specs use all_finite, finite_fault, finite_when
+from Rattle.tables.specs.Stored use AllKept, kept-flag
+use Rattle.wire.specs as wire
+from Rattle.wire.specs.Again use AllSmall, exact-again, numbers-again, size-again, sizes-again
+from Rattle.wire.specs.Saved use packed-long, words-long
+from RattleGenerated.Prelude use None, Some
+from RattleIeee.Float use Float
+from native.Bool use eqb, eqb-eq-true_iff
+from native.List use length, length-append
+from std.Bool use cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+none : (n : ℕ) → 0 < n → eqb n 0 ≡ false
+none zero some = absurd (omega only some)
+none (suc n) some = grind
+
+fits : (k width left : ℕ) → 0 < k → 0 < width → (k * width + k) * 8 ≡ left → specs.sizes_fit k width left ≡ true
+fits k width left many some same =
+    let a : eqb width 0 ≡ false = none width some in
+    let b : eqb ((k * width + k) * 8) left ≡ true = (eqb-eq-true_iff ((k * width + k) * 8) left).1 same in
+    let c : eqb k 0 ≡ false = none k many in
+    grind only (a, b, c)
+
+-- The steps of the reader, from the last to the first.
+abbrev done : (k width rows : ℕ) → List ℕ → List Float × List ℕ → wire.Parsed State
+done k width rows counts cells =
+    Some (record {
+      centers = record { height = k; width = width; values = cells.0; finite = all_finite cells.0 };
+      counts = counts; rows = rows;
+    }, cells.1)
+
+abbrev counted : (k width rows : ℕ) → List ℕ × List ℕ → wire.Parsed State
+counted k width rows counts = wire.and_then (wire.next_many wire.next_number (k * width) counts.1) (done k width rows counts.0)
+
+abbrev seen : (k width : ℕ) → ℕ × List ℕ → wire.Parsed State
+seen k width rows =
+    cond (specs.sizes_fit k width (length rows.1)) (wire.and_then (wire.next_many wire.next_size k rows.1) (counted k width rows.0)) None
+
+abbrev across : ℕ → ℕ × List ℕ → wire.Parsed State
+across k width = wire.and_then (wire.next_size width.1) (seen k width.0)
+
+abbrev down : ℕ × List ℕ → wire.Parsed State
+down k = wire.and_then (wire.next_size k.1) (across k.0)
+
+abbrev named : List ℕ → wire.Parsed State
+named start = wire.and_then (wire.next_size start) down
+
+pub centers-again : (it : State) → 0 < it.centers.height → 0 < it.centers.width → length it.counts ≡ it.centers.height
+    → it.centers.height * it.centers.width ≡ length it.centers.values → finite_fault it.centers.values ≡ finite_when it.centers.finite
+    → AllSmall it.counts → AllKept it.centers.values
+    → it.centers.height < 2 ^ 64 → it.centers.width < 2 ^ 64 → it.rows < 2 ^ 64
+    → specs.decoded (specs.saved it) ≡ Some (it, [])
+centers-again it many some paired shape checked counts cells k-small width-small rows-small =
+    let k = it.centers.height in
+    let width = it.centers.width in
+    let values = it.centers.values in
+    let from-cells = wire.packed values in
+    let body = wire.words it.counts ++ from-cells in
+    let from-rows = wire.word it.rows ++ body in
+    let from-width = wire.word width ++ from-rows in
+    let long : (k * width + k) * 8 ≡ length body =
+          let whole = length-append (wire.words it.counts) from-cells in
+          let one = words-long it.counts in
+          let two = packed-long values in
+          omega only (whole, one, two, paired, shape) in
+    let laid : specs.saved it ≡ 82 ∷ 75 ∷ 66 ∷ 49 ∷ [] ++ (wire.word k ++ from-width) = grind only (append_assoc) in
+    ap specs.decoded laid
+      ∙ ap (λ it. wire.and_then it named) (exact-again (82 ∷ 75 ∷ 66 ∷ 49 ∷ []) (wire.word k ++ from-width))
+      ∙ ap (λ it. wire.and_then it down) (size-again k from-width k-small)
+      ∙ ap (λ it. wire.and_then it (across k)) (size-again width from-rows width-small)
+      ∙ ap (λ it. wire.and_then it (seen k width)) (size-again it.rows body rows-small)
+      ∙ ap (λ fine. cond fine (wire.and_then (wire.next_many wire.next_size k body) (counted k width it.rows)) None)
+          (fits k width (length body) many some long)
+      ∙ ap (λ n. wire.and_then (wire.next_many wire.next_size n body) (counted k width it.rows)) (sym paired)
+      ∙ ap (λ read. wire.and_then read (counted k width it.rows)) (sizes-again it.counts from-cells counts)
+      ∙ ap (λ n. wire.and_then (wire.next_many wire.next_number n from-cells) (done k width it.rows it.counts)) shape
+      ∙ ap (λ left. wire.and_then (wire.next_many wire.next_number (length values) left) (done k width it.rows it.counts)) (sym (append-nil from-cells))
+      ∙ ap (λ read. wire.and_then read (done k width it.rows it.counts)) (numbers-again values [] cells)
+      ∙ ap (λ finite. Some (record {
+            centers = record { height = k; width = width; values = values; finite = finite }; counts = it.counts; rows = it.rows;
+          }, [])) (kept-flag values it.centers.finite checked)

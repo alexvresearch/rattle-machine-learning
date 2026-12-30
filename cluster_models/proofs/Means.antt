@@ -1,9 +1,10 @@
 -- Counting the rows of each cluster, and taking their means one row at a time.
 mod Means where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
-from Rattle.cluster_models.specs use Means, mean, size, toward
+from Rattle.cluster_models.specs use Extended, mean, carried, size, toward
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
 from Rattle.numeric.specs use number, row_of
+from Rattle.numeric.specs.Blocks use block-inside, block-outside, room, rows-apart
 use Rattle.numeric.specs as numbers
 from RattleGenerated.Prelude use Some
 from RattleIeee.Float use Float
@@ -32,18 +33,19 @@ pub size-other : (labels : List ℕ) (c n : ℕ) → get_or labels n 0 ≢ c →
 size-other labels c n other =
     ap (λ it. cond it (size labels c n + 1) (size labels c n)) (other-eqb (get_or labels n 0) c other)
 
-pub counted-next : (labels counts : List ℕ) (k n place : ℕ) → get_or labels n 0 ≡ place → place < length counts
-    → ((c : ℕ) → c < k → get_or counts c 0 ≡ size labels c n)
-    → (c : ℕ) → c < k → get_or (set counts place (get_or counts place 0 + 1)) c 0 ≡ size labels c (suc n)
-counted-next labels counts k n place is inside before c small = elim (same_or_not c place) [
+pub counted-next : (labels seen counts : List ℕ) (k n place : ℕ) → get_or labels n 0 ≡ place → place < length counts
+    → ((c : ℕ) → c < k → get_or counts c 0 ≡ get_or seen c 0 + size labels c n)
+    → (c : ℕ) → c < k → get_or (set counts place (get_or counts place 0 + 1)) c 0 ≡ get_or seen c 0 + size labels c (suc n)
+counted-next labels seen counts k n place is inside before c small = elim (same_or_not c place) [
     | inl same ↦
         ap (λ it. get_or (set counts place (get_or counts place 0 + 1)) it 0) same
           ∙ get_or-set_same counts place (get_or counts place 0 + 1) 0 inside
           ∙ ap (λ it. get_or counts it 0 + 1) (sym same) ∙ ap (◌+ 1) (before c small)
-          ∙ sym (size-same labels c n (is ∙ sym same))
+          ∙ (let more = size-same labels c n (is ∙ sym same) in
+              let it : get_or seen c 0 + size labels c n + 1 ≡ get_or seen c 0 + size labels c (suc n) = omega only more in it)
     | inr apart ↦
         get_or-set-ne counts place c (get_or counts place 0 + 1) 0 (λ same. apart (sym same)) ∙ before c small
-          ∙ sym (size-other labels c n (λ same. apart (sym same ∙ is)))
+          ∙ ap (get_or seen c 0 +◌) (sym (size-other labels c n (λ same. apart (sym same ∙ is))))
     ]
 
 -- A cluster of size zero has no row.
@@ -61,67 +63,27 @@ size-none labels c (suc n) none j inside is =
             ]
       ]
 
--- One block of a table is replaced.
-mod _ (table part : List Float) (start end : ℕ) (fits : start ≤ end) (all : end ≤ length table)
-    (long : start + length part ≡ end) where
-  abbrev Whole : List Float
-  Whole = (take start (take end table) ++ part) ++ drop end table
+-- From nothing it's the running mean of all the rows.
+pub mean-is-carried : (width : ℕ) (table : List Float) (labels : List ℕ) (c j n : ℕ)
+    → carried numbers.zero 0 width table labels c j n ≡ mean width table labels c j n
+mean-is-carried width table labels c j zero = refl
+mean-is-carried width table labels c j (suc n) =
+    ap (λ it. cond (eqb (get_or labels n 0) c) (toward it (get_or table (n * width + j) numbers.zero) (0 + size labels c (suc n))) it)
+        (mean-is-carried width table labels c j n)
+      ∙ ap (λ it. cond (eqb (get_or labels n 0) c) (toward (mean width table labels c j n) (get_or table (n * width + j) numbers.zero) it)
+          (mean width table labels c j n)) (let it : 0 + size labels c (suc n) ≡ size labels c (suc n) = omega in it)
 
-  first-long : length (take start (take end table)) ≡ start
-  first-long = let up = length-take_of_le end table all in length-take_of_le start (take end table) (omega only (fits, up))
-
-  both-long : length (take start (take end table) ++ part) ≡ end
-  both-long = let first = first-long in let sum = length-append (take start (take end table)) part in omega only (first, sum, long)
-
-  block-inside : (j : ℕ) → j < length part → get_or Whole (start + j) numbers.zero ≡ get_or part j numbers.zero
-  block-inside j small =
-      let first = first-long in
-      let both = both-long in
-      let shift : start + j - length (take start (take end table)) ≡ j = omega only first in
-      get_or-append (take start (take end table) ++ part) (drop end table) numbers.zero (start + j) (omega only (both, long, small))
-        ∙ get_or-append_right (take start (take end table)) part numbers.zero (start + j) (omega only first)
-        ∙ ap (λ it. get_or part it numbers.zero) shift
-
-  block-outside : (i : ℕ) → (i < start) ⊎ (end ≤ i) → get_or Whole i numbers.zero ≡ get_or table i numbers.zero
-  block-outside i where_ =
-      let first = first-long in
-      let both = both-long in
-      elim where_ [
-      | inl before ↦
-          get_or-append (take start (take end table) ++ part) (drop end table) numbers.zero i (omega only (both, before, fits))
-            ∙ get_or-append (take start (take end table)) part numbers.zero i (omega only (first, before))
-            ∙ get_or-take start (take end table) i numbers.zero before
-            ∙ get_or-take end table i numbers.zero (omega only (before, fits))
-      | inr after ↦
-          let rest = i - length (take start (take end table) ++ part) in
-          let shift : end + rest ≡ i = omega only (both, after) in
-          get_or-append_right (take start (take end table) ++ part) (drop end table) numbers.zero i (omega only (both, after))
-            ∙ get_or-drop end table rest numbers.zero
-            ∙ ap (λ it. get_or table it numbers.zero) shift
-      ]
-
--- Different rows of a table don't overlap.
-rows-apart : (c id width j : ℕ) → c ≢ id → j < width → (c * width + j < id * width) ⊎ (id * width + width ≤ c * width + j)
-rows-apart c id width j other small =
-    let cases : (suc c ≤ id) ⊎ (suc id ≤ c) = omega only other in
-    elim cases [
-      | inl before ↦ let wide = mul-le-mul_right width before in inl (grind only (wide, small))
-      | inr after ↦ let wide = mul-le-mul_right width after in inr (grind only wide)
-      ]
-
-pub room : (id k width all : ℕ) → id < k → all ≡ k * width → id * width + width ≤ all
-room id k width all inside cells = let wide = mul-le-mul_right width inside in grind only (wide, cells)
-
-pub means-next : (width : ℕ) (values : List Float) (labels : List ℕ) (k n id : ℕ) (old new part : List Float)
+pub means-next : (base : List Float) (seen : List ℕ) (width : ℕ) (values : List Float) (labels : List ℕ) (k n id : ℕ) (old new part : List Float)
     → id < k → length old ≡ k * width → length part ≡ width
     → get_or labels n 0 ≡ id
-    → Means width values labels k n old
+    → Extended base seen width values labels k n old
     → ((j : ℕ) → j < width → number (get_or part j numbers.zero)
         ≡ toward (number (get_or (drop (id * width) (take (id * width + width) old)) j numbers.zero)) (get_or (row_of width values n) j numbers.zero)
-            (size labels id (suc n)))
+            (get_or seen id 0 + size labels id (suc n)))
     → new ≡ (take (id * width) (take (id * width + width) old) ++ part) ++ drop (id * width + width) old
-    → Means width values labels k (suc n) new
-means-next width values labels k n id old new part inside cells long is before blended made c j c_small j_small =
+    → Extended base seen width values labels k (suc n) new
+means-next base seen width values labels k n id old new part inside cells long is before blended made c j c_small j_small =
+    let from_ : ℕ → Float = λ c. number (get_or base (c * width + j) numbers.zero) in
     let fits : id * width + width ≤ length old = room id k width (length old) inside cells in
     let ends : id * width + length part ≡ id * width + width = omega only long in
     let shown : (i : ℕ) → get_or new i numbers.zero
@@ -129,25 +91,25 @@ means-next width values labels k n id old new part inside cells long is before b
       λ i. ap (λ it. get_or it i numbers.zero) made in
     elim (same_or_not c id) [
       | inl same ↦
-          let here : number (get_or old (id * width + j) numbers.zero) ≡ mean width values labels id j n = before id j inside j_small in
+          let here : number (get_or old (id * width + j) numbers.zero) ≡ carried (from_ id) (get_or seen id 0) width values labels id j n = before id j inside j_small in
           ap (λ it. number (get_or new (it * width + j) numbers.zero)) same
             ∙ ap number (shown (id * width + j) ∙ block-inside old part (id * width) (id * width + width) omega fits ends j (omega only (long, j_small)))
             ∙ blended j j_small
-            ∙ ap (λ it. toward (number it) (get_or (row_of width values n) j numbers.zero) (size labels id (suc n)))
+            ∙ ap (λ it. toward (number it) (get_or (row_of width values n) j numbers.zero) (get_or seen id 0 + size labels id (suc n)))
                 (get_or-drop (id * width) (take (id * width + width) old) j numbers.zero
                   ∙ get_or-take (id * width + width) old (id * width + j) numbers.zero (omega only j_small))
-            ∙ ap (λ it. toward it (get_or (row_of width values n) j numbers.zero) (size labels id (suc n))) here
-            ∙ ap (λ it. toward (mean width values labels id j n) it (size labels id (suc n)))
+            ∙ ap (λ it. toward it (get_or (row_of width values n) j numbers.zero) (get_or seen id 0 + size labels id (suc n))) here
+            ∙ ap (λ it. toward (carried (from_ id) (get_or seen id 0) width values labels id j n) it (get_or seen id 0 + size labels id (suc n)))
                 (get_or-take width (drop (n * width) values) j numbers.zero j_small ∙ get_or-drop (n * width) values j numbers.zero)
             ∙ sym (ap (λ it. cond it
-                (toward (mean width values labels id j n) (get_or values (n * width + j) numbers.zero) (size labels id (suc n)))
-                (mean width values labels id j n)) (same-eqb (get_or labels n 0) id is))
-            ∙ ap (λ it. mean width values labels it j (suc n)) (sym same)
+                (toward (carried (from_ id) (get_or seen id 0) width values labels id j n) (get_or values (n * width + j) numbers.zero) (get_or seen id 0 + size labels id (suc n)))
+                (carried (from_ id) (get_or seen id 0) width values labels id j n)) (same-eqb (get_or labels n 0) id is))
+            ∙ ap (λ it. carried (from_ it) (get_or seen it 0) width values labels it j (suc n)) (sym same)
       | inr other ↦
           ap number (shown (c * width + j)
               ∙ block-outside old part (id * width) (id * width + width) omega fits ends (c * width + j) (rows-apart c id width j other j_small))
             ∙ before c j c_small j_small
             ∙ sym (ap (λ it. cond it
-                (toward (mean width values labels c j n) (get_or values (n * width + j) numbers.zero) (size labels c (suc n)))
-                (mean width values labels c j n)) (other-eqb (get_or labels n 0) c (λ same. other (sym same ∙ is))))
+                (toward (carried (from_ c) (get_or seen c 0) width values labels c j n) (get_or values (n * width + j) numbers.zero) (get_or seen c 0 + size labels c (suc n)))
+                (carried (from_ c) (get_or seen c 0) width values labels c j n)) (other-eqb (get_or labels n 0) c (λ same. other (sym same ∙ is))))
       ]

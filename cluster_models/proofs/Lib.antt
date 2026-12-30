@@ -1,5 +1,6 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Batching
 pub mod Lists
 pub mod Means
 pub mod Rounds
@@ -23,8 +24,9 @@ use Rattle.cluster_models.specs as specs
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
-from Rattle.cluster_models.crate.proofs.Lists use below-set, below-snoc, codes-below, costs-next, few-next, nones, read, snoc, snoc-long, zeros
-from Rattle.cluster_models.crate.proofs.Means use counted-next, means-next, room, size-none
+from Rattle.cluster_models.crate.proofs.Lists use below-set, below-snoc, codes-below, costs-next, few-more, few-next, nones, read, snoc, snoc-long, zeros
+from Rattle.cluster_models.crate.proofs.Means use counted-next, mean-is-carried, means-next, size-none
+from Rattle.numeric.specs.Blocks use room
 use Rattle.numeric.specs as numbers
 use Rattle.draws.specs as draws
 use Rattle.counting.specs as counts
@@ -157,8 +159,14 @@ sizes-loop-i-preserved known =
       inside = omega only (at_bound known.args.labels.now known.loop-i.i known.element-labels.is, next);
       long = ap length moved ∙ length-set known.loop-i.counts place _ ∙ before.long;
       counted = λ c small. ap (λ it. get_or it c 0) moved
-        ∙ counted-next known.args.labels.now known.loop-i.counts known.args.k known.loop-i.i place
-            (read known.args.labels.now known.loop-i.i place 0 known.element-labels.is) inside before.counted c small
+        ∙ (let none : (c : ℕ) → ◌≡◌ {A = ℕ} (get_or [] c 0) 0 = λ _. refl in
+            let start : (c : ℕ) → c < known.args.k → get_or known.loop-i.counts c 0 ≡ get_or [] c 0 + specs.size known.args.labels.now c known.loop-i.i =
+              λ c small. let old = before.counted c small in let zero_ = none c in omega only (old, zero_) in
+            let all = counted-next known.args.labels.now [] known.loop-i.counts known.args.k known.loop-i.i place
+                  (read known.args.labels.now known.loop-i.i place 0 known.element-labels.is) inside start c small in
+            let zero_ = none c in
+            let it : get_or (set known.loop-i.counts place (get_or known.loop-i.counts place 0 + 1)) c 0
+                ≡ specs.size known.args.labels.now c (suc known.loop-i.i) = omega only (all, zero_) in it)
         ∙ ap (specs.size known.args.labels.now c) (following next);
       few = λ c. rw (moved, next) (few-next known.loop-i.counts place known.loop-i.i inside before.few c);
     }
@@ -404,46 +412,47 @@ blend-loop-j-preserved known =
         ∙ before.still i (omega only (after, next));
     }
 
-pub means-loop-i-init : goal.means-loop-i-init-goal
-means-loop-i-init known = record {
+pub extend-loop-i-init : goal.extend-loop-i-init-goal
+extend-loop-i-init known = record {
     inside = omega;
-    counted = λ c _. ap (λ it. get_or it c 0) known.vec!from_zero-counts.ensures.elements ∙ nones known.args.k c;
-    means = λ c j _ _. ap (λ it. numbers.number (get_or it (c * known.args.x.now.width + j) numbers.zero)) known.vec!from_zero-means.ensures.elements
-      ∙ ap numbers.number (zeros known.args.cells (c * known.args.x.now.width + j));
-    long = known.vec!from_zero-counts.ensures.len;
-    cells = known.vec!from_zero-means.ensures.len ∙ known.requires.cells
-      ∙ ap (λ it. known.args.k * it) (sym known.cols-width.ensures.value);
-    few = λ c. let none = ap (λ it. get_or it c 0) known.vec!from_zero-counts.ensures.elements ∙ nones known.args.k c in omega only none;
+    counted = λ c _. let it : get_or known.args.counts c 0 ≡ get_or known.args.counts c 0 + 0 = omega in it;
+    means = λ c j _ _. refl;
+    long = refl;
+    cells = known.requires.cells ∙ ap (λ it. length known.args.counts * it) (sym known.cols-width.ensures.value);
+    few = λ c. omega;
   }
 
-pub means-overflow_add-deref_mut : goal.means-overflow_add-deref_mut-goal
-means-overflow_add-deref_mut known =
+pub extend-overflow_add-deref_mut : goal.extend-overflow_add-deref_mut-goal
+extend-overflow_add-deref_mut known =
     let held = read known.loop-i.counts known.element-labels.value known.element-value.value 0
       (ap (λ it. get_elem? it known.element-labels.value) (sym known.deref_mut.ensures.before) ∙ known.element-value.is) in
     let few = known.loop-i.invariant.few known.element-labels.value in
     let test = known.loop-i-test.is in
     let long = known.len.ensures.value in
-    let short = known.ranges.labels-length in
-    omega only (held, few, test, long, short)
+    let short = known.requires.room known.element-labels.value in
+    let words = known.wide_words.address_space in
+    omega only (held, few, test, long, short, words)
 
-pub means-loop-i-preserved : goal.means-loop-i-preserved-goal
-means-loop-i-preserved known =
+pub extend-loop-i-preserved : goal.extend-loop-i-preserved-goal
+extend-loop-i-preserved known =
     let before = known.loop-i.invariant in
     let next = known.i.is in
     let place = known.element-labels.value in
     let moved = counted known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value.is in
     let inside : place < length known.loop-i.counts =
       let there = known.requires.named known.loop-i.i place known.element-labels.is in let long = before.long in omega only (there, long) in
+    let seen = known.args.counts in
+    let base = known.args.means in
     let x = known.args.x.now in
     let labels = known.args.labels.now in
     let width : known.cols-width.result ≡ x.width = known.cols-width.ensures.value in
     let named_ = read labels known.loop-i.i place 0 known.element-labels.is in
-    let small_ : place < known.args.k = known.requires.named known.loop-i.i place known.element-labels.is in
-    let counted : (c : ℕ) → c < known.args.k → get_or known.borrow-deref_mut.new c 0 ≡ specs.size labels c (suc known.loop-i.i) =
+    let small_ : place < length known.args.counts = known.requires.named known.loop-i.i place known.element-labels.is in
+    let counted : (c : ℕ) → c < length known.args.counts → get_or known.borrow-deref_mut.new c 0 ≡ get_or seen c 0 + specs.size labels c (suc known.loop-i.i) =
       λ c small. ap (λ it. get_or it c 0) moved
-        ∙ counted-next labels known.loop-i.counts known.args.k known.loop-i.i place named_ inside before.counted c small in
+        ∙ counted-next labels seen known.loop-i.counts (length seen) known.loop-i.i place named_ inside before.counted c small in
     let after : known.i.result ≡ suc known.loop-i.i = omega only next in
-    let total : known.element-value-2.value ≡ specs.size labels place (suc known.loop-i.i) =
+    let total : known.element-value-2.value ≡ get_or seen place 0 + specs.size labels place (suc known.loop-i.i) =
       sym (read known.borrow-deref_mut.new place known.element-value-2.value 0
         (ap (λ it. get_elem? it place) (sym known.deref.ensures.value) ∙ known.element-value-2.is)) ∙ counted place small_ in
     let start : known.start.result ≡ place * x.width = known.start.is ∙ ap (λ it. place * it) width in
@@ -463,7 +472,7 @@ means-loop-i-preserved known =
         ∙ ap (λ it. (take known.start.result (take it old) ++ known.borrow.new) ++ drop it old) end
         ∙ ap (λ it. (take it (take (place * x.width + x.width) old) ++ known.borrow.new) ++ drop (place * x.width + x.width) old) start in
     let part_long : length known.borrow.new ≡ x.width =
-      let fits = room place known.args.k x.width (length old) small_ (before.cells ∙ ap (λ it. known.args.k * it) width) in
+      let fits = room place (length seen) x.width (length old) small_ (before.cells ∙ ap (λ it. length seen * it) width) in
       let up = length-take_of_le (place * x.width + x.width) old fits in
       let down = length-drop (place * x.width) (take (place * x.width + x.width) old) in
       let part = ap length part_old in
@@ -474,22 +483,37 @@ means-loop-i-preserved known =
     record {
       inside = omega only (at_bound known.args.labels.now known.loop-i.i known.element-labels.is, next);
       long = ap length moved ∙ length-set known.loop-i.counts place _ ∙ before.long;
-      counted = λ c small. counted c small ∙ ap (specs.size labels c) (sym after);
-      means = subst (λ it. specs.Means x.width x.values labels known.args.k it known.borrow-deref_mut-2.new) (sym after)
-        (means-next x.width x.values labels known.args.k known.loop-i.i place old known.borrow-deref_mut-2.new known.borrow.new small_
-          (before.cells ∙ ap (λ it. known.args.k * it) width)
+      counted = λ c small. counted c small ∙ ap (λ it. get_or seen c 0 + specs.size labels c it) (sym after);
+      means = subst (λ it. specs.Extended base seen x.width x.values labels (length seen) it known.borrow-deref_mut-2.new) (sym after)
+        (means-next base seen x.width x.values labels (length seen) known.loop-i.i place old known.borrow-deref_mut-2.new known.borrow.new small_
+          (before.cells ∙ ap (λ it. length seen * it) width)
           part_long
           named_ before.means
-          (λ j small. known.blend.ensures.cells j (specs.size labels place (suc known.loop-i.i)) (omega only (small, row_long))
+          (λ j small. known.blend.ensures.cells j (get_or seen place 0 + specs.size labels place (suc known.loop-i.i)) (omega only (small, row_long))
               (known.count.ensures.value ∙ ap (λ it. rounded (pos it)) total)
-            ∙ ap (λ it. specs.toward (numbers.number (get_or it j numbers.zero)) (get_or known.row.result.now j numbers.zero) (specs.size labels place (suc known.loop-i.i))) part_old
+            ∙ ap (λ it. specs.toward (numbers.number (get_or it j numbers.zero)) (get_or known.row.result.now j numbers.zero) (get_or seen place 0 + specs.size labels place (suc known.loop-i.i))) part_old
             ∙ ap (λ it. specs.toward (numbers.number (get_or (drop (place * x.width) (take (place * x.width + x.width) old)) j numbers.zero)) (get_or it j numbers.zero)
-                (specs.size labels place (suc known.loop-i.i))) known.row.ensures.value)
+                (get_or seen place 0 + specs.size labels place (suc known.loop-i.i))) known.row.ensures.value)
           made);
       cells = sym (ap length known.deref_mut-2.ensures.after) ∙ known.deref_mut-2.range-last_length
         ∙ ap length known.deref_mut-2.ensures.before ∙ before.cells;
-      few = λ c. rw (moved, next) (few-next known.loop-i.counts place known.loop-i.i inside before.few c);
+      few = λ c. rw (moved, next) (few-more known.loop-i.counts seen place known.loop-i.i inside before.few c);
     }
+
+pub means-extend-requires-clause-room : goal.means-extend-requires-clause-room-goal
+means-extend-requires-clause-room known c =
+    let none = ap (λ it. get_or it c 0) known.vec!from_zero-2.ensures.elements ∙ nones known.args.k c in
+    omega only (none, known.ranges.labels-length, known.wide_words.address_space)
+
+pub means-returns-clause-means : goal.means-returns-clause-means-goal
+means-returns-clause-means known c j small_c small_j =
+    let long = known.vec!from_zero-2.ensures.len in
+    let base = ap (λ it. numbers.number (get_or it (c * known.args.x.now.width + j) numbers.zero)) known.vec!from_zero.ensures.elements
+          ∙ ap numbers.number (zeros known.args.cells (c * known.args.x.now.width + j)) in
+    let none = ap (λ it. get_or it c 0) known.vec!from_zero-2.ensures.elements ∙ nones known.args.k c in
+    known.extend.ensures.means c j (omega only (small_c, long)) small_j
+      ∙ ap₂ (λ from_ seen. specs.carried from_ seen known.args.x.now.width known.args.x.now.values known.args.labels.now c j known.args.x.now.height) base none
+      ∙ mean-is-carried known.args.x.now.width known.args.x.now.values known.args.labels.now c j known.args.x.now.height
 
 below-read : (k label : ℕ) (left rest : List ℕ) → wire.next_size left ≡ Some (label, rest) → label < k → specs.next_below k left ≡ Some (label, rest)
 below-read k label left rest is small =

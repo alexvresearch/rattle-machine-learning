@@ -1,0 +1,107 @@
+-- Saved class counts are read back as the same counts.
+mod Resuming where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.F64 use to_bits
+use Rattle.linear_models.specs.Counts as specs
+from Rattle.linear_models.types use counts-MultinomialNBCounts as Counts
+from Rattle.tables.specs use all_finite, finite_fault, finite_when
+from Rattle.tables.specs.Stored use AllKept, Kept, kept-flag
+use Rattle.wire.specs as wire
+from Rattle.wire.specs.Again use AllSmall, exact-again, number-again, numbers-again, size-again, sizes-again
+from Rattle.wire.specs.Saved use packed-long, words-long
+from RattleGenerated.Prelude use None, Some
+from RattleIeee.Float use Float
+from native.Bool use eqb, eqb-eq-true_iff
+from native.List use length, length-append
+from std.Bool use cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+none : (n : ℕ) → 0 < n → eqb n 0 ≡ false
+none zero some = absurd (omega only some)
+none (suc n) some = grind
+
+fits : (count width left : ℕ) → 0 < width → (count + count + count * width) * 8 ≡ left → specs.sizes_fit count width left ≡ true
+fits count width left some same =
+    let a : eqb width 0 ≡ false = none width some in
+    let b : eqb ((count + count + count * width) * 8) left ≡ true = (eqb-eq-true_iff ((count + count + count * width) * 8) left).1 same in
+    grind only (a, b)
+
+-- The steps of the reader, from the last to the first.
+abbrev done : (count width rows : ℕ) → Float → (classes support : List ℕ) → List Float × List ℕ → wire.Parsed Counts
+done count width rows alpha classes support cells =
+    Some (record {
+      alpha = alpha; classes = classes; rows = rows; support = support;
+      bins = record { height = count; width = width; values = cells.0; finite = all_finite cells.0 };
+    }, cells.1)
+
+abbrev supported : (count width rows : ℕ) → Float → List ℕ → List ℕ × List ℕ → wire.Parsed Counts
+supported count width rows alpha classes support =
+    wire.and_then (wire.next_many wire.next_number (count * width) support.1) (done count width rows alpha classes support.0)
+
+abbrev labelled : (count width rows : ℕ) → Float → List ℕ × List ℕ → wire.Parsed Counts
+labelled count width rows alpha classes =
+    wire.and_then (wire.next_many wire.next_size count classes.1) (supported count width rows alpha classes.0)
+
+abbrev smoothed : (count width rows : ℕ) → Float × List ℕ → wire.Parsed Counts
+smoothed count width rows alpha =
+    cond (specs.sizes_fit count width (length alpha.1))
+      (wire.and_then (wire.next_many wire.next_size count alpha.1) (labelled count width rows alpha.0)) None
+
+abbrev rowed : (count width : ℕ) → ℕ × List ℕ → wire.Parsed Counts
+rowed count width rows = wire.and_then (wire.next_number rows.1) (smoothed count width rows.0)
+
+abbrev across : ℕ → ℕ × List ℕ → wire.Parsed Counts
+across count width = wire.and_then (wire.next_size width.1) (rowed count width.0)
+
+abbrev down : ℕ × List ℕ → wire.Parsed Counts
+down count = wire.and_then (wire.next_size count.1) (across count.0)
+
+abbrev named : List ℕ → wire.Parsed Counts
+named start = wire.and_then (wire.next_size start) down
+
+pub counts-again : (it : Counts) → 0 < it.bins.width
+    → length it.classes ≡ it.bins.height → length it.support ≡ it.bins.height
+    → it.bins.height * it.bins.width ≡ length it.bins.values → finite_fault it.bins.values ≡ finite_when it.bins.finite
+    → Kept it.alpha → AllSmall it.classes → AllSmall it.support → AllKept it.bins.values
+    → it.bins.height < 2 ^ 64 → it.bins.width < 2 ^ 64 → it.rows < 2 ^ 64
+    → specs.decoded (specs.saved it) ≡ Some (it, [])
+counts-again it some classes-long support-long shape checked alpha classes support cells count-small width-small rows-small =
+    let count = it.bins.height in
+    let width = it.bins.width in
+    let values = it.bins.values in
+    let rows = it.rows in
+    let from-cells = wire.packed values in
+    let from-support = wire.words it.support ++ from-cells in
+    let body = wire.words it.classes ++ from-support in
+    let from-alpha = wire.word (to_bits it.alpha) ++ body in
+    let from-rows = wire.word it.rows ++ from-alpha in
+    let from-width = wire.word width ++ from-rows in
+    let long : (count + count + count * width) * 8 ≡ length body =
+          let whole = length-append (wire.words it.classes) from-support in
+          let rest = length-append (wire.words it.support) from-cells in
+          let one = words-long it.classes in
+          let two = words-long it.support in
+          let three = packed-long values in
+          omega only (whole, rest, one, two, three, classes-long, support-long, shape) in
+    let laid : specs.saved it ≡ 82 ∷ 78 ∷ 67 ∷ 49 ∷ [] ++ (wire.word count ++ from-width) = grind only (append_assoc) in
+    ap specs.decoded laid
+      ∙ ap (λ it. wire.and_then it named) (exact-again (82 ∷ 78 ∷ 67 ∷ 49 ∷ []) (wire.word count ++ from-width))
+      ∙ ap (λ it. wire.and_then it down) (size-again count from-width count-small)
+      ∙ ap (λ it. wire.and_then it (across count)) (size-again width from-rows width-small)
+      ∙ ap (λ it. wire.and_then it (rowed count width)) (size-again it.rows from-alpha rows-small)
+      ∙ ap (λ it. wire.and_then it (smoothed count width rows)) (number-again it.alpha body alpha)
+      ∙ ap (λ fine. cond fine (wire.and_then (wire.next_many wire.next_size count body) (labelled count width it.rows it.alpha)) None)
+          (fits count width (length body) some long)
+      ∙ ap (λ n. wire.and_then (wire.next_many wire.next_size n body) (labelled count width it.rows it.alpha)) (sym classes-long)
+      ∙ ap (λ read. wire.and_then read (labelled count width it.rows it.alpha)) (sizes-again it.classes from-support classes)
+      ∙ ap (λ n. wire.and_then (wire.next_many wire.next_size n from-support) (supported count width it.rows it.alpha it.classes)) (sym support-long)
+      ∙ ap (λ read. wire.and_then read (supported count width it.rows it.alpha it.classes)) (sizes-again it.support from-cells support)
+      ∙ ap (λ n. wire.and_then (wire.next_many wire.next_number n from-cells) (done count width it.rows it.alpha it.classes it.support)) shape
+      ∙ ap (λ left. wire.and_then (wire.next_many wire.next_number (length values) left) (done count width it.rows it.alpha it.classes it.support))
+          (sym (append-nil from-cells))
+      ∙ ap (λ read. wire.and_then read (done count width it.rows it.alpha it.classes it.support)) (numbers-again values [] cells)
+      ∙ ap (λ finite. Some (record {
+            alpha = it.alpha; classes = it.classes; rows = it.rows; support = it.support;
+            bins = record { height = count; width = width; values = values; finite = finite };
+          }, [])) (kept-flag values it.bins.finite checked)

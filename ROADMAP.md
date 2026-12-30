@@ -30,7 +30,8 @@ and separately fitted models.
 ## Later
 
 - Isotonic calibration, and curves for more than two classes.
-- Incremental training.
+- Learning in batches for [more models](API.md#one-row-at-a-time), such as
+  Gaussian naive Bayes.
 - Prove that every fitted tree, forest and pipeline meets the
   [conditions for loading again](API.md#persistence).
 

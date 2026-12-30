@@ -1,0 +1,189 @@
+-- Linear models that take one step per row.
+mod Online where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.F64 use to_bits
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+use Rattle.counting.specs as counting
+use Rattle.draws.specs as draws
+from Rattle.linear_models.specs use float, nought, sigmoid
+from Rattle.linear_models.specs.Counts use none, under
+from Rattle.linear_models.types use
+    online-Line as Line, online-Sgd as Sgd, online-SgdClassifier as Sides, online-SgdRegressor as Numbers, online-Walker as Walker
+from Rattle.numeric.specs use item, linear, number, row_of
+from Rattle.tables.specs use finite_fault, fit_fault, needs, or_next, width_fault
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use InvalidLabel, InvalidModel, InvalidParameter, NonFinite, Shape
+use Rattle.wire.specs as wire
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Arithmetic use div, mul, sqrt, sub
+from RattleIeee.Compare use le, lt
+from RattleIeee.Float use Float, binary64
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub valid : Sgd → Bool
+valid it =
+    is_finite it.rate && not (le it.rate nought) && is_finite it.alpha && not (lt it.alpha nought)
+      && lt (mul binary64 (number it.rate) (number it.alpha)) (float 1)
+
+abbrev pub numbered : List Float → List Float
+numbered [] = []
+numbered (cell ∷ cells) = number cell ∷ numbered cells
+
+-- The step size, from the rate and whether it fades, for step number t.
+abbrev pub size : Float → Bool → ℕ → Float
+size rate fading t = cond fading (div binary64 (number rate) (sqrt binary64 (float t))) (number rate)
+
+abbrev pub shift : (keep pull weight value : Float) → Float
+shift keep pull weight value = sub binary64 (mul binary64 weight keep) (mul binary64 pull (number value))
+
+abbrev pub shifted : (keep pull : Float) → List Float → List Float → List Float
+shifted keep pull [] row = []
+shifted keep pull (weight ∷ weights) [] = weight ∷ weights
+shifted keep pull (weight ∷ weights) (cell ∷ row) =
+    shift keep pull weight cell ∷ shifted keep pull weights row
+
+-- An intercept and the weights, as canonical numbers.
+abbrev pub State : Type 0
+State = Float × List Float
+
+abbrev pub guess : Bool → Float → Float
+guess logistic score = cond logistic (sigmoid score) score
+
+abbrev pub pull : (logistic : Bool) (by : Float) (row : List Float) (target : Float) → State → Float
+pull logistic by row target at = mul binary64 by (sub binary64 (guess logistic (linear at.0 at.1 row)) (number target))
+
+abbrev pub step : (logistic : Bool) (alpha by : Float) (row : List Float) (target : Float) → State → State
+step logistic alpha by row target at =
+    ( sub binary64 at.0 (pull logistic by row target at)
+    , shifted (sub binary64 (float 1) (mul binary64 by (number alpha))) (pull logistic by row target at) at.1 row )
+
+-- One step per row, in order. `from` steps came before.
+mod _ (logistic : Bool) (rate alpha : Float) (fading : Bool) (x : Matrix) (targets : List Float) (from_ : ℕ) (start : State) where
+  abbrev pub walk : ℕ → State
+  walk zero = start
+  walk (suc i) = step logistic alpha (size rate fading (from_ + i + 1)) (row_of x.width x.values i) (item targets i) (walk i)
+
+abbrev pub state : Line → State
+state line = (number line.intercept, numbered line.weights)
+
+abbrev pub zeros : ℕ → List Float
+zeros zero = []
+zeros (suc n) = nought ∷ zeros n
+
+abbrev pub follows : Walker → Bool → Matrix → List Float → Line → Type 0
+follows self logistic x targets line =
+    state line ≡ walk logistic self.sgd.rate self.sgd.alpha self.sgd.fading x targets self.steps (state self.line) x.height
+
+-- The walker is where these rows lead from zero, in this order.
+abbrev pub Learned : Bool → Walker → Matrix → List Float → Type 0
+Learned logistic self x targets =
+    (x.width ≡ length self.line.weights) × (x.height * x.width ≡ length x.values) × (x.height ≡ length targets) × (self.steps ≡ length targets)
+      × (state self.line ≡ walk logistic self.sgd.rate self.sgd.alpha self.sgd.fading x targets 0 (nought, zeros x.width) x.height)
+
+abbrev pub line_fault : Line → Option Error
+line_fault line = finite_fault (line.intercept ∷ line.weights)
+
+abbrev pub Refused : Walker → Bool → Matrix → List Float → Error → Type 0
+Refused self logistic x targets error =
+    (fit_fault (length targets) x ≡ Some error)
+      ⊎ (width_fault (length self.line.weights) x ≡ Some error)
+      ⊎ (finite_fault targets ≡ Some error)
+      ⊎ ((error ≡ Shape) × (2 ^ 64 ≤ self.steps + length targets))
+      ⊎ ((error ≡ NonFinite) × (line : Line) × follows self logistic x targets line × (line_fault line ≡ None → ⊥))
+
+abbrev pub start_fault : Sgd → ℕ → Option Error
+start_fault sgd features = or_next (needs (valid sgd) InvalidParameter) (needs (not (eqb features 0)) Shape)
+
+abbrev pub pair_fault : Sgd → List ℕ → ℕ → Option Error
+pair_fault sgd classes features = or_next (needs (ltb (get_or classes 0 0) (get_or classes 1 0)) InvalidLabel) (start_fault sgd features)
+
+-- The rows of an epoch, in the order that the seed gives.
+abbrev pub order : ℕ → ℕ → List ℕ
+order rows seed = counting.shuffled rows seed (counting.counting 0 rows)
+
+abbrev pub mixed : Matrix → List ℕ → Matrix
+mixed x rows =
+    record { height = length rows; width = x.width; values = counting.gathered x.values x.width rows; finite = true }
+
+abbrev pub next_seed : ℕ → ℕ
+next_seed seed = draws.drawn (draws.moved seed)
+
+-- One for the second label and zero for the first.
+abbrev pub side : List ℕ → ℕ → Float
+side classes label = cond (eqb label (get_or classes 0 0)) nought (float 1)
+
+abbrev pub Sided : List ℕ → List ℕ → List Float → Type 0
+Sided classes y targets =
+    (length targets ≡ length y) × ((i label : ℕ) → get_elem? y i ≡ Some label →
+      ((label ≡ get_or classes 0 0) ⊎ (label ≡ get_or classes 1 0)) × (get_elem? targets i ≡ Some (side classes label)))
+
+abbrev pub Strange : List ℕ → List ℕ → Type 0
+Strange classes y = (i : ℕ) × (label : ℕ) × (get_elem? y i ≡ Some label) × (label ≡ get_or classes 0 0 → ⊥) × (label ≡ get_or classes 1 0 → ⊥)
+
+-- ---- The saved state
+
+abbrev pub mark : Bool → ℕ
+mark fading = cond fading 1 0
+
+abbrev pub walker_bytes : Walker → List ℕ
+walker_bytes it =
+    wire.word (length it.line.weights) ++ wire.word it.steps ++ wire.word it.sgd.seed ++ wire.word (mark it.sgd.fading)
+      ++ wire.word (to_bits it.sgd.rate) ++ wire.word (to_bits it.sgd.alpha) ++ wire.word (to_bits it.line.intercept)
+      ++ wire.packed it.line.weights
+
+-- What the sizes and the number of bytes that follow must meet.
+abbrev pub sizes_fit : (width fading left : ℕ) → Bool
+sizes_fit width fading left = not (eqb width 0) && ltb fading 2 && eqb (width * 8) left
+
+abbrev pub next_walker : List ℕ → wire.Parsed Walker
+next_walker left =
+    wire.and_then (wire.next_size left) (λ width.
+      wire.and_then (wire.next_size width.1) (λ steps.
+        wire.and_then (wire.next_size steps.1) (λ seed.
+          wire.and_then (wire.next_size seed.1) (λ fading.
+            wire.and_then (wire.next_number fading.1) (λ rate.
+              wire.and_then (wire.next_number rate.1) (λ alpha.
+                wire.and_then (wire.next_number alpha.1) (λ intercept.
+                  cond (sizes_fit width.0 fading.0 (length intercept.1))
+                    (wire.and_then (wire.next_many wire.next_number width.0 intercept.1) (λ weights.
+                      Some (record {
+                        sgd = record { rate = rate.0; alpha = alpha.0; fading = eqb fading.0 1; seed = seed.0 };
+                        line = record { intercept = intercept.0; weights = weights.0 };
+                        steps = steps.0;
+                      }, weights.1)))
+                    None)))))))
+
+abbrev pub numbers_saved : Numbers → List ℕ
+numbers_saved it = 82 ∷ 83 ∷ 82 ∷ 49 ∷ walker_bytes it.walker
+
+abbrev pub numbers_decoded : List ℕ → wire.Parsed Numbers
+numbers_decoded bytes =
+    wire.and_then (wire.next_exact (82 ∷ 83 ∷ 82 ∷ 49 ∷ []) bytes) (λ start.
+      wire.and_then (next_walker start) (λ it. Some (record { walker = it.0 }, it.1)))
+
+abbrev pub NumbersUnreadable : List ℕ → Option Error → Type 0
+NumbersUnreadable bytes None = (it : Numbers) × (numbers_decoded bytes ≡ Some (it, [])) × (valid it.walker.sgd ≡ true)
+NumbersUnreadable bytes (Some error) =
+    (error ≡ InvalidModel) × ((it : Numbers) → numbers_decoded bytes ≡ Some (it, []) → valid it.walker.sgd ≡ true → ⊥)
+
+abbrev pub sides_saved : Sides → List ℕ
+sides_saved it = 82 ∷ 83 ∷ 76 ∷ 49 ∷ wire.word (get_or it.classes 0 0) ++ wire.word (get_or it.classes 1 0) ++ walker_bytes it.walker
+
+abbrev pub sides_decoded : List ℕ → wire.Parsed Sides
+sides_decoded bytes =
+    wire.and_then (wire.next_exact (82 ∷ 83 ∷ 76 ∷ 49 ∷ []) bytes) (λ start.
+      wire.and_then (wire.next_size start) (λ first.
+        wire.and_then (wire.next_size first.1) (λ second.
+          wire.and_then (next_walker second.1) (λ it. Some (record { classes = first.0 ∷ second.0 ∷ []; walker = it.0 }, it.1)))))
+
+abbrev pub SidesSound : Sides → Type 0
+SidesSound it = (get_or it.classes 0 0 < get_or it.classes 1 0) × (valid it.walker.sgd ≡ true)
+
+abbrev pub SidesUnreadable : List ℕ → Option Error → Type 0
+SidesUnreadable bytes None = (it : Sides) × (sides_decoded bytes ≡ Some (it, [])) × SidesSound it
+SidesUnreadable bytes (Some error) = (error ≡ InvalidModel) × ((it : Sides) → sides_decoded bytes ≡ Some (it, []) → SidesSound it → ⊥)

@@ -1,0 +1,161 @@
+//! K-means centers that move with each batch of rows.
+use crate::{KMeansModel, assign, extend, sizes};
+use tables::{Error, Matrix};
+use wire::{Reader, Snapshot, floats, put_size};
+
+ghost { use Rattle.cluster_models.specs.Batches as batch };
+ghost { use Rattle.tables.specs as faults };
+ghost { use Rattle.tables.types as tables_types };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some, ⊤ };
+ghost { from native.List use get_elem?, get_or, length };
+ghost { from std.Bool use false, true };
+ghost { from std.List use List, [] };
+ghost { from std.Path use ◌≡◌ };
+
+/// Centers, and how many rows each one is the mean of.
+#[derive(Clone, Debug, Drop)]
+pub struct KMeansBatches {
+    centers: Matrix,
+    counts: Vec<usize>,
+    rows: usize,
+    ghost some: { 0 < centers.height },
+    ghost paired: { length counts ≡ centers.height },
+    ghost fine: { faults.finite_fault centers.values ≡ None },
+    ghost few: { (c : ℕ) → get_or counts c 0 ≤ rows },
+}
+
+impl KMeansModel {
+    /// Carry on from this fit with more rows. Each center weighs as many
+    /// rows as its cluster has.
+    pub fn batches(&self) -> KMeansBatches
+        ensures centers { (result.centers ≡ self.now.centers) × (result.rows ≡ length self.now.labels) }
+        ensures counted {
+            (c : ℕ) → c < self.now.centers.height → get_or result.counts c 0 ≡ specs.size self.now.labels c (length self.now.labels)
+        }
+    {
+        KMeansBatches { centers: self.centers.clone(), counts: sizes(&self.labels, self.centers.rows()), rows: self.labels.len() }
+    }
+}
+
+impl KMeansBatches {
+    /// Start from these centers. The first row that a center gets replaces it.
+    pub fn new(centers: &Matrix) -> Result<Self, Error>
+        ensures started {
+            (it : _) → result ≡ Ok it → (it.centers ≡ centers.now) × (it.rows ≡ 0) × ((c : ℕ) → get_or it.counts c 0 ≡ 0)
+        }
+        ensures told {
+            elim result [
+              | Err error ↦ faults.fit_fault centers.now.height centers.now ≡ Some error
+              | Ok _ ↦ faults.fit_fault centers.now.height centers.now ≡ None
+              ]
+        }
+    {
+        centers.check_fit(centers.rows())?;
+        Ok(Self { centers: centers.clone(), counts: vec![0usize; centers.rows()], rows: 0 })
+    }
+
+    /// Assign each row to its nearest center, then move the centers.
+    /// Returns the assignments. After an error nothing has changed.
+    pub fn update(&mut self, x: &Matrix) -> Result<Vec<usize>, Error>
+        ensures kept { (error : _) → result ≡ Err error → self.new ≡ self.old }
+        ensures joined { (labels : _) → result ≡ Ok labels → batch.Joined self.old x.now labels self.new }
+        ensures refused { (error : _) → result ≡ Err error → batch.Refused self.old x.now error }
+    {
+        x.check_fit(x.rows())?;
+        x.check_width(self.centers.cols())?;
+        let Some(rows) = self.rows.checked_add(x.rows()) else { return Err(Error::Shape); };
+        let (labels, _) = assign(x, &self.centers)?;
+        let (cells, counts) = extend(x, &labels, self.centers.data().to_vec(), self.counts.clone());
+        let centers = Matrix::new(self.centers.rows(), x.cols(), cells)?;
+        centers.check_fit(centers.rows())?;
+        self.centers = centers;
+        self.counts = counts;
+        self.rows = rows;
+        Ok(labels)
+    }
+
+    pub fn centers(&self) -> &Matrix
+        ensures { result.now ≡ self.now.centers }
+    { &self.centers }
+
+    /// How many rows each center is the mean of.
+    pub fn counts(&self) -> &[usize]
+        ensures { result.now ≡ self.now.counts }
+    { &self.counts }
+
+    /// How many rows were seen.
+    pub fn rows(&self) -> usize
+        ensures { result ≡ self.now.rows }
+    { self.rows }
+
+    /// The nearest center of each row. A tie goes to the first one.
+    pub fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error>
+        ensures exact {
+            (it : _) → result ≡ Ok it → it ≡ specs.homes x.now.width x.now.values x.now.height self.now.centers.height self.now.centers.values
+        }
+        ensures nearest {
+            (it : _) → result ≡ Ok it
+              → specs.Assigned x.now.width x.now.values self.now.centers.values self.now.centers.height it
+        }
+        ensures told {
+            elim result [ Err error ↦ batch.query_fault self.now x.now ≡ Some error | Ok _ ↦ batch.query_fault self.now x.now ≡ None ]
+        }
+    {
+        x.check_width(self.centers.cols())?;
+        let (labels, _) = assign(x, &self.centers)?;
+        Ok(labels)
+    }
+}
+
+impl Snapshot for KMeansBatches {
+    ghost saves = { λ self bytes. bytes ≡ batch.saved self };
+    ghost whole = { λ _. ⊤ };
+    ghost loads = { λ bytes self. batch.decoded bytes ≡ Some (self, []) };
+    ghost takes = { λ self width. width ≡ self.centers.width };
+    ghost refuses = { batch.Unreadable };
+    ghost keeps = { λ _ rows. rows ≡ false };
+
+    fn keeps_rows(&self) -> bool { false }
+
+    fn input_width(&self) -> usize { self.centers.cols() }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = vec![b'R', b'K', b'B', b'1'];
+        put_size(&mut bytes, self.centers.rows());
+        put_size(&mut bytes, self.centers.cols());
+        put_size(&mut bytes, self.rows);
+        wire::sizes(&mut bytes, &self.counts);
+        floats(&mut bytes, self.centers.data());
+        bytes
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        r.expect(&[b'R', b'K', b'B', b'1'])?;
+        let k = r.size()?;
+        let width = r.size()?;
+        let rows = r.size()?;
+        let Some(cells) = k.checked_mul(width) else { return Err(Error::InvalidModel); };
+        let Some(words) = cells.checked_add(k) else { return Err(Error::InvalidModel); };
+        let Some(size) = words.checked_mul(8) else { return Err(Error::InvalidModel); };
+        if k == 0 || width == 0 || size != r.left.len() { return Err(Error::InvalidModel); }
+        let counts = r.sizes(k)?;
+        let Ok(centers) = Matrix::new(k, width, r.vector(cells)?) else { return Err(Error::InvalidModel); };
+        if !r.left.is_empty() || !within(&counts, rows) { return Err(Error::InvalidModel); }
+        Ok(Self { centers, counts, rows })
+    }
+}
+
+/// Whether every count is at most `most`.
+fn within(counts: &[usize], most: usize) -> bool
+    ensures yes_so { result ≡ true → (c : ℕ) → get_or counts.now c 0 ≤ most }
+    ensures not_so { result ≡ false → ((c : ℕ) → get_or counts.now c 0 ≤ most) → ⊥ }
+{
+    let mut i = 0usize;
+    while i < counts.len() {
+        if counts[i] > most { return false; }
+        i += 1;
+    }
+    true
+}

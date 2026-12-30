@@ -1,0 +1,285 @@
+//! Class counts that grow one batch at a time.
+use crate::bayes::{check_counts, log_ratio, weights};
+use crate::{Float, LogisticModel, MultinomialNB, MultinomialNBModel, OneVsRestModel, count, float};
+use numeric::plain;
+use tables::{Error, Matrix};
+use wire::{floats, put_size, sizes, Reader, Snapshot};
+
+ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.tables.specs as faults };
+ghost { use Rattle.tables.types as tables_types };
+ghost { use Rattle.counting.specs as counts };
+ghost { use Rattle.linear_models.specs.Counts as grows };
+ghost { from Rattle.tables.types use NonFinite };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some, ⊤ };
+ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
+ghost { from RattleIeee.Compare use le };
+ghost { from native.List use get_elem?, get_or, length };
+ghost { from std.Bool use false, true };
+ghost { from std.List use List, [], ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// What multinomial naive Bayes has counted so far. The classes and the
+/// number of features stay as they were at the start.
+#[derive(Clone, Debug, Drop)]
+pub struct MultinomialNBCounts {
+    alpha: f64,
+    classes: Vec<usize>,
+    rows: usize,
+    support: Vec<usize>,
+    // One row per class: alpha plus the class's count of each feature.
+    bins: Matrix,
+    ghost smooth: { (is_finite alpha ≡ true) × (le alpha numbers.zero ≡ false) },
+    ghost ascending: { counts.Ascending classes },
+    ghost many: { 1 < length classes },
+    ghost paired: { length support ≡ length classes },
+    ghost tall: { bins.height ≡ length classes },
+    ghost few: { (c : ℕ) → get_or support c 0 ≤ rows },
+    ghost fine: { faults.finite_fault bins.values ≡ None },
+}
+
+impl MultinomialNB {
+    /// Start with no rows. List every class in ascending order.
+    pub fn start(&self, classes: &[usize], features: usize) -> Result<MultinomialNBCounts, Error>
+        ensures started { (it : _) → result ≡ Ok it → (it.alpha ≡ self.now.alpha) × (it.classes ≡ classes.now) × grows.Holds it (grows.none features) [] }
+    {
+        if !self.valid() { return Err(Error::InvalidParameter); }
+        if classes.len() < 2 || !rising(classes) { return Err(Error::InvalidLabel); }
+        let Some(cells) = classes.len().checked_mul(features) else { return Err(Error::Shape); };
+        let bins = Matrix::new(classes.len(), features, vec![self.smoothing(); cells])?;
+        Ok(MultinomialNBCounts {
+            alpha: self.smoothing(),
+            classes: classes.to_vec(),
+            rows: 0,
+            support: vec![0usize; classes.len()],
+            bins,
+        })
+    }
+}
+
+/// Whether each label is larger than the one before.
+fn rising(classes: &[usize]) -> bool
+    ensures yes_so { result ≡ true → counts.Ascending classes.now }
+    ensures not_so { result ≡ false → counts.Ascending classes.now → ⊥ }
+{
+    let mut i = 1usize;
+    while i < classes.len() {
+        if classes[i] <= classes[i - 1] { return false; }
+        i += 1;
+    }
+    true
+}
+
+/// Whether no count is above `rows`.
+fn within(support: &[usize], rows: usize) -> bool
+    ensures yes_so { result ≡ true → (c : ℕ) → get_or support.now c 0 ≤ rows }
+    ensures not_so { result ≡ false → ((c : ℕ) → get_or support.now c 0 ≤ rows) → ⊥ }
+{
+    let mut i = 0usize;
+    while i < support.len() {
+        if support[i] > rows { return false; }
+        i += 1;
+    }
+    true
+}
+
+/// Add one row of counts to the cells of its class.
+fn add(cells: &mut [f64], row: &[f64])
+    requires paired { length cells.old ≡ length row.now }
+    ensures long { length cells.new ≡ length cells.old }
+    ensures cells {
+        (j : ℕ) → j < length row.now → numbers.number (get_or cells.new j numbers.zero)
+          ≡ grows.plus (numbers.number (get_or cells.old j numbers.zero)) (get_or row.now j numbers.zero)
+    }
+{
+    let mut j = 0usize;
+    while j < row.len() {
+        cells[j] = plain(float(cells[j]) + float(row[j]));
+        j += 1;
+    }
+}
+
+/// Add two lists of counts.
+fn joined(old: &[usize], more: &[usize]) -> Vec<usize>
+    requires paired { length old.now ≡ length more.now }
+    requires room { (c : ℕ) → get_or old.now c 0 + get_or more.now c 0 < 2 ^ 64 }
+    ensures long { length result ≡ length old.now }
+    ensures sums { (c : ℕ) → get_or result c 0 ≡ get_or old.now c 0 + get_or more.now c 0 }
+{
+    let mut out = Vec::with_capacity(old.len());
+    let mut i = 0usize;
+    while i < old.len() {
+        out.push(old[i] + more[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Every class's cells after all these rows, taken in order.
+fn grown(cells: &[f64], x: &Matrix, places: &[usize], count: usize) -> Vec<f64>
+    requires paired { length places.now ≡ x.now.height }
+    requires cells { length cells.now ≡ count * x.now.width }
+    requires inside { (i place : ℕ) → get_elem? places.now i ≡ Some place → place < count }
+    ensures long { length result ≡ length cells.now }
+    ensures grown { grows.Grown cells.now x.now places.now count x.now.height result }
+{
+    let width = x.cols();
+    let mut out = cells.to_vec();
+    let mut i = 0usize;
+    while i < places.len() {
+        let start = places[i] * width;
+        add(&mut out[start..start + width], x.row(i));
+        i += 1;
+    }
+    out
+}
+
+/// The cells of one class, and their sum from the first to the last.
+fn totals(cells: &[f64]) -> (Vec<Float>, Float)
+    ensures long { length result.0 ≡ length cells.now }
+    ensures sums {
+        (x : tables_types.Matrix) (y : List ℕ) (label : ℕ) (alpha : _) → grows.Counted x y label alpha cells.now
+          → (result.0 ≡ specs.bins x y label alpha x.width) × (result.1 ≡ specs.mass x y label alpha x.width)
+    }
+{
+    let mut bins = Vec::with_capacity(cells.len());
+    let mut mass = float(0.0);
+    let mut j = 0usize;
+    while j < cells.len() {
+        bins.push(float(cells[j]));
+        mass = mass + float(cells[j]);
+        j += 1;
+    }
+    (bins, mass)
+}
+
+/// One class's scorer from its counts.
+fn scorer(cells: &[f64], support: usize, rows: usize) -> Result<LogisticModel, Error>
+    ensures fitted {
+        (it : _) → result ≡ Ok it → (x : tables_types.Matrix) (y : List ℕ) (label : ℕ) (alpha : _) → grows.Counted x y label alpha cells.now
+          → support ≡ counts.count label y → rows ≡ length y → specs.Component x y label alpha it
+    }
+    ensures refused {
+        (error : _) → result ≡ Err error → (error ≡ NonFinite)
+          × ((x : tables_types.Matrix) (y : List ℕ) (label : ℕ) (alpha : _) → grows.Counted x y label alpha cells.now
+            → support ≡ counts.count label y → rows ≡ length y → specs.BadComponent x y label alpha)
+    }
+{
+    let (bins, mass) = totals(cells);
+    let coefficients = weights(&bins, mass);
+    let prior = log_ratio(count(support), count(rows));
+    match LogisticModel::from_parts(coefficients, prior, [0, 1]) {
+        Ok(model) => Ok(model),
+        Err(_) => Err(Error::NonFinite),
+    }
+}
+
+impl MultinomialNBCounts {
+    pub fn classes(&self) -> &[usize]
+        ensures { result.now ≡ self.now.classes }
+    { &self.classes }
+
+    /// How many rows it has counted.
+    pub fn rows(&self) -> usize
+        ensures { result ≡ self.now.rows }
+    { self.rows }
+
+    /// How many of those rows each class has, in the order of `classes()`.
+    pub fn class_rows(&self) -> &[usize]
+        ensures { result.now ≡ self.now.support }
+    { &self.support }
+
+    /// One row per class: `alpha` plus the class's count of each feature.
+    pub fn feature_counts(&self) -> &Matrix
+        ensures { result.now ≡ self.now.bins }
+    { &self.bins }
+
+    /// Count one more batch. After an error nothing has changed.
+    pub fn update(&mut self, x: &Matrix, y: &[usize]) -> Result<(), Error>
+        ensures kept { (error : _) → result ≡ Err error → self.new ≡ self.old }
+        ensures refused { (error : _) → result ≡ Err error → grows.Refused self.old x.now y.now error }
+        ensures steady { (self.new.alpha ≡ self.old.alpha) × (self.new.classes ≡ self.old.classes) }
+        ensures counted {
+            result ≡ Ok tt → (before : tables_types.Matrix) (labels : List ℕ) → grows.Holds self.old before labels
+              → grows.Holds self.new (grows.under before x.now) (labels ++ y.now)
+        }
+    {
+        x.check_fit(y.len())?;
+        x.check_width(self.bins.cols())?;
+        check_counts(x.data())?;
+        let Some(places) = counting::places(&self.classes, y) else { return Err(Error::InvalidLabel); };
+        let Some(rows) = self.rows.checked_add(y.len()) else { return Err(Error::Shape); };
+        let bins = Matrix::new(self.bins.rows(), self.bins.cols(), grown(self.bins.data(), x, &places, self.classes.len()))?;
+        bins.validate()?;
+        self.support = joined(&self.support, &counting::tally(&self.classes, y));
+        self.bins = bins;
+        self.rows = rows;
+        Ok(())
+    }
+
+    /// The model that `MultinomialNB::fit` gives for all these rows at once,
+    /// bit for bit. Every class needs a row first.
+    pub fn model(&self) -> Result<MultinomialNBModel, Error>
+        ensures fitted {
+            (it : _) → result ≡ Ok it → (x : tables_types.Matrix) (y : List ℕ) → grows.Holds self.now x y → specs.BayesFit self.now.alpha x y it.scorer
+        }
+        ensures refused { (error : _) → result ≡ Err error → grows.Unmodelled self.now error }
+    {
+        let mut models = Vec::with_capacity(self.classes.len());
+        let mut i = 0usize;
+        while i < self.classes.len() {
+            if self.support[i] == 0 { return Err(Error::InvalidLabel); }
+            models.push(scorer(self.bins.row(i), self.support[i], self.rows)?);
+            i += 1;
+        }
+        let scorer = OneVsRestModel::from_parts(self.classes.clone(), models)?;
+        Ok(MultinomialNBModel::of(scorer))
+    }
+}
+
+impl Snapshot for MultinomialNBCounts {
+    ghost saves = { λ self bytes. bytes ≡ grows.saved self };
+    ghost whole = { λ _. ⊤ };
+    ghost loads = { λ bytes self. grows.decoded bytes ≡ Some (self, []) };
+    ghost takes = { λ self width. width ≡ self.bins.width };
+    ghost refuses = { grows.Unreadable };
+    ghost keeps = { λ _ rows. rows ≡ false };
+
+    fn keeps_rows(&self) -> bool { false }
+
+    fn input_width(&self) -> usize { self.bins.cols() }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = vec![b'R', b'N', b'C', b'1'];
+        put_size(&mut bytes, self.bins.rows());
+        put_size(&mut bytes, self.bins.cols());
+        put_size(&mut bytes, self.rows);
+        floats(&mut bytes, &[self.alpha]);
+        sizes(&mut bytes, &self.classes);
+        sizes(&mut bytes, &self.support);
+        floats(&mut bytes, self.bins.data());
+        bytes
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        r.expect(&[b'R', b'N', b'C', b'1'])?;
+        let count = r.size()?;
+        let width = r.size()?;
+        let rows = r.size()?;
+        let alpha = r.number()?;
+        let Some(cells) = count.checked_mul(width) else { return Err(Error::InvalidModel); };
+        let Some(sides) = count.checked_add(count) else { return Err(Error::InvalidModel); };
+        let Some(words) = sides.checked_add(cells) else { return Err(Error::InvalidModel); };
+        let Some(size) = words.checked_mul(8) else { return Err(Error::InvalidModel); };
+        if width == 0 || size != r.left.len() { return Err(Error::InvalidModel); }
+        let classes = r.sizes(count)?;
+        let support = r.sizes(count)?;
+        let Ok(bins) = Matrix::new(count, width, r.vector(cells)?) else { return Err(Error::InvalidModel); };
+        if !r.left.is_empty() { return Err(Error::InvalidModel); }
+        if count < 2 || alpha <= 0.0 { return Err(Error::InvalidModel); }
+        if !rising(&classes) || !within(&support, rows) { return Err(Error::InvalidModel); }
+        Ok(MultinomialNBCounts { alpha, classes, rows, support, bins })
+    }
+}

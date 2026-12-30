@@ -1,0 +1,292 @@
+-- The steps that an online model takes are the ones that its contract names.
+from RattleGenerated.Prelude use ThisTarget
+mod Stepping {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.linear_models.crate.needs {𝓁} as goal
+use Rattle.linear_models.contracts {𝓁} as contracts
+from Rattle.linear_models.crate.proofs.Batches use alike-finite
+from Rattle.linear_models.crate.proofs.Descending use same-sigmoid
+from Rattle.linear_models.crate.proofs.Walking use counting-long, linear-numbered, once-below, shifted-all, walk-late
+from Rattle.linear_models.specs use float, sigmoid
+from Rattle.linear_models.specs.Counts use none, under
+use Rattle.linear_models.specs.Online as online
+from Rattle.linear_models.types use online-Line as Line, online-Sgd as Sgd, online-Walker as Walker
+use Rattle.counting.specs as counting
+use Rattle.numeric.specs as numbers
+from Rattle.numeric.specs.Rows use early-same, place-last
+from Rattle.tables.types use Matrix
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Traits.Clone use IsEquality
+from RattleLanguage.Options use is_some
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Arithmetic use mul, sub
+from RattleIeee.Bits use of_bits as float_of_bits
+from RattleIeee.Float use Float, binary64
+from native.Bool use eqb
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-drop, length-set, replicate, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌, Perm
+use std.List.Perm
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none as absent-copy, some as known-copy
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub ruleset default_tactic = (auto, length-append, length-drop, length-set)
+
+read : {A : Type 0} (list : List A) (i : ℕ) (x default : A) → get_elem? list i ≡ Some x → get_or list i default ≡ x
+read list i x default at = let same = get_elem?-eq-get_or list default (at_bound list i at) in grind only (same, at)
+
+clone-equality : {A : Type 0} {R : A → A → Type 0} (exact : Option (IsEquality R)) → is_some exact ≡ true → IsEquality R
+clone-equality absent-copy never = absurd (grind only never)
+clone-equality (known-copy it) _ = it
+
+all-nought : (size : ℕ) (value : Float) → numbers.number value ≡ numbers.zero → online.numbered (replicate size value) ≡ online.zeros size
+unfolding replicate
+all-nought zero value none_ = refl
+all-nought (suc size) value none_ = ap₂ ◌∷◌ none_ (all-nought size value none_)
+
+-- ---- Starting
+
+pub online-impl-Sgd-walker-invariant_of-result : goal.online-impl-Sgd-walker-invariant_of-result-goal
+online-impl-Sgd-walker-invariant_of-result known =
+    let same : known.clone.result ≡ known.args.self.now = clone-equality contracts.online-Sgd-impl-Clone-members.exact refl _ _ known.clone.ensures.value in
+    let filled = known.vec!from_zero.ensures.elements in
+    record {
+      ruled = ap online.valid same ∙ sym known.valid.ensures.value ∙ known.if-not-valid.is;
+      some = let long = known.vec!from_zero.ensures.len in let some = known.if-features-eq0.is in omega only (long, some);
+      fine = alike-both known.args.features _ refl known.vec!from_zero.result filled;
+    }
+  where
+    alike-both : (size : ℕ) (value : Float) → online.line_fault (record { intercept = value; weights = [] }) ≡ None → (cells : List Float)
+        → cells ≡ replicate size value → online.line_fault (record { intercept = value; weights = cells }) ≡ None
+    alike-both size value fine cells filled = grind only (fine, filled, alike-finite {𝓁} size value)
+
+pub online-impl-Sgd-walker-returns-clause-started : goal.online-impl-Sgd-walker-returns-clause-started-goal
+online-impl-Sgd-walker-returns-clause-started known it is =
+    let same : known.clone.result ≡ known.args.self.now = clone-equality contracts.online-Sgd-impl-Clone-members.exact refl _ _ known.clone.ensures.value in
+    let width = known.args.features in
+    let made : Walker = record { sgd = known.clone.result; line = record { intercept = float_of_bits binary64 0; weights = known.vec!from_zero.result }; steps = 0 } in
+    let here : made ≡ it = grind only is in
+    subst (λ (it : Walker). (it.sgd ≡ known.args.self.now) × ((logistic : _) → online.Learned logistic it (none width) [])) here
+      ( same
+      , λ logistic.
+          ( sym known.vec!from_zero.ensures.len, (let it : 0 * width ≡ 0 = omega in it), refl, refl
+          , ap₂ (λ a b. (a, b)) refl (ap online.numbered known.vec!from_zero.ensures.elements ∙ all-nought width _ refl) ) )
+
+pub online-impl-Sgd-regressor-returns-clause-started : goal.online-impl-Sgd-regressor-returns-clause-started-goal
+online-impl-Sgd-regressor-returns-clause-started known it is =
+    let from_ = known.walker.ensures.started known.in_ok-walker.field-0 known.in_ok-walker.is in
+    let here : known.in_ok-walker.field-0 ≡ it.walker = grind only is in
+    subst (λ (it : Walker). (it.sgd ≡ known.args.self.now) × online.Learned false it (none known.args.features) []) here (from_.0, from_.1 false)
+
+pub online-impl-Sgd-classifier-returns-clause-started : goal.online-impl-Sgd-classifier-returns-clause-started-goal
+online-impl-Sgd-classifier-returns-clause-started known it is =
+    let from_ = known.walker.ensures.started known.in_ok-walker.field-0 known.in_ok-walker.is in
+    let here : known.in_ok-walker.field-0 ≡ it.walker = grind only is in
+    let classes : it.classes ≡ known.args.classes = grind only is in
+    let rest = subst (λ (it : Walker). (it.sgd ≡ known.args.self.now) × online.Learned true it (none known.args.features) []) here (from_.0, from_.1 true) in
+    (classes, rest.0, rest.1)
+
+-- ---- One step
+
+pub online-shift-loop-j-preserved : goal.online-shift-loop-j-preserved-goal
+online-shift-loop-j-preserved known =
+    let before = known.loop-j.invariant in
+    let next = known.j.is in
+    let j = known.loop-j.j in
+    let old = known.loop-j.weights in
+    let new = known.plain-weights.result in
+    let held = read old j known.element-weights.value numbers.zero known.element-weights.is in
+    let cell = read known.args.row.now j known.element-row.value numbers.zero known.element-row.is in
+    let start = before.still j omega in
+    record {
+      long = length-set old j new ∙ before.long;
+      inside = omega only (at_bound known.args.row.now j known.element-row.is, next);
+      done = λ i inside.
+        let cases : (i < j) ⊎ (i ≡ j) = omega only (inside, next) in
+        elim cases [
+          | inl early ↦ ap numbers.number (get_or-set-ne old j i new numbers.zero (λ same. absurd (omega only (same, early)))) ∙ before.done i early
+          | inr here ↦
+              ap (λ it. numbers.number (get_or (set old j new) it numbers.zero)) here
+                ∙ ap numbers.number (get_or-set_same old j new numbers.zero (at_bound old j known.element-weights.is))
+                ∙ known.plain-weights.ensures.value
+                ∙ ap₂ (λ a b. sub binary64 (mul binary64 a known.args.keep) (mul binary64 known.args.pull b))
+                    (known.float.ensures.value ∙ ap numbers.number (sym held ∙ start)) (known.float-2.ensures.value ∙ ap numbers.number (sym cell))
+                ∙ ap (λ it. online.shift known.args.keep known.args.pull (numbers.number (get_or known.args.weights.old it numbers.zero))
+                    (get_or known.args.row.now it numbers.zero)) (sym here)
+          ];
+      still = λ i after. get_or-set-ne old j i new numbers.zero (λ same. absurd (omega only (same, after, next)))
+        ∙ before.still i (omega only (after, next));
+    }
+
+pub online-shift-returns-clause-shifted : goal.online-shift-returns-clause-shifted-goal
+online-shift-returns-clause-shifted known =
+    let done = known.loop-j.invariant in
+    let paired = known.requires.paired in
+    let all : length known.args.weights.old ≤ known.loop-j.j = let test = known.loop-j-test.is in let long = known.len.ensures.value in omega only (test, long, paired) in
+    let last = known.ranges.weights-last_length in
+    shifted-all known.args.keep known.args.pull known.args.weights.old known.args.row.now known.args.weights.new last paired
+      (λ j less. ap (λ it. numbers.number (get_or it j numbers.zero)) known.end-weights ∙ done.done j (omega only (less, all)))
+
+pub online-impl-Line-step-returns-clause-stepped : goal.online-impl-Line-step-returns-clause-stepped-goal
+online-impl-Line-step-returns-clause-stepped known =
+    let old = known.args.self.old in
+    let row = known.args.row.now in
+    let at = online.state old in
+    let score : numbers.number known.linear-score.result ≡ numbers.linear at.0 at.1 row =
+      known.linear-score.ensures.value ∙ ap (λ it. numbers.linear (numbers.number old.intercept) it row) known.deref.ensures.value
+        ∙ sym (linear-numbered (numbers.number old.intercept) old.weights row) in
+    let guess : known.if-logistic.guess ≡ online.guess known.args.logistic (numbers.linear at.0 at.1 row) = elim known.if-logistic.branch [
+        | inl way ↦ way.guess-is ∙ way.sigmoid-guess.ensures.value ∙ same-sigmoid {𝓁} known.linear-score.result ∙ ap sigmoid score
+            ∙ sym (ap (λ it. online.guess it (numbers.linear at.0 at.1 row)) way.if-logistic.is)
+        | inr way ↦ way.guess-is ∙ way.float-guess.ensures.value ∙ score
+            ∙ sym (ap (λ it. online.guess it (numbers.linear at.0 at.1 row)) way.if-logistic.is)
+        ] in
+    let pull : known.pull.result ≡ online.pull known.args.logistic known.args.size row known.args.target at =
+      known.pull.is ∙ ap₂ (λ a b. mul binary64 known.args.size (sub binary64 a b)) guess known.float.ensures.value in
+    let intercept : numbers.number known.plain-intercept.result ≡ sub binary64 at.0 (online.pull known.args.logistic known.args.size row known.args.target at) =
+      known.plain-intercept.ensures.value ∙ ap₂ (sub binary64) known.float-4.ensures.value pull in
+    let keep : sub binary64 known.float-2.result (mul binary64 known.args.size known.float-3.result)
+        ≡ sub binary64 (float 1) (mul binary64 known.args.size (numbers.number known.args.alpha)) =
+      ap₂ (λ a b. sub binary64 a (mul binary64 known.args.size b)) known.float-2.ensures.value known.float-3.ensures.value in
+    let weights : online.numbered known.borrow-deref_mut.new ≡ (online.step known.args.logistic known.args.alpha known.args.size row known.args.target at).1 =
+      ap online.numbered (sym known.deref_mut.ensures.after) ∙ known.shift.ensures.shifted
+        ∙ ap (λ it. online.shifted (sub binary64 known.float-2.result (mul binary64 known.args.size known.float-3.result)) known.pull.result (online.numbered it) row)
+            known.deref_mut.ensures.before
+        ∙ ap₂ (λ a b. online.shifted a b at.1 row) keep pull in
+    ap online.state known.end-self ∙ ap₂ (λ a b. (a, b)) intercept weights
+
+-- ---- A batch
+
+pub online-impl-Walker-walked-loop-i-preserved : goal.online-impl-Walker-walked-loop-i-preserved-goal
+online-impl-Walker-walked-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let i = known.loop-i.i in
+    let self = known.args.self.now in
+    let x = known.args.x.now in
+    let targets = known.args.targets.now in
+    let target = read targets i known.element-targets.value numbers.zero known.element-targets.is in
+    let after : known.i.result ≡ suc i = omega only next in
+    ( omega only (at_bound targets i known.element-targets.is, next)
+    , known.step.ensures.long ∙ before.1
+    , known.step.ensures.stepped
+        ∙ ap₂ (λ size row. online.step known.args.logistic self.sgd.alpha size row known.element-targets.value (online.state known.loop-i.line))
+            known.size.ensures.value known.row.ensures.value
+        ∙ ap₂ (λ it at. online.step known.args.logistic self.sgd.alpha (online.size self.sgd.rate self.sgd.fading (self.steps + i + 1))
+              (numbers.row_of x.width x.values i) it at) (sym target) before.2
+        ∙ ap (online.walk known.args.logistic self.sgd.rate self.sgd.alpha self.sgd.fading x targets self.steps (online.state self.line)) (sym after) )
+
+pub online-impl-Walker-update-returns-clause-learned : goal.online-impl-Walker-update-returns-clause-learned-goal
+online-impl-Walker-update-returns-clause-learned known _ first so_far held =
+    let self = known.args.self.old in
+    let x = known.args.x.now in
+    let targets = known.args.targets.now in
+    let logistic = known.args.logistic in
+    let line = known.walked-line.result in
+    let after : Walker = record { sgd = self.sgd; line = line; steps = known.in-Some.field-0 } in
+    let wide : x.width ≡ first.width = known.check_width.ensures.same known.in_ok-check_width.is ∙ known.len-2.ensures.value ∙ sym held.0 in
+    let paired : x.height ≡ length targets = known.check_fit.ensures.same known.in_ok-check_fit.is ∙ known.len.ensures.value in
+    let shape = known.ranges.x-invariant.shape in
+    let sum : known.in-Some.field-0 ≡ self.steps + length targets =
+      grind only (known.checked_add-steps.ensures.value, known.in-Some.is, known.len-3.ensures.value) in
+    let both = length-append so_far targets in
+    let cells = length-append first.values x.values in
+    let steps : self.steps ≡ first.height = held.3 ∙ sym held.2 in
+    subst (λ (it : Walker). online.Learned logistic it (under first x) (so_far ++ targets)) (sym known.end-self)
+      ( held.0 ∙ sym known.walked-line.ensures.long
+      , (let one = held.1 in let two : x.height * first.width ≡ length x.values = ap (x.height *◌) (sym wide) ∙ shape in
+          grind only (one, two, cells))
+      , (let one = held.2 in omega only (one, paired, both))
+      , (let one = held.3 in omega only (one, sum, both))
+      , known.walked-line.ensures.follows
+          ∙ ap₂ (λ from_ at. online.walk logistic self.sgd.rate self.sgd.alpha self.sgd.fading x targets from_ at x.height) steps held.4
+          ∙ sym (walk-late logistic self.sgd.rate self.sgd.alpha self.sgd.fading first x so_far targets (numbers.zero, online.zeros first.width)
+              held.1 held.2 wide x.height) )
+
+-- ---- An epoch
+
+pub online-impl-Walker-epoch-gather-picked-requires-clause-inside : goal.online-impl-Walker-epoch-gather-picked-requires-clause-inside-goal
+online-impl-Walker-epoch-gather-picked-requires-clause-inside known row among =
+    let rows = length known.args.targets.now in
+    let first : known.in_order-order.result ≡ counting.counting 0 rows = known.in_order-order.ensures.value ∙ ap (counting.counting 0) known.len-2.ensures.value in
+    let once : Perm known.deref-2.result.now (counting.counting 0 rows) =
+      subst (λ it. Perm it (counting.counting 0 rows)) (sym (known.deref-2.ensures.value ∙ sym known.deref_mut.ensures.after))
+        (subst (Perm known.deref_mut.result.new) (known.deref_mut.ensures.before ∙ first) known.shuffle.ensures.permuted) in
+    let small = once-below rows known.deref-2.result.now once among.0 row among.1 in
+    omega only small
+
+pub online-impl-Walker-epoch-returns-clause-learned : goal.online-impl-Walker-epoch-returns-clause-learned-goal
+online-impl-Walker-epoch-returns-clause-learned known _ first so_far held =
+    let self = known.args.self.old in
+    let x = known.args.x.now in
+    let targets = known.args.targets.now in
+    let rows = length targets in
+    let logistic = known.args.logistic in
+    let start : known.deref_mut.result.old ≡ counting.counting 0 rows =
+      known.deref_mut.ensures.before ∙ known.in_order-order.ensures.value ∙ ap (counting.counting 0) known.len-2.ensures.value in
+    let order : known.borrow-deref_mut.new ≡ online.order rows self.sgd.seed =
+      sym known.deref_mut.ensures.after ∙ known.shuffle.ensures.exact
+        ∙ ap (λ it. counting.shuffled (length it) self.sgd.seed it) start
+        ∙ ap (λ it. counting.shuffled it self.sgd.seed (counting.counting 0 rows)) (counting-long 0 rows) in
+    let moved = known.in_ok-moved.field-0 in
+    let picked = known.select-moved.ensures.picked moved known.in_ok-moved.is in
+    let used : known.deref.result.now ≡ online.order rows self.sgd.seed = known.deref.ensures.value ∙ order in
+    let table : under first moved ≡ under first (online.mixed x (online.order rows self.sgd.seed)) =
+      ap₂ (λ height values. under first (record { height = height; width = x.width; values = values; finite = true }))
+        (picked.0 ∙ ap length used) (picked.2 ∙ ap (counting.gathered x.values x.width) used) in
+    let marks : known.deref-3.result.now ≡ counting.gathered targets 1 (online.order rows self.sgd.seed) =
+      known.deref-3.ensures.value ∙ known.gather-picked.ensures.value ∙ ap (counting.gathered targets 1) (known.deref-2.ensures.value ∙ order) in
+    let done = known.update.ensures.learned known.in_ok-update.is first so_far held in
+    let there = subst (λ it. online.Learned logistic known.borrow-update.new it (so_far ++ counting.gathered targets 1 (online.order rows self.sgd.seed))) table
+          (subst (λ it. online.Learned logistic known.borrow-update.new (under first moved) (so_far ++ it)) marks done) in
+    subst (λ (it : Walker). online.Learned logistic it (under first (online.mixed x (online.order rows self.sgd.seed)))
+        (so_far ++ counting.gathered targets 1 (online.order rows self.sgd.seed))) (sym known.end-self) there
+
+-- ---- Two labels as numbers
+
+side-next : (classes y : List ℕ) (out new : List Float) (i here : ℕ) → get_elem? y i ≡ Some here → length out ≡ i
+    → (here ≡ get_or classes 0 0) ⊎ (here ≡ get_or classes 1 0) → new ≡ out ++ [ online.side classes here ]
+    → ((k label : ℕ) → k < i → get_elem? y k ≡ Some label →
+        ((label ≡ get_or classes 0 0) ⊎ (label ≡ get_or classes 1 0)) × (get_elem? out k ≡ Some (online.side classes label)))
+    → (k label : ℕ) → k < i + 1 → get_elem? y k ≡ Some label →
+        ((label ≡ get_or classes 0 0) ⊎ (label ≡ get_or classes 1 0)) × (get_elem? new k ≡ Some (online.side classes label))
+side-next classes y out new i here now long which made before k label inside at =
+    let cases : (k < i) ⊎ (k ≡ i) = omega only inside in
+    elim cases [
+      | inl early ↦
+          let old = before k label early at in
+          (old.0, ap (λ it. get_elem? it k) made ∙ early-same out [ online.side classes here ] k (omega only (early, long)) ∙ old.1)
+      | inr last ↦
+          let same : here ≡ label = grind only (now, at, last) in
+          ( subst (λ it. (it ≡ get_or classes 0 0) ⊎ (it ≡ get_or classes 1 0)) same which
+          , ap (λ it. get_elem? it k) made ∙ place-last out (online.side classes here) k (last ∙ sym long) ∙ ap (λ it. Some (online.side classes it)) same )
+      ]
+
+pub online-sides-loop-i-preserved : goal.online-sides-loop-i-preserved-goal
+online-sides-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let next = known.i.is in
+    let i = known.loop-i.i in
+    let y = known.args.y.now in
+    let classes = known.args.classes.now in
+    let here = known.element-y.value in
+    let zeroth = read classes 0 known.element-classes.value 0 known.element-classes.is in
+    let result : ((here ≡ get_or classes 0 0) ⊎ (here ≡ get_or classes 1 0)) × (known.if-y-classes.out ≡ known.loop-i.out ++ [ online.side classes here ]) =
+      elim known.if-y-classes.branch [
+        | inl way ↦
+            let same : here ≡ get_or classes 0 0 = way.if-y-classes.is ∙ sym zeroth in
+            let test : eqb here (get_or classes 0 0) ≡ true = grind only same in
+            (inl same, way.out-is ∙ way.push.ensures.value ∙ ap (λ it. known.loop-i.out ++ [ it ]) (sym (ap (λ it. cond it numbers.zero (float 1)) test)))
+        | inr way ↦
+            let same : here ≡ get_or classes 1 0 = way.if-y-classes-else-y-classes.is ∙ sym (read classes 1 way.element-classes-2.value 0 way.element-classes-2.is) in
+            let other : here ≡ get_or classes 0 0 → ⊥ = λ it. way.if-y-classes.is (it ∙ zeroth) in
+            let test : eqb here (get_or classes 0 0) ≡ false = grind only other in
+            (inr same, way.out-is ∙ way.push-then-y-classes.ensures.value ∙ ap (λ it. known.loop-i.out ++ [ it ]) (sym (ap (λ it. cond it numbers.zero (float 1)) test)))
+        ] in
+    ( omega only (at_bound y i known.element-y.is, next)
+    , ap length result.1 ∙ length-append known.loop-i.out [ online.side classes here ] ∙ (let long = before.1 in omega only (long, next))
+    , λ k label inside at. side-next classes y known.loop-i.out known.if-y-classes.out i here known.element-y.is before.1 result.0 result.1 before.2 k label
+        (omega only (inside, next)) at )

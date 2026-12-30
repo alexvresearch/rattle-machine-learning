@@ -8,7 +8,7 @@ tables counting
 wire tables
 newton_steps numeric,tables
 scaling counting,numeric,tables
-linear_models counting,numeric,tables,wire,matrices,squares
+linear_models counting,draws,numeric,tables,wire,matrices,squares
 joint_models counting,newton_steps,numeric,tables,wire
 reductions numeric,scaling,tables,wire,matrices,spectra
 projections reductions,tables,wire

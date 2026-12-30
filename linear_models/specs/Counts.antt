@@ -1,0 +1,115 @@
+-- Class counts that grow with each batch.
+mod Counts where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+use Rattle.counting.specs as counting
+from Rattle.linear_models.specs use
+    BadComponent, BayesFault, BayesFit, Component, Nonnegative, bins, feature, float, mass, nought, observed
+from Rattle.linear_models.types use LogisticModel
+from Rattle.linear_models.types use counts-MultinomialNBCounts as Counts, multiclass-OneVsRestModel as OvRModel
+from Rattle.numeric.specs use item, number, row_of
+from Rattle.tables.specs use all_finite, finite_fault, fit_fault, new_fault, or_next, width_fault
+from Rattle.tables.types use Error, Matrix
+use Rattle.wire.specs as wire
+from Rattle.core.specs.Numbers.F64 use to_bits
+from RattleIeee.Compare use le
+from native.Bool use eqb
+from Rattle.tables.types.Error use InvalidLabel, InvalidModel, InvalidParameter, NonFinite, Shape
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Arithmetic use add
+from RattleIeee.Float use Float, binary64
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub plus : Float → Float → Float
+plus total value = add binary64 total (number value)
+
+-- One cell after the first rows of a table, when a row counts for `mine` only.
+abbrev pub later : Float → Matrix → List ℕ → ℕ → ℕ → ℕ → Float
+later base x marks mine j zero = base
+later base x marks mine j (suc i) =
+    observed (later base x marks mine j i) mine (get_or marks i 0) (item (row_of x.width x.values i) j)
+
+abbrev pub Grown : List Float → Matrix → List ℕ → (count rows : ℕ) → List Float → Type 0
+Grown cells x places count rows out =
+    (c j : ℕ) → c < count → j < x.width
+      → number (get_or out (c * x.width + j) nought) ≡ later (number (get_or cells (c * x.width + j) nought)) x places c j rows
+
+-- A table without rows, and one table under another.
+abbrev pub none : ℕ → Matrix
+none width = record { height = 0; width = width; values = []; finite = true }
+
+abbrev pub under : Matrix → Matrix → Matrix
+under first next =
+    record { height = first.height + next.height; width = first.width; values = first.values ++ next.values; finite = true }
+
+-- These cells are what a fit counts for one label.
+abbrev pub Counted : Matrix → List ℕ → ℕ → Float → List Float → Type 0
+Counted x y label alpha cells =
+    (length cells ≡ x.width) × ((j : ℕ) → j < x.width → number (get_or cells j nought) ≡ feature x y label j alpha x.height)
+
+-- The state has counted exactly these rows, in this order.
+abbrev pub Holds : Counts → Matrix → List ℕ → Type 0
+Holds self x y =
+    (x.width ≡ self.bins.width) × (x.height * x.width ≡ length x.values) × (x.height ≡ length y) × (self.rows ≡ length y)
+      × (finite_fault x.values ≡ None) × Nonnegative x.values
+      × ((label : ℕ) → counting.Among label y → counting.Among label self.classes)
+      × ((c label : ℕ) → get_elem? self.classes c ≡ Some label →
+          (get_or self.support c 0 ≡ counting.count label y)
+            × ((j : ℕ) → j < x.width → number (get_or self.bins.values (c * x.width + j) nought) ≡ feature x y label j self.alpha x.height))
+
+abbrev pub Refused : Counts → Matrix → List ℕ → Error → Type 0
+Refused self x y error =
+    (fit_fault (length y) x ≡ Some error)
+      ⊎ (width_fault self.bins.width x ≡ Some error)
+      ⊎ ((error ≡ InvalidParameter) × (Nonnegative x.values → ⊥))
+      ⊎ ((error ≡ InvalidLabel) × (label : ℕ) × counting.Among label y × (counting.Among label self.classes → ⊥))
+      ⊎ ((error ≡ Shape) × (2 ^ 64 ≤ self.rows + length y))
+      ⊎ ((places : List ℕ) × (cells : List Float) × counting.Decodes self.classes places y
+          × Grown self.bins.values x places self.bins.height x.height cells
+          × (or_next (new_fault self.bins.height self.bins.width cells) (finite_fault cells) ≡ Some error))
+
+abbrev pub Unmodelled : Counts → Error → Type 0
+Unmodelled self error =
+    ((error ≡ InvalidLabel) × (c : ℕ) × (c < length self.classes) × (get_or self.support c 0 ≡ 0))
+      ⊎ ((x : Matrix) (y : List ℕ) → Holds self x y → BayesFault self.alpha x y (Some error))
+
+-- ---- The saved state
+
+abbrev pub saved : Counts → List ℕ
+saved it =
+    82 ∷ 78 ∷ 67 ∷ 49 ∷ wire.word it.bins.height ++ wire.word it.bins.width ++ wire.word it.rows ++ wire.word (to_bits it.alpha)
+      ++ wire.words it.classes ++ wire.words it.support ++ wire.packed it.bins.values
+
+-- What the sizes and the number of bytes that follow must meet.
+abbrev pub sizes_fit : (count width left : ℕ) → Bool
+sizes_fit count width left = not (eqb width 0) && eqb ((count + count + count * width) * 8) left
+
+abbrev pub decoded : List ℕ → wire.Parsed Counts
+decoded bytes =
+    wire.and_then (wire.next_exact (82 ∷ 78 ∷ 67 ∷ 49 ∷ []) bytes) (λ start.
+      wire.and_then (wire.next_size start) (λ count.
+        wire.and_then (wire.next_size count.1) (λ width.
+          wire.and_then (wire.next_size width.1) (λ rows.
+            wire.and_then (wire.next_number rows.1) (λ alpha.
+              cond (sizes_fit count.0 width.0 (length alpha.1))
+                (wire.and_then (wire.next_many wire.next_size count.0 alpha.1) (λ classes.
+                  wire.and_then (wire.next_many wire.next_size count.0 classes.1) (λ support.
+                    wire.and_then (wire.next_many wire.next_number (count.0 * width.0) support.1) (λ cells.
+                      Some (record {
+                        alpha = alpha.0; classes = classes.0; rows = rows.0; support = support.0;
+                        bins = record { height = count.0; width = width.0; values = cells.0; finite = all_finite cells.0 };
+                      }, cells.1)))))
+                None)))))
+
+-- What a state must meet besides its form.
+abbrev pub Sensible : Counts → Type 0
+Sensible it =
+    (1 < it.bins.height) × (le it.alpha nought ≡ false) × counting.Ascending it.classes
+      × ((c : ℕ) → get_or it.support c 0 ≤ it.rows)
+
+abbrev pub Unreadable : List ℕ → Option Error → Type 0
+Unreadable bytes None = (it : Counts) × (decoded bytes ≡ Some (it, [])) × Sensible it
+Unreadable bytes (Some error) = (error ≡ InvalidModel) × ((it : Counts) → decoded bytes ≡ Some (it, []) → Sensible it → ⊥)

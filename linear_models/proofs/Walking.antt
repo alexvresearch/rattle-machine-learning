@@ -1,0 +1,115 @@
+-- Walking over a second table after a first is walking over both at once.
+mod Walking where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.linear_models.crate.proofs.Growing use row-late
+from Rattle.linear_models.specs.Counts use under
+use Rattle.linear_models.specs.Online as online
+from Rattle.counting.specs use counting
+from RattleGenerated.Prelude use Some
+from native.Bridge use le_prop
+from Rattle.numeric.specs use item, linear, number, row_of
+from Rattle.numeric.specs.Rows use get-early, number-twice, row-early
+from Rattle.tables.types use Matrix
+from RattleIeee.Arithmetic use add, mul
+from RattleIeee.Float use Float, binary64
+from native.List use get_elem?, get_or, get_or-append_right, length
+from std.Bool use Bool
+from std.List use List, [], ◌∷◌, ◌++◌, Mem, Perm, eq-or-mem_of_mem-cons, mem-cons_of_mem, mem-cons_self, not-mem-nil
+use std.List.Perm
+use std.Logic.Or
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+target-late : (first next : List Float) (count i : ℕ) → count ≡ length first → item (first ++ next) (count + i) ≡ item next i
+target-late first next count i long =
+    get_or-append_right first next _ (count + i) (omega only long)
+      ∙ ap (item next) (let it : count + i - length first ≡ i = omega only long in it)
+
+mod _ (logistic : Bool) (rate alpha : Float) (fading : Bool) (first next : Matrix) (targets more : List Float) (start : online.State)
+    (shape : first.height * first.width ≡ length first.values) (paired : first.height ≡ length targets) (wide : next.width ≡ first.width) where
+  abbrev Step : ℕ → List Float → Float → online.State → online.State
+  Step t row target at = online.step logistic alpha (online.size rate fading t) row target at
+
+  walk-early : (i : ℕ) → i ≤ first.height
+      → online.walk logistic rate alpha fading (under first next) (targets ++ more) 0 start i ≡ online.walk logistic rate alpha fading first targets 0 start i
+  walk-early zero most = refl
+  walk-early (suc i) most =
+      ap (Step (0 + i + 1) (row_of first.width (first.values ++ next.values) i) (item (targets ++ more) i)) (walk-early i (omega only most))
+        ∙ ap₂ (λ row target. Step (0 + i + 1) row target (online.walk logistic rate alpha fading first targets 0 start i))
+            (row-early first.width first.height i first.values next.values (sym shape) (omega only most))
+            (get-early targets more i _ (omega only (most, paired)))
+
+  pub walk-late : (i : ℕ) → online.walk logistic rate alpha fading (under first next) (targets ++ more) 0 start (first.height + i)
+      ≡ online.walk logistic rate alpha fading next more first.height (online.walk logistic rate alpha fading first targets 0 start first.height) i
+  walk-late zero =
+      ap (online.walk logistic rate alpha fading (under first next) (targets ++ more) 0 start) (let it : first.height + 0 ≡ first.height = omega in it)
+        ∙ walk-early first.height omega
+  walk-late (suc i) =
+      ap (online.walk logistic rate alpha fading (under first next) (targets ++ more) 0 start)
+          (let it : first.height + suc i ≡ suc (first.height + i) = omega in it)
+        ∙ ap (Step (0 + (first.height + i) + 1) (row_of first.width (first.values ++ next.values) (first.height + i)) (item (targets ++ more) (first.height + i)))
+            (walk-late i)
+        ∙ ap₂ (λ row target. Step (0 + (first.height + i) + 1) row target
+              (online.walk logistic rate alpha fading next more first.height (online.walk logistic rate alpha fading first targets 0 start first.height) i))
+            (row-late first.width first.height i first.values next.values (sym shape) ∙ ap (λ w. row_of w next.values i) (sym wide))
+            (target-late targets more first.height i paired)
+        ∙ ap (λ t. Step t (row_of next.width next.values i) (item more i)
+              (online.walk logistic rate alpha fading next more first.height (online.walk logistic rate alpha fading first targets 0 start first.height) i))
+            (let it : 0 + (first.height + i) + 1 ≡ first.height + i + 1 = omega in it)
+
+pub numbered-long : (cells : List Float) → length (online.numbered cells) ≡ length cells
+numbered-long [] = refl
+numbered-long (cell ∷ cells) = ap suc (numbered-long cells)
+
+pub numbered-at : (cells : List Float) (i : ℕ) → item (online.numbered cells) i ≡ number (item cells i)
+numbered-at [] i = refl
+numbered-at (cell ∷ cells) zero = refl
+numbered-at (cell ∷ cells) (suc i) = numbered-at cells i
+
+pub linear-numbered : (total : Float) (weights row : List Float) → linear total (online.numbered weights) row ≡ linear total weights row
+linear-numbered total weights [] = refl
+linear-numbered total [] (cell ∷ row) = refl
+linear-numbered total (weight ∷ weights) (cell ∷ row) =
+    ap (λ it. linear (add binary64 total (mul binary64 (number cell) it)) (online.numbered weights) row) (number-twice weight) ∙ linear-numbered (add binary64 total (mul binary64 (number cell) (number weight))) weights row
+
+-- Cells that are each the step's are the step's row.
+pub shifted-all : (keep pull : Float) (old row new : List Float) → length new ≡ length old → length row ≡ length old
+    → ((j : ℕ) → j < length old → number (item new j) ≡ online.shift keep pull (number (item old j)) (item row j))
+    → online.numbered new ≡ online.shifted keep pull (online.numbered old) row
+shifted-all keep pull [] row [] long wide each = refl
+shifted-all keep pull [] row (one ∷ new) long wide each = absurd (omega only long)
+shifted-all keep pull (cell ∷ old) row [] long wide each = absurd (omega only long)
+shifted-all keep pull (cell ∷ old) [] (one ∷ new) long wide each = absurd (omega only wide)
+shifted-all keep pull (cell ∷ old) (value ∷ row) (one ∷ new) long wide each =
+    ap₂ ◌∷◌ (each 0 omega) (shifted-all keep pull old row new (omega only long) (omega only wide) (λ j less. each (suc j) (omega only less)))
+
+-- ---- An order that has each row once
+
+at-mem : {A : Type 0} (list : List A) (i : ℕ) (item : A) → get_elem? list i ≡ Some item → Mem item list
+at-mem [] i item at = absurd (grind only at)
+at-mem (first ∷ rest) zero item at =
+    let same : first ≡ item = grind only at in subst (λ it. Mem item (it ∷ rest)) (sym same) mem-cons_self
+at-mem (first ∷ rest) (suc i) item at = mem-cons_of_mem first (at-mem rest i item at)
+
+mem-under : {A : Type 0} (size : A → ℕ) {limit : ℕ} (list : List A) (item : A) → ((i : ℕ) (item : A) → get_elem? list i ≡ Some item → size item < limit)
+    → Mem item list → size item < limit
+mem-under size [] item before here = absurd (not-mem-nil here)
+mem-under size {limit} (first ∷ rest) item before here =
+    Or.elim le_prop (eq-or-mem_of_mem-cons here)
+      (λ same. subst (λ it. size it < limit) (sym same) (before zero first refl))
+      (λ later. mem-under size rest item (λ j. before (suc j)) later)
+
+counting-below : (base rows : ℕ) → (i item : ℕ) → get_elem? (counting base rows) i ≡ Some item → item < base + rows
+counting-below base zero i item at = absurd (grind only at)
+counting-below base (suc rows) zero item at = let is : base ≡ item = grind only at in omega only is
+counting-below base (suc rows) (suc i) item at =
+    let later = counting-below (base + 1) rows i item at in omega only later
+
+pub counting-long : (base rows : ℕ) → length (counting base rows) ≡ rows
+counting-long base zero = refl
+counting-long base (suc rows) = ap suc (counting-long (base + 1) rows)
+
+-- A list that has each row once names no other row.
+pub once-below : (rows : ℕ) (list : List ℕ) → Perm list (counting 0 rows) → (i item : ℕ) → get_elem? list i ≡ Some item → item < rows
+once-below rows list once i item at =
+    mem-under (λ it. it) {limit = rows} (counting 0 rows) item
+      (λ j other there. let small = counting-below 0 rows j other there in omega only small) (Perm.subset once item (at-mem list i item at))

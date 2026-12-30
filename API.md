@@ -471,6 +471,39 @@ It's proved that the curve comes from the
 [logistic fit](#one-logistic-model-for-all-classes) on those targets, what
 each probability, label and refusal is, and that a saved curve loads again.
 
+### One row at a time
+
+On `main`, `learning::linear::Sgd` fits a line, or a logistic model of two
+labels, one row after another. Use it when rows keep arriving or when
+they don't fit in memory. The [delivery example](examples/online.rt)
+learns from each day's orders.
+
+- `Sgd::new(rate, alpha)` takes steps of size `rate`. `alpha` pulls the
+  slopes towards zero and can be `0.0`. `fading()` divides step number `t`
+  by the square root of `t`. `with_seed(seed)` sets the order of epochs.
+- `regressor(features)` starts an `SgdRegressor`, `classifier([low, high],
+  features)` an `SgdClassifier` for two ascending labels. All weights start at zero.
+  `rate * alpha` has to be below one.
+- `update(&x, &y)` takes one step per row, in the order given.
+  `epoch(&x, &y)` does the same in a shuffled order, and the next epoch
+  draws another one.
+- `model()` returns a `RidgeModel` or `LogisticModel` for predictions.
+  `coefficients()`, `intercept()` and `steps()` show the state.
+- `to_bytes()` and `from_bytes()` keep the settings, the weights, the step
+  number and the draws, so a loaded model goes on exactly as before.
+
+For a row with score `z = b + x · w` the error is `e = z - y` for a line and
+`e = sigmoid(z) - y` for the classifier, where `y` is 1 for the higher label and 0 for
+the lower one.
+A step of size `r` gives `w = w * (1 - r * alpha) - r * e * x` and
+`b = b - r * e`. **After any error nothing has changed**, also when the
+last row of a large batch overflows. Scale the features first. With steps
+that are too large the weights grow until `Error::NonFinite`.
+
+It's proved that the state is what these steps give for all the rows in the
+order they came, however they were split. The [tests](tests/online_linear.rt)
+match scikit-learn 1.8's `SGDRegressor` and `SGDClassifier` within `1e-13`.
+
 ### Multinomial naive Bayes
 
 On `main`, use `learning::linear::MultinomialNB::new(alpha)` for counts
@@ -496,7 +529,28 @@ Finite nonnegative fractional counts are accepted. Negative counts
 and invalid smoothing return `Error::InvalidParameter`. Supply at least
 two observed labels or fitting returns `Error::InvalidLabel`.
 Nonfinite inputs, parameters or scores return `Error::NonFinite`.
-The model takes dense rows and has no snapshot format.
+The model takes dense rows. Save its counts instead, as below.
+
+#### Count in batches
+
+When rows arrive over time, count them as they come.
+`start(&classes, features)` returns a `MultinomialNBCounts` with no rows.
+List every class at the start, in ascending order. After that the classes
+and the number of features don't change.
+
+- `update(&x, &y)` counts one more batch. A label that isn't in the list
+  gives `Error::InvalidLabel`, and a sum that's too large
+  `Error::NonFinite`. **After any error nothing has changed**, even if
+  earlier rows of the batch were fine.
+- `model()` returns the `MultinomialNBModel` for every row so far. Until
+  each class has a row it returns `Error::InvalidLabel`.
+- `rows()`, `class_rows()` and `feature_counts()` show what was counted.
+- `to_bytes()` and `from_bytes()` save the counts and load them again, so
+  that a later process can carry on. The file holds no training rows.
+
+It's proved that `model()` meets the contract of `MultinomialNB::fit` for
+all the rows in the order they came, however they were split. The
+[tests](tests/class_counts.rt) compare the two bit for bit.
 
 ### Gaussian naive Bayes
 
@@ -758,6 +812,25 @@ Duplicates can leave fewer than `k` distinct occupied clusters.
 between two and `rows - 1` occupied clusters. It takes quadratic time in
 the number of rows.
 
+#### Move the centers with each batch
+
+On `main`, `KMeansBatches` keeps centers and how many rows each one is the
+mean of. Start with `KMeansBatches::new(&centers)`, or carry on from a fit
+with `model.batches()`.
+
+- `update(&x)` assigns each row to the nearest center, then folds it into
+  that center's mean. Centers stay put while the batch is assigned. It
+  returns the assignments. After an error nothing has changed.
+- `predict(&x)` assigns rows without moving anything. `centers()`,
+  `counts()` and `rows()` show the state, and it saves and loads.
+- A center made with `new` counts as no rows, so its first row replaces it.
+- A center that gets no rows stays where it is. scikit-learn moves such
+  centers unless `reassignment_ratio` is zero. With zero, `partial_fit`
+  gives the same labels, counts and centers within `1e-13`.
+
+What each update does to every center and count is proved. How the rows are
+split matters here, since the centers move between batches.
+
 ## Selection
 
 Wrap an estimator with [`Pipeline::new(estimator)`](pipelines/src/lib.rt).
@@ -998,6 +1071,9 @@ features after encoding.
 | Fitted type | Tag | Contents |
 | --- | --- | --- |
 | `RidgeModel`, `LogisticModel` | `RML1` | Coefficients, intercept and logistic class IDs. Solver history is omitted. |
+| [`MultinomialNBCounts`](#count-in-batches) | `RNC1` | Classes, how many rows each has, and smoothed feature counts. Carries on where it stopped. |
+| [`SgdRegressor`, `SgdClassifier`](#one-row-at-a-time) | `RSR1`, `RSL1` | Settings, weights, step number and draws. Carries on where it stopped. |
+| [`KMeansBatches`](#move-the-centers-with-each-batch) | `RKB1` | Centers and counts. Carries on where it stopped. |
 | `FittedPipeline<M>` | `RMP1` | Numeric transforms and a nested snapshot of `M`. |
 | [`FittedMixed<M>`](mixed_tables/src/saved.rt) | `RMC1` | Names, column order, string vocabularies, unknown handling, numeric transforms and estimator. |
 | [`OneOf<A, B>`](pipelines/src/families.rt) | `RMO1` | Which kind it is, then a nested snapshot of that model. |

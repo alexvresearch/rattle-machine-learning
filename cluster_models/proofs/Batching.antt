@@ -1,0 +1,233 @@
+-- Centers that move with each batch.
+from RattleGenerated.Prelude use ThisTarget
+mod Batching {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.cluster_models.crate.needs {𝓁} as goal
+use Rattle.cluster_models.specs as specs
+use Rattle.cluster_models.specs.Batches as batch
+from Rattle.cluster_models.specs.Resuming use centers-again
+from Rattle.cluster_models.types use batches-KMeansBatches as State
+from Rattle.cluster_models.crate.proofs.Lists use nones, read
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
+use Rattle.numeric.specs as numbers
+use Rattle.tables.specs as faults
+from Rattle.tables.specs.Faults use finite-kept, new-sized, told-err, told-ok
+from Rattle.tables.types use Matrix
+from Rattle.wire.specs.Again use all-under
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleGenerated.Prelude use None, Some
+from native.List use get_elem?, get_or, length, length-append, length-drop, length-set
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub ruleset default_tactic = (auto, length-append, length-drop, length-set)
+
+-- A table that fits has only finite cells.
+fit-finite : (len : ℕ) (table : Matrix) → faults.fit_fault len table ≡ None → faults.finite_fault table.values ≡ None
+fit-finite len table fits = grind only fits
+
+past-end : (list : List ℕ) (i : ℕ) → length list ≤ i → get_or list i 0 ≡ 0
+past-end [] i after = refl
+past-end (x ∷ list) zero after = absurd (omega only after)
+past-end (x ∷ list) (suc i) after = past-end list i (omega only after)
+
+pub batches-within-loop-i-preserved : goal.batches-within-loop-i-preserved-goal
+batches-within-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let counts = known.args.counts.now in
+    let value = read counts i known.element-counts.value 0 known.element-counts.is in
+    ( omega only (at_bound counts i known.element-counts.is, known.i.is)
+    , λ c less.
+        let cases : (c < i) ⊎ (c ≡ i) = omega only (less, known.i.is) in
+        elim cases [
+          | inl old ↦ known.loop-i.invariant.1 c old
+          | inr here ↦ subst (λ it. get_or counts it 0 ≤ known.args.most) (sym here) (omega only (value, known.if-counts-most.is))
+          ] )
+
+pub batches-within-returns-then-counts-most-clause-not_so : goal.batches-within-returns-then-counts-most-clause-not_so-goal
+batches-within-returns-then-counts-most-clause-not_so known _ all =
+    let i = known.loop-i.i in
+    let value = read known.args.counts.now i known.element-counts.value 0 known.element-counts.is in
+    let few = all i in
+    omega only (value, few, known.if-counts-most.is)
+
+pub batches-within-returns-clause-yes_so : goal.batches-within-returns-clause-yes_so-goal
+batches-within-returns-clause-yes_so known _ c =
+    let counts = known.args.counts.now in
+    let cases : (c < known.loop-i.i) ⊎ (length counts ≤ c) = omega only (known.loop-i-test.is, known.len.ensures.value) in
+    elim cases [
+      | inl inside ↦ known.loop-i.invariant.1 c inside
+      | inr after ↦ let none = past-end counts c after in omega only none
+      ]
+
+size-few : (labels : List ℕ) (c n : ℕ) → specs.size labels c n ≤ n
+size-few labels c zero = omega
+size-few labels c (suc n) =
+    let before = size-few labels c n in
+    either (eqb (get_or labels n 0) c) (specs.size labels c n) n before
+  where
+    either : (test : Bool) (count most : ℕ) → count ≤ most → cond test (count + 1) count ≤ suc most
+    either true count most few = omega only few
+    either false count most few = omega only few
+
+-- ---- Starting
+
+pub batches-impl-KMeansModel-batches-invariant_of-result : goal.batches-impl-KMeansModel-batches-invariant_of-result-goal
+batches-impl-KMeansModel-batches-invariant_of-result known =
+    let self = known.args.self.now in
+    let labels = self.labels in
+    let model = known.ranges.self-invariant in
+    let centers : known.clone.result ≡ self.centers = grind default_tactic in
+    let rows = known.rows.ensures.value in
+    let long = known.sizes.ensures.long in
+    let count = known.len.ensures.value in
+    let marks = known.deref.ensures.value in
+    record {
+      some = subst (λ (it : Matrix). 0 < it.height) (sym centers) model.some;
+      paired = long ∙ rows ∙ ap (λ (it : Matrix). it.height) (sym centers);
+      fine = subst (λ (it : Matrix). faults.finite_fault it.values ≡ None) (sym centers) model.sound.3;
+      few = λ c.
+        let cases : (c < known.rows.result) ⊎ (known.rows.result ≤ c) = omega in
+        elim cases [
+          | inl inside ↦
+              let here = known.sizes.ensures.counted c inside ∙ ap (λ it. specs.size it c (length it)) marks in
+              let few = size-few labels c (length labels) in
+              omega only (here, few, count)
+          | inr after ↦ let none = past-end known.sizes.result c (omega only (after, long)) in omega only none
+          ];
+    }
+
+pub batches-impl-KMeansBatches-new-invariant_of-result : goal.batches-impl-KMeansBatches-new-invariant_of-result-goal
+batches-impl-KMeansBatches-new-invariant_of-result known =
+    let centers : known.clone.result ≡ known.args.centers.now = grind default_tactic in
+    let some = known.check_fit.ensures.some known.in_ok-check_fit.is in
+    let rows = known.rows.ensures.value in
+    let clean = fit-finite known.rows.result known.args.centers.now (told-ok _ known.check_fit.result known.in_ok-check_fit.field-0 known.in_ok-check_fit.is known.check_fit.ensures.told) in
+    record {
+      some = subst (λ (it : Matrix). 0 < it.height) (sym centers) (omega only (some, rows));
+      paired = known.vec!from_zero.ensures.len ∙ known.vec!rows.ensures.value ∙ ap (λ (it : Matrix). it.height) (sym centers);
+      fine = subst (λ (it : Matrix). faults.finite_fault it.values ≡ None) (sym centers) clean;
+      few = λ c. let none = ap (λ it. get_or it c 0) known.vec!from_zero.ensures.elements ∙ nones known.vec!rows.result c in omega only none;
+    }
+
+pub batches-impl-KMeansBatches-new-returns-clause-started : goal.batches-impl-KMeansBatches-new-returns-clause-started-goal
+batches-impl-KMeansBatches-new-returns-clause-started known it is =
+    let centers : known.clone.result ≡ known.args.centers.now = grind default_tactic in
+    let made : State = record { centers = known.clone.result; counts = known.vec!from_zero.result; rows = 0 } in
+    let same : made ≡ it = grind only is in
+    subst (λ (it : State). (it.centers ≡ known.args.centers.now) × (it.rows ≡ 0) × ((c : ℕ) → get_or it.counts c 0 ≡ 0)) same
+      (centers, refl, λ c. ap (λ it. get_or it c 0) known.vec!from_zero.ensures.elements ∙ nones known.vec!rows.result c)
+
+-- ---- A batch
+
+pub batches-impl-KMeansBatches-update-returns-in_err-centers-clause-refused :
+    goal.batches-impl-KMeansBatches-update-returns-in_err-centers-clause-refused-goal
+batches-impl-KMeansBatches-update-returns-in_err-centers-clause-refused known error is =
+    let old = known.args.self.old in
+    let x = known.args.x.now in
+    let k = old.centers.height in
+    let cells = known.extend-cells.result.0 in
+    let homes = specs.homes x.width x.values x.height k old.centers.values in
+    let base : known.to_vec.result ≡ old.centers.values = all_equal same-number _ _ known.to_vec.ensures.value ∙ known.data.ensures.value in
+    let counts : known.clone.result ≡ old.counts = all_equal same-number _ _ known.clone.ensures.value in
+    let labels : known.deref.result.now ≡ homes = known.deref.ensures.value ∙ known.assign-labels.ensures.exact known.in_ok-labels.field-0 known.in_ok-labels.is in
+    let paired = known.ranges.self-invariant.paired in
+    let grown : specs.Extended old.centers.values old.counts x.width x.values homes k x.height cells =
+      subst (λ it. specs.Extended old.centers.values old.counts x.width x.values it k x.height cells) labels
+        (subst (λ it. specs.Extended it old.counts x.width x.values known.deref.result.now k x.height cells) base
+          (subst (λ it. specs.Extended known.to_vec.result it x.width x.values known.deref.result.now k x.height cells) counts
+            (subst (λ it. specs.Extended known.to_vec.result known.clone.result x.width x.values known.deref.result.now it x.height cells)
+              (ap length counts ∙ paired) known.extend-cells.ensures.means))) in
+    let same : known.in_err-centers.field-0 ≡ error = grind only is in
+    let bad = told-err (faults.new_fault known.rows-3.result known.cols-2.result cells) known.new-centers.result known.in_err-centers.field-0
+          known.in_err-centers.is known.new-centers.ensures.told in
+    let shown : faults.new_fault k x.width cells ≡ Some known.in_err-centers.field-0 =
+      ap₂ (λ a b. faults.new_fault a b cells) (sym known.rows-3.ensures.value) (sym known.cols-2.ensures.value) ∙ bad in
+    inr (inr (inr (inr (cells, grown, ap (λ it. faults.or_next it (faults.finite_fault cells)) shown ∙ ap (λ it. Some it) same))))
+
+pub batches-impl-KMeansBatches-update-invariant_of-self : goal.batches-impl-KMeansBatches-update-invariant_of-self-goal
+batches-impl-KMeansBatches-update-invariant_of-self known =
+    let old = known.args.self.old in
+    let x = known.args.x.now in
+    let before = known.ranges.self-invariant in
+    let kept = known.new-centers.ensures.kept known.in_ok-centers.field-0 known.in_ok-centers.is in
+    let height : known.in_ok-centers.field-0.height ≡ old.centers.height = kept.0 ∙ known.rows-3.ensures.value in
+    let counts : known.clone.result ≡ old.counts = all_equal same-number _ _ known.clone.ensures.value in
+    let long : length known.extend-cells.result.1 ≡ length old.counts = known.extend-cells.ensures.long.1 ∙ ap length counts in
+    let clean = fit-finite known.rows-4.result known.in_ok-centers.field-0
+          (told-ok _ known.check_fit-2.result known.in_ok-check_fit-2.field-0 known.in_ok-check_fit-2.is known.check_fit-2.ensures.told) in
+    let sum : known.in-Some.field-0 ≡ old.rows + x.height =
+      grind only (known.checked_add-rows.ensures.value, known.in-Some.is, known.rows-2.ensures.value) in
+    record {
+      some = let some = before.some in omega only (some, height);
+      paired = long ∙ before.paired ∙ sym height;
+      fine = clean;
+      few = λ c.
+        let cases : (c < length known.clone.result) ⊎ (length known.clone.result ≤ c) = omega in
+        elim cases [
+          | inl inside ↦
+              let here = known.extend-cells.ensures.counted c inside in
+              let there = ap (λ it. get_or it c 0) counts in
+              let old_few = before.few c in
+              let few = size-few known.deref.result.now c x.height in
+              omega only (here, there, old_few, few, sum)
+          | inr after ↦
+              let same = ap length counts in
+              let none = past-end known.extend-cells.result.1 c (omega only (after, long, same)) in omega only none
+          ];
+    }
+
+-- ---- Saving
+
+pub batches-impl-Snapshot-for-KMeansBatches-to_bytes-returns : goal.batches-impl-Snapshot-for-KMeansBatches-to_bytes-returns-goal
+batches-impl-Snapshot-for-KMeansBatches-to_bytes-returns known =
+    let self = known.args.self.now in
+    let holds = known.ranges.self-invariant in
+    let table = known.ranges.self-centers-invariant in
+    let words = known.wide_words.address_space in
+    let saves : known.borrow-floats.new ≡ batch.saved self = grind (auto, append-nil, append_assoc) in
+    let read = ap batch.decoded saves ∙ centers-again self holds.some table.wide holds.paired table.shape table.checked
+          (all-under self.counts (λ i value at. let small = known.ranges.self-counts-facts.1 i value at in omega only (small, words)))
+          (known.data.ensures.kept holds.fine)
+          (grind only (known.put_size.ensures.small, known.rows.ensures.value))
+          (grind only (known.put_size-2.ensures.small, known.cols.ensures.value))
+          known.put_size-3.ensures.small in
+    record { saved = saves; again = λ _. ((self, read, holds.few), (self, saves, read, refl, λ width is. is)) }
+
+pub batches-impl-Snapshot-for-KMeansBatches-from_bytes-returns-else-new :
+    goal.batches-impl-Snapshot-for-KMeansBatches-from_bytes-returns-else-new-goal
+batches-impl-Snapshot-for-KMeansBatches-from_bytes-returns-else-new known =
+    let k = known.in_ok-k.field-0 in
+    let width = known.in_ok-width.field-0 in
+    let cells = known.in_ok-vector.field-0 in
+    let some : 0 < width = grind only (known.if-width-eq0.is) in
+    let long : k * width ≡ length cells =
+      let one = known.vector.ensures.long cells known.in_ok-vector.is in grind only (one, known.checked_mul-cells.ensures.value, known.in-Some.is) in
+    let fine = new-sized k width cells some long ∙ finite-kept cells (known.vector.ensures.finite cells known.in_ok-vector.is) in
+    let bad = told-err (faults.new_fault k width cells) known.new-centers.result known.in-Err.field-0 known.in-Err.is known.new-centers.ensures.told in
+    absurd (grind only (fine, bad))
+
+pub batches-impl-Snapshot-for-KMeansBatches-from_bytes-returns : goal.batches-impl-Snapshot-for-KMeansBatches-from_bytes-returns-goal
+batches-impl-Snapshot-for-KMeansBatches-from_bytes-returns known =
+    let state : State = record { centers = known.in-Ok.field-0; counts = known.in_ok-counts.field-0; rows = known.in_ok-rows.field-0 } in
+    let read : batch.decoded known.args.bytes.now ≡ Some (state, []) = grind auto in
+    let kept = known.new-centers.ensures.kept known.in-Ok.field-0 known.in-Ok.is in
+    record {
+      given = λ it is. let same : state ≡ it = grind only is in read ∙ ap (λ it. Some (it, [])) same;
+      loaded = λ it is.
+        let begin = known.new-r.ensures.value in
+        let name = known.expect.ensures.held known.in_ok-expect.is in
+        let k = known.size-k.ensures.held known.in_ok-k.field-0 known.in_ok-k.is in
+        let width = known.size-width.ensures.held known.in_ok-width.field-0 known.in_ok-width.is in
+        let rows = known.size-rows.ensures.held known.in_ok-rows.field-0 known.in_ok-rows.is in
+        let counts = known.sizes-counts.ensures.held known.in_ok-counts.field-0 known.in_ok-counts.is in
+        let cells = known.vector.ensures.held known.in_ok-vector.field-0 known.in_ok-vector.is in
+        let none = known.is_empty.ensures.value in
+        let end = known.if-not-is_empty.is in
+        grind only (is, begin, name, k, width, rows, counts, cells, kept, none, end, append-nil, append_assoc);
+      told = (state, read, rw (known.deref.ensures.value) at (known.within.ensures.yes_so known.if-not-within.is));
+    }
