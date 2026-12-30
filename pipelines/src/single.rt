@@ -1,0 +1,98 @@
+//! Inputs in 32 bits, as scikit-learn's trees and forests take them.
+
+use scaling::single;
+use tables::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
+use wire::{Reader, Snapshot};
+
+ghost { use Rattle.tables.types as tables_types };
+ghost { use Rattle.scaling.specs as scales };
+ghost { from Rattle.tables.specs use Next };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from std.Path use ◌≡◌ };
+
+/// An estimator, or a fitted model, whose tables are rounded to the nearest 32-bit
+/// floats first. The model rounds the rows of a prediction the same way.
+#[derive(Clone, Debug, Drop, PartialEq)]
+pub struct SingleInputs<E> {
+    inner: E,
+}
+
+impl<E> SingleInputs<E> {
+    pub fn new(inner: E) -> Self
+        ensures { result.inner ≡ inner }
+    { SingleInputs { inner } }
+
+    /// The estimator or the model itself. It doesn't round.
+    pub fn inner(&self) -> &E
+        ensures { result.now ≡ self.now.inner }
+    { &self.inner }
+}
+
+impl<E: Classifier> Classifier for SingleInputs<E> {
+    type Model = SingleInputs<E::Model>;
+    ghost fits = { λ self x y model. (values : tables_types.Matrix) × scales.Singled x values × E-Classifier.fits self.inner values y model.inner };
+    ghost refuses = { λ self x y. Next (λ fault. scales.single_fault x ≡ fault) (scales.Singled x) (λ values. E-Classifier.refuses self.inner values y) };
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<Self::Model, Error> {
+        let values = single(x)?;
+        Ok(SingleInputs { inner: self.inner.fit(&values, y)? })
+    }
+}
+
+impl<E: Regressor> Regressor for SingleInputs<E> {
+    type Model = SingleInputs<E::Model>;
+    ghost fits = { λ self x y model. (values : tables_types.Matrix) × scales.Singled x values × E-Regressor.fits self.inner values y model.inner };
+    ghost refuses = { λ self x y. Next (λ fault. scales.single_fault x ≡ fault) (scales.Singled x) (λ values. E-Regressor.refuses self.inner values y) };
+
+    fn fit(&self, x: &Matrix, y: &[f64]) -> Result<Self::Model, Error> {
+        let values = single(x)?;
+        Ok(SingleInputs { inner: self.inner.fit(&values, y)? })
+    }
+}
+
+impl<M: ClassifierModel> ClassifierModel for SingleInputs<M> {
+    ghost predicts = { λ self x answers. (values : tables_types.Matrix) × scales.Singled x values × M-ClassifierModel.predicts self.inner values answers };
+    ghost refuses = { λ self x. Next (λ fault. scales.single_fault x ≡ fault) (scales.Singled x) (M-ClassifierModel.refuses self.inner) };
+
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
+        let values = single(x)?;
+        self.inner.predict(&values)
+    }
+}
+
+impl<M: RegressorModel> RegressorModel for SingleInputs<M> {
+    ghost predicts = { λ self x answers. (values : tables_types.Matrix) × scales.Singled x values × M-RegressorModel.predicts self.inner values answers };
+    ghost refuses = { λ self x. Next (λ fault. scales.single_fault x ≡ fault) (scales.Singled x) (M-RegressorModel.refuses self.inner) };
+
+    fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> {
+        let values = single(x)?;
+        self.inner.predict(&values)
+    }
+}
+
+/// `R M F 1`, and then the model's own bytes.
+impl<M: Snapshot + Drop> Snapshot for SingleInputs<M> {
+    ghost saves = { λ self bytes. specs.SingleSaves (M-Snapshot.saves self.inner) bytes };
+    ghost takes = { λ self. M-Snapshot.takes self.inner };
+    ghost refuses = { specs.SingleUnloaded M-Snapshot.refuses };
+    ghost loads = { λ bytes self. specs.SingleLoads (λ own. M-Snapshot.loads own self.inner) bytes };
+    ghost whole = { λ self. M-Snapshot.whole self.inner };
+    ghost like = { λ self loaded. M-Snapshot.like self.inner loaded.inner };
+    ghost keeps = { λ self. M-Snapshot.keeps self.inner };
+
+    fn keeps_rows(&self) -> bool { self.inner.keeps_rows() }
+
+    fn input_width(&self) -> usize { self.inner.input_width() }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = vec![b'R', b'M', b'F', b'1'];
+        bytes.extend_from_slice(&self.inner.to_bytes());
+        bytes
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        r.expect(&[b'R', b'M', b'F', b'1'])?;
+        Ok(SingleInputs { inner: M::from_bytes(r.left)? })
+    }
+}

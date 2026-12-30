@@ -10,8 +10,10 @@ from Rattle.numeric.crate.proofs.Choices use
     farther-strict, first-kept, first-moved, first-same, partly-next, same-order, smaller-strict
 from RattleGenerated.Prelude use Some
 from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleFloats.Proofs.Narrowing use widened
 from RattleIeee.Compare use le, lt
-from RattleIeee.Float use Float, binary64, canonicalize, is_nan
+from RattleIeee.Convert use rounded
+from RattleIeee.Float use Float, binary32, binary64, canonicalize, is_nan
 from native.List use
     drop, drop-take, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, length, take
 from native.Nat use div-add-mod, div-eq_of_lt-le
@@ -253,4 +255,17 @@ restore-loop-i-preserved known =
           ∙ ap (λ it. add binary64 (mul binary64 (specs.number known.element-table.value) it) (specs.number known.element-means.value)) known.new-2.ensures.value) in
     rw (known.push.ensures.value, known.i.is)
       (partly-next (specs.restored means scales) (λ out value. specs.number out ≡ value) table known.loop-i.out i known.plain.result
+        known.loop-i.invariant (at_bound table i known.element-table.is) gives)
+
+-- A 32-bit float has an equal 64-bit one, so only the first cast rounds.
+pub singles-loop-i-preserved : goal.singles-loop-i-preserved-goal
+singles-loop-i-preserved known =
+    let table = known.args.table.now in
+    let i = known.loop-i.i in
+    let cell = read table i known.element-table.value known.element-table.is in
+    let gives : specs.number known.cast-wide.result ≡ specs.single i (get_or table i specs.zero) =
+      known.cast-wide.ensures.value ∙ widened known.cast-near.result known.cast-near.range.0
+        ∙ known.cast-near.ensures.value ∙ ap (rounded binary32) (sym cell) in
+    rw (known.push.ensures.value, known.i.is)
+      (partly-next specs.single (λ out value. specs.number out ≡ value) table known.loop-i.out i known.cast-wide.result
         known.loop-i.invariant (at_bound table i known.element-table.is) gives)

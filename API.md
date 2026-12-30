@@ -722,9 +722,29 @@ your own with `fit_watched`.
 Scores of any size give probabilities between zero and one, and finite
 losses. Training rows with one label or three give `Error::InvalidLabel`, as
 do watched labels that training never saw. Zero patience gives
-`Error::InvalidParameter`. Features are compared as 64-bit numbers, while
-scikit-learn rounds them to 32 bits, so a value next to a split can fall on
-the other side there.
+`Error::InvalidParameter`. Features are compared as 64-bit numbers.
+
+### Inputs in 32 bits
+
+scikit-learn rounds the features of its trees, forests and boosting to 32 bits,
+so a value next to a split can fall on the other side there. To get its
+predictions, wrap the estimator on `main`:
+
+```rust
+use learning::tree::{DecisionTreeClassifier, SingleInputs};
+
+let model = SingleInputs::new(DecisionTreeClassifier::new(3)).fit(&x, &labels)?;
+let classes = model.predict(&other)?;
+```
+
+The model rounds the rows of every prediction too, so you can't forget one side.
+`SingleInputs` takes any classifier or regressor, works in a search or as the last
+step of a `Pipeline`, and saves as `RMF1`. A missing cell, or a number too large
+for 32 bits, gives `Error::NonFinite`. `inner()` is the model without rounding.
+Call `tree::single(&x)` on the rows before you use its other methods, such as
+`predict_proba`. [400 rows next to splits](tests/single_inputs.rt) get the same
+classes as in scikit-learn 1.8.0. One rule is still different: scikit-learn never splits
+between two values of a feature that are at most `1e-7` apart, and these trees do.
 
 ### Nearest neighbors
 
@@ -1081,6 +1101,7 @@ features after encoding.
 | `FittedPipeline<M>` | `RMP1` | Numeric transforms and a nested snapshot of `M`. |
 | [`FittedMixed<M>`](mixed_tables/src/saved.rt) | `RMC1` | Names, column order, string vocabularies, unknown handling, numeric transforms and estimator. |
 | [`OneOf<A, B>`](pipelines/src/families.rt) | `RMO1` | Which kind it is, then a nested snapshot of that model. |
+| [`SingleInputs<M>`](pipelines/src/single.rt) | `RMF1` | A nested snapshot of `M`. |
 | [`ClassificationTree`, `RegressionTree`](tree_models/src/saved.rt) | `RMT1` | Breadth-first nodes, feature importances, split thresholds and leaf values or class probabilities. |
 | [`ClassificationForest`, `RegressionForest`](tree_models/src/saved.rt) | `RFC1`, `RFR1` | Trees in prediction order. Importances are recomputed on load. |
 | [`GradientBoostingModel`](tree_models/src/saved_boosting.rt) | `RGB1` | First score, rate and trees. |
@@ -1107,7 +1128,7 @@ wrote and give the same model back:
 | `FittedPipeline<M>` | When `M` does and each step has as many columns as the estimator. |
 | `FittedMixed<M>` | When `M` does and the estimator takes the width that the schema lays out. |
 | `FittedProjection<M>` | When `M` does and takes one column per direction. |
-| `OneOf<A, B>` | When the model it holds does. |
+| `OneOf<A, B>`, `SingleInputs<M>` | When the model it holds does. |
 | Trees and forests | When each tree passes the loader's own checks: rising classes, finite numbers, shares that sum to one within rounding, and splits that leave every leaf reachable. |
 
 It isn't proved that every fit meets the conditions for pipelines, trees

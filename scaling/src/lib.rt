@@ -200,6 +200,17 @@ impl StandardScaler {
     }
 }
 
+/// Every number rounded to the nearest 32-bit float. A missing or infinite cell gives
+/// `Error::NonFinite`, and so does one that is too large for 32 bits.
+pub fn single(x: &Matrix) -> Result<Matrix, Error>
+    ensures rounded { (it : _) → result ≡ Ok it → specs.Singled x.now it }
+    ensures told { elim result [ Err error ↦ specs.single_fault x.now ≡ Some error | Ok _ ↦ specs.single_fault x.now ≡ None ] }
+{
+    let output = Matrix::new(x.rows(), x.cols(), numeric::singles(x.data()))?;
+    output.validate()?;
+    Ok(output)
+}
+
 /// Fold one more row into every column's count and mean, skipping missing
 /// values. False if a mean stopped being finite.
 fn learn(counts: &mut Vec<usize>, means: &mut Vec<f64>, row: &[f64], limit: usize) -> bool

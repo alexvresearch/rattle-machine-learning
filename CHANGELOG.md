@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Get scikit-learn's predictions next to a split. [`SingleInputs`](API.md#inputs-in-32-bits)
+  rounds the features to 32 bits as its trees do, both when fitting and when predicting.
+
 - Add a separate [Gaussian process research example](research/gp/README.md).
   One Cholesky factor serves both the mean and variance calculation for
   a single query. The `learning` exports are unchanged.

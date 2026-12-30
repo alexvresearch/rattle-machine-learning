@@ -318,3 +318,22 @@ KindUnloaded one two (Some it) fault =
 
 abbrev pub EitherUnloaded : (List ℕ → Option Error → Type 0) → (List ℕ → Option Error → Type 0) → List ℕ → Option Error → Type 0
 EitherUnloaded one two bytes = KindUnloaded one two (next_kind bytes)
+
+-- ---- Inputs in 32 bits
+
+-- `R M F 1`, and then the model's own bytes.
+abbrev pub single_name : List ℕ
+single_name = 82 ∷ 77 ∷ 70 ∷ 49 ∷ []
+
+abbrev pub SingleSaves : (List ℕ → Type 0) → List ℕ → Type 0
+SingleSaves one bytes = (own : List ℕ) × one own × (bytes ≡ single_name ++ own)
+
+abbrev pub SingleLoads : (List ℕ → Type 0) → List ℕ → Type 0
+SingleLoads one bytes = (own : List ℕ) × (wire.next_exact single_name bytes ≡ Some own) × one own
+
+abbrev pub OwnUnloaded : (List ℕ → Option Error → Type 0) → Option (List ℕ) → Option Error → Type 0
+OwnUnloaded one None fault = fault ≡ Some InvalidModel
+OwnUnloaded one (Some own) fault = one own fault
+
+abbrev pub SingleUnloaded : (List ℕ → Option Error → Type 0) → List ℕ → Option Error → Type 0
+SingleUnloaded one bytes = OwnUnloaded one (wire.next_exact single_name bytes)

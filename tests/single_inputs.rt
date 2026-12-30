@@ -1,0 +1,88 @@
+//! Trees whose inputs are rounded to 32 bits, against scikit-learn 1.8.0. The numbers are so
+//! close together that many predictions change without the rounding. They start at 2, where
+//! 32-bit floats are further apart than the 1e-7 that scikit-learn never splits.
+use learning::{Classifier, ClassifierModel, Error, Matrix, Pipeline, Regressor, RegressorModel};
+use learning::persistence::Snapshot;
+use learning::selection::{cross_validate_classifier, FoldPlan};
+use learning::tree::{single, DecisionTreeClassifier, DecisionTreeRegressor, SingleInputs};
+
+#[derive(Drop)]
+struct Numbers { state: u64 }
+
+impl Numbers {
+    fn next(&mut self, below: u64) -> u64 {
+        self.state = self.state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.state >> 40) % below
+    }
+}
+
+fn main() {
+    let mut numbers = Numbers { state: 12345 };
+    let mut cells = Vec::new();
+    for _ in 0..400 {
+        let high = numbers.next(60) as f64 / 8.0;
+        cells.push(2.0 + high + numbers.next(7) as f64 * 7e-8);
+    }
+    let mut y = Vec::new();
+    for cell in &cells {
+        let step = (*cell * 8.0 + 0.5) as u64;
+        y.push(if (step * 7 + numbers.next(4)) % 5 < 2 { 1usize } else { 0 });
+    }
+    let mut other = Vec::new();
+    for _ in 0..400 {
+        let high = numbers.next(60) as f64 / 8.0;
+        other.push(2.0 + high + numbers.next(9) as f64 * 5e-8);
+    }
+    let x = Matrix::new(400, 1, cells).unwrap();
+    let test = Matrix::new(400, 1, other).unwrap();
+    let targets: Vec<f64> = y.iter().map(|v| *v as f64).collect();
+
+    let mut apart = 0usize;
+    for (depth, classes, sum) in [
+        (3usize, "0000000000100000000000000000000000001000000000010000000001000000100010100000000000000010000000000000000000000000010100001000010000000100001000000100000000000000000000000000000000000010000010000000000000000000000010000000000000000000000010000100000000000000100000000000000000001000000010000000000000001100000000000010001001100000001100000010000000000000000000100000010000000000000000000000000001000000", 33274.118278164926f64),
+        (6usize, "0000010001110000000000000100000000001001010000010010000011000001100110100000000000000010000000000001000110010110000100101000110011000100001010000100000000001000000000001001001000000010000110010000011001000000000011110100000000000100010010000101001000000100100000100000000110001001100010000100011000011100000001000010001001100001001110101110001001000000000101100000010010000010000000100001010001000000", 35136.402086540904f64),
+        (12usize, "0010110001010011000000001100000010000100000000111100000011010001100110100000001000000010010001000000000110110100000100101000110010001010111000000100010000000000100000001001100010001010001110010110100001000000001001011000000000000000000010000101011000000101110000100011010100001001100100000100010000010100000000000010001011100001001101101111101000011000100000100000011010100011000100001000000000110000", 35841.361392735234f64),
+    ] {
+        let model = SingleInputs::new(DecisionTreeClassifier::new(depth)).fit(&x, &y).unwrap();
+        let found = model.predict(&test).unwrap();
+        let text: String = found.iter().map(|c| if *c == 1 { '1' } else { '0' }).collect();
+        assert_eq!(text, classes);
+        let plain = DecisionTreeClassifier::new(depth).fit(&x, &y).unwrap().predict(&test).unwrap();
+        apart += (0..400).filter(|i| plain[*i] != found[*i]).count();
+
+        let saved = model.to_bytes();
+        assert_eq!(&saved[..4], b"RMF1");
+        let again = <SingleInputs<_> as Snapshot>::from_bytes(&saved).unwrap();
+        let same: SingleInputs<learning::tree::ClassificationTree> = again;
+        assert_eq!((same.predict(&test).unwrap(), same.input_width(), same.keeps_rows()), (found.clone(), 1, false));
+        assert!(SingleInputs::<learning::tree::ClassificationTree>::from_bytes(&saved[4..]).is_err());
+        assert!(SingleInputs::<learning::tree::ClassificationTree>::from_bytes(&saved[..saved.len() - 1]).is_err());
+        // The tree inside takes rounded rows.
+        assert_eq!(model.inner().predict(&single(&test).unwrap()).unwrap(), found);
+
+        let line = SingleInputs::new(DecisionTreeRegressor::new(depth)).fit(&x, &targets).unwrap().predict(&test).unwrap();
+        let total: f64 = line.iter().enumerate().map(|(i, v)| *v * (i + 1) as f64).sum();
+        assert!((total - sum).abs() < 1e-8);
+    }
+    assert!(apart > 0);
+
+    let stump = Matrix::new(2, 1, vec![0.0, 2.0]).unwrap();
+    let close = Matrix::new(3, 1, vec![1.0, 1.00000001, 1.0000001]).unwrap();
+    let narrow = SingleInputs::new(DecisionTreeClassifier::new(1)).fit(&stump, &[0, 1]).unwrap();
+    let wide = DecisionTreeClassifier::new(1).fit(&stump, &[0, 1]).unwrap();
+    assert_eq!(narrow.predict(&close).unwrap(), vec![0, 0, 1]);
+    assert_eq!(wide.predict(&close).unwrap(), vec![0, 1, 1]);
+
+    // It goes where any estimator goes, and steps before it stay in 64 bits.
+    let plan = FoldPlan::stratified(&y, 4, 3).unwrap();
+    let steps = Pipeline::new(SingleInputs::new(DecisionTreeClassifier::new(4))).impute();
+    assert_eq!(cross_validate_classifier(&steps, &x, &y, &plan).unwrap().predictions.len(), 400);
+
+    for bad in [f64::NAN, 1e39, -1e39] {
+        let table = Matrix::new(2, 1, vec![1.0, bad]).unwrap();
+        assert_eq!(single(&table).err(), Some(Error::NonFinite));
+        assert_eq!(narrow.predict(&table).err(), Some(Error::NonFinite));
+        assert!(SingleInputs::new(DecisionTreeClassifier::new(1)).fit(&table, &[0, 1]).is_err());
+    }
+    println!("trees on 32-bit inputs agree with scikit-learn, {apart} predictions differ without the rounding");
+}

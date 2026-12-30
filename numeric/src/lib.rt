@@ -6,6 +6,7 @@
 
 use std::cmp::Ordering;
 use std::num::MaybeNan;
+use std::num::casts::FloatCast;
 
 ghost { from RattleIeee.Float use is_nan };
 ghost { from std.Bool use false };
@@ -177,6 +178,21 @@ pub fn standardize(table: &[f64], means: &[f64], scales: &[f64]) -> Vec<f64>
             j += 1;
         }
         i += n;
+    }
+    out
+}
+
+/// Round each number to the nearest 32-bit float. One that is too large becomes infinite.
+pub fn singles(table: &[f64]) -> Vec<f64>
+    ensures { specs.Cells specs.single (λ out value. specs.number out ≡ value) table.now result }
+{
+    let mut out = Vec::with_capacity(table.len());
+    let mut i = 0usize;
+    while i < table.len() {
+        let near: f32 = FloatCast::cast(table[i]);
+        let wide: f64 = FloatCast::cast(near);
+        out.push(wide);
+        i += 1;
     }
     out
 }
