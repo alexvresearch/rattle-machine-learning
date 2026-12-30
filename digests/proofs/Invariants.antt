@@ -1,0 +1,49 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.digests.crate.given {𝓁} as goal
+use Rattle.digests.specs as specs
+from Prim.Native.Nat use ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use drop, length, take
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub schedule : goal.schedule-given {0}
+schedule = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ 16;
+    same : now.words.old ++ specs.words_of (drop (4 * now.i) now.block.now) ≡ specs.words_of now.block.now;
+    long : length now.words.old ≡ now.i;
+  };
+  loop-i-2 = λ now. record {
+    inside : now.i ≤ 48;
+    same : specs.extended (48 - now.i) now.i now.words.old ≡ specs.schedule now.block.now;
+    long : length now.words.old ≡ now.i + 16;
+  };
+}
+
+abbrev pub compress : goal.compress-given {0}
+compress = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ 64;
+    words : now.words.old ≡ specs.schedule now.block.now;
+    same : specs.rounds (drop now.i specs.constants) (drop now.i now.words.old) now.s
+      ≡ specs.rounds specs.constants (specs.schedule now.block.now) now.state;
+  };
+}
+
+abbrev pub absorb : goal.absorb-given {0}
+absorb = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.bytes.now;
+    short : length now.tail < 64;
+    same : specs.fed (now.state, now.tail) (drop now.i now.bytes.now) ≡ specs.fed (now.from, now.args.held) now.bytes.now;
+  };
+}
+
+abbrev pub zeros : goal.zeros-given {0}
+zeros = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ now.count;
+    same : now.out ++ specs.zeros (now.count - now.i) ≡ specs.zeros now.count;
+  };
+}

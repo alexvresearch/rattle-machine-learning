@@ -24,10 +24,11 @@ pub mod Checks
 pub mod Schemas
 pub mod Reads
 from Rattle.mixed_tables.crate.proofs.Reads use
-    column-is, column-least, firsts-snoc, heading-is, own-is, plain-snoc, rest-is, seconds-snoc, text-bad, text-good, text-least, too-long,
+    column-is, column-least, firsts-snoc, heading-is, own-is, plain-snoc, rest-is, seconds-snoc,
     vocabulary-none, vocabulary-some
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.wire.specs.Saved use joined, joined-step
+from Rattle.wire.specs.Texts use too-long
 from native.Bool use eqb
 from Rattle.mixed_tables.crate.proofs.Schemas use
     absent, calm-get, calm-set, calm-zeros, finite-all, kind, kinds-apart, kinds-at, kinds-head, kinds-learned, kinds-long, lone, names-itself,
@@ -2165,88 +2166,11 @@ columns-snoc (first ∷ names) (other ∷ words) name word same =
       ∙ sym (append_assoc (specs.text_bytes first ++ specs.vocabulary_bytes other) (specs.columns_bytes names words)
           (specs.text_bytes name ++ specs.vocabulary_bytes word))
 
-pub saved-put_text-returns : goal.saved-put_text-returns-goal
-saved-put_text-returns known = grind (default_tactic, append-nil, append_assoc)
-
-texts-snoc : (names : List texts.Text) (name : texts.Text) → specs.texts_bytes (names ++ [ name ]) ≡ specs.texts_bytes names ++ specs.text_bytes name
-texts-snoc [] name = append-nil (specs.text_bytes name)
-texts-snoc (first ∷ names) name =
-    ap (λ it. specs.text_bytes first ++ it) (texts-snoc names name)
-      ∙ sym (append_assoc (specs.text_bytes first) (specs.texts_bytes names) (specs.text_bytes name))
-
-pub saved-put_texts-loop-i-preserved : goal.saved-put_texts-loop-i-preserved-goal
-saved-put_texts-loop-i-preserved known = grind (default_tactic, drop_next, append_assoc)
-
-pub saved-put_texts-returns : goal.saved-put_texts-returns-goal
-saved-put_texts-returns known = grind (default_tactic, drop_of_length-le, append-nil)
-
 pub saved-put_columns-loop-c-preserved : goal.saved-put_columns-loop-c-preserved-goal
 saved-put_columns-loop-c-preserved known = grind (default_tactic, drop_next, append-nil, append_assoc)
 
 pub saved-put_columns-returns : goal.saved-put_columns-returns-goal
 saved-put_columns-returns known = grind (default_tactic, drop_of_length-le, append-nil)
-
-pub saved-text-returns-clause-told : goal.saved-text-returns-clause-told-goal
-saved-text-returns-clause-told known =
-    let left = known.args.r.old.left.now in
-    let more = known.borrow-size.new.left.now in
-    let size = known.in_ok-len.field-0 in
-    let sized : wire.next_size left ≡ Some (size, more) = grind only (known.size-len.ensures.told, known.in_ok-len.is) in
-    let taken = known.take.ensures.front known.in_ok-take.field-0 known.in_ok-take.is in
-    let rest = known.take.ensures.rest known.in_ok-take.field-0 known.in_ok-take.is in
-    let bytes : known.to_vec.result ≡ take size more =
-      equal_clones known.in_ok-take.field-0.now known.to_vec.result known.to_vec.ensures.value ∙ taken.1 in
-    elim known.match-from_utf8.branch [
-      | inl way ↦
-          let made = subst (λ it. elim it as (λ _. Type 0) [ Ok it ↦ IsUtf8 known.to_vec.result × (it ≡ known.to_vec.result) | Err _ ↦ (IsUtf8 known.to_vec.result → ⊥) ])
-            way.in-Ok.is known.from_utf8.ensures.value in
-          let read = text-good left more size sized taken.0 (subst IsUtf8 bytes made.0) in
-          subst (λ (it : Result texts.Text Error). wire.Reads it (specs.next_text left) known.args.r.new.left.now) (sym way.value-2-is)
-            (read ∙ ap₂ (λ a b. Some (a, b)) (sym (made.1 ∙ bytes)) (sym rest))
-      | inr way ↦
-          let never = subst (λ it. elim it as (λ _. Type 0) [ Ok it ↦ IsUtf8 known.to_vec.result × (it ≡ known.to_vec.result) | Err _ ↦ (IsUtf8 known.to_vec.result → ⊥) ])
-            way.in-Err.is known.from_utf8.ensures.value in
-          subst (λ (it : Result texts.Text Error). wire.Reads it (specs.next_text left) known.args.r.new.left.now) (sym way.value-2-is)
-            (refl, text-bad left more size sized taken.0 (λ it. never (subst IsUtf8 (sym bytes) it)))
-      ]
-
-pub saved-texts-returns-then-count-len-clause-told : goal.saved-texts-returns-then-count-len-clause-told-goal
-saved-texts-returns-then-count-len-clause-told known =
-    (refl, too-long 8 specs.next_text text-least known.args.count known.args.r.old.left.now
-      (let long = known.len.ensures.value in let test = known.if-count-len.is in omega only (long, test)))
-
-pub saved-texts-returns-clause-told : goal.saved-texts-returns-clause-told-goal
-saved-texts-returns-clause-told known =
-    let before = known.loop-labels.invariant in
-    let few = before.few in
-    let test = known.loop-labels-test.is in
-    let long = known.len-2.ensures.value in
-    let none : known.args.count - length known.loop-labels.labels ≡ 0 = omega only (few, test, long) in
-    sym before.told
-      ∙ ap (λ n. joined known.loop-labels.labels (wire.next_many specs.next_text n known.loop-labels.r.left.now)) none
-      ∙ ap₂ (λ a b. Some (a, b)) (append-nil known.loop-labels.labels) (ap (λ it. it.left.now) (sym known.end-r))
-
-pub saved-texts-loop-labels-preserved : goal.saved-texts-loop-labels-preserved-goal
-saved-texts-loop-labels-preserved known =
-    let before = known.loop-labels.invariant in
-    let value = known.in_ok-text.field-0 in
-    let held = known.text.ensures.value value known.in_ok-text.is in
-    let pushed = known.push.ensures.value in
-    let longer = ap length pushed ∙ length-append known.loop-labels.labels [ value ] in
-    let test = known.loop-labels-test.is in
-    let long = known.len-2.ensures.value in
-    record {
-      few = omega only (longer, test, long);
-      told =
-        let less : known.args.count - length known.loop-labels.labels ≡ suc (known.args.count - length known.borrow-push.new) = omega only (longer, test, long) in
-        ap (λ it. joined it (wire.next_many specs.next_text (known.args.count - length known.borrow-push.new) known.borrow-text.new.left.now)) pushed
-          ∙ joined-step specs.next_text known.loop-labels.labels (known.args.count - length known.borrow-push.new) known.loop-labels.r.left.now
-              known.borrow-text.new.left.now value (grind only (known.text.ensures.told, known.in_ok-text.is))
-          ∙ ap (λ n. joined known.loop-labels.labels (wire.next_many specs.next_text n known.loop-labels.r.left.now)) (sym less)
-          ∙ before.told;
-      held = let more = texts-snoc known.loop-labels.labels value in
-        let was = before.held in grind only (was, held, pushed, more, append_assoc);
-    }
 
 pub saved-impl-Snapshot-for-FittedMixed-M-from_bytes-loop-c-preserved :
     ⦃the-string-String-read : text-copies.string-String-read-Hidden⦄ → goal.saved-impl-Snapshot-for-FittedMixed-M-from_bytes-loop-c-preserved-goal

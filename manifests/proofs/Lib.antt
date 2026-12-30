@@ -1,0 +1,132 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.manifests.crate.needs {𝓁} as goal
+use Rattle.manifests.specs as specs
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+use Rattle.wire.specs as wire
+from Rattle.wire.specs.Again use AllSmall, all-under, size-again, sizes-again
+from Rattle.wire.specs.Texts use AllTexts, next_text, Text, texts-again, texts_bytes
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.manifests.types use Manifest
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleGenerated.Prelude use None, Option, Some
+from RattleOwnership.References use RefValue
+from native.Bool use eqb, ltb
+from native.List use drop, drop_of_length-le, get_elem?, length, length-append, take, take_left, drop_left
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Logic use inl, inr
+from std.Option use none, some
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, append-nil, append_assoc, length-append)
+
+-- ---- Notes
+
+pub found-there : (names values : List Text) (name value : Text) → length names ≡ length values
+    → get_elem? values (specs.place names name) ≡ some value → specs.found names values name ≡ Some (record { now = value })
+found-there [] [] name value same at = absurd (grind only at)
+found-there [] (_ ∷ _) name value same at = absurd (omega only same)
+found-there (_ ∷ _) [] name value same at = absurd (omega only same)
+found-there (first ∷ names) (it ∷ values) name value same at = decide (text_eq first name) refl (found-there names values name value (omega only same))
+  where
+    decide : (b : Bool) → text_eq first name ≡ b
+      → (get_elem? values (specs.place names name) ≡ some value → specs.found names values name ≡ Some (record { now = value }))
+      → specs.found (first ∷ names) (it ∷ values) name ≡ Some (record { now = value })
+    decide true is more = grind only (at, is)
+    decide false is more = ap (λ b. cond b (Some (record { now = it })) (specs.found names values name)) is ∙ more (grind only (at, is))
+
+pub found-not : (names values : List Text) (name : Text) → length names ≡ length values
+    → (specs.place names name < length values → ⊥) → specs.found names values name ≡ None
+found-not [] [] name same missing = refl
+found-not [] (_ ∷ _) name same missing = absurd (omega only same)
+found-not (_ ∷ _) [] name same missing = absurd (omega only same)
+found-not (first ∷ names) (it ∷ values) name same missing = decide (text_eq first name) refl (found-not names values name (omega only same))
+  where
+    decide : (b : Bool) → text_eq first name ≡ b
+      → ((specs.place names name < length values → ⊥) → specs.found names values name ≡ None)
+      → specs.found (first ∷ names) (it ∷ values) name ≡ None
+    decide true is more = absurd (missing (grind only is))
+    decide false is more = ap (λ b. cond b (Some (record { now = it })) (specs.found names values name)) is
+      ∙ more (λ less. missing (grind only (is, less)))
+
+pub impl-Manifest-get-returns : goal.impl-Manifest-get-returns-goal
+impl-Manifest-get-returns = λ known.
+    let self = known.args.self.now in
+    let is = known.place-i.ensures.value ∙ ap (λ names. specs.place names known.args.name.now) known.deref.ensures.value in
+    let paired = known.ranges.self-invariant.paired in
+    elim known.if-i-len.branch [
+      | inl there ↦
+        let shown : there.as_str.result ≡ record { now = there.element-value.value } = grind only there.as_str.ensures in
+        there.value-is ∙ ap Some shown
+          ∙ sym (found-there self.names self.values known.args.name.now there.element-value.value paired
+              (subst (λ n. get_elem? self.values n ≡ some there.element-value.value) is
+                (subst (λ list. get_elem? list known.place-i.result ≡ some there.element-value.value) there.deref-then-i-len.ensures.value there.element-value.is)))
+      | inr past ↦
+        let over : length self.values ≤ specs.place self.names known.args.name.now
+          = subst (λ n. n ≤ specs.place self.names known.args.name.now) known.len.ensures.value (subst (λ n. known.len.result ≤ n) is past.if-i-len.is) in
+        past.value-is ∙ sym (found-not self.names self.values known.args.name.now paired (λ less. omega only (less, over)))
+    ]
+
+-- ---- A saved manifest is read back
+
+pub stages : (bytes s0 s1 s2 s3 s4 s5 s6 s7 : List ℕ) (rows : Bool) (model train test : List ℕ) (names values : List Text) (a b c : ℕ)
+    → wire.next_exact [ 82, 84, 77, 49 ] bytes ≡ Some s0
+    → specs.next_flag s0 ≡ Some (rows, s1)
+    → specs.next_part 32 s1 ≡ Some (model, s2)
+    → specs.next_counts s2 ≡ Some ((a, b, c), s3)
+    → wire.next_many wire.next_size a s3 ≡ Some (train, s4)
+    → wire.next_many wire.next_size b s4 ≡ Some (test, s5)
+    → wire.next_many next_text c s5 ≡ Some (names, s6)
+    → wire.next_many next_text c s6 ≡ Some (values, s7)
+    → length s7 ≡ 0
+    → specs.read bytes ≡ Some (record { model = model; keeps_rows = rows; train = train; test = test; names = names; values = values })
+stages bytes s0 s1 s2 s3 s4 s5 s6 s7 rows model train test names values a b c e0 e1 e2 e3 e4 e5 e6 e7 e8 =
+    grind only (e0, e1, e2, e3, e4, e5, e6, e7, e8)
+
+flag-again : (rows : Bool) (rest : List ℕ) → specs.next_flag (specs.flag rows ∷ rest) ≡ Some (rows, rest)
+flag-again false rest = refl
+flag-again true rest = refl
+
+part-again : (part rest : List ℕ) → specs.next_part (length part) (part ++ rest) ≡ Some (part, rest)
+part-again part rest =
+    let long = length-append part rest in
+    let room : ltb (length (part ++ rest)) (length part) ≡ false = grind only long in
+    ap (λ short. cond short None (Some (take (length part) (part ++ rest), drop (length part) (part ++ rest)))) room
+    ∙ ap₂ (λ a b. Some (a, b)) (take_left part rest) (drop_left part rest)
+
+counts-again : (a b c : ℕ) (rest : List ℕ) → a < 2 ^ 64 → b < 2 ^ 64 → c < 2 ^ 64
+    → specs.next_counts (wire.word a ++ wire.word b ++ wire.word c ++ rest) ≡ Some ((a, b, c), rest)
+counts-again a b c rest sa sb sc =
+    grind only (size-again a (wire.word b ++ wire.word c ++ rest) sa, size-again b (wire.word c ++ rest) sb, size-again c rest sc)
+
+pub read-again : (it : Manifest) → length it.model ≡ 32 → length it.names ≡ length it.values
+    → length it.train < 2 ^ 64 → length it.test < 2 ^ 64 → length it.names < 2 ^ 64
+    → AllSmall it.train → AllSmall it.test → AllTexts it.names → AllTexts it.values → specs.read (specs.saved it) ≡ Some it
+read-again it whole paired sa sb sc train test names values =
+    let s5 = texts_bytes it.names ++ texts_bytes it.values in
+    let s4 = wire.words it.test ++ s5 in
+    let s3 = wire.words it.train ++ s4 in
+    let a = length it.train in let b = length it.test in let c = length it.names in
+    let s2 = wire.word a ++ wire.word b ++ wire.word c ++ s3 in
+    let laid : specs.saved it ≡ 82 ∷ 84 ∷ 77 ∷ 49 ∷ (specs.flag it.keeps_rows ∷ (it.model ++ s2)) = grind only (append_assoc) in
+    stages (specs.saved it) (specs.flag it.keeps_rows ∷ (it.model ++ s2)) (it.model ++ s2) s2 s3 s4 s5 (texts_bytes it.values) []
+      it.keeps_rows it.model it.train it.test it.names it.values a b c
+      (ap (wire.next_exact [ 82, 84, 77, 49 ]) laid) (flag-again it.keeps_rows (it.model ++ s2))
+      (ap (λ n. specs.next_part n (it.model ++ s2)) (sym whole) ∙ part-again it.model s2)
+      (counts-again a b c s3 sa sb sc)
+      (sizes-again it.train s4 train) (sizes-again it.test s5 test) (texts-again it.names (texts_bytes it.values) names)
+      (ap₂ (λ n left. wire.next_many next_text n left) paired (sym (append-nil (texts_bytes it.values))) ∙ texts-again it.values [] values)
+      refl
+
+pub impl-Manifest-to_bytes-returns-clause-again : goal.impl-Manifest-to_bytes-returns-clause-again-goal
+impl-Manifest-to_bytes-returns-clause-again = λ known.
+    let self = known.args.self.now in
+    let fits = known.layout.ensures.fits in
+    let it : specs.read (specs.saved self) ≡ Some self = read-again self known.ranges.self-model-length known.ranges.self-invariant.paired
+      fits.0 fits.1 fits.2
+      (all-under self.train (λ i value at. omega only (known.ranges.self-train-facts.1 i value at, known.wide_words.address_space)))
+      (all-under self.test (λ i value at. omega only (known.ranges.self-test-facts.1 i value at, known.wide_words.address_space)))
+      fits.3 fits.4 in
+    ap specs.read known.layout.ensures.value ∙ it

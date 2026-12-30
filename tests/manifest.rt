@@ -1,0 +1,69 @@
+//! A training record beside a model file, and files that release 0.6.0 wrote.
+
+use learning::{Classifier, Error, Matrix, Pipeline};
+use learning::linear::LogisticRegression;
+use learning::manifest::{hex, labels_digest, matrix_digest, numbers_digest, sha256, Manifest};
+use learning::neighbors::KNeighborsClassifier;
+use learning::persistence::Snapshot;
+use learning::selection::train_test_split;
+
+fn main() {
+    let x = Matrix::new(3, 2, vec![1.5, -2.0, 0.25, 4.0, -0.0, 7.0]).unwrap();
+    // Python: sha256(struct.pack('<QQ6d', 3, 2, 1.5, -2.0, 0.25, 4.0, -0.0, 7.0))
+    assert_eq!(hex(&matrix_digest(&x)), "674ebbfc8af09020583f22fd72e550acf74b4d2067aef79942adc5605f1803c4");
+    assert_eq!(hex(&labels_digest(&[0, 1, 700])), "f21daa9244e4446d50e2b456dd476cf06d39c0dbcfef9e99b4e2cf5e54abc930");
+    assert_eq!(hex(&numbers_digest(&[1.5, -2.0])), "bd179027e5d89aea8ed4f7d630cbcad3cc35d3fb375cc9ef7aae3675a7b167cc");
+    assert_eq!(hex(&[]), "");
+
+    let mut cells = Vec::new();
+    let mut y = Vec::new();
+    for i in 0..60usize {
+        let a = ((i * 37) % 60) as f64 / 10.0;
+        cells.push(a);
+        cells.push(((i * 23) % 60) as f64 / 20.0);
+        y.push(if a > 3.0 { 1 } else { 0 });
+    }
+    let x = Matrix::new(60, 2, cells).unwrap();
+    let split = train_test_split(60, 15, 7).unwrap();
+    let pick = |rows: &[usize]| -> Vec<usize> { rows.iter().map(|&i| y[i]).collect() };
+    let fit = || LogisticRegression::new(1.0).fit(&x.select(split.train()).unwrap(), &pick(split.train())).unwrap();
+    let model = fit();
+    let file = model.to_bytes();
+    let mut record = Manifest::new(&model, split.train(), split.test());
+    assert!(!record.keeps_rows());
+    assert_eq!(record.model(), &sha256(&file));
+    for (name, value) in [("model", "LogisticRegression"), ("l2", "1"), ("split seed", "7"), ("data", hex(&matrix_digest(&x)).as_str())] {
+        record.note(name, value).unwrap();
+    }
+    assert_eq!(record.note("l2", "2"), Err(Error::InvalidParameter));
+    assert_eq!(record.note("", "2"), Err(Error::InvalidParameter));
+    assert_eq!(record.names().len(), 4);
+
+    // The same run again gives the same file.
+    let saved = record.to_bytes();
+    let again = Manifest::from_bytes(&saved).unwrap();
+    assert_eq!(again.to_bytes(), saved);
+    assert_eq!((again.train(), again.test()), (split.train(), split.test()));
+    assert_eq!(again.get("l2"), Some("1"));
+    assert_eq!(again.get("l1"), None);
+    assert_eq!(again.get("data"), Some(hex(&matrix_digest(&x)).as_str()));
+    assert!(again.describes(&fit().to_bytes()));
+    let mut other = file.clone();
+    other[10] ^= 1;
+    assert!(!again.describes(&other));
+
+    for cut in 0..saved.len() { assert!(Manifest::from_bytes(&saved[..cut]).is_err()); }
+    let mut longer = saved.clone();
+    longer.push(0);
+    assert!(Manifest::from_bytes(&longer).is_err());
+    let mut wild = saved.clone();
+    for i in 37..45 { wild[i] = 255; }
+    assert!(Manifest::from_bytes(&wild).is_err());
+
+    // A neighbor model carries its rows, inside a pipeline as well.
+    let near = KNeighborsClassifier::new(3).fit(&x, &y).unwrap();
+    assert!(Manifest::new(&near, &[], &[]).keeps_rows());
+    let piped = Pipeline::new(KNeighborsClassifier::new(3)).fit(&x, &y).unwrap();
+    assert!(Manifest::new(&piped, &[], &[]).keeps_rows());
+    println!("ok manifest");
+}

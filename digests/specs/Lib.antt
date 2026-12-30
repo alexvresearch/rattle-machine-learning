@@ -1,0 +1,128 @@
+-- SHA-256 as FIPS 180-4 states it, on numbers below 2 ^ 32.
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian, rotate_right
+from Rattle.digests.types use Sha256, State
+from native.Bool use eqb
+from native.List use get_or, length
+from std.Bool use cond
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub plus : ℕ → ℕ → ℕ
+plus x y = (x + y) % 2 ^ 32
+
+abbrev pub turned : ℕ → ℕ → ℕ
+turned x n = rotate_right 32 x n
+
+abbrev pub flipped : ℕ → ℕ
+flipped x = 2 ^ 32 - 1 - x
+
+-- Section 4.1.2: the six functions.
+abbrev pub choice : ℕ → ℕ → ℕ → ℕ
+choice x y z = bit_xor (bit_and x y) (bit_and (flipped x) z)
+
+abbrev pub majority : ℕ → ℕ → ℕ → ℕ
+majority x y z = bit_xor (bit_xor (bit_and x y) (bit_and x z)) (bit_and y z)
+
+abbrev pub big0 : ℕ → ℕ
+big0 x = bit_xor (bit_xor (turned x 2) (turned x 13)) (turned x 22)
+
+abbrev pub big1 : ℕ → ℕ
+big1 x = bit_xor (bit_xor (turned x 6) (turned x 11)) (turned x 25)
+
+abbrev pub small0 : ℕ → ℕ
+small0 x = bit_xor (bit_xor (turned x 7) (turned x 18)) (x / 2 ^ 3)
+
+abbrev pub small1 : ℕ → ℕ
+small1 x = bit_xor (bit_xor (turned x 17) (turned x 19)) (x / 2 ^ 10)
+
+-- Section 4.2.2: the first 32 bits of the cube roots of the first 64 primes.
+abbrev pub constants : List ℕ
+constants =
+    [ 1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
+      3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
+      3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
+      2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
+      666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
+      2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
+      430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
+      1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298 ]
+
+-- Section 5.3.3: the first 32 bits of the square roots of the first 8 primes.
+abbrev pub start : State
+start = record {
+  a = 1779033703; b = 3144134277; c = 1013904242; d = 2773480762;
+  e = 1359893119; f = 2600822924; g = 528734635; h = 1541459225;
+}
+
+-- Section 6.2.2. `sum` is the round's constant plus its word.
+abbrev pub first : State → ℕ → ℕ
+first s sum = plus (plus (plus s.h (big1 s.e)) (choice s.e s.f s.g)) sum
+
+abbrev pub round : State → ℕ → State
+round s sum = record {
+  a = plus (first s sum) (plus (big0 s.a) (majority s.a s.b s.c)); b = s.a; c = s.b; d = s.c;
+  e = plus s.d (first s sum); f = s.e; g = s.f; h = s.g;
+}
+
+abbrev pub rounds : List ℕ → List ℕ → State → State
+rounds (k ∷ ks) (w ∷ ws) s = rounds ks ws (round s (plus k w))
+rounds _ _ s = s
+
+abbrev pub later : ℕ → ℕ → ℕ → ℕ → ℕ
+later w2 w7 w15 w16 = plus (plus (plus (small1 w2) w7) (small0 w15)) w16
+
+abbrev pub words_of : List ℕ → List ℕ
+words_of (a ∷ b ∷ c ∷ d ∷ rest) = of_big_endian [ a, b, c, d ] ∷ words_of rest
+words_of _ = []
+
+-- `count` more words, the first of them at place `i + 16`.
+abbrev pub extended : (count i : ℕ) → List ℕ → List ℕ
+extended zero _ words = words
+extended (suc count) i words = extended count (suc i)
+  (words ++ [ later (get_or words (i + 14) 0) (get_or words (i + 9) 0) (get_or words (i + 1) 0) (get_or words i 0) ])
+
+abbrev pub schedule : List ℕ → List ℕ
+schedule block = extended 48 0 (words_of block)
+
+abbrev pub added : State → State → State
+added s t = record {
+  a = plus s.a t.a; b = plus s.b t.b; c = plus s.c t.c; d = plus s.d t.d;
+  e = plus s.e t.e; f = plus s.f t.f; g = plus s.g t.g; h = plus s.h t.h;
+}
+
+abbrev pub compress : State → List ℕ → State
+compress s block = added s (rounds constants (schedule block) s)
+
+-- The state after all whole blocks, and the bytes that don't fill one yet.
+abbrev pub Taken : Type 0
+Taken = State × List ℕ
+
+abbrev pub took : State → List ℕ → Taken
+took s tail = cond (eqb (length tail) 64) (compress s tail, []) (s, tail)
+
+abbrev pub fed : Taken → List ℕ → Taken
+fed at [] = at
+fed at (byte ∷ rest) = fed (took at.0 (at.1 ++ [ byte ])) rest
+
+abbrev pub zeros : ℕ → List ℕ
+zeros zero = []
+zeros (suc n) = 0 ∷ zeros n
+
+-- Section 5.1.1: a one bit, zeros, then the length in bits, filling whole blocks.
+abbrev pub ending : ℕ → List ℕ
+ending n = 128 ∷ zeros ((119 - n % 64) % 64) ++ big_endian 8 (n * 8 % 2 ^ 64)
+
+abbrev pub padded : List ℕ → List ℕ
+padded message = message ++ ending (length message)
+
+abbrev pub written : State → List ℕ
+written s = big_endian 4 s.a ++ big_endian 4 s.b ++ big_endian 4 s.c ++ big_endian 4 s.d
+  ++ big_endian 4 s.e ++ big_endian 4 s.f ++ big_endian 4 s.g ++ big_endian 4 s.h
+
+abbrev pub digest : List ℕ → List ℕ
+digest message = written (fed (start, []) (padded message)).0
+
+-- What a digest in progress has read.
+abbrev pub Read : Sha256 → List ℕ → Type 0
+Read self message = ((self.state, self.tail) ≡ fed (start, []) message) × (self.bytes ≡ length message % 2 ^ 64)

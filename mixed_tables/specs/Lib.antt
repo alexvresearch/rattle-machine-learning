@@ -11,6 +11,7 @@ use Rattle.numeric.specs as numbers
 use Rattle.pipelines.specs as pipelines
 use Rattle.scaling.specs as scaling
 use Rattle.wire.specs as wire
+pub from Rattle.wire.specs.Texts use AllTexts, next_text, text_bytes, texts_bytes, TextFits
 from Rattle.pipelines.types use steps-Steps
 from Rattle.tables.specs use After, finite_fault, infinite_fault, needs, Next, or_next, outside_fault, sparse_row
 from Rattle.tables.types use InvalidSplit, NonFinite, Empty, Error, FeatureMismatch, InvalidModel, InvalidParameter, InvalidLabel, LengthMismatch, Matrix, NoConvergence, Shape, sparse-SparseRows as SparseRows, UnknownCategory
@@ -430,14 +431,6 @@ Foretold predicts it test outputs = (cells : Matrix) × Laid-out it.schema test 
 
 -- ---- Saved models
 
--- A text as its length and its bytes.
-abbrev pub text_bytes : texts.Text → List ℕ
-text_bytes text = wire.word (length text) ++ text
-
-abbrev pub texts_bytes : List texts.Text → List ℕ
-texts_bytes [] = []
-texts_bytes (text ∷ rest) = text_bytes text ++ texts_bytes rest
-
 -- A numeric column writes a zero, and a categorical one its labels.
 abbrev pub vocabulary_bytes : Option (List texts.Text) → List ℕ
 vocabulary_bytes None = wire.word 0
@@ -461,14 +454,6 @@ Saved saves takes it bytes =
           ++ columns_bytes it.schema.names it.schema.vocabularies ++ pipelines.flags it.schema.steps
           ++ pipelines.learned it.schema.steps ++ own)
 
--- What the bytes of a schema need: lengths that 64 bits hold, and UTF-8.
-abbrev pub TextFits : texts.Text → Type 0
-TextFits text = (length text < 2 ^ 64) × (is_utf8 text ≡ true)
-
-abbrev pub AllTexts : List texts.Text → Type 0
-AllTexts [] = ⊤
-AllTexts (text ∷ rest) = TextFits text × AllTexts rest
-
 abbrev pub WordFits : Option (List texts.Text) → Type 0
 WordFits None = ⊤
 WordFits (Some labels) = (length labels < 2 ^ 64) × AllTexts labels
@@ -483,13 +468,6 @@ abbrev pub Whole : {M : Type 0} → (M → Type 0) → (M → ℕ → Type 0) �
 Whole whole takes it = whole it.estimator × takes it.estimator (spread it.schema.vocabularies)
 
 -- ---- Reading. What is there when these bytes are read, or nothing.
-
--- A length, and then that many bytes, which have to be UTF-8.
-abbrev pub next_text : List ℕ → wire.Parsed texts.Text
-next_text left =
-    wire.and_then (wire.next_size left) (λ size.
-      cond (ltb (length size.1) size.0) None
-        (cond (is_utf8 (take size.0 size.1)) (Some (take size.0 size.1, drop size.0 size.1)) None))
 
 -- A count of labels, and then the labels. Zero marks a numeric column.
 abbrev pub next_vocabulary : List ℕ → wire.Parsed (Option (List texts.Text))

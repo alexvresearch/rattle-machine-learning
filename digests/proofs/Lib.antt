@@ -1,0 +1,246 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.digests.crate.needs {𝓁} as goal
+use Rattle.digests.specs as specs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.core.specs.Sequences.Slice use between
+from Rattle.digests.types use State
+from native.Bool use eqb
+from native.List use drop, drop-drop, drop-take, drop_of_length-le, get_elem?, get_or, length, length-append, length-drop, length-take_of_le, take, take-append-drop
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, ap₂, refl, sym, ◌≡◌, ◌∙◌
+
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, append-nil, append_assoc)
+
+-- ---- Taking bytes
+
+pub fed-append : (at : specs.Taken) (xs ys : List ℕ) → specs.fed at (xs ++ ys) ≡ specs.fed (specs.fed at xs) ys
+fed-append at [] ys = refl
+fed-append at (x ∷ xs) ys = fed-append (specs.took at.0 (at.1 ++ [ x ])) xs ys
+
+took-short : (s : State) (tail : List ℕ) → length tail < 64 → specs.took s tail ≡ (s, tail)
+took-short s tail short = let other : eqb (length tail) 64 ≡ false = grind only short in grind only other
+
+took-full : (s : State) (tail : List ℕ) → length tail ≡ 64 → specs.took s tail ≡ (specs.compress s tail, [])
+took-full s tail full = let same : eqb (length tail) 64 ≡ true = grind only full in grind only same
+
+longer : (tail : List ℕ) (x : ℕ) → length (tail ++ [ x ]) ≡ length tail + 1
+longer tail x = length-append tail [ x ]
+
+-- Bytes that fill the block exactly.
+pub fed-full : (s : State) (tail : List ℕ) (x : ℕ) (rest : List ℕ) → length tail + length (x ∷ rest) ≡ 64
+    → specs.fed (s, tail) (x ∷ rest) ≡ (specs.compress s (tail ++ x ∷ rest), [])
+fed-full s tail x [] full = took-full s (tail ++ [ x ]) (longer tail x ∙ full)
+fed-full s tail x (y ∷ rest) full =
+    ap (λ at. specs.fed at (y ∷ rest)) (took-short s (tail ++ [ x ]) (let n = longer tail x in omega only (n, full)))
+    ∙ fed-full s (tail ++ [ x ]) y rest (let n = longer tail x in omega only (n, full))
+    ∙ ap (λ block. (specs.compress s block, [])) (append_assoc tail [ x ] (y ∷ rest))
+
+pub fed-block : (s : State) (block : List ℕ) → length block ≡ 64 → specs.fed (s, []) block ≡ (specs.compress s block, [])
+fed-block s [] never = absurd (omega only never)
+fed-block s (x ∷ rest) full = fed-full s [] x rest (omega only full)
+
+-- What stays is what doesn't fill a block.
+pub fed-long : (s : State) (tail xs : List ℕ) → length tail < 64
+    → length (specs.fed (s, tail) xs).1 ≡ (length tail + length xs) % 64
+fed-long s tail [] short = omega only short
+fed-long s tail (x ∷ xs) short = decide (eqb (length (tail ++ [ x ])) 64) refl
+    (λ s t short. fed-long s t xs short)
+  where
+    decide : (b : Bool) → eqb (length (tail ++ [ x ])) 64 ≡ b
+      → ((s : State) (t : List ℕ) → length t < 64 → length (specs.fed (s, t) xs).1 ≡ (length t + length xs) % 64)
+      → length (specs.fed (specs.took s (tail ++ [ x ])) xs).1 ≡ (length tail + length (x ∷ xs)) % 64
+    decide true is deep = let n = longer tail x in let full : length (tail ++ [ x ]) ≡ 64 = grind only is in
+      ap (λ at. length (specs.fed at xs).1) (took-full s (tail ++ [ x ]) full)
+      ∙ deep (specs.compress s (tail ++ [ x ])) [] (omega)
+      ∙ omega only (n, full)
+    decide false is deep = let n = longer tail x in
+      let other : length (tail ++ [ x ]) < 64 = grind only (n, is, short) in
+      ap (λ at. length (specs.fed at xs).1) (took-short s (tail ++ [ x ]) other)
+      ∙ deep s (tail ++ [ x ]) other
+      ∙ ap (λ k. (k + length xs) % 64) n ∙ ap (λ k. k % 64) (omega)
+
+-- ---- The padding
+
+pub zeros-long : (n : ℕ) → length (specs.zeros n) ≡ n
+zeros-long zero = refl
+zeros-long (suc n) = ap suc (zeros-long n)
+
+-- A padded message is whole blocks, so no byte of it is left over.
+pub padded-whole : (message : List ℕ) → length (specs.padded message) % 64 ≡ 0
+padded-whole message =
+    let all = length-append message (specs.ending (length message)) in
+    let more = length-append (specs.zeros ((119 - length message % 64) % 64)) (big_endian 8 (length message * 8 % 2 ^ 64)) in
+    let many = zeros-long ((119 - length message % 64) % 64) in
+    omega only (all, more, many)
+
+-- ---- The functions
+
+pub found-or : (list : List ℕ) (i : ℕ) (x : ℕ) → get_elem? list i ≡ some x → get_or list i 0 ≡ x
+found-or [] i x never = absurd (grind only never)
+found-or (y ∷ rest) zero x same = grind only same
+found-or (y ∷ rest) (suc i) x same = found-or rest i x same
+
+one-more : (count i : ℕ) (words : List ℕ) → i < count
+    → specs.extended (count - i) i words
+      ≡ specs.extended (count - (i + 1)) (i + 1) (words ++ [ specs.later (get_or words (i + 14) 0) (get_or words (i + 9) 0) (get_or words (i + 1) 0) (get_or words i 0) ])
+one-more count i words less =
+    let down : count - i ≡ suc (count - (i + 1)) = omega only less in
+    let up : suc i ≡ i + 1 = omega in
+    ap (λ k. specs.extended k i words) down
+    ∙ ap (λ j. specs.extended (count - (i + 1)) j (words ++ [ specs.later (get_or words (i + 14) 0) (get_or words (i + 9) 0) (get_or words (i + 1) 0) (get_or words i 0) ])) up
+
+pub schedule-loop-i-2-preserved : goal.schedule-loop-i-2-preserved-goal
+schedule-loop-i-2-preserved = λ known.
+    let words = known.deref.result.now in
+    let old = known.loop-i-2.words in
+    let i = known.loop-i-2.i in
+    let same : words ≡ old = grind only known.deref.ensures in
+    let next : known.i.result ≡ i + 1 = grind only known.i in
+    let less : i < 48 = grind only known.loop-i-2-test.is in
+    let step = one-more 48 i old less in
+    let a = found-or old (i + 14) known.element-value.value (grind only (known.element-value.is, same)) in
+    let b = found-or old (i + 9) known.element-value-2.value (grind only (known.element-value-2.is, known.deref-2.ensures)) in
+    let c = found-or old (i + 1) known.element-value-3.value (grind only (known.element-value-3.is, known.deref-3.ensures)) in
+    let d = found-or old i known.element-value-4.value (grind only (known.element-value-4.is, known.deref-4.ensures)) in
+    let last : known.later.result ≡ specs.later (get_or old (i + 14) 0) (get_or old (i + 9) 0) (get_or old (i + 1) 0) (get_or old i 0)
+      = known.later.ensures.value ∙ sym (ap (λ x. specs.later x (get_or old (i + 9) 0) (get_or old (i + 1) 0) (get_or old i 0)) a
+        ∙ ap (λ x. specs.later known.element-value.value x (get_or old (i + 1) 0) (get_or old i 0)) b
+        ∙ ap (λ x. specs.later known.element-value.value known.element-value-2.value x (get_or old i 0)) c
+        ∙ ap (λ x. specs.later known.element-value.value known.element-value-2.value known.element-value-3.value x) d) in
+    let grown : known.borrow-push-2.new ≡ old ++ [ known.later.result ] = grind only known.push-2.ensures in
+    let count = length-append old [ known.later.result ] in
+    record {
+      inside = omega only (less, next);
+      same = ap (λ j. specs.extended (48 - j) j known.borrow-push-2.new) next
+        ∙ ap (λ it. specs.extended (48 - (i + 1)) (i + 1) it) (grown ∙ ap (λ x. old ++ [ x ]) last) ∙ sym step ∙ known.loop-i-2.invariant.same;
+      long = ap length grown ∙ omega only (count, next, known.loop-i-2.invariant.long);
+    }
+
+rounds-step : (ks ws : List ℕ) (i k w : ℕ) (s : State) → get_elem? ks i ≡ some k → get_elem? ws i ≡ some w
+    → specs.rounds (drop i ks) (drop i ws) s ≡ specs.rounds (drop (i + 1) ks) (drop (i + 1) ws) (specs.round s (specs.plus k w))
+rounds-step ks ws i k w s left right =
+    ap (λ it. specs.rounds it (drop i ws) s) (drop_next ks i left)
+    ∙ ap (λ it. specs.rounds (k ∷ drop (i + 1) ks) it s) (drop_next ws i right)
+
+pub compress-loop-i-preserved : goal.compress-loop-i-preserved-goal
+compress-loop-i-preserved = λ known.
+    let words = known.deref.result.now in
+    let i = known.loop-i.i in
+    let next : known.i.result ≡ i + 1 = grind only known.i in
+    let same : words ≡ known.borrow-schedule.new = grind only known.deref.ensures in
+    record {
+      inside = grind;
+      words = known.loop-i.invariant.words;
+      same =
+        ap (λ j. specs.rounds (drop j specs.constants) (drop j known.borrow-schedule.new) known.round-s.result) next
+        ∙ ap (λ it. specs.rounds (drop (i + 1) specs.constants) (drop (i + 1) known.borrow-schedule.new) it)
+          (known.round-s.ensures.value ∙ ap (λ sum. specs.round known.loop-i.s sum) known.wrapping_add.ensures.value)
+        ∙ ap (λ it. specs.rounds (drop (i + 1) specs.constants) (drop (i + 1) it)
+            (specs.round known.loop-i.s (specs.plus known.element-value.value known.element-value-2.value))) (sym same)
+        ∙ sym (rounds-step specs.constants words i known.element-value.value known.element-value-2.value known.loop-i.s
+            known.element-value.is known.element-value-2.is)
+        ∙ ap (λ it. specs.rounds (drop i specs.constants) (drop i it) known.loop-i.s) same
+        ∙ known.loop-i.invariant.same;
+    }
+
+pub take-returns : goal.take-returns-goal
+take-returns = λ known.
+    let long = longer known.args.tail known.args.byte in
+    let grown : known.borrow-push.new ≡ known.args.tail ++ [ known.args.byte ] = grind only known.push.ensures in
+    elim known.if-len-eq64.branch [
+      | inl full ↦
+        let whole : length (known.args.tail ++ [ known.args.byte ]) ≡ 64 = grind only (full.if-len-eq64.is, known.len.ensures.value, grown) in
+        let block : full.deref.result.now ≡ known.args.tail ++ [ known.args.byte ] = grind only (full.deref.ensures, grown) in
+        full.value-is ∙ ap₂ (λ it rest. (it, rest)) (full.compress.ensures.value ∙ ap (specs.compress known.args.state) block) (full.new.ensures.value)
+        ∙ sym (took-full known.args.state (known.args.tail ++ [ known.args.byte ]) whole)
+      | inr part ↦
+        let few : length (known.args.tail ++ [ known.args.byte ]) < 64
+          = grind only (part.if-len-eq64.is, known.len.ensures.value, grown, long, known.requires.short) in
+        part.value-is ∙ ap (λ it. (known.args.state, it)) grown
+        ∙ sym (took-short known.args.state (known.args.tail ++ [ known.args.byte ]) few)
+    ]
+
+-- The next whole block of what is left.
+pub fed-next : (s : State) (bytes : List ℕ) (i : ℕ) → i + 64 ≤ length bytes
+    → specs.fed (s, []) (drop i bytes) ≡ specs.fed (specs.compress s (take 64 (drop i bytes)), []) (drop (i + 64) bytes)
+fed-next s bytes i inside =
+    let left = length-drop i bytes in
+    let long = length-take_of_le 64 (drop i bytes) (omega only (left, inside)) in
+    ap (λ xs. specs.fed (s, []) xs) (sym (take-append-drop 64 (drop i bytes)))
+    ∙ fed-append (s, []) (take 64 (drop i bytes)) (drop 64 (drop i bytes))
+    ∙ ap (λ at. specs.fed at (drop 64 (drop i bytes))) (fed-block s (take 64 (drop i bytes)) long)
+    ∙ ap (λ xs. specs.fed (specs.compress s (take 64 (drop i bytes)), []) xs) (drop-drop 64 i bytes)
+
+between-block : (bytes : List ℕ) (i : ℕ) → between bytes i (i + 64) ≡ take 64 (drop i bytes)
+between-block bytes i =
+    let left : i + 64 - i ≡ 64 = omega in
+    drop-take i (i + 64) bytes ∙ ap (λ n. take n (drop i bytes)) left
+
+pub absorb-loop-i-preserved : goal.absorb-loop-i-preserved-goal
+absorb-loop-i-preserved = λ known.
+    elim known.after-if-is_empty.branch [
+      | inl whole ↦
+        let room : known.loop-i.i + 64 ≤ length known.args.bytes.now
+          = grind only (whole.if-len-ge64.is, whole.len-then-is_empty.ensures.value, known.loop-i.invariant.inside) in
+        let none-held : known.loop-i.tail ≡ [] = grind only (whole.if-is_empty.is, known.is_empty.ensures) in
+        let block : whole.index.result.now ≡ take 64 (drop known.loop-i.i known.args.bytes.now)
+          = whole.index.ensures.value ∙ between-block known.args.bytes.now known.loop-i.i in
+        let next : known.after-if-is_empty.i ≡ known.loop-i.i + 64 = grind only (whole.i-is, whole.i) in
+        record {
+          inside = grind only (next, room);
+          short = grind only (whole.tail-is, none-held);
+          same = ap (λ j. specs.fed (known.after-if-is_empty.state, known.after-if-is_empty.tail) (drop j known.args.bytes.now)) next
+            ∙ ap₂ (λ s t. specs.fed (s, t) (drop (known.loop-i.i + 64) known.args.bytes.now))
+                (whole.state-is ∙ whole.compress-state.ensures.value ∙ ap (specs.compress known.loop-i.state) block)
+                (whole.tail-is ∙ none-held)
+            ∙ sym (fed-next known.loop-i.state known.args.bytes.now known.loop-i.i room)
+            ∙ ap (λ t. specs.fed (known.loop-i.state, t) (drop known.loop-i.i known.args.bytes.now)) (sym none-held)
+            ∙ known.loop-i.invariant.same;
+        }
+      | inr one ↦
+        let took = one.take-state.ensures.value in
+        let next : known.after-if-is_empty.i ≡ known.loop-i.i + 1 = grind only (one.i-is, one.i) in
+        record {
+          inside = grind only (next, at_bound known.args.bytes.now known.loop-i.i one.element-bytes.is);
+          short = grind only (one.tail-is, one.take-state.ensures);
+          same = ap₂ (λ s t. specs.fed (s, t) (drop known.after-if-is_empty.i known.args.bytes.now)) one.state-is one.tail-is
+            ∙ ap (λ at. specs.fed at (drop known.after-if-is_empty.i known.args.bytes.now)) took
+            ∙ ap (λ j. specs.fed (specs.took known.loop-i.state (known.loop-i.tail ++ [ one.element-bytes.value ])) (drop j known.args.bytes.now)) next
+            ∙ ap (specs.fed (known.loop-i.state, known.loop-i.tail)) (sym (drop_next known.args.bytes.now known.loop-i.i one.element-bytes.is))
+            ∙ known.loop-i.invariant.same;
+        }
+    ]
+
+times-eight : (n : ℕ) → n % 2 ^ 64 * 8 % 2 ^ 64 ≡ n * 8 % 2 ^ 64
+times-eight n = omega
+
+pub impl-Sha256-update-returns : goal.impl-Sha256-update-returns-goal
+impl-Sha256-update-returns = λ known message was.
+    let bytes = known.args.bytes.now in
+    let more = length-append message bytes in
+    let new = known.end-self in
+    let tail = ap (λ it. (known.args.self.old.state, it)) known.take-tail.ensures.taken in
+    (ap (λ it. (it.state, it.tail)) new ∙ known.absorb-state.ensures.value
+       ∙ ap (λ at. specs.fed at bytes) (tail ∙ was.0) ∙ sym (fed-append (specs.start, []) message bytes),
+     ap (λ it. it.bytes) new ∙ omega only (more, was.1, known.wrapping_add-bytes.ensures.value, known.len.ensures.value))
+
+pub impl-Sha256-finish-returns : goal.impl-Sha256-finish-returns-goal
+impl-Sha256-finish-returns = λ known message was.
+    let long = fed-long specs.start [] message (omega) in
+    let whole = fed-append (specs.start, []) message (specs.ending (length message)) in
+    let eight = times-eight (length message) in
+    let tail = ap (λ at. length at.1) was.0 in
+    let end : known.ending-ending.result ≡ specs.ending (length message) = known.ending-ending.ensures.value
+      ∙ ap₂ (λ held bits. 128 ∷ specs.zeros ((119 - held) % 64) ++ big_endian 8 bits)
+          (known.len.ensures.value ∙ tail ∙ long ∙ ap (λ n. n % 64) (omega))
+          (ap (λ n. n * 8 % 2 ^ 64) was.1 ∙ eight) in
+    known.written.ensures.value
+    ∙ ap (λ at. specs.written at.0) (known.absorb-state.ensures.value ∙ ap (specs.fed (known.args.self.state, known.args.self.tail)) (known.deref.ensures.value ∙ end)
+      ∙ ap (λ at. specs.fed at (specs.ending (length message))) was.0 ∙ sym whole)

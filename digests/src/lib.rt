@@ -1,0 +1,225 @@
+//! SHA-256 as FIPS 180-4 defines it, over bytes that may come in parts.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌*◌, ◌-◌, ◌%◌, ◌<◌, ◌^◌ };
+ghost { from Rattle.core.specs.Numbers.Bits use big_endian };
+ghost { from native.List use length };
+ghost { from std.List use [], ◌∷◌, ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+const ROUNDS: [u32; 64] = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+/// The eight words that one block turns into the next.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+struct State {
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32,
+    f: u32,
+    g: u32,
+    h: u32,
+}
+
+const START: State = State {
+    a: 0x6a09e667,
+    b: 0xbb67ae85,
+    c: 0x3c6ef372,
+    d: 0xa54ff53a,
+    e: 0x510e527f,
+    f: 0x9b05688c,
+    g: 0x1f83d9ab,
+    h: 0x5be0cd19,
+};
+
+#[inline(always)]
+fn round(s: State, sum: u32) -> State
+    ensures { result ≡ specs.round s sum }
+{
+    let big1 = s.e.rotate_right(6) ^ s.e.rotate_right(11) ^ s.e.rotate_right(25);
+    let choice = (s.e & s.f) ^ (!s.e & s.g);
+    let first = s.h.wrapping_add(big1).wrapping_add(choice).wrapping_add(sum);
+    let big0 = s.a.rotate_right(2) ^ s.a.rotate_right(13) ^ s.a.rotate_right(22);
+    let majority = (s.a & s.b) ^ (s.a & s.c) ^ (s.b & s.c);
+    let second = big0.wrapping_add(majority);
+    State { a: first.wrapping_add(second), b: s.a, c: s.b, d: s.c, e: s.d.wrapping_add(first), f: s.e, g: s.f, h: s.g }
+}
+
+/// A word of the schedule, from those 2, 7, 15 and 16 before it.
+#[inline(always)]
+fn later(w2: u32, w7: u32, w15: u32, w16: u32) -> u32
+    ensures { result ≡ specs.later w2 w7 w15 w16 }
+{
+    let small1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
+    let small0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
+    small1.wrapping_add(w7).wrapping_add(small0).wrapping_add(w16)
+}
+
+/// The sixteen words of a block, then 48 that follow from them.
+fn schedule(block: &[u8], words: &mut Vec<u32>)
+    requires whole { length block.now ≡ 64 }
+    ensures value { words.new ≡ specs.schedule block.now }
+    ensures long { length words.new ≡ 64 }
+{
+    words.clear();
+    let mut i = 0usize;
+    while i < 16 {
+        words.push(u32::from_be_bytes([block[4 * i], block[4 * i + 1], block[4 * i + 2], block[4 * i + 3]]));
+        i += 1;
+    }
+    let mut i = 0usize;
+    while i < 48 {
+        words.push(later(words[i + 14], words[i + 9], words[i + 1], words[i]));
+        i += 1;
+    }
+}
+
+fn compress(state: State, block: &[u8], words: &mut Vec<u32>) -> State
+    requires whole { length block.now ≡ 64 }
+    ensures { result ≡ specs.compress state block.now }
+{
+    schedule(block, words);
+    let mut s = state;
+    let mut i = 0usize;
+    while i < 64 {
+        s = round(s, ROUNDS[i].wrapping_add(words[i]));
+        i += 1;
+    }
+    State {
+        a: state.a.wrapping_add(s.a),
+        b: state.b.wrapping_add(s.b),
+        c: state.c.wrapping_add(s.c),
+        d: state.d.wrapping_add(s.d),
+        e: state.e.wrapping_add(s.e),
+        f: state.f.wrapping_add(s.f),
+        g: state.g.wrapping_add(s.g),
+        h: state.h.wrapping_add(s.h),
+    }
+}
+
+/// A digest in progress.
+#[derive(Clone, Debug, Drop)]
+pub struct Sha256 {
+    state: State,
+    // What doesn't fill a block yet.
+    tail: Vec<u8>,
+    bytes: u64,
+    words: Vec<u32>,
+    ghost short: { length tail < 64 },
+}
+
+/// One more byte. A block that it fills goes in.
+fn take(state: State, tail: Vec<u8>, byte: u8, words: &mut Vec<u32>) -> (State, Vec<u8>)
+    requires short { length tail < 64 }
+    ensures value { result ≡ specs.took state (tail ++ [ byte ]) }
+    ensures short { length result.1 < 64 }
+{
+    let mut tail = tail;
+    tail.push(byte);
+    if tail.len() == 64 { (compress(state, &tail, words), Vec::new()) } else { (state, tail) }
+}
+
+/// Take the bytes one after another. Whole blocks go straight in.
+fn absorb(from: State, held: Vec<u8>, bytes: &[u8], words: &mut Vec<u32>) -> (State, Vec<u8>)
+    requires short { length held < 64 }
+    ensures value { result ≡ specs.fed (from, held) bytes.now }
+    ensures short { length result.1 < 64 }
+{
+    let (mut state, mut tail) = (from, held);
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if tail.is_empty() && bytes.len() - i >= 64 {
+            state = compress(state, &bytes[i..i + 64], words);
+            i += 64;
+        } else {
+            (state, tail) = take(state, tail, bytes[i], words);
+            i += 1;
+        }
+    }
+    (state, tail)
+}
+
+fn zeros(count: usize) -> Vec<u8>
+    ensures { result ≡ specs.zeros count }
+{
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < count {
+        out.push(0);
+        i += 1;
+    }
+    out
+}
+
+/// A one bit, zeros up to eight bytes before the end of a block, and the
+/// length in bits.
+fn ending(bytes: u64, held: usize) -> Vec<u8>
+    requires short { held < 64 }
+    ensures { result ≡ 128 ∷ specs.zeros ((119 - held) % 64) ++ big_endian 8 (bytes * 8 % 2 ^ 64) }
+{
+    let mut out = vec![0x80u8];
+    out.extend_from_slice(&zeros((119 - held) % 64));
+    out.extend_from_slice(&bytes.wrapping_mul(8).to_be_bytes());
+    out
+}
+
+fn written(s: State) -> [u8; 32]
+    ensures { result ≡ specs.written s }
+{
+    let (a, b, c, d) = (s.a.to_be_bytes(), s.b.to_be_bytes(), s.c.to_be_bytes(), s.d.to_be_bytes());
+    let (e, f, g, h) = (s.e.to_be_bytes(), s.f.to_be_bytes(), s.g.to_be_bytes(), s.h.to_be_bytes());
+    [
+        a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], c[0], c[1], c[2], c[3], d[0], d[1], d[2], d[3],
+        e[0], e[1], e[2], e[3], f[0], f[1], f[2], f[3], g[0], g[1], g[2], g[3], h[0], h[1], h[2], h[3],
+    ]
+}
+
+impl Sha256 {
+    pub fn new() -> Self
+        ensures { specs.Read result [] }
+    {
+        Self { state: START, tail: Vec::new(), bytes: 0, words: Vec::new() }
+    }
+
+    /// Add bytes to the end of the message.
+    pub fn update(&mut self, bytes: &[u8])
+        ensures { (message : _) → specs.Read self.old message → specs.Read self.new (message ++ bytes.now) }
+    {
+        let tail = std::mem::take(&mut self.tail);
+        let (state, tail) = absorb(self.state, tail, bytes, &mut self.words);
+        self.state = state;
+        self.tail = tail;
+        self.bytes = self.bytes.wrapping_add(bytes.len() as u64);
+    }
+
+    /// The digest of all bytes so far.
+    pub fn finish(self) -> [u8; 32]
+        ensures { (message : _) → specs.Read self message → result ≡ specs.digest message }
+    {
+        let mut words = self.words;
+        let ending = ending(self.bytes, self.tail.len());
+        let (state, _) = absorb(self.state, self.tail, &ending, &mut words);
+        written(state)
+    }
+}
+
+/// The digest of one message.
+pub fn sha256(bytes: &[u8]) -> [u8; 32]
+    ensures { result ≡ specs.digest bytes.now }
+{
+    let mut message = Sha256::new();
+    message.update(bytes);
+    message.finish()
+}

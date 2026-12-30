@@ -1,0 +1,209 @@
+//! What a model file came from: the rows that trained and tested it, and
+//! named notes such as digests, seeds and settings. The manifest is a file of
+//! its own, so the model's file stays small.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use digests::sha256;
+use tables::{Error, Matrix};
+use wire::{floats, put_size, sizes, Reader, Snapshot};
+use wire::texts::{put_texts, texts};
+
+ghost { use Rattle.digests.specs as digests };
+ghost { use Rattle.wire.specs as wire_specs };
+ghost { from Prim.Native.Nat use ◌<◌ };
+ghost { from Rattle.tables.types use InvalidModel, InvalidParameter };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Option, Some };
+ghost { from native.List use length };
+ghost { from std.List use [], ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// The digest of a matrix: its rows, its columns, then its cells.
+pub fn matrix_digest(x: &Matrix) -> [u8; 32]
+    ensures { result ≡ digests.digest (specs.matrix_bytes x.now) }
+{
+    let mut bytes = Vec::new();
+    put_size(&mut bytes, x.rows());
+    put_size(&mut bytes, x.cols());
+    floats(&mut bytes, x.data());
+    sha256(&bytes)
+}
+
+/// The digest of a list of labels, or of row numbers.
+pub fn labels_digest(labels: &[usize]) -> [u8; 32]
+    ensures { result ≡ digests.digest (wire_specs.words labels.now) }
+{
+    let mut bytes = Vec::new();
+    sizes(&mut bytes, labels);
+    sha256(&bytes)
+}
+
+/// The digest of a list of numbers.
+pub fn numbers_digest(values: &[f64]) -> [u8; 32]
+    ensures { result ≡ digests.digest (wire_specs.packed values.now) }
+{
+    let mut bytes = Vec::new();
+    floats(&mut bytes, values);
+    sha256(&bytes)
+}
+
+fn digit(value: u8) -> char
+    requires small { value < 16 }
+    ensures { result ≡ specs.digit value }
+{
+    if value < 10 { (b'0' + value) as char } else { (b'a' + (value - 10)) as char }
+}
+
+/// A digest as `sha256sum` prints it.
+pub fn hex(digest: &[u8]) -> String
+    ensures { result ≡ specs.hex digest.now }
+{
+    let mut out = String::new();
+    let mut i = 0usize;
+    while i < digest.len() {
+        out.push(digit(digest[i] / 16));
+        out.push(digit(digest[i] % 16));
+        i += 1;
+    }
+    out
+}
+
+/// The record that goes with one model file.
+#[derive(Clone, Debug, Drop)]
+pub struct Manifest {
+    model: [u8; 32],
+    keeps_rows: bool,
+    train: Vec<usize>,
+    test: Vec<usize>,
+    names: Vec<String>,
+    values: Vec<String>,
+    ghost paired: { length names ≡ length values },
+}
+
+/// The place of this name, or the count if it isn't there.
+fn place(names: &[String], name: &str) -> usize
+    ensures { result ≡ specs.place names.now name.now }
+{
+    let mut i = 0usize;
+    while i < names.len() {
+        if names[i].as_str() == name { return i; }
+        i += 1;
+    }
+    i
+}
+
+impl Manifest {
+    /// Record a fitted model and the rows that trained and tested it.
+    pub fn new<M: Snapshot>(model: &M, train: &[usize], test: &[usize]) -> Self
+        ensures file { (bytes : _) × M-Snapshot.saves model.now bytes × (result.model ≡ digests.digest bytes) }
+        ensures rows { M-Snapshot.keeps model.now result.keeps_rows }
+        ensures train { result.train ≡ train.now }
+        ensures test { result.test ≡ test.now }
+        ensures empty { (result.names ≡ []) × (result.values ≡ []) }
+    {
+        Self {
+            model: sha256(&model.to_bytes()),
+            keeps_rows: model.keeps_rows(),
+            train: train.to_vec(),
+            test: test.to_vec(),
+            names: Vec::new(),
+            values: Vec::new(),
+        }
+    }
+
+    /// Add a note. An empty name or one that is there already is an
+    /// `InvalidParameter`.
+    pub fn note(&mut self, name: &str, value: &str) -> Result<(), Error>
+        ensures { specs.Noted self.old name.now value.now self.new result }
+    {
+        if name.is_empty() || place(&self.names, name) < self.names.len() { return Err(Error::InvalidParameter); }
+        self.names.push(name.to_string());
+        self.values.push(value.to_string());
+        Ok(())
+    }
+
+    /// The first note with this name.
+    pub fn get(&self, name: &str) -> Option<&str>
+        ensures { result ≡ specs.found self.now.names self.now.values name.now }
+    {
+        let i = place(&self.names, name);
+        if i < self.values.len() { Some(self.values[i].as_str()) } else { None }
+    }
+
+    /// The names of the notes, in the order that they were added.
+    pub fn names(&self) -> &[String]
+        ensures { result.now ≡ self.now.names }
+    { &self.names }
+
+    /// The rows that trained the model.
+    pub fn train(&self) -> &[usize]
+        ensures { result.now ≡ self.now.train }
+    { &self.train }
+
+    /// The rows that were kept back to test it.
+    pub fn test(&self) -> &[usize]
+        ensures { result.now ≡ self.now.test }
+    { &self.test }
+
+    /// The digest of the model's file.
+    pub fn model(&self) -> &[u8; 32]
+        ensures { result.now ≡ self.now.model }
+    { &self.model }
+
+    /// Whether the model's file holds training rows, as a neighbor model's
+    /// does. Then whoever gets the file gets those rows.
+    pub fn keeps_rows(&self) -> bool
+        ensures { result ≡ self.now.keeps_rows }
+    { self.keeps_rows }
+
+    /// Whether this is the model file that the manifest was made for.
+    pub fn describes(&self, file: &[u8]) -> bool
+        ensures { result ≡ specs.same self.now.model (digests.digest file.now) }
+    { self.model == sha256(file) }
+
+    fn layout(&self) -> Vec<u8>
+        ensures value { result ≡ specs.saved self.now }
+        ensures fits { specs.Fits self.now }
+    {
+        let mut bytes = vec![b'R', b'T', b'M', b'1', if self.keeps_rows { 1 } else { 0 }];
+        bytes.extend_from_slice(&self.model);
+        put_size(&mut bytes, self.train.len());
+        put_size(&mut bytes, self.test.len());
+        put_size(&mut bytes, self.names.len());
+        sizes(&mut bytes, &self.train);
+        sizes(&mut bytes, &self.test);
+        put_texts(&mut bytes, &self.names);
+        put_texts(&mut bytes, &self.values);
+        bytes
+    }
+
+    /// The saved form. `from_bytes` gives this same manifest again.
+    pub fn to_bytes(&self) -> Vec<u8>
+        ensures value { result ≡ specs.saved self.now }
+        ensures again { specs.read result ≡ Some self.now }
+    { self.layout() }
+
+    /// Anything but a whole manifest is an `InvalidModel`.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error>
+        ensures { elim result [ Ok it ↦ specs.read bytes.now ≡ Some it | Err fault ↦ (specs.read bytes.now ≡ None) × (fault ≡ InvalidModel) ] }
+    {
+        let mut r = Reader::new(bytes);
+        r.expect(&[b'R', b'T', b'M', b'1'])?;
+        let keeps_rows = match r.byte()? {
+            0 => false,
+            1 => true,
+            _ => return Err(Error::InvalidModel),
+        };
+        let Ok(model) = <[u8; 32]>::try_from(r.take(32)?) else { return Err(Error::InvalidModel); };
+        let trained = r.size()?;
+        let tested = r.size()?;
+        let noted = r.size()?;
+        let train = r.sizes(trained)?;
+        let test = r.sizes(tested)?;
+        let names = texts(&mut r, noted)?;
+        let values = texts(&mut r, noted)?;
+        if !r.left.is_empty() { return Err(Error::InvalidModel); }
+        Ok(Manifest { model, keeps_rows, train, test, names, values })
+    }
+}

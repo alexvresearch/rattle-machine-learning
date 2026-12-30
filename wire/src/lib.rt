@@ -4,6 +4,8 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
+pub mod texts;
+
 use tables::Error;
 
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌ };
@@ -13,6 +15,7 @@ ghost { use Rattle.tables.specs as faults };
 ghost { from Rattle.tables.types use Error };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Option, Some, ⊤ };
 ghost { from native.List use drop, length, take };
+ghost { from std.Bool use Bool };
 ghost { from std.List use List, ◌∷◌, ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
@@ -196,6 +199,15 @@ pub trait Snapshot {
 
     /// What a model shares with the one that its bytes load as.
     ghost like: { Self → Self → Type 0 } = { λ self loaded. self ≡ loaded };
+
+    /// Whether the saved form has rows of the training data in it.
+    ghost keeps: { Self → Bool → Type 0 } = { λ _ _. ⊤ };
+
+    /// Whether a file of this model shares training rows with whoever reads
+    /// it. A model that doesn't say is taken to.
+    fn keeps_rows(&self) -> bool
+        ensures rows { keeps self.now result }
+    { true }
 
     fn input_width(&self) -> usize
         ensures width { takes self.now result };

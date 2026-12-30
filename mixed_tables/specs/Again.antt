@@ -10,6 +10,7 @@ from Rattle.pipelines.specs.Again use steps-again
 from Rattle.pipelines.types use steps-Steps
 from Rattle.tables.specs use finite_fault
 use Rattle.wire.specs as wire
+from Rattle.wire.specs.Texts use text-again, texts-again
 from Rattle.wire.specs.Again use exact-again, size-again
 from RattleGenerated.Prelude use None, Option, Some, ⊤
 from RattleIeee.Float use Float
@@ -18,37 +19,6 @@ from native.List use drop, length, length-append, take
 from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use List, [], append_assoc, ◌∷◌, ◌++◌
 from std.Path use ap, ap₂, refl, sym, ◌≡◌, ◌∙◌
-
-taken : (text rest : List ℕ) → take (length text) (text ++ rest) ≡ text
-taken [] rest = refl
-taken (first ∷ text) rest = ap (λ it. first ∷ it) (taken text rest)
-
-dropped : (text rest : List ℕ) → drop (length text) (text ++ rest) ≡ rest
-dropped [] rest = refl
-dropped (first ∷ text) rest = dropped text rest
-
-pub text-again : (text rest : List ℕ) → specs.TextFits text → specs.next_text (specs.text_bytes text ++ rest) ≡ Some (text, rest)
-text-again text rest fits =
-    let room : ltb (length (text ++ rest)) (length text) ≡ false = let long = length-append text rest in grind only (long) in
-    ap specs.next_text (append_assoc (wire.word (length text)) text rest)
-      ∙ ap (λ it. wire.and_then it cut) (size-again (length text) (text ++ rest) fits.0)
-      ∙ ap (λ short. cond {A = wire.Parsed texts.Text} short None (cond {A = wire.Parsed texts.Text} (is_utf8 (take (length text) (text ++ rest)))
-            (Some (take (length text) (text ++ rest), drop (length text) (text ++ rest))) None)) room
-      ∙ ap₂ (λ a b. cond {A = wire.Parsed texts.Text} (is_utf8 a) (Some (a, b)) None) (taken text rest) (dropped text rest)
-      ∙ ap (λ fine. cond {A = wire.Parsed texts.Text} fine (Some (text, rest)) None) fits.1
-  where
-    cut : ℕ × List ℕ → wire.Parsed texts.Text
-    cut size = cond (ltb (length size.1) size.0) None
-        (cond (is_utf8 (take size.0 size.1)) (Some (take size.0 size.1, drop size.0 size.1)) None)
-
-pub texts-again : (labels : List texts.Text) (rest : List ℕ) → specs.AllTexts labels
-    → wire.next_many specs.next_text (length labels) (specs.texts_bytes labels ++ rest) ≡ Some (labels, rest)
-texts-again [] rest fits = refl
-texts-again (first ∷ more) rest fits =
-    ap (wire.next_many specs.next_text (suc (length more))) (append_assoc (specs.text_bytes first) (specs.texts_bytes more) rest)
-      ∙ ap (λ it. wire.and_then it (λ first. wire.and_then (wire.next_many specs.next_text (length more) first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1))))
-          (text-again first (specs.texts_bytes more ++ rest) fits.0)
-      ∙ ap (λ it. wire.and_then it (λ rest. Some (first ∷ rest.0, rest.1))) (texts-again more rest fits.1)
 
 -- A label list that is there isn't empty.
 abbrev pub Full : Option (List texts.Text) → Type 0

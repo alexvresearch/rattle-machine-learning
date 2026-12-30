@@ -907,6 +907,38 @@ and forests. [Reload tests](tests/tree_snapshots.rt) cover fitted ones.
 `StandardScaler::from_parts` and `MeanImputer::from_parts` refuse missing
 and infinite numbers with `InvalidModel`.
 
+On `main`, `keeps_rows()` is true for a file that holds training rows, so
+handing it out hands out the data. Neighbor models say so inside a pipeline
+too. A clustering file holds the cluster of each training row but not the
+row. A type of yours that doesn't define it counts as true.
+
+Files that 0.6.0 wrote [load on `main`](tests/releases.rt), predict the same
+bits and save the same bytes. The test covers each model kind.
+
+### Record how a model was trained
+
+On `main`, `learning::manifest::Manifest` is a second file beside the model.
+The [example](examples/manifest.rt) checks later that the data is the same
+and that a rerun gives the very same model file.
+
+| Call | Meaning |
+| --- | --- |
+| `Manifest::new(&model, train, test)` | Record the SHA-256 of the model's file, whether that file keeps training rows, and the row numbers. |
+| `note(name, value)` | Add one text, such as a seed, a setting, a data digest or a version. An empty or repeated name is `InvalidParameter`. |
+| `get(name)`, `names()`, `train()`, `test()`, `model()`, `keeps_rows()` | Read it back. |
+| `describes(&file)` | Whether this is the model file that the manifest was made for. |
+| `to_bytes()`, `from_bytes(&bytes)` | Save and load, tag `RTM1`. A file that isn't whole is `InvalidModel`. |
+| `matrix_digest(&x)`, `labels_digest(&y)`, `numbers_digest(&values)` | SHA-256 of the numbers as eight bytes each, lowest first. A matrix starts with its rows and columns. |
+| `sha256(&bytes)`, `Sha256::new()`, `update`, `finish` | SHA-256 of any bytes, whole or in parts. |
+| `hex(&digest)` | The digest as `sha256sum` prints it. |
+
+The manifest doesn't look up versions or settings for you, and it isn't
+signed. Whoever can change both files can make them agree.
+
+It's proved that the digest is SHA-256 as FIPS 180-4 defines it, however the
+bytes are split, and that a saved manifest loads as the same manifest. The
+standard ends at 2^61 bytes.
+
 ### Score a batch from linear model bytes
 
 On `main`, use the [linear reload example](examples/linear_reload.rt)

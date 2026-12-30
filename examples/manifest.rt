@@ -1,0 +1,53 @@
+// Train a churn model, keep its training record in a second file, and check
+// later that a rerun gives the very same model.
+use learning::{Classifier, FittedPipeline, Matrix, Pipeline};
+use learning::linear::{LogisticModel, LogisticRegression};
+use learning::manifest::{hex, labels_digest, matrix_digest, sha256, Manifest};
+use learning::persistence::Snapshot;
+use learning::selection::train_test_split;
+
+// Made-up customers: months as a customer, support calls, and 1 if they left.
+fn customers() -> (Matrix, Vec<usize>) {
+    let mut cells = Vec::new();
+    let mut left = Vec::new();
+    for i in 0..80usize {
+        let months = ((i * 29) % 80) as f64;
+        let calls = ((i * 47) % 11) as f64;
+        cells.push(months);
+        cells.push(calls);
+        left.push(if calls * 6.0 > months { 1 } else { 0 });
+    }
+    (Matrix::new(80, 2, cells).unwrap(), left)
+}
+
+fn train(x: &Matrix, y: &[usize], rows: &[usize], l2: f64) -> FittedPipeline<LogisticModel> {
+    let labels: Vec<usize> = rows.iter().map(|&i| y[i]).collect();
+    Pipeline::new(LogisticRegression::new(l2)).impute().standardize().fit(&x.select(rows).unwrap(), &labels).unwrap()
+}
+
+fn main() {
+    let (x, y) = customers();
+    let split = train_test_split(x.rows(), 20, 7).unwrap();
+    let model = train(&x, &y, split.train(), 0.5);
+    let model_file = model.to_bytes();
+
+    let mut record = Manifest::new(&model, split.train(), split.test());
+    record.note("features sha256", &hex(&matrix_digest(&x))).unwrap();
+    record.note("labels sha256", &hex(&labels_digest(&y))).unwrap();
+    record.note("split seed", "7").unwrap();
+    record.note("steps", "impute, standardize").unwrap();
+    record.note("estimator", "LogisticRegression, l2 0.5").unwrap();
+    record.note("rattle_machine_learning", "commit of this checkout").unwrap();
+    let record_file = record.to_bytes();
+    println!("model file {} bytes, sha256 {}", model_file.len(), hex(&sha256(&model_file)));
+    println!("record file {} bytes, holds {} notes", record_file.len(), record.names().len());
+
+    // Later: is this the right data, and does the run repeat?
+    let record = Manifest::from_bytes(&record_file).unwrap();
+    assert_eq!(record.get("features sha256"), Some(hex(&matrix_digest(&x)).as_str()));
+    let again = train(&x, &y, record.train(), 0.5);
+    println!("same model again: {}", record.describes(&again.to_bytes()));
+    let other = train(&x, &y, record.train(), 0.6);
+    println!("same with another penalty: {}", record.describes(&other.to_bytes()));
+    println!("training rows inside the model file: {}", record.keeps_rows());
+}

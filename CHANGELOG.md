@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- [Record how a model was trained](API.md#record-how-a-model-was-trained) in
+  a file of its own: row numbers, digests, seeds and settings. SHA-256 is
+  included and proved. `keeps_rows()` tells whether a model file holds
+  training rows. Files from 0.6.0 are now part of the tests.
 - [Turn scores into probabilities](API.md#probability-calibration) with
   `SigmoidCalibration`. `best_cutoff` finds the cutoff with the highest
   accuracy, balanced accuracy or F1. `brier_score` and `reliability` check

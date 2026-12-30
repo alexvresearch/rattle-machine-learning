@@ -1,0 +1,95 @@
+-- The functions that write and read texts.
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, ThisTarget
+mod Strings {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.wire.crate.needs {𝓁} as goal
+use Rattle.wire.specs as specs
+use Rattle.wire.specs.Texts as texts
+from Rattle.wire.specs.Texts use text-bad, text-good, text-least, texts-snoc, too-long
+from Rattle.wire.specs.Saved use joined, joined-step
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Text.Str use test_in
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.tables.types use Error
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from native.List use drop, drop_of_length-le, length, length-append, take
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub ruleset default_tactic = (auto, length-append)
+
+pub texts-put_text-returns : goal.texts-put_text-returns-goal
+texts-put_text-returns known = grind (default_tactic, append-nil, append_assoc)
+
+pub texts-put_text-returns-clause-fits : goal.texts-put_text-returns-clause-fits-goal
+texts-put_text-returns-clause-fits known = ((let same = known.len.ensures.value in let small = known.put_size.ensures.small in subst (λ n. n < 2 ^ 64) same small), test_in known.as_bytes.ensures.is_utf8)
+
+pub texts-put_texts-loop-i-preserved : goal.texts-put_texts-loop-i-preserved-goal
+texts-put_texts-loop-i-preserved known = grind (default_tactic, drop_next, append_assoc)
+
+pub texts-put_texts-returns : goal.texts-put_texts-returns-goal
+texts-put_texts-returns known = grind (default_tactic, drop_of_length-le, append-nil)
+
+pub texts-text-returns-clause-told : goal.texts-text-returns-clause-told-goal
+texts-text-returns-clause-told known =
+    let left = known.args.r.old.left.now in
+    let more = known.borrow-size.new.left.now in
+    let size = known.in_ok-len.field-0 in
+    let sized : specs.next_size left ≡ Some (size, more) = grind only (known.size-len.ensures.told, known.in_ok-len.is) in
+    let taken = known.take.ensures.front known.in_ok-take.field-0 known.in_ok-take.is in
+    let rest = known.take.ensures.rest known.in_ok-take.field-0 known.in_ok-take.is in
+    let bytes : known.to_vec.result ≡ take size more =
+      equal_clones known.in_ok-take.field-0.now known.to_vec.result known.to_vec.ensures.value ∙ taken.1 in
+    elim known.match-from_utf8.branch [
+      | inl way ↦
+          let made = subst (λ it. elim it as (λ _. Type 0) [ Ok it ↦ IsUtf8 known.to_vec.result × (it ≡ known.to_vec.result) | Err _ ↦ (IsUtf8 known.to_vec.result → ⊥) ])
+            way.in-Ok.is known.from_utf8.ensures.value in
+          let read = text-good left more size sized taken.0 (subst IsUtf8 bytes made.0) in
+          subst (λ (it : Result texts.Text Error). specs.Reads it (texts.next_text left) known.args.r.new.left.now) (sym way.value-2-is)
+            (read ∙ ap₂ (λ a b. Some (a, b)) (sym (made.1 ∙ bytes)) (sym rest))
+      | inr way ↦
+          let never = subst (λ it. elim it as (λ _. Type 0) [ Ok it ↦ IsUtf8 known.to_vec.result × (it ≡ known.to_vec.result) | Err _ ↦ (IsUtf8 known.to_vec.result → ⊥) ])
+            way.in-Err.is known.from_utf8.ensures.value in
+          subst (λ (it : Result texts.Text Error). specs.Reads it (texts.next_text left) known.args.r.new.left.now) (sym way.value-2-is)
+            (refl, text-bad left more size sized taken.0 (λ it. never (subst IsUtf8 (sym bytes) it)))
+      ]
+
+pub texts-texts-returns-then-count-len-clause-told : goal.texts-texts-returns-then-count-len-clause-told-goal
+texts-texts-returns-then-count-len-clause-told known =
+    (refl, too-long 8 texts.next_text text-least known.args.count known.args.r.old.left.now
+      (let long = known.len.ensures.value in let test = known.if-count-len.is in omega only (long, test)))
+
+pub texts-texts-returns-clause-told : goal.texts-texts-returns-clause-told-goal
+texts-texts-returns-clause-told known =
+    let before = known.loop-labels.invariant in
+    let few = before.few in
+    let test = known.loop-labels-test.is in
+    let long = known.len-2.ensures.value in
+    let none : known.args.count - length known.loop-labels.labels ≡ 0 = omega only (few, test, long) in
+    sym before.told
+      ∙ ap (λ n. joined known.loop-labels.labels (specs.next_many texts.next_text n known.loop-labels.r.left.now)) none
+      ∙ ap₂ (λ a b. Some (a, b)) (append-nil known.loop-labels.labels) (ap (λ it. it.left.now) (sym known.end-r))
+
+pub texts-texts-loop-labels-preserved : goal.texts-texts-loop-labels-preserved-goal
+texts-texts-loop-labels-preserved known =
+    let before = known.loop-labels.invariant in
+    let value = known.in_ok-text.field-0 in
+    let held = known.text.ensures.value value known.in_ok-text.is in
+    let pushed = known.push.ensures.value in
+    let longer = ap length pushed ∙ length-append known.loop-labels.labels [ value ] in
+    let test = known.loop-labels-test.is in
+    let long = known.len-2.ensures.value in
+    record {
+      few = omega only (longer, test, long);
+      told =
+        let less : known.args.count - length known.loop-labels.labels ≡ suc (known.args.count - length known.borrow-push.new) = omega only (longer, test, long) in
+        ap (λ it. joined it (specs.next_many texts.next_text (known.args.count - length known.borrow-push.new) known.borrow-text.new.left.now)) pushed
+          ∙ joined-step texts.next_text known.loop-labels.labels (known.args.count - length known.borrow-push.new) known.loop-labels.r.left.now
+              known.borrow-text.new.left.now value (grind only (known.text.ensures.told, known.in_ok-text.is))
+          ∙ ap (λ n. joined known.loop-labels.labels (specs.next_many texts.next_text n known.loop-labels.r.left.now)) (sym less)
+          ∙ before.told;
+      held = let more = texts-snoc known.loop-labels.labels value in
+        let was = before.held in grind only (was, held, pushed, more, append_assoc);
+    }

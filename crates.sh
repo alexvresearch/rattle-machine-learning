@@ -1,5 +1,6 @@
 # The library's crates in build order, each with the ones that it uses.
 crates='holdout
+digests
 draws
 counting holdout
 numeric
@@ -11,6 +12,7 @@ linear_models counting,numeric,tables,wire,matrices,squares
 joint_models counting,newton_steps,numeric,tables,wire
 reductions numeric,scaling,tables,matrices,spectra
 scores counting,numeric,tables
+manifests digests,tables,wire
 calibration counting,joint_models,numeric,scores,tables,wire
 neighbor_models counting,numeric,tables,wire
 cluster_models counting,draws,numeric,tables,wire
