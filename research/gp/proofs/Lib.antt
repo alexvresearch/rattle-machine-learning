@@ -1,0 +1,103 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.gp.crate.needs {𝓁} as goal
+use Rattle.gp.specs as specs
+use Rattle.factors.specs as triangles
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
+from Rattle.matrices.specs use dotted, item, number
+from Rattle.matrices.types use Matrix
+from RattleIeee.Arithmetic use sub
+from RattleIeee.Float use Float, binary64
+from Prim.Native.Nat use ℕ
+from native.List use length
+from std.List use List
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+pub copied-returns : goal.copied-returns-goal
+copied-returns known = all_equal same-number _ _ known.to_vec.ensures.value
+
+pub project-returns : goal.project-returns-goal
+project-returns known it is =
+    let answer = known.in_ok-answer.field-0 in
+    let solved = known.solve-answer.ensures.solved answer known.in_ok-answer.is in
+    let cross = known.args.cross.now in
+    let dot = known.dot.ensures.value it is in
+    (answer, solved.0, solved.1, solved.2,
+      dot ∙ ap (λ a. dotted (item cross) (item a) (length cross)) known.deref.ensures.value)
+
+pub project-returns-clause-matched : goal.project-returns-clause-matched-goal
+project-returns-clause-matched known error is =
+    let solved = known.solve-answer.ensures.solved known.in_ok-answer.field-0 known.in_ok-answer.is in
+    let long = solved.2.0 in
+    let equal = known.deref.ensures.value in
+    let paired = known.requires.paired.1 in
+    let told = known.dot.ensures.told in
+    grind (long, equal, paired, told, is)
+
+pub predict-returns-clause-evaluated : goal.predict-returns-clause-evaluated-goal
+predict-returns-clause-evaluated known it is =
+    let factor = known.in_ok-factor.field-0 in
+    let mean = known.in_ok-mean.field-0 in
+    let reduction = known.in_ok-reduction.field-0 in
+    let made = known.new-factor.ensures.factors factor known.in_ok-factor.is in
+    let a = known.project-mean.ensures.value mean known.in_ok-mean.is in
+    let b = known.project-reduction.ensures.value reduction known.in_ok-reduction.is in
+    let first : mean ≡ it.0 = grind only is in
+    let second : known.plain-variance.result ≡ it.1 = grind only is in
+    (factor, reduction, made.0, made.1,
+      subst (specs.Projection factor known.args.targets.now known.args.cross.now) first a, b,
+      ap number (sym second) ∙ known.plain-variance.ensures.value
+        ∙ ap₂ (sub binary64) known.new.ensures.value known.new-2.ensures.value)
+
+-- Rebuild the matrix witness from Matrix::new's three field equalities.
+square : (matrix : Matrix) (n : ℕ) (covariance : List Float)
+    → matrix.height ≡ n → matrix.width ≡ n → matrix.values ≡ covariance
+    → matrix ≡ specs.training n covariance
+square matrix n covariance height width cells =
+    let table : ℕ → ℕ → List Float → Matrix = λ h w xs. record { height = h; width = w; values = xs; } in
+    ap₂ (λ h w. table h w matrix.values) height width ∙ ap (table n n) cells
+
+pub posterior-returns-clause-computed : goal.posterior-returns-clause-computed-goal
+posterior-returns-clause-computed known it is =
+    let args = known.args in
+    let matrix = known.in_ok-matrix.field-0 in
+    let pair = known.in_ok-pair.field-0 in
+    let made = known.new-matrix.ensures.kept matrix known.in_ok-matrix.is in
+    let n = known.len-n.ensures.value in
+    let same = square matrix (length args.targets.now) args.covariance.now
+      (made.0 ∙ n) (made.1 ∙ n) (made.2 ∙ known.copied.ensures.value) in
+    let raw = known.predict-pair.ensures.evaluated pair known.in_ok-pair.is in
+    let equal : pair ≡ it = grind only is in
+    (grind default_tactic,
+      subst (λ m. specs.Evaluated m args.targets.now args.cross.now args.prior it) same
+        (subst (specs.Evaluated matrix args.targets.now args.cross.now args.prior) equal raw),
+      subst specs.Finite equal (known.finite.ensures.yes known.if-not-finite.is))
+
+pub posterior-returns-in_err-pair-clause-refused : goal.posterior-returns-in_err-pair-clause-refused-goal
+posterior-returns-in_err-pair-clause-refused known error is =
+    let args = known.args in
+    let matrix = known.in_ok-matrix.field-0 in
+    let made = known.new-matrix.ensures.kept matrix known.in_ok-matrix.is in
+    let n = known.len-n.ensures.value in
+    let same = square matrix (length args.targets.now) args.covariance.now
+      (made.0 ∙ n) (made.1 ∙ n) (made.2 ∙ known.copied.ensures.value) in
+    let bad = known.predict-pair.ensures.refused error (grind only (known.in_err-pair.is, is)) in
+    inr (grind default_tactic, inl (subst (λ m. triangles.Refused m error) same bad))
+
+pub posterior-returns-then-not-finite-clause-refused : goal.posterior-returns-then-not-finite-clause-refused-goal
+posterior-returns-then-not-finite-clause-refused known error is =
+    let args = known.args in
+    let matrix = known.in_ok-matrix.field-0 in
+    let pair = known.in_ok-pair.field-0 in
+    let made = known.new-matrix.ensures.kept matrix known.in_ok-matrix.is in
+    let n = known.len-n.ensures.value in
+    let same = square matrix (length args.targets.now) args.covariance.now
+      (made.0 ∙ n) (made.1 ∙ n) (made.2 ∙ known.copied.ensures.value) in
+    let raw = known.predict-pair.ensures.evaluated pair known.in_ok-pair.is in
+    inr (grind default_tactic, inr (pair,
+      subst (λ m. specs.Evaluated m args.targets.now args.cross.now args.prior pair) same raw,
+      known.finite.ensures.no known.if-not-finite.is, grind only is))

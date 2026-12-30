@@ -5,6 +5,10 @@ or go directly to [conventions](#conventions), [features](#features),
 [estimators](#estimators),
 [selection](#selection), [metrics](#metrics) or [persistence](#persistence).
 
+For the separate research target on main, see
+[Gaussian process regression with a supplied covariance](research/gp/README.md).
+Import that function from `gp`. It has no estimator or snapshot interface.
+
 ## Conventions
 
 These hold for the whole library and stay as they are.

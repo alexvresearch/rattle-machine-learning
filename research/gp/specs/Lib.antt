@@ -1,0 +1,51 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.factors.specs use Down, Factors, Refused, Up
+from Rattle.factors.types use Cholesky
+from Rattle.matrices.specs use cell, cells, dotted, item, number
+from Rattle.matrices.types use Error, Matrix
+from Rattle.matrices.types.Error use NonFinite, Shape
+from RattleIeee.Arithmetic use sub
+from RattleIeee.Float use Float, binary64
+from native.List use length
+from std.Bool use true
+from std.List use List
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub Valid : ℕ → List Float → List Float → Type 0
+Valid n covariance cross =
+    (0 < n) × (n ≤ 256) × (length cross ≡ n) × (length covariance ≡ n * n)
+
+abbrev pub training : ℕ → List Float → Matrix
+training n covariance = record { height = n; width = n; values = covariance; }
+
+-- Both triangular solves use this very factor. The dot consumes the
+-- solution in the same order as matrices::dot.
+abbrev pub Projection : Cholesky → List Float → List Float → Float → Type 0
+Projection factor target cross value =
+    let lower = cells factor.size factor.cells in
+    (answer : List Float) × (middle : List Float)
+      × Down factor.size lower target middle × Up factor.size lower middle answer
+      × (number value ≡ dotted (item cross) (item answer) (length cross))
+
+abbrev pub Evaluated : Matrix → List Float → List Float → Float → (Float × Float) → Type 0
+Evaluated matrix targets cross prior result =
+    (factor : Cholesky) × (reduction : Float) × (factor.size ≡ matrix.height)
+      × Factors (cell matrix) factor.size (factor.size * factor.size) factor.cells
+      × Projection factor targets cross result.0
+      × Projection factor cross cross reduction
+      × (number result.1 ≡ sub binary64 (number prior) (number reduction))
+
+abbrev pub Finite : (Float × Float) → Type 0
+Finite pair = (is_finite pair.0 ≡ true) × (is_finite pair.1 ≡ true)
+
+abbrev pub Failed : List Float → List Float → List Float → Float → Error → Type 0
+Failed covariance targets cross prior error =
+    let n = length targets in
+    let matrix = training n covariance in
+    ((Valid n covariance cross → ⊥) × (error ≡ Shape))
+      ⊎ (Valid n covariance cross ×
+          (Refused matrix error
+            ⊎ ((pair : Float × Float) × Evaluated matrix targets cross prior pair
+                × (Finite pair → ⊥) × (error ≡ NonFinite))))

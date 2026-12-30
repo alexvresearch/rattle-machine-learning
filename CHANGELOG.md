@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Add a separate [Gaussian process research example](research/gp/README.md).
+  One Cholesky factor serves both the mean and variance calculation for
+  a single query. The `learning` exports are unchanged.
+
 - [Conventions](API.md#conventions) for tables, labels, missing values and
   the order of errors are written down. A test makes every public call of
   0.6.0 and gets the same numbers.

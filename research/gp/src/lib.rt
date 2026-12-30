@@ -1,0 +1,74 @@
+//! One prediction from a zero-mean Gaussian process with supplied covariances.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use factors::Cholesky;
+use matrices::{Error, Matrix, plain};
+use std::num::MaybeNan;
+
+ghost { use Rattle.factors.specs as triangles };
+ghost { from Prim.Native.Nat use ◌*◌, ◌<◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Err, Ok };
+ghost { from native.List use length };
+ghost { from std.Bool use false, true };
+ghost { from std.Path use ◌≡◌ };
+
+fn copied(values: &[f64]) -> Vec<f64>
+    ensures { result ≡ values.now }
+{ values.to_vec() }
+
+fn project(factor: &Cholesky, target: &[f64], cross: &[f64]) -> Result<f64, Error>
+    requires paired { (length target.now ≡ factor.now.size) × (length cross.now ≡ factor.now.size) }
+    ensures value {
+        (it : _) → result ≡ Ok it → specs.Projection factor.now target.now cross.now it
+    }
+    ensures matched { (error : _) → result ≡ Err error → ⊥ }
+{
+    let answer = factor.solve(target)?;
+    matrices::dot(cross, &answer)
+}
+
+fn predict(matrix: &Matrix, targets: &[f64], cross: &[f64], prior: f64) -> Result<(f64, f64), Error>
+    requires paired { (length targets.now ≡ matrix.now.height) × (length cross.now ≡ matrix.now.height) }
+    ensures evaluated {
+        (it : _) → result ≡ Ok it → specs.Evaluated matrix.now targets.now cross.now prior it
+    }
+    ensures refused { (error : _) → result ≡ Err error → triangles.Refused matrix.now error }
+{
+    let factor = Cholesky::new(matrix)?;
+    let mean = project(&factor, targets, cross)?;
+    let reduction = project(&factor, cross, cross)?;
+    let variance = plain(MaybeNan::new(prior) - MaybeNan::new(reduction));
+    Ok((mean, variance))
+}
+
+fn finite(pair: (f64, f64)) -> bool
+    ensures yes { result ≡ true → specs.Finite pair }
+    ensures no { result ≡ false → specs.Finite pair → ⊥ }
+{ pair.0.is_finite() && pair.1.is_finite() }
+
+/// Return posterior mean and variance for one query with 1 to 256 observations.
+/// The row-major training covariance includes observation noise. Its lower
+/// triangle is authoritative. Cross covariances follow target order.
+/// The supplied prior is the query variance. A finite negative result is
+/// preserved so callers can distinguish it from a true zero.
+pub fn posterior(covariance: &[f64], targets: &[f64], cross: &[f64], prior: f64) -> Result<(f64, f64), Error>
+    ensures computed {
+        (it : _) → result ≡ Ok it →
+          specs.Valid (length targets.now) covariance.now cross.now
+          × specs.Evaluated (specs.training (length targets.now) covariance.now) targets.now cross.now prior it
+          × specs.Finite it
+    }
+    ensures refused {
+        (error : _) → result ≡ Err error → specs.Failed covariance.now targets.now cross.now prior error
+    }
+{
+    let n = targets.len();
+    if n == 0 || n > 256 || cross.len() != n { return Err(Error::Shape); }
+    if covariance.len() != n * n { return Err(Error::Shape); }
+    let matrix = Matrix::new(n, n, copied(covariance))?;
+    let pair = predict(&matrix, targets, cross, prior)?;
+    if !finite(pair) { return Err(Error::NonFinite); }
+    Ok(pair)
+}

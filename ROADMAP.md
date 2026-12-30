@@ -19,6 +19,13 @@ and separately fitted models.
 | [Persistence](API.md#persistence) | Linear, tree, forest, neighbor and clustering models, fitted numeric and mixed pipelines. On `main`, score a batch from [bare linear](API.md#score-a-batch-from-linear-model-bytes) or [cluster and neighbor](API.md#query-saved-clusters-and-neighbors) snapshots. | Neighbor files include training data. A [manifest](API.md#record-how-a-model-was-trained) on `main` keeps the training record, unsigned. |
 | [Integration](docs/README.md#use-all-three-libraries) | Optional CSV input, parallel evaluation, per-tree parallel training and [forecasting in a fresh process](docs/README.md#forecast-orders-in-a-new-process) | Core fits run sequentially. Use the optional Parallel workflow for multiple workers. |
 
+## Research on main
+
+[Gaussian process regression](research/gp/README.md) predicts a mean and
+latent variance at one point from supplied covariances for up to 256
+observations. Fitting kernel parameters, storing a model and making
+batched predictions remain open. This target is separate from `learning`.
+
 ## Next
 
 1. Scale numbers in a sparse pipeline without filling in the zeros.
