@@ -1,0 +1,51 @@
+-- Each proof uses only what the called function promises.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.consumer.crate.needs {𝓁} as goal
+use Rattle.tables.specs as tables_specs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_take
+from Rattle.tables.types use Error
+from RattleGenerated.Prelude use Err, None, Ok, Option, Some
+from RattleIeee.Float use Float
+from native.Bool use eqb, eqb-eq-false_iff
+from native.List use drop, get_elem?, length, length-drop, length-take_of_le, take
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+use native.Nat as Nat
+
+pub ruleset default_tactic = (auto)
+
+past : (list : List Float) (n j : ℕ) → get_elem? (drop n list) j ≡ get_elem? list (n + j)
+past list zero j = ap (get_elem? list) omega
+past [] (suc n) j = refl
+past (first ∷ rest) (suc n) j = past rest n j ∙ ap (get_elem? (first ∷ rest)) (let it : suc (n + j) ≡ suc n + j = omega in it)
+
+line : (list : List Float) (rows width i : ℕ) → i < rows → rows * width ≡ length list → length (take width (drop (i * width) list)) ≡ width
+line list rows width i inside shape =
+    let more : (i + 1) * width ≤ rows * width = Nat.mul-le-mul_right width (omega only inside) in
+    let step : (i + 1) * width ≡ i * width + width = grind in
+    length-take_of_le width (drop (i * width) list) (let left = length-drop (i * width) list in omega only (left, more, step, shape))
+
+pub cell-in_bounds-value : goal.cell-in_bounds-value-goal
+cell-in_bounds-value known =
+    let x = known.args.x.now in
+    let long = ap length known.row.ensures.value ∙ line x.values x.height x.width known.args.i known.requires.row known.ranges.x-invariant.shape in
+    let less = known.requires.column in omega only (less, long)
+
+pub cell-returns : goal.cell-returns-goal
+cell-returns known =
+    let x = known.args.x.now in
+    let start = known.args.i * x.width in
+    sym (past x.values start known.args.j) ∙ sym (at_take (drop start x.values) x.width known.args.j known.requires.column)
+      ∙ ap (λ it. get_elem? it known.args.j) (sym known.row.ensures.value) ∙ known.element-value.is
+
+pub labels-returns-clause-learned : goal.labels-returns-clause-learned-goal
+labels-returns-clause-learned generics known = λ it is.
+    (known.in_ok-fit.field-0, known.fit.ensures.fitted known.in_ok-fit.field-0 known.in_ok-fit.is, known.predict.ensures.predicted it is)
+
+pub numbers-returns-clause-learned : goal.numbers-returns-clause-learned-goal
+numbers-returns-clause-learned generics known = λ it is.
+    (known.in_ok-fit.field-0, known.fit.ensures.fitted known.in_ok-fit.field-0 known.in_ok-fit.is, known.predict.ensures.predicted it is)

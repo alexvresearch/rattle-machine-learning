@@ -1,8 +1,29 @@
 # API reference
 
 Import from `learning`. See the [guide](docs/README.md) for a workflow,
-or go directly to [features](#features), [estimators](#estimators),
+or go directly to [conventions](#conventions), [features](#features),
+[estimators](#estimators),
 [selection](#selection), [metrics](#metrics) or [persistence](#persistence).
+
+## Conventions
+
+These hold for the whole library and stay as they are.
+
+| Topic | Rule |
+| --- | --- |
+| Tables | `f64` cells in row-major order: cell `(i, j)` is `data()[i * cols() + j]`. One row per example. |
+| Rows by number | `row(i)` needs `i < rows()`. A proved build asks its caller to prove that, and an unproved one panics. Calls that take a list of row numbers, such as `select`, return `Error::InvalidSplit` instead. |
+| Estimator and model | An estimator holds settings. `fit` borrows it and returns a separate model, so one estimator can fit many tables. A model never changes. |
+| Class labels | Any `usize`. `classes()` lists them in ascending order and probability columns follow it. Equal scores choose the smaller label. |
+| Missing values | NaN marks a missing cell and infinity is refused by `Matrix::new`. Only an imputer, or a pipeline with one, accepts NaN. `fit` and `predict` return `Error::NonFinite` for it. |
+| Errors when predicting | Width first, as `Error::FeatureMismatch`, then missing cells. |
+| Errors when fitting | No rows gives `Error::Empty`, then a wrong number of targets `Error::LengthMismatch`, then missing cells `Error::NonFinite`. A setting out of range gives `Error::InvalidParameter`. |
+| No rows to predict | An empty result, no error. |
+
+Every public call of 0.6.0 still compiles and gives the same numbers, bit for
+bit. [One test](tests/calls_0_6.rt) makes all those calls and also compiles
+against 0.6.0. [A small consumer](tests/consumer/src/lib.rt) proves what a
+program can rely on, from the contracts of the public calls alone.
 
 ## Features
 

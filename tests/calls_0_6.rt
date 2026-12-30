@@ -1,0 +1,330 @@
+// The public calls of release 0.6.0, each with its type written out. This
+// file is unchanged since that release and also compiles against it. The
+// numbers are fingerprints of the results that 0.6.0 gave.
+use learning::cluster::{silhouette_score, KMeans, KMeansModel};
+use learning::forest::{ClassificationForest, RandomForestClassifier, RandomForestRegressor, RegressionForest};
+use learning::linear::{LogisticModel, LogisticRegression, OneVsRestLogistic, OneVsRestModel, Ridge, RidgeModel};
+use learning::metrics::{accuracy, balanced_accuracy, classification_report, confusion_matrix, f1_score, log_loss};
+use learning::metrics::{mean_absolute_error, mean_squared_error, precision, r2_score, recall, roc_auc_score};
+use learning::metrics::{root_mean_squared_error, ClassificationReport, ConfusionMatrix};
+use learning::mixed::{Column, FittedMixed, MixedPipeline, MixedSchema, Table};
+use learning::neighbors::{KNeighborsClassifier, KNeighborsClassifierModel, KNeighborsRegressor};
+use learning::neighbors::{KNeighborsRegressorModel, NearestNeighbors, Neighbor, Weights};
+use learning::persistence::{load_logistic, load_ridge, save_logistic, save_ridge, Snapshot};
+use learning::selection::{backtest_classifier, backtest_regressor, cross_validate_classifier, cross_validate_regressor};
+use learning::selection::{search_classifier, search_regressor, search_time_classifier, search_time_regressor};
+use learning::selection::{train_test_split, FoldPlan, SearchResult, Split, TimePlan, TimeValidation, Validation};
+use learning::tree::{ClassificationTree, DecisionTreeClassifier, DecisionTreeRegressor, RegressionTree};
+use learning::{Classifier, ClassifierModel, Error, FittedPipeline, Matrix, MeanImputer, OneHotEncoder, Pca};
+use learning::{Pipeline, Regressor, RegressorModel, StandardScaler};
+
+#[derive(Drop)]
+struct Print(u64);
+
+impl Print {
+    fn word(&mut self, value: u64) {
+        for byte in value.to_le_bytes() { self.0 = (self.0 ^ byte as u64).wrapping_mul(0x100000001b3); }
+    }
+    fn floats(&mut self, values: &[f64]) { for v in values { self.word(v.to_bits()); } }
+    fn sizes(&mut self, values: &[usize]) { for v in values { self.word(*v as u64); } }
+    fn table(&mut self, x: &Matrix) { self.sizes(&[x.rows(), x.cols()]); self.floats(x.data()); }
+    fn bytes(&mut self, values: &[u8]) { for v in values { self.word(*v as u64); } }
+}
+
+fn check(name: &str, expected: u64, run: fn(&mut Print)) {
+    let mut print = Print(0xcbf29ce484222325);
+    run(&mut print);
+    println!("{name} {:#018x}", print.0);
+    assert_eq!(print.0, expected, "{}", name);
+}
+
+// Twelve rows, two columns, row-major.
+fn rows() -> Matrix {
+    let mut cells = Vec::new();
+    for i in 0..12usize { cells.extend_from_slice(&[(i * 7 % 12) as f64, (i * i % 5) as f64 - 2.0]); }
+    Matrix::new(12, 2, cells).unwrap()
+}
+const LABELS: [usize; 12] = [9, 4, 9, 4, 4, 9, 4, 9, 9, 4, 9, 4];
+const THREE: [usize; 12] = [2, 5, 7, 2, 5, 7, 2, 5, 7, 2, 5, 7];
+const TARGETS: [f64; 12] = [1.0, 4.5, 2.0, 8.0, 3.5, 0.5, 6.0, 1.5, 7.0, 2.5, 9.0, 4.0];
+
+fn tables(p: &mut Print) {
+    let x = rows();
+    let row: &[f64] = x.row(3);
+    p.floats(row);
+    let picked: Matrix = x.select(&[4, 0, 4]).unwrap();
+    p.table(&picked);
+    let wide: Matrix = x.hstack(&x).unwrap();
+    p.table(&wide);
+    let fine: Result<(), Error> = x.validate();
+    fine.unwrap();
+    x.check_width(2).unwrap();
+    x.check_fit(12).unwrap();
+    let missing = Matrix::new(3, 1, vec![1.0, f64::NAN, 5.0]).unwrap();
+    let imputer: MeanImputer = MeanImputer::fit(&missing).unwrap();
+    p.floats(imputer.means());
+    p.table(&imputer.transform(&missing).unwrap());
+    p.table(&MeanImputer::from_parts(vec![2.0]).unwrap().transform(&missing).unwrap());
+    let scaler: StandardScaler = StandardScaler::fit(&x).unwrap();
+    p.floats(scaler.means());
+    p.floats(scaler.scales());
+    let scaled = StandardScaler::from_parts(scaler.means().to_vec(), scaler.scales().to_vec()).unwrap().transform(&x).unwrap();
+    p.table(&scaled);
+    p.table(&scaler.inverse_transform(&scaled).unwrap());
+    let encoder: OneHotEncoder = OneHotEncoder::fit(&["b", "a", "b"]).unwrap();
+    let names: &[String] = encoder.categories();
+    assert_eq!(names.len(), 2);
+    p.table(&encoder.transform(&["a", "b"]).unwrap());
+    p.table(&encoder.transform_or_zero(&["z", "b"]).unwrap());
+    let pca: Pca = Pca::fit(&x, 1).unwrap();
+    p.table(pca.components());
+    p.floats(pca.means());
+    p.floats(pca.variances());
+    p.floats(&pca.ratios());
+    p.floats(&[pca.total_variance()]);
+    let places = pca.transform(&x).unwrap();
+    p.table(&pca.inverse_transform(&places).unwrap());
+}
+
+fn linear(p: &mut Print) {
+    let x = rows();
+    let ridge: RidgeModel = Ridge::new(0.5).fit(&x, &TARGETS).unwrap();
+    p.floats(ridge.coefficients());
+    let same = RidgeModel::from_parts(ridge.coefficients().to_vec(), ridge.intercept()).unwrap();
+    let means: Vec<f64> = same.predict(&x).unwrap();
+    p.floats(&means);
+    let settings: LogisticRegression = LogisticRegression::new(0.1).with_solver(60, 1e-8).with_class_weights([1.0, 2.0]);
+    let logistic: LogisticModel = settings.fit(&x, &LABELS).unwrap();
+    let classes: [usize; 2] = logistic.classes();
+    p.sizes(&classes);
+    p.floats(logistic.coefficients());
+    let steps: Option<usize> = logistic.iterations();
+    let settled: Option<bool> = logistic.converged();
+    assert!(steps.is_some() && settled == Some(true));
+    let chances: Vec<f64> = logistic.predict_proba(&x).unwrap();
+    p.floats(&chances);
+    let again = LogisticModel::from_parts(logistic.coefficients().to_vec(), logistic.intercept(), classes).unwrap();
+    let labels: Vec<usize> = again.predict(&x).unwrap();
+    p.sizes(&labels);
+    let many: OneVsRestLogistic = LogisticRegression::new(0.1).with_balanced_class_weights().one_vs_rest();
+    let fitted: OneVsRestModel = many.fit(&x, &THREE).unwrap();
+    p.sizes(fitted.classes());
+    p.table(&fitted.predict_proba(&x).unwrap());
+    p.sizes(&fitted.predict(&x).unwrap());
+    let parts: Vec<LogisticModel> = fitted.models().to_vec();
+    p.sizes(&OneVsRestModel::from_parts(fitted.classes().to_vec(), parts).unwrap().predict(&x).unwrap());
+}
+
+fn neighbors(p: &mut Print) {
+    let x = rows();
+    let search: NearestNeighbors = NearestNeighbors::fit(&x, 3).unwrap();
+    let hits: Vec<Vec<Neighbor>> = search.kneighbors(&x).unwrap();
+    for row in &hits { for hit in row { p.sizes(&[hit.index]); p.floats(&[hit.distance]); } }
+    let model: KNeighborsClassifierModel = KNeighborsClassifier::new(3).with_weights(Weights::Distance).fit(&x, &LABELS).unwrap();
+    p.sizes(model.classes());
+    p.table(&model.predict_proba(&x).unwrap());
+    p.sizes(&model.predict(&x).unwrap());
+    assert_eq!(model.kneighbors(&x).unwrap(), hits);
+    let model: KNeighborsRegressorModel = KNeighborsRegressor::new(3).with_weights(Weights::Uniform).fit(&x, &TARGETS).unwrap();
+    p.floats(&model.predict(&x).unwrap());
+    assert_eq!(model.kneighbors(&x).unwrap(), hits);
+}
+
+fn clusters(p: &mut Print) {
+    let x = rows();
+    let model: KMeansModel = KMeans::new(3).with_kmeans_plus_plus(7, 4).with_max_iter(50).with_tol(1e-6).fit(&x).unwrap();
+    p.table(model.centers());
+    p.sizes(model.labels());
+    p.floats(&[model.inertia(), silhouette_score(&x, model.labels()).unwrap()]);
+    p.sizes(&[model.iterations(), model.converged() as usize]);
+    p.sizes(&model.predict(&x).unwrap());
+    p.table(KMeans::new(2).with_farthest_first().fit(&x).unwrap().centers());
+    let start = x.select(&[0, 5]).unwrap();
+    p.table(KMeans::new(2).fit_from(&x, &start).unwrap().centers());
+}
+
+fn trees(p: &mut Print) {
+    let x = rows();
+    let tree: ClassificationTree = DecisionTreeClassifier::new(3).with_min_samples_leaf(2).fit(&x, &THREE).unwrap();
+    p.sizes(tree.classes());
+    p.sizes(&[tree.depth(), tree.leaf_count()]);
+    p.floats(tree.feature_importances());
+    p.table(&tree.predict_proba(&x).unwrap());
+    let tree: RegressionTree = DecisionTreeRegressor::new(3).with_min_samples_leaf(2).fit(&x, &TARGETS).unwrap();
+    p.sizes(&[tree.depth(), tree.leaf_count()]);
+    p.floats(tree.feature_importances());
+    p.floats(&tree.predict(&x).unwrap());
+    let settings: RandomForestClassifier = RandomForestClassifier::new(5).with_seed(3).with_max_depth(4)
+        .with_max_features(1).with_min_samples_leaf(1).with_bootstrap(true);
+    let forest: ClassificationForest = settings.fit(&x, &THREE).unwrap();
+    p.sizes(&[settings.n_trees(), forest.trees().len()]);
+    p.sizes(forest.classes());
+    p.floats(forest.feature_importances());
+    p.table(&forest.predict_proba(&x).unwrap());
+    // Fit the trees one by one, in any order.
+    let mut jobs = Vec::new();
+    for i in [4usize, 1, 0, 3, 2] { jobs.push(settings.fit_tree(&x, &THREE, i)); }
+    assert_eq!(settings.assemble(jobs).unwrap().predict(&x).unwrap(), forest.predict(&x).unwrap());
+    let settings: RandomForestRegressor = RandomForestRegressor::new(4).with_seed(8).with_max_depth(3)
+        .with_max_features(2).with_min_samples_leaf(2).with_bootstrap(false);
+    let forest: RegressionForest = settings.fit(&x, &TARGETS).unwrap();
+    p.floats(forest.feature_importances());
+    p.floats(&forest.predict(&x).unwrap());
+    let mut jobs = Vec::new();
+    for i in 0..settings.n_trees() { jobs.push(settings.fit_tree(&x, &TARGETS, i)); }
+    assert_eq!(settings.assemble(jobs).unwrap().trees().len(), 4);
+}
+
+fn plans(p: &mut Print) {
+    let x = rows();
+    let split: Split = train_test_split(12, 3, 5).unwrap();
+    p.sizes(split.train());
+    p.sizes(split.test());
+    let groups = [0usize, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5];
+    for plan in [FoldPlan::k_fold(12, 3).unwrap(), FoldPlan::shuffled(12, 3, 1).unwrap(),
+        FoldPlan::stratified(&LABELS, 3, 2).unwrap(), FoldPlan::grouped(&groups, 3).unwrap()] {
+        p.sizes(&[plan.len(), plan.rows()]);
+        p.sizes(&plan.assignments());
+        p.sizes(plan.fold(1).unwrap().test());
+    }
+    let plan = FoldPlan::k_fold(12, 3).unwrap();
+    let near = KNeighborsClassifier::new(3);
+    let scores: Validation<usize> = cross_validate_classifier(&near, &x, &LABELS, &plan).unwrap();
+    p.floats(&scores.scores);
+    p.sizes(&scores.predictions);
+    let scores: Validation<f64> = cross_validate_regressor(&Ridge::new(1.0), &x, &TARGETS, &plan).unwrap();
+    p.floats(&[scores.mean_score()]);
+    p.floats(&scores.predictions);
+    let found: SearchResult<KNeighborsClassifierModel> =
+        search_classifier(&[KNeighborsClassifier::new(1), near], &x, &LABELS, &plan).unwrap();
+    p.sizes(&[found.best_index]);
+    p.floats(&found.mean_scores);
+    let found: SearchResult<RidgeModel> = search_regressor(&[Ridge::new(0.1), Ridge::new(9.0)], &x, &TARGETS, &plan).unwrap();
+    p.floats(&found.mean_scores);
+    p.floats(found.model.coefficients());
+    let start = [0usize, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    let time: TimePlan = TimePlan::new(&start, 2, 3, 1, Some(4)).unwrap();
+    p.sizes(&[time.len(), time.rows()]);
+    p.sizes(time.fold(1).unwrap().train());
+    let past: TimeValidation<usize> = backtest_classifier(&near, &x, &LABELS, &time).unwrap();
+    p.sizes(&past.indices);
+    p.sizes(&past.predictions);
+    p.floats(&[past.mean_score()]);
+    let past: TimeValidation<f64> = backtest_regressor(&Ridge::new(1.0), &x, &TARGETS, &time).unwrap();
+    p.floats(&past.scores);
+    p.floats(&search_time_classifier(&[near], &x, &LABELS, &time).unwrap().mean_scores);
+    p.floats(&search_time_regressor(&[Ridge::new(1.0)], &x, &TARGETS, &time).unwrap().mean_scores);
+}
+
+fn scores(p: &mut Print) {
+    let guess = [9usize, 9, 9, 4, 4, 4, 4, 9, 4, 4, 9, 9];
+    let truth = [1usize, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0];
+    let chance = [0.9, 0.4, 0.8, 0.3, 0.6, 0.35, 0.1, 0.7, 0.55, 0.2, 0.95, 0.5];
+    p.floats(&[accuracy(&LABELS, &guess).unwrap(), balanced_accuracy(&LABELS, &guess).unwrap()]);
+    p.floats(&[precision(&LABELS, &guess, 9).unwrap(), recall(&LABELS, &guess, 9).unwrap(), f1_score(&LABELS, &guess, 4).unwrap()]);
+    p.floats(&[log_loss(&truth, &chance).unwrap(), roc_auc_score(&truth, &chance).unwrap()]);
+    let model = Ridge::new(1.0).fit(&rows(), &TARGETS).unwrap().predict(&rows()).unwrap();
+    p.floats(&[mean_squared_error(&TARGETS, &model).unwrap(), root_mean_squared_error(&TARGETS, &model).unwrap()]);
+    p.floats(&[mean_absolute_error(&TARGETS, &model).unwrap(), r2_score(&TARGETS, &model).unwrap()]);
+    let table: ConfusionMatrix = confusion_matrix(&LABELS, &guess).unwrap();
+    p.sizes(&table.labels);
+    for row in &table.counts { p.sizes(row); }
+    let report: ClassificationReport = classification_report(&LABELS, &guess).unwrap();
+    for class in &report.classes { p.sizes(&[class.label, class.support]); p.floats(&[class.precision, class.recall]); }
+    p.floats(&[report.macro_precision, report.macro_recall]);
+}
+
+fn parcels() -> Table {
+    let mut kilos = Vec::new();
+    let mut city = Vec::new();
+    for i in 0..12usize { kilos.push((i * 5 % 12) as f64); city.push(["oslo", "rome", "lima"][i * i % 3]); }
+    Table::new(vec![("kilos", Column::Numeric(kilos)), ("city", Column::categorical(&city))]).unwrap()
+}
+
+fn pipelines(p: &mut Print) {
+    let x = rows();
+    let ridge: FittedPipeline<RidgeModel> = Pipeline::new(Ridge::new(0.5)).impute().standardize().fit(&x, &TARGETS).unwrap();
+    p.floats(ridge.imputer().unwrap().means());
+    p.floats(ridge.scaler().unwrap().scales());
+    p.floats(ridge.estimator().coefficients());
+    p.table(&ridge.transform(&x).unwrap());
+    let bytes: Vec<u8> = save_ridge(&ridge);
+    p.bytes(&bytes);
+    p.floats(&load_ridge(&bytes).unwrap().predict(&x).unwrap());
+    let logistic = Pipeline::new(LogisticRegression::new(0.1)).standardize().fit(&x, &LABELS).unwrap();
+    let bytes = save_logistic(&logistic);
+    p.sizes(&load_logistic(&bytes).unwrap().predict(&x).unwrap());
+    let bytes: Vec<u8> = ridge.to_bytes();
+    p.floats(&FittedPipeline::<RidgeModel>::from_bytes(&bytes).unwrap().predict(&x).unwrap());
+
+    let table = parcels();
+    p.sizes(&[table.rows(), table.cols(), table.names().len()]);
+    let mixed: MixedPipeline<Ridge> = MixedPipeline::new(Ridge::new(0.5)).impute().standardize().ignore_unknown();
+    let fitted: FittedMixed<RidgeModel> = mixed.fit_regressor(&table, &TARGETS).unwrap();
+    p.floats(&fitted.predict_regressor(&table).unwrap());
+    p.floats(fitted.estimator().coefficients());
+    let schema: &MixedSchema = fitted.schema();
+    p.sizes(&[schema.width(), schema.names().len(), schema.vocabularies().len(), schema.ignores_unknown() as usize]);
+    p.floats(schema.imputer().unwrap().means());
+    p.floats(schema.scaler().unwrap().means());
+    p.table(&schema.transform(&table.select(&[3, 1]).unwrap()).unwrap());
+    p.table(&fitted.transform(&table).unwrap());
+    let plan = FoldPlan::k_fold(12, 3).unwrap();
+    p.floats(&mixed.cross_validate_regressor(&table, &TARGETS, &plan).unwrap().scores);
+    let near = MixedPipeline::new(KNeighborsClassifier::new(3));
+    p.sizes(&near.fit_classifier(&table, &LABELS).unwrap().predict_classifier(&table).unwrap());
+    p.floats(&near.cross_validate_classifier(&table, &LABELS, &plan).unwrap().scores);
+    let start = [0usize, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    let time = TimePlan::new(&start, 2, 3, 1, None).unwrap();
+    p.floats(&near.backtest_classifier(&table, &LABELS, &time).unwrap().scores);
+    p.floats(&mixed.backtest_regressor(&table, &TARGETS, &time).unwrap().scores);
+}
+
+// Which error comes back, and which one first when there are several.
+fn refusals(_: &mut Print) {
+    let x = rows();
+    let wide = Matrix::new(1, 3, vec![0.0; 3]).unwrap();
+    let hole = Matrix::new(1, 2, vec![0.0, f64::NAN]).unwrap();
+    let empty = Matrix::new(0, 2, Vec::new()).unwrap();
+    assert_eq!(Matrix::new(1, 0, Vec::new()).unwrap_err(), Error::Shape);
+    assert_eq!(Matrix::new(2, 2, vec![1.0]).unwrap_err(), Error::Shape);
+    assert_eq!(Matrix::new(1, 1, vec![f64::INFINITY]).unwrap_err(), Error::NonFinite);
+    assert_eq!(x.select(&[12]).unwrap_err(), Error::InvalidSplit);
+    let ridge = Ridge::new(0.5).fit(&x, &TARGETS).unwrap();
+    let logistic = LogisticRegression::new(0.1).fit(&x, &LABELS).unwrap();
+    let near = KNeighborsClassifier::new(3).fit(&x, &LABELS).unwrap();
+    let tree = DecisionTreeClassifier::new(3).fit(&x, &LABELS).unwrap();
+    let forest = RandomForestRegressor::new(2).fit(&x, &TARGETS).unwrap();
+    let cluster = KMeans::new(2).fit(&x).unwrap();
+    for (table, error) in [(&wide, Error::FeatureMismatch), (&hole, Error::NonFinite)] {
+        assert_eq!(ridge.predict(table).unwrap_err(), error);
+        assert_eq!(logistic.predict(table).unwrap_err(), error);
+        assert_eq!(near.predict(table).unwrap_err(), error);
+        assert_eq!(tree.predict(table).unwrap_err(), error);
+        assert_eq!(forest.predict(table).unwrap_err(), error);
+        assert_eq!(cluster.predict(table).unwrap_err(), error);
+    }
+    // A table without rows gives no predictions, and can't be learned from.
+    assert_eq!(ridge.predict(&empty).unwrap().len(), 0);
+    assert_eq!(near.predict(&empty).unwrap().len(), 0);
+    assert_eq!(tree.predict(&empty).unwrap().len(), 0);
+    assert_eq!(Ridge::new(0.5).fit(&empty, &[]).unwrap_err(), Error::Empty);
+    assert_eq!(Ridge::new(0.5).fit(&x, &[1.0]).unwrap_err(), Error::LengthMismatch);
+    assert_eq!(Ridge::new(-1.0).fit(&x, &TARGETS).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(KNeighborsClassifier::new(13).fit(&x, &LABELS).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(OneHotEncoder::fit(&["a"]).unwrap().transform(&["b"]).unwrap_err(), Error::UnknownCategory);
+    assert_eq!(load_ridge(b"no model").unwrap_err(), Error::InvalidModel);
+}
+
+fn main() {
+    check("tables", 0xb65c0db855b7cdd7, tables);
+    check("linear", 0xcb1bdf8714adb8d0, linear);
+    check("neighbors", 0xd1356dac11ae207e, neighbors);
+    check("clusters", 0xda5bb3ee8080864e, clusters);
+    check("trees", 0x6716b07a783a73ec, trees);
+    check("plans", 0x3482f1a20c8c92d6, plans);
+    check("scores", 0xfb561b680ec65368, scores);
+    check("pipelines", 0x9147464e96ad086d, pipelines);
+    check("refusals", 0xcbf29ce484222325, refusals);
+    println!("ok calls of 0.6.0");
+}

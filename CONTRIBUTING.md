@@ -38,7 +38,7 @@ set [`RATTLE_SOURCE`](docs/install.md#use-a-compiler-that-you-built).
 
 ## Proof coverage
 
-The library is plain Rattle, and `./run prove` checks every crate and the
+The library is plain Rattle, and `./run prove` checks every crate, [a small consumer](tests/consumer/src/lib.rt) and the
 public [learning target](BUILD.bazel). When a call meets the function's
 requirements, the library is proved to stay inside its slices, not to overflow
 an integer and not to panic. `Matrix::row(i)` requires `i < rows()`. Functions

@@ -1,0 +1,53 @@
+//! What a program that uses this library can prove from the contracts of its
+//! public calls alone. If a later change weakens one of them, this fails.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use learning::neighbors::KNeighborsClassifierModel;
+use learning::{Classifier, ClassifierModel, Error, Matrix, Regressor, RegressorModel};
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌*◌, ◌<◌ };
+ghost { use Rattle.tables.specs as tables_specs };
+ghost { from Rattle.tables.types use Error };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use get_elem?, length };
+ghost { from std.Logic use ◌≢◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// Cells lie row by row, and `row(i)` needs a row number inside the table.
+pub fn cell(x: &Matrix, i: usize, j: usize) -> f64
+    requires row { i < x.now.height }
+    requires column { j < x.now.width }
+    ensures { get_elem? x.now.values (i * x.now.width + j) ≡ Some result }
+{ x.row(i)[j] }
+
+/// Any classifier: the labels are those of a model that fits these rows, one
+/// for each row asked about.
+pub fn labels<E: Classifier>(estimator: &E, x: &Matrix, y: &[usize], new: &Matrix) -> Result<Vec<usize>, Error>
+    ensures rows { (it : _) → result ≡ Ok it → length it ≡ new.now.height }
+    ensures learned {
+        (it : _) → result ≡ Ok it → (model : E-Model)
+          × E-Classifier.fits estimator.now x.now y.now model × E-Model-ClassifierModel.predicts model new.now it
+    }
+{ estimator.fit(x, y)?.predict(new) }
+
+/// Any regressor, in the same way.
+pub fn numbers<E: Regressor>(estimator: &E, x: &Matrix, y: &[f64], new: &Matrix) -> Result<Vec<f64>, Error>
+    ensures rows { (it : _) → result ≡ Ok it → length it ≡ new.now.height }
+    ensures learned {
+        (it : _) → result ≡ Ok it → (model : E-Model)
+          × E-Regressor.fits estimator.now x.now y.now model × E-Model-RegressorModel.predicts model new.now it
+    }
+{ estimator.fit(x, y)?.predict(new) }
+
+/// A table of the wrong width is refused as such, whatever else is wrong.
+pub fn wrong_width(model: &KNeighborsClassifierModel, new: &Matrix) -> Result<Vec<usize>, Error>
+    requires { new.now.width ≢ model.now.search.train.width }
+    ensures { result ≡ Err Error.FeatureMismatch }
+{ model.predict(new) }
+
+/// A table that a check has passed holds no missing cells.
+pub fn complete(x: Matrix) -> Option<Matrix>
+    ensures { (it : _) → result ≡ Some it → (it ≡ x) × (tables_specs.finite_fault it.values ≡ None) }
+{ if x.validate().is_ok() { Some(x) } else { None } }

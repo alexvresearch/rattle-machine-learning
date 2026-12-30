@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- [Conventions](API.md#conventions) for tables, labels, missing values and
+  the order of errors are written down. A test makes every public call of
+  0.6.0 and gets the same numbers.
 - [Search neighbors with an index](API.md#search-with-an-index). `indexed()`
   on a fitted search, classifier or regressor gives the same results without
   reading every row. It's about 100 times faster at two columns and doesn't
