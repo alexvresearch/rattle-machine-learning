@@ -1,0 +1,275 @@
+//! Clusters of any shape, grown through points that have many others near them.
+
+
+use crate::float;
+use numeric::{plain, squared};
+use tables::{Error, Matrix};
+
+ghost { use Rattle.cluster_models.specs.Density as density };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
+ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Option, Some };
+ghost { from RattleIeee.Compare use le };
+ghost { from native.List use get_or, length };
+ghost { from native.Bool use leb };
+ghost { from std.Bool use Bool, false, true };
+ghost { from std.List use List };
+ghost { from std.Path use ◌≡◌ };
+
+/// DBSCAN: a core point has at least `min_points` points within `radius`,
+/// itself included. Core points within `radius` of each other share a cluster.
+#[derive(Clone, Copy, Debug, Drop, PartialEq)]
+pub struct Dbscan {
+    radius: f64,
+    min_points: usize,
+}
+
+#[derive(Clone, Debug, Drop, PartialEq)]
+pub struct DbscanModel {
+    labels: Vec<Option<usize>>,
+    cores: Vec<bool>,
+    clusters: usize,
+}
+
+impl Dbscan {
+    pub fn new(radius: f64, min_points: usize) -> Self
+        ensures { (result.radius ≡ radius) × (result.min_points ≡ min_points) }
+    {
+        Dbscan { radius, min_points }
+    }
+
+    /// Label every row. Clusters are numbered by their first core point.
+    /// Another point joins the lowest-numbered cluster with a core point within
+    /// the radius, and has no label if there is none.
+    ///
+    /// Takes quadratic time and memory in proportion to the rows.
+    pub fn fit(&self, x: &Matrix) -> Result<DbscanModel, Error>
+        ensures fits {
+            (it : _) → result ≡ Ok it
+              → density.Fits self.now x.now it.labels it.cores it.clusters
+        }
+        ensures told { elim result [ Err error ↦ density.fault self.now x.now ≡ Some error | Ok _ ↦ density.fault self.now x.now ≡ None ] }
+    {
+        if x.rows() == 0 { return Err(Error::Empty); }
+        let reach = plain(float(self.radius) * float(self.radius));
+        if self.min_points == 0 || !(self.radius > 0.0) || !(reach >= f64::MIN_POSITIVE) || !reach.is_finite() {
+            return Err(Error::InvalidParameter);
+        }
+        x.validate()?;
+        let cores = core_points(x, reach, self.min_points);
+        let (inner, clusters) = joined(x, reach, &cores);
+        let labels = with_borders(x, reach, &cores, &inner);
+        Ok(DbscanModel { labels, cores, clusters })
+    }
+}
+
+impl DbscanModel {
+    /// Each row's cluster, or `None` for noise.
+    pub fn labels(&self) -> &[Option<usize>]
+        ensures { result.now ≡ self.now.labels }
+    { &self.labels }
+
+    /// Whether each row is a core point.
+    pub fn cores(&self) -> &[bool]
+        ensures { result.now ≡ self.now.cores }
+    { &self.cores }
+
+    /// How many clusters there are.
+    pub fn clusters(&self) -> usize
+        ensures { result ≡ self.now.clusters }
+    { self.clusters }
+}
+
+/// Whether the squared distance of two rows is at most `reach`.
+#[inline(always)]
+fn near(x: &Matrix, reach: f64, i: usize, j: usize) -> bool
+    requires first { i < x.now.height }
+    requires second { j < x.now.height }
+    ensures { result ≡ density.near x.now.width x.now.values (numbers.number reach) i j }
+{
+    let (a, b) = if i < j { (i, j) } else { (j, i) };
+    squared(x.row(a), x.row(b)) <= reach
+}
+
+/// Whether at least `least` rows are near this one. Stops as soon as that many are.
+fn dense(x: &Matrix, reach: f64, least: usize, i: usize) -> bool
+    requires some { 0 < least }
+    requires inside { i < x.now.height }
+    ensures { result ≡ leb least (density.crowd (density.near x.now.width x.now.values (numbers.number reach)) i x.now.height) }
+{
+    let mut seen = 0usize;
+    let mut j = 0usize;
+    while j < x.rows() {
+        if near(x, reach, i, j) {
+            seen += 1;
+            if seen == least { return true; }
+        }
+        j += 1;
+    }
+    false
+}
+
+fn core_points(x: &Matrix, reach: f64, least: usize) -> Vec<bool>
+    requires some { 0 < least }
+    ensures long { length result ≡ x.now.height }
+    ensures exact { (i : ℕ) → get_or result i false ≡ density.core x.now.width x.now.values (numbers.number reach) least x.now.height i }
+{
+    let mut cores = Vec::with_capacity(x.rows());
+    let mut i = 0usize;
+    while i < x.rows() {
+        cores.push(dense(x, reach, least, i));
+        i += 1;
+    }
+    cores
+}
+
+/// Give this number to the core points near `from` that have none, and put them on the stack.
+fn spread(x: &Matrix, reach: f64, cores: &[bool], labels: &mut Vec<Option<usize>>, stack: &mut Vec<usize>, from: usize, number: usize)
+    requires cores { length cores.now ≡ x.now.height }
+    requires labels { length labels.old ≡ x.now.height }
+    requires inside { from < x.now.height }
+    ensures walked {
+        (seed : ℕ) (base : ℕ → Option ℕ)
+          → density.Flood (density.near x.now.width x.now.values (numbers.number reach)) (λ i. get_or cores.now i false) x.now.height
+              seed number base from 0 labels.old stack.old
+          → density.Flood (density.near x.now.width x.now.values (numbers.number reach)) (λ i. get_or cores.now i false) x.now.height
+              seed number base from x.now.height labels.new stack.new
+    }
+    ensures long { length labels.new ≡ x.now.height }
+{
+    let mut j = 0usize;
+    while j < cores.len() {
+        visit(x, reach, cores, labels, stack, from, number, j);
+        j += 1;
+    }
+}
+
+/// Look at one point near `from`.
+#[inline(always)]
+fn visit(x: &Matrix, reach: f64, cores: &[bool], labels: &mut Vec<Option<usize>>, stack: &mut Vec<usize>, from: usize, number: usize, j: usize)
+    requires cores { length cores.now ≡ x.now.height }
+    requires labels { length labels.old ≡ x.now.height }
+    requires inside { from < x.now.height }
+    requires here { j < x.now.height }
+    ensures walked {
+        (seed : ℕ) (base : ℕ → Option ℕ)
+          → density.Flood (density.near x.now.width x.now.values (numbers.number reach)) (λ i. get_or cores.now i false) x.now.height
+              seed number base from j labels.old stack.old
+          → density.Flood (density.near x.now.width x.now.values (numbers.number reach)) (λ i. get_or cores.now i false) x.now.height
+              seed number base from (j + 1) labels.new stack.new
+    }
+    ensures long { length labels.new ≡ x.now.height }
+{
+    if !cores[j] || labels[j].is_some() { return; }
+    if !near(x, reach, from, j) { return; }
+    labels[j] = Some(number);
+    stack.push(j);
+}
+
+/// Give this number to every core point that a chain of near core points links to the seed.
+fn flood(x: &Matrix, reach: f64, cores: &[bool], labels: &mut Vec<Option<usize>>, seed: usize, number: usize)
+    requires cores { length cores.now ≡ x.now.height }
+    requires labels { length labels.old ≡ x.now.height }
+    requires core { get_or cores.now seed false ≡ true }
+    requires free { density.at labels.old seed ≡ None }
+    ensures long { length labels.new ≡ x.now.height }
+    requires closed { density.Closed (density.near x.now.width x.now.values (numbers.number reach)) (λ i. get_or cores.now i false) (density.at labels.old) }
+    ensures filled {
+        density.Filled (density.near x.now.width x.now.values (numbers.number reach)) (λ i. get_or cores.now i false)
+              seed number (density.at labels.old) (density.at labels.new)
+    }
+{
+    labels[seed] = Some(number);
+    let mut stack = vec![seed];
+    while let Some(from) = stack.pop() {
+        spread(x, reach, cores, labels, &mut stack, from, number);
+    }
+}
+
+fn unlabelled(size: usize) -> Vec<Option<usize>>
+    ensures long { length result ≡ size }
+    ensures none { (p : ℕ) → density.at result p ≡ None }
+{
+    let mut labels = Vec::with_capacity(size);
+    let mut i = 0usize;
+    while i < size {
+        labels.push(None);
+        i += 1;
+    }
+    labels
+}
+
+/// The clusters of the core points, and how many there are.
+fn joined(x: &Matrix, reach: f64, cores: &[bool]) -> (Vec<Option<usize>>, usize)
+    requires cores { length cores.now ≡ x.now.height }
+    ensures long { length result.0 ≡ x.now.height }
+    ensures grouped {
+        density.Grouped (density.near x.now.width x.now.values (numbers.number reach)) (λ i. get_or cores.now i false) x.now.height
+          (density.at result.0) result.1
+    }
+{
+    let mut labels = unlabelled(cores.len());
+    let mut clusters = 0usize;
+    let mut i = 0usize;
+    while i < cores.len() {
+        if cores[i] && labels[i].is_none() {
+            flood(x, reach, cores, &mut labels, i, clusters);
+            clusters += 1;
+        }
+        i += 1;
+    }
+    (labels, clusters)
+}
+
+/// The lowest cluster with a core point near this row.
+fn lowest(x: &Matrix, reach: f64, cores: &[bool], labels: &[Option<usize>], i: usize) -> Option<usize>
+    requires cores { length cores.now ≡ x.now.height }
+    requires labels { length labels.now ≡ x.now.height }
+    requires inside { i < x.now.height }
+    requires named { (j : ℕ) → get_or cores.now j false ≡ true → (c : ℕ) × (density.at labels.now j ≡ Some c) }
+    ensures {
+        density.Lowest (density.near x.now.width x.now.values (numbers.number reach)) (λ i. get_or cores.now i false)
+          (density.at labels.now) i x.now.height result
+    }
+{
+    let mut best: Option<usize> = None;
+    let mut j = 0usize;
+    while j < cores.len() {
+        if cores[j] && near(x, reach, i, j) { best = lower(best, labels[j]); }
+        j += 1;
+    }
+    best
+}
+
+fn lower(a: Option<usize>, b: Option<usize>) -> Option<usize>
+    ensures { result ≡ density.lower a b }
+{
+    match (a, b) {
+        (Some(x), Some(y)) => Some(if y < x { y } else { x }),
+        (None, _) => b,
+        (_, None) => a,
+    }
+}
+
+/// The core points' labels, with one for each other point near a core point.
+fn with_borders(x: &Matrix, reach: f64, cores: &[bool], inner: &[Option<usize>]) -> Vec<Option<usize>>
+    requires cores { length cores.now ≡ x.now.height }
+    requires inner { length inner.now ≡ x.now.height }
+    requires named { (j : ℕ) → get_or cores.now j false ≡ true → (c : ℕ) × (density.at inner.now j ≡ Some c) }
+    ensures long { length result ≡ x.now.height }
+    ensures same { (i : ℕ) → get_or cores.now i false ≡ true → density.at result i ≡ density.at inner.now i }
+    ensures border {
+        (i : ℕ) → i < x.now.height → get_or cores.now i false ≡ false
+          → density.Lowest (density.near x.now.width x.now.values (numbers.number reach)) (λ i. get_or cores.now i false)
+              (density.at inner.now) i x.now.height (density.at result i)
+    }
+{
+    let mut labels = Vec::with_capacity(cores.len());
+    let mut i = 0usize;
+    while i < cores.len() {
+        labels.push(if cores[i] { inner[i] } else { lowest(x, reach, cores, inner, i) });
+        i += 1;
+    }
+    labels
+}

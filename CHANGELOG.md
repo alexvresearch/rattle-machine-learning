@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Find clusters of any shape and leave outliers out with [`Dbscan`](API.md#clusters-of-any-shape).
+  What every label means is proved.
+
 - Get scikit-learn's predictions next to a split. [`SingleInputs`](API.md#inputs-in-32-bits)
   rounds the features to 32 bits as its trees do, both when fitting and when predicting.
 

@@ -1,0 +1,498 @@
+-- The clusters that core points form, as the code builds them.
+from RattleGenerated.Prelude use ThisTarget
+mod Grouping {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.cluster_models.crate.needs {𝓁} as goal
+use Rattle.cluster_models.specs.Density as density
+use Rattle.numeric.specs as numbers
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cluster_models.crate.proofs.Growth use
+    begun-end, begun-next, begun-skip, begun-start, crowd-grows, dense-inside, flood-end, flood-pop, flood-skip, flood-start, flood-take,
+    grouped-same, lowest-same, lowest-skip, lowest-start, lowest-take, near-sym, outside
+from Rattle.cluster_models.crate.proofs.Lists use read, snoc-any, snoc-here
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Arithmetic use mul
+from RattleIeee.Float use Float, binary64
+from native.Bool use leb, ltb
+from native.List use get_elem?, get_or, length, length-append, set, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+pub ruleset default_tactic = (auto, length-append)
+
+false-true : {b : Bool} → b ≡ true → b ≡ false → ⊥
+false-true one two = absurd (grind only (one, two))
+
+pub density-dense-returns-then-seen-least : goal.density-dense-returns-then-seen-least-goal
+density-dense-returns-then-seen-least known =
+    let x = known.args.x.now in
+    let close = density.near x.width x.values (numbers.number known.args.reach) in
+    let i = known.args.i in
+    let j = known.loop-j.j in
+    let all = density.crowd close i x.height in
+    let here : density.crowd close i (suc j) ≡ density.crowd close i j + 1 =
+      ap (λ it. density.crowd close i j + cond it 1 0) (sym known.near.ensures.value ∙ known.if-near.is) in
+    let grows = crowd-grows close i (suc j) x.height (let test = known.loop-j-test.is in let rows = known.rows.ensures.value in omega only (test, rows)) in
+    let many : known.args.least ≤ all =
+      let counted = known.loop-j.invariant.counted in
+      let next = known.seen.is in
+      let same = known.if-seen-least.is in
+      omega only (here, grows, counted, next, same) in
+    (let it : leb known.args.least all ≡ true = grind only many in sym it)
+
+pub density-core_points-loop-i-preserved : goal.density-core_points-loop-i-preserved-goal
+density-core_points-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let x = known.args.x.now in
+    let test = known.loop-i-test.is in
+    let rows = known.rows-2.ensures.value in
+    let next = known.i.is in
+    let inside : known.loop-i.i < x.height = omega only (test, rows) in
+    let pushed = known.push.ensures.value in
+    let close = density.near x.width x.values (numbers.number known.args.reach) in
+    record {
+      inside = omega only (inside, next);
+      long = grind default_tactic;
+      exact = λ k less. ap (λ it. get_or it k false) pushed ∙ (elim (same_or_not k known.loop-i.i) [
+        | inl same ↦
+            snoc-here known.loop-i.cores known.dense.result false k (same ∙ sym before.long)
+              ∙ known.dense.ensures.value
+              ∙ (let one : ltb k x.height ≡ true = grind only (same, inside) in
+                  ap (λ it. leb known.args.least (density.crowd close it x.height)) (sym same)
+                    ∙ sym (ap (λ it. it && leb known.args.least (density.crowd close k x.height)) one))
+        | inr apart ↦
+            let under : k < known.loop-i.i = omega only (less, next, apart) in
+            snoc-any known.loop-i.cores known.dense.result false k (let long = before.long in omega only (long, under)) ∙ before.exact k under
+        ]);
+    }
+
+pub density-core_points-returns-clause-exact : goal.density-core_points-returns-clause-exact-goal
+density-core_points-returns-clause-exact known k =
+    let before = known.loop-i.invariant in
+    let x = known.args.x.now in
+    let test = known.loop-i-test.is in
+    let rows = known.rows-2.ensures.value in
+    let cases : (k < known.loop-i.i) ⊎ (known.loop-i.i ≤ k) = omega in
+    elim cases [
+      | inl under ↦ before.exact k under
+      | inr past ↦
+          let over : ltb k x.height ≡ false = (let far : x.height ≤ k = omega only (past, test, rows) in grind only far) in
+          outside known.loop-i.cores k (let long = before.long in omega only (long, past)) ∙ sym (ap (λ it. it && leb known.args.least (density.crowd (density.near x.width x.values (numbers.number known.args.reach)) k x.height)) over)
+      ]
+
+-- ---- One cluster
+
+abbrev Flows : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (n number from upto upto' : ℕ) (labels labels' : List (Option ℕ)) (stack stack' : List ℕ) → Type 0
+Flows close dense n number from upto upto' labels labels' stack stack' =
+    (seed : ℕ) (base : ℕ → Option ℕ) → density.Flood close dense n seed number base from upto labels stack
+      → density.Flood close dense n seed number base from upto' labels' stack'
+
+settle : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (n number from upto upto' : ℕ) (labels labels' labels'' : List (Option ℕ)) (stack stack' stack'' : List ℕ)
+    → labels'' ≡ labels' → stack'' ≡ stack'
+    → Flows close dense n number from upto upto' labels labels' stack stack' → Flows close dense n number from upto upto' labels labels'' stack stack''
+settle close dense n number from upto upto' labels labels' labels'' stack stack' stack'' one two flows seed base before =
+    subst (λ it. density.Flood close dense n seed number base from upto' it stack'') (sym one)
+      (subst (λ it. density.Flood close dense n seed number base from upto' labels' it) (sym two) (flows seed base before))
+
+taken-not : (value : Option ℕ) → elim value [ Some _ ↦ true | None ↦ false ] ≡ true → value ≡ None → ⊥
+taken-not None is _ = absurd (grind only is)
+taken-not (Some c) _ is = absurd (grind only is)
+
+free-is : (value : Option ℕ) → elim value [ Some _ ↦ true | None ↦ false ] ≡ false → value ≡ None
+free-is None _ = refl
+free-is (Some c) is = absurd (grind only is)
+
+blank-is : (value : Option ℕ) → elim value [ Some _ ↦ false | None ↦ true ] ≡ true → value ≡ None
+blank-is None _ = refl
+blank-is (Some c) is = absurd (grind only is)
+
+held-is : (value : Option ℕ) → elim value [ Some _ ↦ false | None ↦ true ] ≡ false → value ≡ None → ⊥
+held-is None is _ = absurd (grind only is)
+held-is (Some c) _ is = absurd (grind only is)
+
+pub density-visit-returns-then-is_some-clause-walked : goal.density-visit-returns-then-is_some-clause-walked-goal
+density-visit-returns-then-is_some-clause-walked known =
+    let x = known.args.x.now in
+    let cores = known.args.cores.now in
+    let j = known.args.j in
+    let close = density.near x.width x.values (numbers.number known.args.reach) in
+    let core_ = read cores j known.element-cores.value false known.element-cores.is in
+    let not_ : get_or cores j false ≡ true → density.at known.args.labels.old j ≡ None → ⊥ = λ there none.
+      elim known.after-if-not-cores-2.branch [
+        | inl way ↦ false-true there (core_ ∙ way.if-not-cores.is)
+        | inr way ↦ taken-not way.element-value.value (sym way.is_some.ensures.value ∙ way.if-is_some.is)
+            (sym (read known.args.labels.old j way.element-value.value None (ap (λ it. get_elem? it j) (sym way.deref.ensures.value) ∙ way.element-value.is)) ∙ none)
+        ] in
+    settle close (λ i. get_or cores i false) x.height known.args.number known.args.from j (j + 1)
+      known.args.labels.old known.args.labels.old known.args.labels.new known.args.stack.old known.args.stack.old known.args.stack.new
+      known.end-labels known.end-stack
+      (λ seed base. flood-skip close (λ i. get_or cores i false) x.height seed known.args.number base known.args.from j
+        known.args.labels.old known.args.stack.old (near-sym x.width x.values (numbers.number known.args.reach)) (λ there _ none. not_ there none))
+
+pub density-visit-returns-then-not-near-clause-walked : goal.density-visit-returns-then-not-near-clause-walked-goal
+density-visit-returns-then-not-near-clause-walked known =
+    let x = known.args.x.now in
+    let cores = known.args.cores.now in
+    let j = known.args.j in
+    let close = density.near x.width x.values (numbers.number known.args.reach) in
+    settle close (λ i. get_or cores i false) x.height known.args.number known.args.from j (j + 1)
+      known.args.labels.old known.args.labels.old known.args.labels.new known.args.stack.old known.args.stack.old known.args.stack.new
+      known.end-labels known.end-stack
+      (λ seed base. flood-skip close (λ i. get_or cores i false) x.height seed known.args.number base known.args.from j
+        known.args.labels.old known.args.stack.old (near-sym x.width x.values (numbers.number known.args.reach))
+        (λ _ step _. false-true step (sym known.near.ensures.value ∙ known.if-not-near.is)))
+
+pub density-visit-returns-clause-walked : goal.density-visit-returns-clause-walked-goal
+density-visit-returns-clause-walked known =
+    let x = known.args.x.now in
+    let cores = known.args.cores.now in
+    let j = known.args.j in
+    let close = density.near x.width x.values (numbers.number known.args.reach) in
+    let core_ = read cores j known.element-cores.value false known.element-cores.is ∙ known.if-not-cores.is in
+    let none = read known.args.labels.old j known.element-value.value None (ap (λ it. get_elem? it j) (sym known.deref.ensures.value) ∙ known.element-value.is)
+      ∙ free-is known.element-value.value (sym known.is_some.ensures.value ∙ known.if-is_some.is) in
+    let changed = sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it j (Some known.args.number)) known.deref_mut.ensures.before in
+    settle close (λ i. get_or cores i false) x.height known.args.number known.args.from j (j + 1)
+      known.args.labels.old (set known.args.labels.old j (Some known.args.number)) known.args.labels.new
+      known.args.stack.old (known.args.stack.old ++ [ j ]) known.args.stack.new
+      changed known.push.ensures.value
+      (λ seed base. flood-take close (λ i. get_or cores i false) x.height seed known.args.number base known.args.from j
+        known.args.labels.old known.args.stack.old known.requires.labels known.requires.here core_ none
+        (sym known.near.ensures.value ∙ known.if-not-near.is))
+
+popped : (old new : List ℕ) (last : ℕ) → get_elem? old (length old - 1) ≡ Some last → new ≡ take (length old - 1) old → old ≡ new ++ [ last ]
+popped [] new last is _ = absurd (grind only is)
+popped (first ∷ []) new last is rest =
+    ap (λ it. it ∷ []) (let it : first ≡ last = grind only is in it) ∙ ap (λ it. it ++ [ last ]) (sym rest)
+popped (first ∷ second ∷ more) new last is rest =
+    let one : length (first ∷ second ∷ more) - 1 ≡ suc (length more) = omega in
+    let two : length more ≡ length (second ∷ more) - 1 = omega in
+    let there : get_elem? (second ∷ more) (length more) ≡ Some last = ap (get_elem? (first ∷ second ∷ more)) (sym one) ∙ is in
+    let kept : new ≡ first ∷ take (length more) (second ∷ more) = rest ∙ ap (λ it. take it (first ∷ second ∷ more)) one in
+    ap (λ it. first ∷ it)
+        (popped (second ∷ more) (take (length more) (second ∷ more)) last (ap (get_elem? (second ∷ more)) (sym two) ∙ there)
+          (ap (λ it. take it (second ∷ more)) two))
+      ∙ ap (λ it. it ++ [ last ]) (sym kept)
+
+within : (cores : List Bool) (n : ℕ) → length cores ≡ n → (q : ℕ) → get_or cores q false ≡ true → q < n
+within cores n long q there = let less = dense-inside cores q there in omega only (less, long)
+
+pub density-flood-in_bounds-value : goal.density-flood-in_bounds-value-goal
+density-flood-in_bounds-value known =
+    let less = within known.args.cores.now known.args.x.now.height known.requires.cores known.args.seed known.requires.core in
+    let long = known.requires.labels in
+    let same = ap length known.deref_mut.ensures.before in
+    omega only (less, long, same)
+
+pub density-flood-loop-stack-init : goal.density-flood-loop-stack-init-goal
+density-flood-loop-stack-init known =
+    let x = known.args.x.now in
+    let cores = known.args.cores.now in
+    let seed = known.args.seed in
+    let labels = known.args.labels.old in
+    let close = density.near x.width x.values (numbers.number known.args.reach) in
+    let changed = sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it seed (Some known.args.number)) known.deref_mut.ensures.before in
+    let start = flood-start close (λ i. get_or cores i false) x.height seed known.args.number labels known.requires.labels
+      (within cores x.height known.requires.cores seed known.requires.core) known.requires.core known.requires.free known.requires.closed in
+    record {
+      long = ap length changed ∙ grind default_tactic;
+      walked = subst (λ it. density.Flood close (λ i. get_or cores i false) x.height seed known.args.number (density.at labels) seed x.height it known.vec!from_array-stack.result)
+        (sym changed)
+        (subst (λ it. density.Flood close (λ i. get_or cores i false) x.height seed known.args.number (density.at labels) seed x.height (set labels seed (Some known.args.number)) it)
+          (sym known.vec!from_array-stack.ensures.value) start);
+    }
+
+-- The state right after a pop.
+next-flood : (close : ℕ → ℕ → Bool) (cores : List Bool) (n seed number : ℕ) (base : ℕ → Option ℕ) (from last : ℕ)
+    (labels : List (Option ℕ)) (old new : List ℕ) → length cores ≡ n
+    → get_elem? old (length old - 1) ≡ Some last → new ≡ take (length old - 1) old
+    → density.Flood close (λ i. get_or cores i false) n seed number base from n labels old
+    → density.Flood close (λ i. get_or cores i false) n seed number base last 0 labels new
+next-flood close cores n seed number base from last labels old new long is rest before =
+    flood-pop close (λ i. get_or cores i false) n seed number base from last labels new (within cores n long)
+      (subst (λ it. density.Flood close (λ i. get_or cores i false) n seed number base from n labels it) (popped old new last is rest) before)
+
+pub density-flood-spread-requires-clause-inside : goal.density-flood-spread-requires-clause-inside-goal
+density-flood-spread-requires-clause-inside known =
+    let x = known.args.x.now in
+    let close = density.near x.width x.values (numbers.number known.args.reach) in
+    let all = next-flood close known.args.cores.now x.height known.args.seed known.args.number (density.at known.args.labels.old) known.args.seed
+      known.in-Some.field-0 known.loop-stack.labels known.loop-stack.stack known.borrow-pop.new known.requires.cores
+      (sym known.pop.ensures.last ∙ known.in-Some.is) known.pop.ensures.rest known.loop-stack.invariant.walked in
+    (all.2 known.in-Some.field-0 (inl refl)).2
+
+-- `from` only matters while its neighbours are being looked at.
+done-with : (close : ℕ → ℕ → Bool) (cores : List Bool) (n seed number : ℕ) (base : ℕ → Option ℕ) (from : ℕ)
+    (labels : List (Option ℕ)) (stack : List ℕ) → length cores ≡ n → base seed ≡ None → seed < n
+    → density.Flood close (λ i. get_or cores i false) n seed number base from n labels stack
+    → density.Flood close (λ i. get_or cores i false) n seed number base seed n labels stack
+done-with close cores n seed number base from labels stack long free inside (grown, closed, waiting, opened) =
+    ( grown, closed
+    , (λ q which. elim which [
+        | inl same ↦ (subst (λ it. density.at labels it ≡ Some number) (sym same) grown.2, subst (λ it. base it ≡ None) (sym same) free
+            , subst (λ it. it < n) (sym same) inside)
+        | inr waits ↦ waiting q (inr waits)
+        ])
+    , (λ p q c is there step. elim (opened p q c is there step) [
+        | inl done ↦ inl done
+        | inr rest ↦ elim rest [
+            | inl waits ↦ inr (inl waits)
+            | inr late ↦ absurd (let one = late.1 in let two = within cores n long q there in omega only (one, two))
+            ]
+        ]) )
+
+pub density-flood-loop-stack-preserved : goal.density-flood-loop-stack-preserved-goal
+density-flood-loop-stack-preserved known =
+    let x = known.args.x.now in
+    let cores = known.args.cores.now in
+    let close = density.near x.width x.values (numbers.number known.args.reach) in
+    let base = density.at known.args.labels.old in
+    let seed = known.args.seed in
+    let last = known.in-Some.field-0 in
+    let all = next-flood close cores x.height seed known.args.number base seed last known.loop-stack.labels known.loop-stack.stack known.borrow-pop.new
+      known.requires.cores (sym known.pop.ensures.last ∙ known.in-Some.is) known.pop.ensures.rest known.loop-stack.invariant.walked in
+    record {
+      long = known.spread.ensures.long;
+      walked = done-with close cores x.height seed known.args.number base last known.borrow-spread-in-Some.new known.borrow-spread.new
+        known.requires.cores known.requires.free (within cores x.height known.requires.cores seed known.requires.core)
+        (known.spread.ensures.walked seed base all);
+    }
+
+empty-is : (list : List ℕ) → length list ≡ 0 → list ≡ []
+empty-is [] _ = refl
+empty-is (x ∷ list) never = absurd (omega only never)
+
+pub density-flood-returns-clause-filled : goal.density-flood-returns-clause-filled-goal
+density-flood-returns-clause-filled known =
+    let x = known.args.x.now in
+    let cores = known.args.cores.now in
+    let close = density.near x.width x.values (numbers.number known.args.reach) in
+    let dense : ℕ → Bool = λ i. get_or cores i false in
+    let base = density.at known.args.labels.old in
+    let seed = known.args.seed in
+    let none = empty-is known.loop-stack.stack (known.pop.ensures.some known.in-None.is) in
+    subst (λ it. density.Filled close dense seed known.args.number base (density.at it)) (sym known.end-labels)
+      (flood-end close dense x.height seed known.args.number base seed known.loop-stack.labels (within cores x.height known.requires.cores)
+        (subst (λ it. density.Flood close dense x.height seed known.args.number base seed x.height known.loop-stack.labels it) none
+          known.loop-stack.invariant.walked))
+
+pub density-unlabelled-loop-i-preserved : goal.density-unlabelled-loop-i-preserved-goal
+density-unlabelled-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let pushed = known.push.ensures.value in
+    let next = known.i.is in
+    record {
+      inside = grind default_tactic;
+      long = grind default_tactic;
+      none = λ p. ap (λ it. get_or it p None) pushed ∙ still known.loop-i.labels before.none p;
+    }
+  where
+    still : (labels : List (Option ℕ)) → ((p : ℕ) → density.at labels p ≡ None) → (p : ℕ) → density.at (labels ++ [ None ]) p ≡ None
+    still [] all zero = refl
+    still [] all (suc p) = refl
+    still (first ∷ rest) all zero = all 0
+    still (first ∷ rest) all (suc p) = still rest (λ p. all (suc p)) p
+
+-- ---- All clusters
+
+pub density-joined-loop-i-init : goal.density-joined-loop-i-init-goal
+density-joined-loop-i-init known =
+    let x = known.args.x.now in
+    record {
+      inside = omega;
+      long = known.unlabelled-labels.ensures.long ∙ known.len.ensures.value ∙ known.requires.cores;
+      few = omega;
+      begun = begun-start (density.near x.width x.values (numbers.number known.args.reach)) (λ i. get_or known.args.cores.now i false)
+        (density.at known.unlabelled-labels.result) known.unlabelled-labels.ensures.none;
+    }
+
+pub density-joined-flood-requires-clause-core : goal.density-joined-flood-requires-clause-core-goal
+density-joined-flood-requires-clause-core known =
+    read known.args.cores.now known.loop-i.i known.element-cores.value false known.element-cores.is ∙ known.if-cores.is
+
+pub density-joined-flood-requires-clause-free : goal.density-joined-flood-requires-clause-free-goal
+density-joined-flood-requires-clause-free known =
+    read known.loop-i.labels known.loop-i.i known.element-value.value None
+      (ap (λ it. get_elem? it known.loop-i.i) (sym known.deref.ensures.value) ∙ known.element-value.is)
+      ∙ blank-is known.element-value.value (sym known.is_none.ensures.value ∙ known.if-is_none.is)
+
+pub density-joined-loop-i-preserved : goal.density-joined-loop-i-preserved-goal
+density-joined-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let x = known.args.x.now in
+    let cores = known.args.cores.now in
+    let i = known.loop-i.i in
+    let close = density.near x.width x.values (numbers.number known.args.reach) in
+    let dense : ℕ → Bool = λ i. get_or cores i false in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let rows = known.len-2.ensures.value ∙ known.requires.cores in
+    let core_ = read cores i known.element-cores.value false known.element-cores.is in
+    let Next = λ (labels : List (Option ℕ)) (clusters : ℕ). density.Begun close dense (i + 1) (density.at labels) clusters in
+    let all : (length known.after-if-cores.labels ≡ x.height) × (known.after-if-cores.clusters ≤ i + 1) × Next known.after-if-cores.labels known.after-if-cores.clusters =
+      elim known.after-if-cores.branch [
+        | inl way ↦
+            ( ap length way.labels-is ∙ way.flood.ensures.long
+            , (let few = before.few in let is = way.clusters-is ∙ way.clusters.is in omega only (few, is))
+            , subst (λ it. Next it known.after-if-cores.clusters) (sym way.labels-is)
+                (subst (Next way.borrow-flood.new) (sym (way.clusters-is ∙ way.clusters.is))
+                  (begun-next close dense i (density.at known.loop-i.labels) (density.at way.borrow-flood.new) known.loop-i.clusters
+                    (core_ ∙ way.if-cores.is) before.begun way.flood.ensures.filled)) )
+        | inr way ↦
+            let not_ : dense i ≡ true → density.at known.loop-i.labels i ≡ None → ⊥ = λ there none.
+              elim way.not-then-cores.branch [
+                | inl never ↦ false-true there (core_ ∙ never.if-cores.is)
+                | inr held ↦ held-is held.element-value.value (sym held.is_none.ensures.value ∙ held.if-is_none.is)
+                    (sym (read known.loop-i.labels i held.element-value.value None
+                      (ap (λ it. get_elem? it i) (sym held.deref.ensures.value) ∙ held.element-value.is)) ∙ none)
+                ] in
+            ( ap length way.labels-is ∙ before.long
+            , (let few = before.few in let is = way.clusters-is in omega only (few, is))
+            , subst (λ it. Next it known.after-if-cores.clusters) (sym way.labels-is)
+                (subst (Next known.loop-i.labels) (sym way.clusters-is)
+                  (begun-skip close dense i (density.at known.loop-i.labels) known.loop-i.clusters not_ before.begun)) )
+        ] in
+    record {
+      inside = omega only (test, rows, next);
+      long = all.0;
+      few = (let few = all.1 in omega only (few, next));
+      begun = subst (λ it. density.Begun close dense it (density.at known.after-if-cores.labels) known.after-if-cores.clusters) (sym next) all.2;
+    }
+
+pub density-joined-returns-clause-grouped : goal.density-joined-returns-clause-grouped-goal
+density-joined-returns-clause-grouped known =
+    let before = known.loop-i.invariant in
+    let x = known.args.x.now in
+    let cores = known.args.cores.now in
+    let close = density.near x.width x.values (numbers.number known.args.reach) in
+    let dense : ℕ → Bool = λ i. get_or cores i false in
+    let end : known.loop-i.i ≡ x.height =
+      let inside = before.inside in let test = known.loop-i-test.is in let rows = known.len-2.ensures.value ∙ known.requires.cores in
+        omega only (inside, test, rows) in
+    begun-end close dense x.height (density.at known.loop-i.labels) known.loop-i.clusters (near-sym x.width x.values (numbers.number known.args.reach))
+      (within cores x.height known.requires.cores)
+      (subst (λ it. density.Begun close dense it (density.at known.loop-i.labels) known.loop-i.clusters) end before.begun)
+
+-- ---- The other points
+
+pub density-lowest-loop-j-preserved : goal.density-lowest-loop-j-preserved-goal
+density-lowest-loop-j-preserved known =
+    let before = known.loop-j.invariant in
+    let x = known.args.x.now in
+    let cores = known.args.cores.now in
+    let i = known.args.i in
+    let j = known.loop-j.j in
+    let label = density.at known.args.labels.now in
+    let close = density.near x.width x.values (numbers.number known.args.reach) in
+    let dense : ℕ → Bool = λ i. get_or cores i false in
+    let next = known.j.is in
+    let core_ = read cores j known.element-cores.value false known.element-cores.is in
+    let all : density.Lowest close dense label i (j + 1) known.after-if-cores.best = elim known.after-if-cores.branch [
+        | inl way ↦
+            let named = known.requires.named j (core_ ∙ way.if-cores.is) in
+            let value = sym (read known.args.labels.now j way.element-labels.value None way.element-labels.is) ∙ named.1 in
+            subst (density.Lowest close dense label i (j + 1))
+              (sym (way.best-is ∙ way.lower-best.ensures.value ∙ ap (density.lower known.loop-j.best) value))
+              (lowest-take close dense label i j named.0 known.loop-j.best (core_ ∙ way.if-cores.is)
+                (sym way.near.ensures.value ∙ way.if-near.is) named.1 before.lowest)
+        | inr way ↦
+            subst (density.Lowest close dense label i (j + 1)) (sym way.best-is)
+              (lowest-skip close dense label i j known.loop-j.best (λ there step. elim way.not-then-cores.branch [
+                  | inl never ↦ false-true there (core_ ∙ never.if-cores.is)
+                  | inr far ↦ false-true step (sym far.near.ensures.value ∙ far.if-near.is)
+                  ]) before.lowest)
+        ] in
+    record {
+      inside = (let test = known.loop-j-test.is in let rows = known.len.ensures.value ∙ known.requires.cores in omega only (test, rows, next));
+      lowest = subst (λ it. density.Lowest close dense label i it known.after-if-cores.best) (sym next) all;
+    }
+
+pub density-with_borders-loop-i-preserved : goal.density-with_borders-loop-i-preserved-goal
+density-with_borders-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let x = known.args.x.now in
+    let cores = known.args.cores.now in
+    let inner = known.args.inner.now in
+    let i = known.loop-i.i in
+    let close = density.near x.width x.values (numbers.number known.args.reach) in
+    let dense : ℕ → Bool = λ i. get_or cores i false in
+    let next = known.i.is in
+    let pushed = known.push.ensures.value in
+    let core_ = read cores i known.element-cores.value false known.element-cores.is in
+    let new = known.borrow-push.new in
+    let here : (k : ℕ) → k ≡ i → density.at new k ≡ known.if-cores.value = λ k same.
+      ap (λ it. density.at it k) pushed ∙ snoc-here known.loop-i.labels known.if-cores.value None k (same ∙ sym before.long) in
+    let old : (k : ℕ) → k < i → density.at new k ≡ density.at known.loop-i.labels k = λ k less.
+      ap (λ it. density.at it k) pushed ∙ snoc-any known.loop-i.labels known.if-cores.value None k (let long = before.long in omega only (long, less)) in
+    let value : (dense i ≡ true → known.if-cores.value ≡ density.at inner i)
+        × (dense i ≡ false → density.Lowest close dense (density.at inner) i x.height known.if-cores.value) =
+      elim known.if-cores.branch [
+        | inl way ↦
+            ( (λ _. way.value-is ∙ sym (read inner i way.element-inner.value None way.element-inner.is))
+            , (λ never. absurd (false-true (core_ ∙ way.if-cores.is) never)) )
+        | inr way ↦
+            ( (λ yes. absurd (false-true yes (core_ ∙ way.if-cores.is)))
+            , (λ _. subst (density.Lowest close dense (density.at inner) i x.height) (sym way.value-is) way.lowest.ensures.value) )
+        ] in
+    record {
+      inside = (let test = known.loop-i-test.is in let rows = known.len-2.ensures.value ∙ known.requires.cores in omega only (test, rows, next));
+      long = grind default_tactic;
+      same = λ k less there. elim (same_or_not k i) [
+        | inl same ↦ here k same ∙ value.0 (ap dense (sym same) ∙ there) ∙ ap (density.at inner) (sym same)
+        | inr apart ↦ let under : k < i = omega only (less, next, apart) in old k under ∙ before.same k under there
+        ];
+      border = λ k less there. elim (same_or_not k i) [
+        | inl same ↦ subst (density.Lowest close dense (density.at inner) k x.height) (sym (here k same))
+            (subst (λ it. density.Lowest close dense (density.at inner) it x.height known.if-cores.value) (sym same) (value.1 (ap dense (sym same) ∙ there)))
+        | inr apart ↦
+            let under : k < i = omega only (less, next, apart) in
+            subst (density.Lowest close dense (density.at inner) k x.height) (sym (old k under)) (before.border k under there)
+        ];
+    }
+
+pub density-with_borders-returns-clause-same : goal.density-with_borders-returns-clause-same-goal
+density-with_borders-returns-clause-same known k there =
+    let less = within known.args.cores.now known.args.x.now.height known.requires.cores k there in
+    let test = known.loop-i-test.is in
+    let rows = known.len-2.ensures.value ∙ known.requires.cores in
+    known.loop-i.invariant.same k (omega only (less, test, rows)) there
+
+pub density-impl-Dbscan-fit-returns-clause-fits : goal.density-impl-Dbscan-fit-returns-clause-fits-goal
+density-impl-Dbscan-fit-returns-clause-fits known it is =
+    let x = known.args.x.now in
+    let config = known.args.self.now in
+    let cores = known.core_points-cores.result in
+    let inner = known.joined-inner.result.0 in
+    let labels = known.with_borders-labels.result in
+    let clusters = known.joined-inner.result.1 in
+    let product = mul binary64 (numbers.number config.radius) (numbers.number config.radius) in
+    let reach : numbers.number known.plain-reach.result ≡ product =
+      known.plain-reach.ensures.value ∙ ap₂ (mul binary64) known.float.ensures.value known.float-2.ensures.value in
+    let close = density.near x.width x.values (numbers.number known.plain-reach.result) in
+    let dense : ℕ → Bool = λ i. get_or cores i false in
+    let same : (j : ℕ) → dense j ≡ true → density.at labels j ≡ density.at inner j = λ j there.
+      known.with_borders-labels.ensures.same j (ap (λ it. get_or it j false) known.deref-2.ensures.value ∙ there)
+        ∙ ap (λ it. density.at it j) known.deref-3.ensures.value in
+    let grouped : density.Grouped close dense x.height (density.at inner) clusters =
+      subst (λ (it : List Bool). density.Grouped close (λ i. get_or it i false) x.height (density.at inner) clusters) known.deref.ensures.value
+        known.joined-inner.ensures.grouped in
+    let border : (i : ℕ) → i < x.height → dense i ≡ false → density.Lowest close dense (density.at inner) i x.height (density.at labels i) = λ i less never.
+      subst (λ (it : List (Option ℕ)). density.Lowest close dense (density.at it) i x.height (density.at labels i)) known.deref-3.ensures.value
+        (subst (λ (it : List Bool). density.Lowest close (λ i. get_or it i false) (density.at known.deref-3.result.now) i x.height (density.at labels i))
+          known.deref-2.ensures.value
+          (known.with_borders-labels.ensures.border i less (ap (λ it. get_or it i false) known.deref-2.ensures.value ∙ never))) in
+    let all : density.Fits config x labels cores clusters =
+      subst (λ reach.
+          (length labels ≡ x.height) × (length cores ≡ x.height)
+            × ((i : ℕ) → dense i ≡ density.core x.width x.values reach config.min_points x.height i)
+            × density.Grouped (density.near x.width x.values reach) dense x.height (density.at labels) clusters
+            × ((i : ℕ) → i < x.height → dense i ≡ false
+                → density.Lowest (density.near x.width x.values reach) dense (density.at labels) i x.height (density.at labels i)))
+        reach
+        ( known.with_borders-labels.ensures.long, known.core_points-cores.ensures.long, known.core_points-cores.ensures.exact
+        , grouped-same close dense x.height (density.at inner) (density.at labels) clusters same grouped
+        , λ i less never. lowest-same close dense (density.at inner) (density.at labels) i x.height (density.at labels i) same (border i less never) ) in
+    grind only (is, all)

@@ -855,6 +855,31 @@ with `model.batches()`.
 What each update does to every center and count is proved. How the rows are
 split matters here, since the centers move between batches.
 
+#### Clusters of any shape
+
+On `main`, `Dbscan` finds clusters without a count to aim for, and leaves
+outliers without a label.
+
+```rust
+let model = Dbscan::new(0.4, 5).fit(&x)?;
+```
+
+- A core point has at least five points within `0.4`, itself included. Core
+  points within `0.4` of each other are in one cluster, and so on along any
+  chain.
+- Another point within `0.4` of a core point joins its cluster. If there are
+  several, it joins the one with the lowest number.
+- `labels()` gives each row's cluster, or `None`. `cores()` marks the core
+  points and `clusters()` counts the clusters. They are numbered in the order
+  of their first core points.
+
+These rules leave one answer for each row, and the proof covers all of them.
+The answers match `sklearn.cluster.DBSCAN` in
+[forty cases](tests/density.rt), with `None` for its `-1`. The library compares
+squared distances with the squared radius, which must be at least `2.3e-308` and
+finite. A fit takes quadratic time and little memory. It doesn't label new
+rows.
+
 ## Selection
 
 Wrap an estimator with [`Pipeline::new(estimator)`](pipelines/src/lib.rt).

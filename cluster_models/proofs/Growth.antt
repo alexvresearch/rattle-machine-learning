@@ -1,0 +1,442 @@
+-- How a cluster grows from one core point, and what the finished clusters are.
+mod Growth where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.cluster_models.crate.proofs.Lists use snoc
+from Rattle.cluster_models.specs.Density use at, Begun, Chain, Closed, core, crowd, Fits, Flood, Filled, Grouped, Grown, Linked, lower, Lowest, near
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from Rattle.counting.specs use Among
+from Rattle.numeric.specs use row_of
+use Rattle.numeric.specs as numbers
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Compare use le
+from RattleIeee.Float use Float
+from native.Bool use leb, ltb
+from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length, set
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+clash : {o : Option ℕ} {c : ℕ} → o ≡ Some c → o ≡ None → ⊥
+clash one two = absurd (grind only (one, two))
+
+same-some : {o : Option ℕ} {c d : ℕ} → o ≡ Some c → o ≡ Some d → c ≡ d
+same-some one two = grind only (one, two)
+
+must-be-none : (o : Option ℕ) → ((c : ℕ) → o ≡ Some c → ⊥) → o ≡ None
+must-be-none None _ = refl
+must-be-none (Some c) never = absurd (never c refl)
+
+pub near-sym : (width : ℕ) (table : List Float) (reach : Float) (i j : ℕ) → near width table reach i j ≡ near width table reach j i
+near-sym width table reach i j =
+    let cases : (i < j) ⊎ ((j < i) ⊎ (i ≡ j)) = omega in
+    let D = λ (a b : ℕ). le (numbers.squared (row_of width table a) (row_of width table b)) reach in
+    elim cases [
+      | inl less ↦
+          let one : ltb i j ≡ true = grind only less in
+          let two : ltb j i ≡ false = grind only less in
+          ap (λ it. D (cond it i j) (cond it j i)) one ∙ sym (ap (λ it. D (cond it j i) (cond it i j)) two)
+      | inr rest ↦ elim rest [
+          | inl more ↦
+              let one : ltb i j ≡ false = grind only more in
+              let two : ltb j i ≡ true = grind only more in
+              ap (λ it. D (cond it i j) (cond it j i)) one ∙ sym (ap (λ it. D (cond it j i) (cond it i j)) two)
+          | inr same ↦ ap₂ (near width table reach) same (sym same)
+          ]
+      ]
+
+pub crowd-grows : (close : ℕ → ℕ → Bool) (i m n : ℕ) → m ≤ n → crowd close i m ≤ crowd close i n
+crowd-grows close i m zero less = let is : m ≡ 0 = omega only less in subst (λ it. crowd close i it ≤ 0) (sym is) omega
+crowd-grows close i m (suc n) less =
+    let cases : (m ≤ n) ⊎ (m ≡ suc n) = omega only less in
+    elim cases [
+      | inl under ↦ let before = crowd-grows close i m n under in omega only before
+      | inr same ↦ subst (λ it. crowd close i it ≤ crowd close i (suc n)) (sym same) omega
+      ]
+
+pub dense-inside : (cores : List Bool) (q : ℕ) → get_or cores q false ≡ true → q < length cores
+dense-inside [] q is = absurd (grind only is)
+dense-inside (first ∷ rest) zero is = omega
+dense-inside (first ∷ rest) (suc q) is = let before = dense-inside rest q is in omega only before
+
+pub outside : (cores : List Bool) (q : ℕ) → length cores ≤ q → get_or cores q false ≡ false
+outside [] q _ = refl
+outside (first ∷ rest) zero less = absurd (omega only less)
+outside (first ∷ rest) (suc q) less = outside rest q (omega only less)
+
+-- ---- Chains
+
+prepend : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (i m : ℕ) → dense i ≡ true → dense m ≡ true → close i m ≡ true
+    → (steps j : ℕ) → Chain close dense steps m j → Linked close dense i j
+prepend close dense i m one two step zero j same =
+    (1, (i, refl, one, subst (λ it. dense it ≡ true) same two, subst (λ it. close i it ≡ true) same step))
+prepend close dense i m one two step (suc steps) j (k, before, last, here, linked) =
+    let first = prepend close dense i m one two step steps k before in
+    (suc first.0, (k, first.1, last, here, linked))
+
+join-chains : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (i m : ℕ) → Linked close dense i m
+    → (steps j : ℕ) → Chain close dense steps m j → Linked close dense i j
+join-chains close dense i m before zero j same = subst (Linked close dense i) same before
+join-chains close dense i m before (suc steps) j (k, more, last, here, linked) =
+    let first = join-chains close dense i m before steps k more in
+    (suc first.0, (k, first.1, last, here, linked))
+
+turn : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) → ((i j : ℕ) → close i j ≡ close j i)
+    → (i steps j : ℕ) → Chain close dense steps i j → Linked close dense j i
+turn close dense sides i zero j same = (0, sym same)
+turn close dense sides i (suc steps) j (k, before, last, here, linked) =
+    let rest = turn close dense sides i steps k before in
+    prepend close dense j k here last (sides j k ∙ linked) rest.0 i rest.1
+
+carried : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (label : ℕ → Option ℕ) → Closed close dense label
+    → (i c : ℕ) → label i ≡ Some c → (steps j : ℕ) → Chain close dense steps i j → label j ≡ Some c
+carried close dense label closed i c is zero j same = subst (λ it. label it ≡ Some c) same is
+carried close dense label closed i c is (suc steps) j (k, before, last, here, linked) =
+    closed k j c (carried close dense label closed i c is steps k before) here linked
+
+-- ---- The stack
+
+among-more : (stack : List ℕ) (last q i : ℕ) → get_elem? stack i ≡ Some q → get_elem? (stack ++ [ last ]) i ≡ Some q
+among-more [] last q i is = absurd (grind only is)
+among-more (first ∷ rest) last q zero is = is
+among-more (first ∷ rest) last q (suc i) is = among-more rest last q i is
+
+among-last : (stack : List ℕ) (last : ℕ) → Among last (stack ++ [ last ])
+among-last [] last = (0, refl)
+among-last (first ∷ rest) last = let before = among-last rest last in (suc before.0, before.1)
+
+among-either : (stack : List ℕ) (last q : ℕ) → Among q (stack ++ [ last ]) → Among q stack ⊎ (q ≡ last)
+among-either stack last q (i, is) = elim (snoc stack last i q is) [
+    | inl old ↦ inl (i, old)
+    | inr new ↦ inr (sym new.1)
+    ]
+
+write : (labels : List (Option ℕ)) (j : ℕ) (value : Option ℕ) → j < length labels
+    → (at (set labels j value) j ≡ value) × ((q : ℕ) → (q ≡ j) ⊎ (at (set labels j value) q ≡ at labels q))
+write labels j value inside =
+    ( get_or-set_same labels j value None inside
+    , λ q. elim (same_or_not q j) [
+        | inl same ↦ inl same
+        | inr apart ↦ inr (get_or-set-ne labels j q value None (λ same. apart (sym same)))
+        ] )
+
+pub flood-start : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (n seed number : ℕ) (labels : List (Option ℕ))
+    → length labels ≡ n → seed < n → dense seed ≡ true → at labels seed ≡ None → Closed close dense (at labels)
+    → Flood close dense n seed number (at labels) seed n (set labels seed (Some number)) [ seed ]
+flood-start close dense n seed number labels long inside core_ free closed =
+    let new = set labels seed (Some number) in
+    let wrote = write labels seed (Some number) (omega only (long, inside)) in
+    ( ( (λ p c is. elim (wrote.1 p) [
+          | inl same ↦ absurd (clash (subst (λ it. at labels it ≡ Some c) same is) free)
+          | inr still ↦ still ∙ is
+          ])
+      , (λ p c is. elim (wrote.1 p) [
+          | inl same ↦ inr (same-some (subst (λ it. at new it ≡ Some c) same is) wrote.0
+              , subst (λ it. at labels it ≡ None) (sym same) free, subst (λ it. dense it ≡ true) (sym same) core_, (0, sym same))
+          | inr still ↦ inl (sym still ∙ is)
+          ])
+      , wrote.0 )
+    , closed
+    , (λ q which.
+        let same : q ≡ seed = elim which [
+            | inl it ↦ it
+            | inr it ↦ elim (among-either [] seed q it) [ | inl none ↦ absurd (let no = none.1 in grind only no) | inr it ↦ it ]
+            ] in
+        ( subst (λ it. at new it ≡ Some number) (sym same) wrote.0, subst (λ it. at labels it ≡ None) (sym same) free
+        , subst (λ it. it < n) (sym same) inside ))
+    , (λ p q c is there step. elim (wrote.1 p) [
+        | inl same ↦ inr (inl (subst (λ it. Among it [ seed ]) (sym same) (0, refl)))
+        | inr still ↦
+            let old = closed p q c (sym still ∙ is) there step in
+            elim (wrote.1 q) [
+              | inl same ↦ absurd (clash (subst (λ it. at labels it ≡ Some c) same old) free)
+              | inr kept ↦ inl (kept ∙ old)
+              ]
+        ]) )
+
+pub flood-pop : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (n seed number : ℕ) (base : ℕ → Option ℕ) (from next : ℕ)
+    (labels : List (Option ℕ)) (stack : List ℕ) → ((q : ℕ) → dense q ≡ true → q < n)
+    → Flood close dense n seed number base from n labels (stack ++ [ next ])
+    → Flood close dense n seed number base next 0 labels stack
+flood-pop close dense n seed number base from next labels stack within (grown, closed, waiting, opened) =
+    ( grown, closed
+    , (λ q which. elim which [
+        | inl same ↦ waiting q (inr (subst (λ it. Among it (stack ++ [ next ])) (sym same) (among-last stack next)))
+        | inr old ↦ waiting q (inr (old.0, among-more stack next q old.0 old.1))
+        ])
+    , (λ p q c is there step. elim (opened p q c is there step) [
+        | inl done ↦ inl done
+        | inr rest ↦ elim rest [
+            | inl waits ↦ elim (among-either stack next p waits) [
+                | inl old ↦ inr (inl old)
+                | inr same ↦ inr (inr (same, omega))
+                ]
+            | inr late ↦ absurd (let one = late.1 in let two = within q there in omega only (one, two))
+            ]
+        ]) )
+
+pub flood-end : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (n seed number : ℕ) (base : ℕ → Option ℕ) (from : ℕ)
+    (labels : List (Option ℕ)) → ((q : ℕ) → dense q ≡ true → q < n)
+    → Flood close dense n seed number base from n labels [] → Filled close dense seed number base (at labels)
+flood-end close dense n seed number base from labels within (grown, closed, waiting, opened) =
+    ( grown
+    , λ p q c is there step. elim (opened p q c is there step) [
+        | inl done ↦ done
+        | inr rest ↦ elim rest [
+            | inl waits ↦ absurd (let no = waits.1 in grind only no)
+            | inr late ↦ absurd (let one = late.1 in let two = within q there in omega only (one, two))
+            ]
+        ] )
+
+-- A point on the stack was free before, and is a core point linked to the seed.
+from-is : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (n seed number : ℕ) (base : ℕ → Option ℕ) (from upto : ℕ)
+    (labels : List (Option ℕ)) (stack : List ℕ) → Flood close dense n seed number base from upto labels stack
+    → (dense from ≡ true) × Linked close dense seed from
+from-is close dense n seed number base from upto labels stack (grown, closed, waiting, opened) =
+    let here = waiting from (inl refl) in
+    elim (grown.1 from number here.0) [
+      | inl old ↦ absurd (clash old here.1)
+      | inr new ↦ (new.2, new.3)
+      ]
+
+pub flood-take : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (n seed number : ℕ) (base : ℕ → Option ℕ) (from j : ℕ)
+    (labels : List (Option ℕ)) (stack : List ℕ) → length labels ≡ n → j < n
+    → dense j ≡ true → at labels j ≡ None → close from j ≡ true
+    → Flood close dense n seed number base from j labels stack
+    → Flood close dense n seed number base from (j + 1) (set labels j (Some number)) (stack ++ [ j ])
+flood-take close dense n seed number base from j labels stack long inside core_ free step all =
+    let grown = all.0 in
+    let closed = all.1 in
+    let waiting = all.2 in
+    let opened = all.3 in
+    let new = set labels j (Some number) in
+    let wrote = write labels j (Some number) (omega only (long, inside)) in
+    let source = from-is close dense n seed number base from j labels stack all in
+    let unset : base j ≡ None = must-be-none (base j) (λ c is. clash (grown.0 j c is) free) in
+    let link : Linked close dense seed j = (suc source.1.0, (from, source.1.1, source.0, core_, step)) in
+    let keeps : (p c : ℕ) → at labels p ≡ Some c → at new p ≡ Some c = λ p c is. elim (wrote.1 p) [
+        | inl same ↦ absurd (clash (subst (λ it. at labels it ≡ Some c) same is) free)
+        | inr still ↦ still ∙ is
+        ] in
+    let here : (q : ℕ) → q ≡ j → (at new q ≡ Some number) × (base q ≡ None) × (q < n) = λ q same.
+      ( subst (λ it. at new it ≡ Some number) (sym same) wrote.0, subst (λ it. base it ≡ None) (sym same) unset
+      , subst (λ it. it < n) (sym same) inside ) in
+    let there_ : (q : ℕ) → (q ≡ from) ⊎ Among q stack → (at new q ≡ Some number) × (base q ≡ None) × (q < n) = λ q which.
+      let old = waiting q which in (keeps q number old.0, old.1, old.2) in
+    ( ( (λ p c is. keeps p c (grown.0 p c is))
+      , (λ p c is. elim (wrote.1 p) [
+          | inl same ↦ inr (same-some (subst (λ it. at new it ≡ Some c) same is) wrote.0
+              , subst (λ it. base it ≡ None) (sym same) unset, subst (λ it. dense it ≡ true) (sym same) core_
+              , subst (Linked close dense seed) (sym same) link)
+          | inr still ↦ grown.1 p c (sym still ∙ is)
+          ])
+      , keeps seed number grown.2 )
+    , closed
+    , (λ q which. elim which [
+        | inl same ↦ there_ q (inl same)
+        | inr waits ↦ elim (among-either stack j q waits) [
+            | inl old ↦ there_ q (inr old)
+            | inr same ↦ here q same
+            ]
+        ])
+    , (λ p q c is there near_. elim (wrote.1 p) [
+        | inl same ↦ inr (inl (subst (λ it. Among it (stack ++ [ j ])) (sym same) (among-last stack j)))
+        | inr still ↦
+            let was = sym still ∙ is in
+            elim (opened p q c was there near_) [
+              | inl done ↦ inl (keeps q c done)
+              | inr rest ↦ elim rest [
+                  | inl waits ↦ inr (inl (waits.0, among-more stack j p waits.0 waits.1))
+                  | inr late ↦ elim (same_or_not q j) [
+                      | inl same ↦
+                          let mine = subst (λ it. at labels it ≡ Some number) (sym late.0) (waiting from (inl refl)).0 in
+                          inl (subst (λ it. at new it ≡ Some c) (sym same) (wrote.0 ∙ ap (λ it. Some it) (same-some mine was)))
+                      | inr apart ↦ inr (inr (late.0, let less = late.1 in omega only (less, apart)))
+                      ]
+                  ]
+              ]
+        ]) )
+
+pub flood-skip : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (n seed number : ℕ) (base : ℕ → Option ℕ) (from j : ℕ)
+    (labels : List (Option ℕ)) (stack : List ℕ) → ((a b : ℕ) → close a b ≡ close b a)
+    → (dense j ≡ true → close from j ≡ true → at labels j ≡ None → ⊥)
+    → Flood close dense n seed number base from j labels stack
+    → Flood close dense n seed number base from (j + 1) labels stack
+flood-skip close dense n seed number base from j labels stack sides taken all =
+    let grown = all.0 in
+    let closed = all.1 in
+    let waiting = all.2 in
+    let opened = all.3 in
+    let source = from-is close dense n seed number base from j labels stack all in
+    let here = waiting from (inl refl) in
+    let numbered : dense j ≡ true → close from j ≡ true → (o : Option ℕ) → at labels j ≡ o → at labels j ≡ Some number =
+      λ there step o. elim o as (λ o. at labels j ≡ o → at labels j ≡ Some number) [
+        | None ↦ λ is. absurd (taken there step is)
+        | Some d ↦ λ is. elim (grown.1 j d is) [
+            | inl old ↦ absurd (clash (closed j from d old source.0 (sides j from ∙ step)) here.1)
+            | inr new ↦ is ∙ ap (λ it. Some it) new.0
+            ]
+        ] in
+    ( grown, closed, waiting
+    , λ p q c is there step. elim (opened p q c is there step) [
+        | inl done ↦ inl done
+        | inr rest ↦ elim rest [
+            | inl waits ↦ inr (inl waits)
+            | inr late ↦ elim (same_or_not q j) [
+                | inl same ↦
+                    let mine = subst (λ it. at labels it ≡ Some number) (sym late.0) here.0 in
+                    let found = numbered (subst (λ it. dense it ≡ true) same there) (ap₂ close (sym late.0) (sym same) ∙ step) (at labels j) refl in
+                    inl (subst (λ it. at labels it ≡ Some c) (sym same) (found ∙ ap (λ it. Some it) (same-some mine is)))
+                | inr apart ↦ inr (inr (late.0, let less = late.1 in omega only (less, apart)))
+                ]
+            ]
+        ] )
+
+-- ---- One cluster after another
+
+pub begun-start : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (label : ℕ → Option ℕ) → ((p : ℕ) → label p ≡ None)
+    → Begun close dense 0 label 0
+begun-start close dense label none =
+    ( (λ p q c is _ _. absurd (clash is (none p)))
+    , (λ p c is. absurd (clash is (none p)))
+    , (λ c less. absurd (omega only less))
+    , (λ p less _. absurd (omega only less))
+    , (λ j a b is _. absurd (clash is (none j))) )
+
+pub begun-skip : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (i : ℕ) (label : ℕ → Option ℕ) (clusters : ℕ)
+    → (dense i ≡ true → label i ≡ None → ⊥) → Begun close dense i label clusters → Begun close dense (i + 1) label clusters
+begun-skip close dense i label clusters taken (closed, tagged, seeds, done, ordered) =
+    let some_ : (o : Option ℕ) → label i ≡ o → dense i ≡ true → (c : ℕ) × (label i ≡ Some c) = λ o. elim o as (λ o. label i ≡ o → dense i ≡ true → (c : ℕ) × (label i ≡ Some c)) [
+        | None ↦ λ is there. absurd (taken there is)
+        | Some c ↦ λ is _. (c, is)
+        ] in
+    ( closed, tagged
+    , (λ c less. let old = seeds c less in (old.0, (let one = old.1 in omega only one), old.2, old.3, old.4))
+    , (λ p less there. elim (same_or_not p i) [
+        | inl same ↦ let it = some_ (label i) refl (subst (λ it. dense it ≡ true) same there) in
+            (it.0, subst (λ at_. label at_ ≡ Some it.0) (sym same) it.1)
+        | inr apart ↦ done p (omega only (less, apart)) there
+        ])
+    , ordered )
+
+pub begun-next : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (i : ℕ) (label next : ℕ → Option ℕ) (clusters : ℕ)
+    → dense i ≡ true → Begun close dense i label clusters → Filled close dense i clusters label next
+    → Begun close dense (i + 1) next (clusters + 1)
+begun-next close dense i label next clusters core_ (closed, tagged, seeds, done, ordered) ((kept, fresh, here), shut) =
+    ( shut
+    , (λ p c is. elim (fresh p c is) [
+        | inl old ↦ let was = tagged p c old in (was.0, let less = was.1 in omega only less)
+        | inr new ↦ (new.2, let same = new.0 in omega only same)
+        ])
+    , (λ c less. elim (same_or_not c clusters) [
+        | inl same ↦ (i, omega, core_, here ∙ ap (λ it. Some it) (sym same)
+            , λ p is. elim (fresh p c is) [
+                | inl old ↦ absurd (let under = (tagged p c old).1 in omega only (under, same))
+                | inr new ↦ new.3
+                ])
+        | inr apart ↦
+            let old = seeds c (omega only (less, apart)) in
+            (old.0, (let one = old.1 in omega only one), old.2, kept old.0 c old.3
+              , λ p is. elim (fresh p c is) [
+                  | inl was ↦ old.4 p was
+                  | inr new ↦ absurd (apart new.0)
+                  ])
+        ])
+    , (λ p less there. elim (same_or_not p i) [
+        | inl same ↦ (clusters, subst (λ it. next it ≡ Some clusters) (sym same) here)
+        | inr apart ↦ let old = done p (omega only (less, apart)) there in (old.0, kept p old.0 old.1)
+        ])
+    , (λ j a b is less. elim (fresh j b is) [
+        | inl old ↦ let was = ordered j a b old less in (was.0, was.1, was.2, kept was.0 a was.3)
+        | inr new ↦
+            let was = seeds a (let same = new.0 in omega only (less, same)) in
+            let cases : (j < i) ⊎ (i ≤ j) = omega in
+            elim cases [
+              | inl early ↦ absurd (clash (done j early new.2).1 new.1)
+              | inr late ↦ (was.0, (let one = was.1 in omega only (one, late)), was.2, kept was.0 a was.3)
+              ]
+        ]) )
+
+pub begun-end : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (n : ℕ) (label : ℕ → Option ℕ) (clusters : ℕ)
+    → ((a b : ℕ) → close a b ≡ close b a) → ((q : ℕ) → dense q ≡ true → q < n)
+    → Begun close dense n label clusters → Grouped close dense n label clusters
+begun-end close dense n label clusters sides within (closed, tagged, seeds, done, ordered) =
+    ( (λ i there. let it = done i (within i there) there in (it.0, it.1, (tagged i it.0 it.1).1))
+    , (λ i j one two.
+        let a = done i (within i one) one in
+        let seed = seeds a.0 (tagged i a.0 a.1).1 in
+        ( (λ same.
+            let left = seed.4 i a.1 in
+            let right = seed.4 j (sym same ∙ a.1) in
+            let back = turn close dense sides seed.0 left.0 i left.1 in
+            join-chains close dense i seed.0 back right.0 j right.1)
+        , (λ link. a.1 ∙ sym (carried close dense label closed i a.0 a.1 link.0 j link.1)) ))
+    , (λ c less. let seed = seeds c less in (seed.0, seed.2, seed.3))
+    , (λ j a b _ is less. ordered j a b is less) )
+
+-- ---- The points around the clusters
+
+pub lowest-start : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (label : ℕ → Option ℕ) (i : ℕ) → Lowest close dense label i 0 None
+lowest-start close dense label i = λ j less _. absurd (omega only less)
+
+pub lowest-skip : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (label : ℕ → Option ℕ) (i j : ℕ) (best : Option ℕ)
+    → (dense j ≡ true → close i j ≡ true → ⊥) → Lowest close dense label i j best → Lowest close dense label i (j + 1) best
+lowest-skip close dense label i j None far before = λ k less there. elim (same_or_not k j) [
+    | inl same ↦
+        let no : (b : Bool) → close i j ≡ b → b ≡ false = λ b. elim b as (λ b. close i j ≡ b → b ≡ false) [
+            | true ↦ λ is. absurd (far (subst (λ it. dense it ≡ true) same there) is)
+            | false ↦ λ _. refl
+            ] in
+        ap (close i) same ∙ no (close i j) refl
+    | inr apart ↦ before k (omega only (less, apart)) there
+    ]
+lowest-skip close dense label i j (Some c) far (some_, least) =
+    ( (some_.0, (let one = some_.1 in omega only one), some_.2, some_.3, some_.4)
+    , λ k d less there step is. elim (same_or_not k j) [
+        | inl same ↦ absurd (far (subst (λ it. dense it ≡ true) same there) (ap (close i) (sym same) ∙ step))
+        | inr apart ↦ least k d (omega only (less, apart)) there step is
+        ] )
+
+pub lowest-take : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (label : ℕ → Option ℕ) (i j c : ℕ) (best : Option ℕ)
+    → dense j ≡ true → close i j ≡ true → label j ≡ Some c
+    → Lowest close dense label i j best → Lowest close dense label i (j + 1) (lower best (Some c))
+lowest-take close dense label i j c None there step is before =
+    ( (j, omega, there, step, is)
+    , λ k d less other near_ was. elim (same_or_not k j) [
+        | inl same ↦ let it = same-some (subst (λ at_. label at_ ≡ Some d) same was) is in omega only it
+        | inr apart ↦ absurd (let no = before k (omega only (less, apart)) other in grind only (no, near_))
+        ] )
+lowest-take close dense label i j c (Some b) there step is (some_, least) =
+    let cases : ((ltb c b ≡ true) × (c < b)) ⊎ ((ltb c b ≡ false) × (b ≤ c)) =
+      (let split : (c < b) ⊎ (b ≤ c) = omega in elim split [ | inl less ↦ inl (grind only less, less) | inr more ↦ inr (grind only more, more) ]) in
+    elim cases [
+      | inl under ↦ subst (λ it. Lowest close dense label i (j + 1) (Some (cond it c b))) (sym under.0)
+          ( (j, omega, there, step, is)
+          , λ k d less other near_ was. elim (same_or_not k j) [
+              | inl same ↦ let it = same-some (subst (λ at_. label at_ ≡ Some d) same was) is in omega only it
+              | inr apart ↦
+                  let old = least k d (omega only (less, apart)) other near_ was in let small = under.1 in omega only (old, small)
+              ] )
+      | inr over ↦ subst (λ it. Lowest close dense label i (j + 1) (Some (cond it c b))) (sym over.0)
+          ( (some_.0, (let one = some_.1 in omega only one), some_.2, some_.3, some_.4)
+          , λ k d less other near_ was. elim (same_or_not k j) [
+              | inl same ↦
+                  let it = same-some (subst (λ at_. label at_ ≡ Some d) same was) is in let large = over.1 in omega only (it, large)
+              | inr apart ↦ least k d (omega only (less, apart)) other near_ was
+              ] )
+      ]
+
+pub lowest-same : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (label other : ℕ → Option ℕ) (i upto : ℕ) (best : Option ℕ)
+    → ((j : ℕ) → dense j ≡ true → other j ≡ label j) → Lowest close dense label i upto best → Lowest close dense other i upto best
+lowest-same close dense label other i upto None same before = before
+lowest-same close dense label other i upto (Some c) same ((j, less, there, step, is), least) =
+    ((j, less, there, step, same j there ∙ is), λ k d under here near_ was. least k d under here near_ (sym (same k here) ∙ was))
+
+pub grouped-same : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (n : ℕ) (label other : ℕ → Option ℕ) (clusters : ℕ)
+    → ((j : ℕ) → dense j ≡ true → other j ≡ label j) → Grouped close dense n label clusters → Grouped close dense n other clusters
+grouped-same close dense n label other clusters same (named, linked, used, ordered) =
+    ( (λ i there. let it = named i there in (it.0, same i there ∙ it.1, it.2))
+    , (λ i j one two. let it = linked i j one two in
+        ((λ is. it.0 (sym (same i one) ∙ is ∙ same j two)), (λ link. same i one ∙ it.1 link ∙ sym (same j two))))
+    , (λ c less. let it = used c less in (it.0, it.1, same it.0 it.1 ∙ it.2))
+    , (λ j a b there is less. let it = ordered j a b there (sym (same j there) ∙ is) less in (it.0, it.1, it.2, same it.0 it.2 ∙ it.3)) )

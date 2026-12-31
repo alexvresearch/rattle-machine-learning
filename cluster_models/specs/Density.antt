@@ -1,0 +1,129 @@
+-- Clusters of core points that near points link, and what every label means.
+mod Density where
+from Prim.Native.Nat use suc, zero, ℕ, max, min, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.cluster_models.types use density-Dbscan as Dbscan
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.numeric.specs use number, row_of
+use Rattle.numeric.specs as numbers
+from Rattle.tables.specs use finite_fault
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use Empty, InvalidParameter
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Arithmetic use mul
+from RattleIeee.Compare use le, lt
+from RattleIeee.Float use Float, binary64, fin
+from RattleIntegers.Integer use negsuc
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List
+from std.Logic use ◌⊎◌, ◌↔◌
+from std.Path use ◌≡◌
+from Rattle.counting.specs use Among
+
+-- Whether the squared distance of two rows is at most `reach`. The earlier row comes first.
+abbrev pub near : (width : ℕ) (table : List Float) (reach : Float) → ℕ → ℕ → Bool
+near width table reach i j =
+    le (numbers.squared (row_of width table (cond (ltb i j) i j)) (row_of width table (cond (ltb i j) j i))) reach
+
+-- How many of the first rows are near this one. A row is near itself.
+abbrev pub crowd : (ℕ → ℕ → Bool) → ℕ → ℕ → ℕ
+crowd close i zero = 0
+crowd close i (suc j) = crowd close i j + cond (close i j) 1 0
+
+abbrev pub core : (width : ℕ) (table : List Float) (reach : Float) (least n : ℕ) → ℕ → Bool
+core width table reach least n i = ltb i n && leb least (crowd (near width table reach) i n)
+
+-- Steps between core points that are near each other.
+abbrev pub Chain : (ℕ → ℕ → Bool) → (ℕ → Bool) → ℕ → ℕ → ℕ → Type 0
+Chain close dense zero i j = i ≡ j
+Chain close dense (suc steps) i j =
+    (m : ℕ) × Chain close dense steps i m × (dense m ≡ true) × (dense j ≡ true) × (close m j ≡ true)
+
+abbrev pub Linked : (ℕ → ℕ → Bool) → (ℕ → Bool) → ℕ → ℕ → Type 0
+Linked close dense i j = (steps : ℕ) × Chain close dense steps i j
+
+abbrev pub at : List (Option ℕ) → ℕ → Option ℕ
+at labels i = get_or labels i None
+
+-- Two core points share a cluster exactly when a chain links them. The clusters
+-- are 0 up to `clusters`, in the order of their first core points.
+abbrev pub Grouped : (ℕ → ℕ → Bool) → (ℕ → Bool) → ℕ → (ℕ → Option ℕ) → ℕ → Type 0
+Grouped close dense n label clusters =
+    ((i : ℕ) → dense i ≡ true → (c : ℕ) × (label i ≡ Some c) × (c < clusters))
+      × ((i j : ℕ) → dense i ≡ true → dense j ≡ true → (label i ≡ label j) ↔ Linked close dense i j)
+      × ((c : ℕ) → c < clusters → (i : ℕ) × (dense i ≡ true) × (label i ≡ Some c))
+      × ((j a b : ℕ) → dense j ≡ true → label j ≡ Some b → a < b → (i : ℕ) × (i < j) × (dense i ≡ true) × (label i ≡ Some a))
+
+-- The lowest cluster among the core points near a row, looking at the first `upto`.
+abbrev pub Lowest : (ℕ → ℕ → Bool) → (ℕ → Bool) → (ℕ → Option ℕ) → ℕ → ℕ → Option ℕ → Type 0
+Lowest close dense label i upto None = (j : ℕ) → j < upto → dense j ≡ true → close i j ≡ false
+Lowest close dense label i upto (Some c) =
+    ((j : ℕ) × (j < upto) × (dense j ≡ true) × (close i j ≡ true) × (label j ≡ Some c))
+      × ((j d : ℕ) → j < upto → dense j ≡ true → close i j ≡ true → label j ≡ Some d → c ≤ d)
+
+abbrev pub lower : Option ℕ → Option ℕ → Option ℕ
+lower (Some x) (Some y) = Some (cond (ltb y x) y x)
+lower None other = other
+lower (Some x) None = Some x
+
+-- Everything that a fit gives. Together this leaves one answer for each row.
+abbrev pub Fits : Dbscan → Matrix → List (Option ℕ) → List Bool → ℕ → Type 0
+Fits config x labels cores clusters =
+    let reach = mul binary64 (number config.radius) (number config.radius) in
+    let close = near x.width x.values reach in
+    let dense = λ (i : ℕ). get_or cores i false in
+      (length labels ≡ x.height) × (length cores ≡ x.height)
+        × ((i : ℕ) → dense i ≡ core x.width x.values reach config.min_points x.height i)
+        × Grouped close dense x.height (at labels) clusters
+        × ((i : ℕ) → i < x.height → dense i ≡ false → Lowest close dense (at labels) i x.height (at labels i))
+
+-- The least number with full precision.
+abbrev pub tiny : Float
+tiny = fin false 1 (negsuc 1021)
+
+abbrev pub fault : Dbscan → Matrix → Option Error
+fault config x =
+    let radius = number config.radius in
+    let reach = mul binary64 radius radius in
+      cond (eqb x.height 0) (Some Empty)
+        (cond (eqb config.min_points 0 || not (lt numbers.zero radius) || not (le tiny reach) || not (is_finite reach))
+          (Some InvalidParameter) (finite_fault x.values))
+
+-- ---- One cluster's growth
+
+-- No labelled core point is near a core point with another label, or none.
+abbrev pub Closed : (ℕ → ℕ → Bool) → (ℕ → Bool) → (ℕ → Option ℕ) → Type 0
+Closed close dense label =
+    (p q c : ℕ) → label p ≡ Some c → dense q ≡ true → close p q ≡ true → label q ≡ Some c
+
+-- Old labels stay, and only core points linked to the seed get the new number.
+abbrev pub Grown : (ℕ → ℕ → Bool) → (ℕ → Bool) → ℕ → ℕ → (ℕ → Option ℕ) → (ℕ → Option ℕ) → Type 0
+Grown close dense seed number base label =
+    ((p c : ℕ) → base p ≡ Some c → label p ≡ Some c)
+      × ((p c : ℕ) → label p ≡ Some c
+          → (base p ≡ Some c) ⊎ ((c ≡ number) × (base p ≡ None) × (dense p ≡ true) × Linked close dense seed p))
+      × (label seed ≡ Some number)
+
+abbrev pub Filled : (ℕ → ℕ → Bool) → (ℕ → Bool) → ℕ → ℕ → (ℕ → Option ℕ) → (ℕ → Option ℕ) → Type 0
+Filled close dense seed number base label = Grown close dense seed number base label × Closed close dense label
+
+-- The same while points wait on the stack, and `from` has looked at the points before `upto`.
+abbrev pub Flood : (ℕ → ℕ → Bool) → (ℕ → Bool) → (n seed number : ℕ) → (ℕ → Option ℕ) → (from upto : ℕ)
+    → List (Option ℕ) → List ℕ → Type 0
+Flood close dense n seed number base from upto labels stack =
+    Grown close dense seed number base (at labels)
+      × Closed close dense base
+      × ((q : ℕ) → (q ≡ from) ⊎ Among q stack → (at labels q ≡ Some number) × (base q ≡ None) × (q < n))
+      × ((p q c : ℕ) → at labels p ≡ Some c → dense q ≡ true → close p q ≡ true
+          → (at labels q ≡ Some c) ⊎ (Among p stack ⊎ ((p ≡ from) × (upto ≤ q))))
+
+-- The clusters whose first core points come before `i`.
+abbrev pub Begun : (ℕ → ℕ → Bool) → (ℕ → Bool) → ℕ → (ℕ → Option ℕ) → ℕ → Type 0
+Begun close dense i label clusters =
+    Closed close dense label
+      × ((p c : ℕ) → label p ≡ Some c → (dense p ≡ true) × (c < clusters))
+      × ((c : ℕ) → c < clusters → (s : ℕ) × (s < i) × (dense s ≡ true) × (label s ≡ Some c)
+          × ((p : ℕ) → label p ≡ Some c → Linked close dense s p))
+      × ((p : ℕ) → p < i → dense p ≡ true → (c : ℕ) × (label p ≡ Some c))
+      × ((j a b : ℕ) → label j ≡ Some b → a < b → (s : ℕ) × (s < j) × (dense s ≡ true) × (label s ≡ Some a))
