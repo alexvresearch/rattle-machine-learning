@@ -5,6 +5,9 @@ use Rattle.model_selection.specs as specs
 use Rattle.counting.specs as counts
 use Rattle.model_selection.types as types
 use Rattle.model_selection.specs.Scoring as meaning
+use Rattle.model_selection.specs.Importance as moves
+use Rattle.draws.specs as draws
+from Rattle.tables.types use Matrix
 use Rattle.numeric.specs as numbers
 use Rattle.scores.specs as measures
 from Rattle.model_selection.crate.proofs.Scored use Done, Past
@@ -287,5 +290,51 @@ time-impl-TimePlan-grouped_until generics = record {
     skipped : (i : ℕ) (windows : _) → now.stop < i → i ≤ now.latest
       → specs.Prefix generics.T-PartialEq.eq generics.T-PartialOrd.partial_cmp now.timestamps.now now.groups.now
           now.k now.horizon now.gap now.max_train i windows → ⊥;
+  };
+}
+
+abbrev pub importance-moved : goal.importance-moved-given {0}
+importance-moved = record {
+  loop-i = λ now. record {
+    few : now.i ≤ length now.order.now;
+    exact : now.cells ++ moves.mixed_rows now.x.now.values now.x.now.width now.column now.i (drop now.i now.order.now)
+      ≡ moves.mixed_rows now.x.now.values now.x.now.width now.column 0 now.order.now;
+    long : length now.cells ≡ now.i * now.x.now.width;
+  };
+  loop-j = λ now. record {
+    few : now.j ≤ now.x.now.width;
+    exact : now.cells ++ (moves.mixed_row now.x.now.values now.x.now.width now.column now.i (get_or now.order.now now.i 0) now.j (now.x.now.width - now.j)
+        ++ moves.mixed_rows now.x.now.values now.x.now.width now.column (now.i + 1) (drop (now.i + 1) now.order.now))
+      ≡ moves.mixed_rows now.x.now.values now.x.now.width now.column 0 now.order.now;
+    long : length now.cells ≡ now.i * now.x.now.width + now.j;
+  };
+}
+
+abbrev pub importance-column_scores : (generics : _) → goal.importance-column_scores-given {0} generics
+importance-column_scores generics = record {
+  loop-i = λ now. record {
+    few : now.i ≤ now.repeats;
+    state : now.draws.field-0 ≡ draws.after now.i now.seed;
+    done : moves.ColumnScores (moves.Examined generics.J-Examiner.predicts generics.J-Examiner.scored now.model.now now.y.now)
+      now.x.now now.column now.i now.seed now.scores;
+    clean : (i : ℕ) → i < now.i → (table : Matrix) × moves.Moved now.x.now now.column (moves.order_at now.x.now.height now.seed i) table
+      × moves.Unexamined generics.J-Examiner.predicts generics.J-Examiner.stops generics.J-Examiner.unscored now.model.now now.y.now table None;
+  };
+}
+
+abbrev pub importance-importance : (generics : _) → goal.importance-importance-given {0} generics
+importance-importance generics = record {
+  loop-column = λ now. record {
+    few : now.column ≤ now.x.now.width;
+    even : length now.worse ≡ length now.shuffled;
+    count : length now.shuffled ≡ now.column;
+    done : (column : ℕ) (scores : _) → get_elem? now.shuffled column ≡ Some scores
+      → moves.ColumnScores (moves.Examined generics.J-Examiner.predicts generics.J-Examiner.scored now.model.now now.y.now)
+          now.x.now column now.repeats now.seed scores;
+    lost : (column : ℕ) (scores : _) (worse : _) → get_elem? now.shuffled column ≡ Some scores → get_elem? now.worse column ≡ Some worse
+      → numbers.number worse ≡ generics.J-Examiner.lost (numbers.number now.intact) (meaning.mean scores);
+    clean : (column : ℕ) → column < now.column
+      → moves.Unscored (moves.Unexamined generics.J-Examiner.predicts generics.J-Examiner.stops generics.J-Examiner.unscored now.model.now now.y.now)
+          now.x.now column now.repeats now.seed None;
   };
 }

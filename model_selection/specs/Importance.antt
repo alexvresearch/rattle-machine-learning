@@ -1,0 +1,72 @@
+-- What a score means after one column's values go to the wrong rows.
+mod Importance where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌
+use Rattle.counting.specs as counts
+use Rattle.draws.specs as draws
+from Rattle.model_selection.specs.Scoring use mean
+from Rattle.model_selection.types use importance-Importance
+use Rattle.numeric.specs as numbers
+from Rattle.tables.specs use After, InTurn, needs, Next
+from Rattle.tables.types use Error, InvalidParameter, Matrix
+from RattleGenerated.Prelude use Option, Some, ⊤
+from RattleIeee.Float use Float
+from native.Bool use eqb
+from native.List use get_elem?, get_or, length
+from std.Bool use cond, not
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ◌≡◌
+
+mod _ {M T : Type 0} (predicts : M → Matrix → List T → Type 0) where
+  -- The model gives these outputs, and they have this score.
+  abbrev pub Examined : (scored : List T → List T → Float → Type 0) → M → List T → Matrix → Float → Type 0
+  Examined scored model y x score = (outputs : List T) × predicts model x outputs × scored y outputs score
+
+  abbrev pub Unexamined : (stops : M → Matrix → Option Error → Type 0) (unscored : List T → List T → Option Error → Type 0)
+      → M → List T → Matrix → Option Error → Type 0
+  Unexamined stops unscored model y x = Next (stops model x) (predicts model x) (λ outputs. unscored y outputs)
+
+-- Row `i`, with the cell in `column` from the row `other`.
+abbrev pub mixed_row : (values : List Float) (width column i other j count : ℕ) → List Float
+mixed_row values width column i other j zero = []
+mixed_row values width column i other j (suc count) =
+    get_or values (cond (eqb j column) other i * width + j) numbers.zero ∷ mixed_row values width column i other (j + 1) count
+
+abbrev pub mixed_rows : (values : List Float) (width column i : ℕ) (order : List ℕ) → List Float
+mixed_rows values width column i [] = []
+mixed_rows values width column i (other ∷ rest) =
+    mixed_row values width column i other 0 width ++ mixed_rows values width column (i + 1) rest
+
+-- The same table, but one column's values are from the rows in `order`.
+abbrev pub Moved : Matrix → ℕ → List ℕ → Matrix → Type 0
+Moved x column order it =
+    (it.height ≡ x.height) × (it.width ≡ x.width) × (it.values ≡ mixed_rows x.values x.width column 0 order)
+
+-- The rows in the order of shuffle `i`.
+abbrev pub order_at : (rows seed i : ℕ) → List ℕ
+order_at rows seed i = counts.shuffled rows (draws.drawn (draws.after (suc i) seed)) (counts.counting 0 rows)
+
+mod _ (examined : Matrix → Float → Type 0) where
+  -- Each score is from the table with this column shuffled once more.
+  abbrev pub ColumnScores : Matrix → (column repeats seed : ℕ) → List Float → Type 0
+  ColumnScores x column repeats seed scores =
+      (length scores ≡ repeats)
+        × ((i : ℕ) (score : Float) → get_elem? scores i ≡ Some score
+            → (table : Matrix) × Moved x column (order_at x.height seed i) table × examined table score)
+
+  abbrev pub Measured : (lost : Float → Float → Float) → Matrix → (repeats seed : ℕ) → importance-Importance → Type 0
+  Measured lost x repeats seed it =
+      examined x it.intact × (length it.shuffled ≡ x.width) × (length it.worse ≡ x.width)
+        × ((column : ℕ) (scores : List Float) → get_elem? it.shuffled column ≡ Some scores → ColumnScores x column repeats seed scores)
+        × ((column : ℕ) (scores : List Float) (worse : Float) → get_elem? it.shuffled column ≡ Some scores → get_elem? it.worse column ≡ Some worse
+            → numbers.number worse ≡ lost (numbers.number it.intact) (mean scores))
+
+mod _ (unexamined : Matrix → Option Error → Type 0) where
+  abbrev pub Unscored : Matrix → (column repeats seed : ℕ) → Option Error → Type 0
+  Unscored x column repeats seed =
+      InTurn (λ i fault. (table : Matrix) × Moved x column (order_at x.height seed i) table × unexamined table fault) repeats
+
+  -- The table as it is comes first, then the columns in turn.
+  abbrev pub Unmeasured : Matrix → (repeats seed : ℕ) → Option Error → Type 0
+  Unmeasured x repeats seed =
+      After (needs (not (eqb repeats 0)) InvalidParameter)
+        (Next {A = ⊤} (unexamined x) (λ _. ⊤) (λ _. InTurn (λ column. Unscored x column repeats seed) x.width))

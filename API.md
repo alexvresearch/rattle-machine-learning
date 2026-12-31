@@ -1022,6 +1022,38 @@ error, using `None` on success. The [caller test](tests/regression_loss.rt)
 uses root mean squared error to rank candidates by the mean of the
 window RMSEs.
 
+### Which columns matter
+
+On `main`, `selection::classifier_importance` and
+`selection::regressor_importance` shuffle one column at a time and see how
+much worse a fitted model scores. They work with every model here, and with
+your own that implement `ClassifierModel` or `RegressorModel`.
+
+```rust
+let found = regressor_importance::<SquaredError, _>(&model, &x, &y, 10, seed)?;
+println!("{:?}", found.worse);
+```
+
+| Field of `Importance` | Meaning |
+| --- | --- |
+| `intact` | The score on the table as it is. |
+| `shuffled` | For each column, the score after each of its shuffles. |
+| `worse` | For each column, `intact` less the mean shuffled score. For a loss, the mean shuffled loss less `intact`. |
+
+Pass rows that the model wasn't fitted on, or the numbers say what it
+memorized. A value near zero means that the model does as well without the
+column's order. Two columns that carry the same information can both look
+unimportant, since the model reads the other one. Every column gets the same
+shuffles, and the same seed gives the same result. No repeats returns
+`Error::InvalidParameter`. The model is run once, and then once per column
+and repeat.
+
+The proof covers every table that the model sees, which score belongs to
+which shuffle, the means, the differences and which error comes first. The
+shuffles are not scikit-learn's, so single scores differ from its
+`permutation_importance`. A [test](tests/importance.rt) compares 2,000
+shuffles with the exact expected loss of a linear model.
+
 ### Time windows
 
 `TimePlan::new(timestamps, k, horizon, gap, max_train)` accepts a

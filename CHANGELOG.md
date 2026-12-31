@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- See which columns a fitted model relies on, by [shuffling them one at a time](API.md#which-columns-matter).
+  It works with every classifier, regressor, score and loss.
+
+- The proofs now know that no `Matrix` ever holds an infinity.
+
 - Fit curves and joint effects with a linear model. [`PolynomialFeatures`](API.md#curves-and-joint-effects)
   makes the products of columns that scikit-learn makes, in the same order.
 

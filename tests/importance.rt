@@ -1,0 +1,52 @@
+//! Shuffled columns: what is computed, and that it finds the column that matters.
+use learning::linear::Ridge;
+use learning::neighbors::KNeighborsClassifier;
+use learning::selection::{classifier_importance, regressor_importance, Accuracy, SquaredError};
+use learning::{Classifier, Error, Matrix, Regressor};
+
+fn main() {
+    // The target is 3a + b, and c is never used.
+    let mut cells = Vec::new();
+    let mut y = Vec::new();
+    let mut labels = Vec::new();
+    for i in 0..40usize {
+        let a = (i * 7 % 11) as f64;
+        let b = (i * 5 % 13) as f64;
+        let c = (i * 3 % 17) as f64;
+        cells.push(a); cells.push(b); cells.push(c);
+        y.push(3.0 * a + b);
+        labels.push(if a > 5.0 { 1usize } else { 0 });
+    }
+    let x = Matrix::new(40, 3, cells).unwrap();
+    let model = Ridge::new(1e-9).fit(&x, &y).unwrap();
+    let found = regressor_importance::<SquaredError, _>(&model, &x, &y, 5, 7).unwrap();
+    println!("{:?} {:?}", found.intact, found.worse);
+    assert!(found.intact < 1e-9);
+    assert_eq!((found.shuffled.len(), found.worse.len()), (3, 3));
+    assert!(found.worse[0] > found.worse[1] && found.worse[1] > 1.0 && found.worse[2].abs() < 1e-6);
+    for scores in &found.shuffled { assert_eq!(scores.len(), 5); }
+    // The same seed gives the same numbers, and each repeat is another shuffle.
+    let again = regressor_importance::<SquaredError, _>(&model, &x, &y, 5, 7).unwrap();
+    assert_eq!(found.shuffled, again.shuffled);
+    assert!(found.shuffled[0][0] != found.shuffled[0][1]);
+    // Shuffling only a moves each prediction of 3a + b by 3 times the change in a,
+    // so over all shuffles the mean loss is exactly 18 times a's variance.
+    let many = regressor_importance::<SquaredError, _>(&model, &x, &y, 2000, 3).unwrap();
+    let mut mean = 0.0;
+    let mut square = 0.0;
+    for i in 0..40usize { let a = x.row(i)[0]; mean += a / 40.0; square += a * a / 40.0; }
+    let expected = 18.0 * (square - mean * mean);
+    println!("{:?} {:?}", many.worse[0], expected);
+    assert!((many.worse[0] / expected - 1.0).abs() < 0.02);
+    let near = KNeighborsClassifier::new(1).fit(&x, &labels).unwrap();
+    let found = classifier_importance::<Accuracy, _>(&near, &x, &labels, 4, 1).unwrap();
+    println!("{:?} {:?}", found.intact, found.worse);
+    assert_eq!(found.intact, 1.0);
+    assert!(found.worse[0] > found.worse[2]);
+
+    assert_eq!(regressor_importance::<SquaredError, _>(&model, &x, &y, 0, 7).unwrap_err(), Error::InvalidParameter);
+    assert_eq!(regressor_importance::<SquaredError, _>(&model, &x, &y[1..], 1, 7).unwrap_err(), Error::LengthMismatch);
+    let narrow = Matrix::new(40, 1, vec![0.0; 40]).unwrap();
+    assert_eq!(regressor_importance::<SquaredError, _>(&model, &narrow, &y, 1, 7).unwrap_err(), Error::FeatureMismatch);
+    println!("ok importance");
+}

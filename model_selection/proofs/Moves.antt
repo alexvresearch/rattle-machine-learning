@@ -1,0 +1,97 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Moves ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Numbers.F64.Plain use is_infinite
+from Rattle.model_selection.crate.proofs.Lists use snoc-at, snoc-long
+from Rattle.model_selection.specs.Importance use ColumnScores, Moved, mixed_row, mixed_rows, order_at
+use Rattle.numeric.specs as numbers
+from Rattle.tables.specs use InTurn, infinite_fault
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use NonFinite
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Float use Float, fin, inf, nan
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_or, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub front : (list : List ℕ) (i : ℕ) → i < length list → drop i list ≡ get_or list i 0 ∷ drop (i + 1) list
+front [] i less = absurd (omega only (less))
+front (x ∷ list) zero less = refl
+front (x ∷ list) (suc i) less =
+    front list i (omega only (less)) ∙ ap (λ it. get_or list i 0 ∷ drop it list) (let up : i + 1 ≡ suc i = omega in up)
+      ∙ ap (λ it. get_or list i 0 ∷ drop it (x ∷ list)) (let up : suc (suc i) ≡ suc i + 1 = omega in up)
+
+pub past-end : (list : List ℕ) (i : ℕ) → length list ≤ i → drop i list ≡ []
+past-end [] zero over = refl
+past-end [] (suc i) over = refl
+past-end (x ∷ list) zero over = absurd (omega only (over))
+past-end (x ∷ list) (suc i) over = past-end list i (omega only (over))
+
+-- ---- No infinity appears
+
+cell-tame : (values : List Float) (i : ℕ) → infinite_fault values ≡ None → is_infinite (get_or values i numbers.zero) ≡ false
+cell-tame [] i clean = refl
+cell-tame (inf s ∷ values) i clean = absurd (grind only (clean))
+cell-tame (fin s m e ∷ values) zero clean = refl
+cell-tame (fin s m e ∷ values) (suc i) clean = cell-tame values i clean
+cell-tame (nan s m e ∷ values) zero clean = refl
+cell-tame (nan s m e ∷ values) (suc i) clean = cell-tame values i clean
+
+row-tame : (values : List Float) (width column i other j count : ℕ) (rest : List Float) → infinite_fault values ≡ None
+    → infinite_fault rest ≡ None → infinite_fault (mixed_row values width column i other j count ++ rest) ≡ None
+row-tame values width column i other j zero rest clean fine = fine
+row-tame values width column i other j (suc count) rest clean fine =
+    ap (λ it. cond it (Some NonFinite) (infinite_fault (mixed_row values width column i other (j + 1) count ++ rest)))
+        (cell-tame values (cond (eqb j column) other i * width + j) clean)
+      ∙ row-tame values width column i other (j + 1) count rest clean fine
+
+pub rows-tame : (values : List Float) (width column i : ℕ) (order : List ℕ) → infinite_fault values ≡ None
+    → infinite_fault (mixed_rows values width column i order) ≡ None
+rows-tame values width column i [] clean = refl
+rows-tame values width column i (other ∷ rest) clean =
+    row-tame values width column i other 0 width (mixed_rows values width column (i + 1) rest) clean
+      (rows-tame values width column (i + 1) rest clean)
+
+-- ---- One more shuffle, and one more step
+
+pub turn-next : (fails : ℕ → Option Error → Type 0) (n next : ℕ) → next ≡ n + 1 → ((i : ℕ) → i < n → fails i None) → fails n None
+    → (i : ℕ) → i < next → fails i None
+turn-next fails n next one before now i less =
+    let cases : (i < n) ⊎ (n ≡ i) = omega only (one, less) in
+    elim cases [ | inl old ↦ before i old | inr same ↦ subst (λ it. fails it None) same now ]
+
+pub scores-next : (examined : Matrix → Float → Type 0) (x : Matrix) (column n next seed : ℕ) (scores after : List Float) (score : Float) (table : Matrix)
+    → next ≡ n + 1 → after ≡ scores ++ [ score ] → ColumnScores examined x column n seed scores
+    → Moved x column (order_at x.height seed n) table → examined table score → ColumnScores examined x column next seed after
+scores-next examined x column n next seed scores after score table one pushed before made seen =
+    let long = snoc-long scores score in
+    let count = before.0 in
+    ( ap length pushed ∙ (let all : length (scores ++ [ score ]) ≡ next = omega only (long, count, one) in all)
+    , λ i it at. elim (snoc-at scores score i it (ap (λ list. get_elem? list i) (sym pushed) ∙ at)) [
+        | inl old ↦ before.1 i it old
+        | inr new ↦
+            let place : n ≡ i = sym (new.0 ∙ count) in
+            ( table, subst (λ i. Moved x column (order_at x.height seed i) table) place made, subst (examined table) (sym new.1) seen )
+        ] )
+
+pub lost-next : (says : List Float → Float → Type 0) (lists after : List (List Float)) (list : List Float) (values after' : List Float) (value : Float)
+    → length values ≡ length lists → after ≡ lists ++ [ list ] → after' ≡ values ++ [ value ] → says list value
+    → ((i : ℕ) (l : List Float) (v : Float) → get_elem? lists i ≡ Some l → get_elem? values i ≡ Some v → says l v)
+    → (i : ℕ) (l : List Float) (v : Float) → get_elem? after i ≡ Some l → get_elem? after' i ≡ Some v → says l v
+lost-next says lists after list values after' value even one two now before i l v at-l at-v =
+    let left = snoc-at lists list i l (ap (λ it. get_elem? it i) (sym one) ∙ at-l) in
+    let right = snoc-at values value i v (ap (λ it. get_elem? it i) (sym two) ∙ at-v) in
+    elim left [
+      | inl old ↦ elim right [
+          | inl also ↦ before i l v old also
+          | inr new ↦ let bound = at_bound lists i old in let place = new.0 in absurd (omega only (bound, place, even))
+          ]
+      | inr new ↦ elim right [
+          | inl old ↦ let bound = at_bound values i old in let place = new.0 in absurd (omega only (bound, place, even))
+          | inr also ↦ subst (λ it. says it v) (sym new.1) (subst (says list) (sym also.1) now)
+          ]
+      ]

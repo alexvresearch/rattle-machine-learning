@@ -1,0 +1,206 @@
+//! How much a fitted model relies on each column.
+
+use crate::scoring::{score_mean, ClassifierScore, RegressorLoss};
+use draws::Draws;
+use numeric::plain;
+use std::num::MaybeNan;
+use tables::{ClassifierModel, Error, Matrix, RegressorModel};
+
+ghost { use Rattle.counting.specs as counts };
+ghost { use Rattle.model_selection.specs as specs };
+ghost { use Rattle.model_selection.specs.Importance as meaning };
+ghost { use Rattle.model_selection.specs.Scoring as scoring };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.tables.types as tables_types };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Option, Some, ⊤ };
+ghost { from RattleIeee.Arithmetic use sub };
+ghost { from RattleIeee.Float use Float, binary64 };
+ghost { from native.List use get_or, length };
+ghost { from std.List use List };
+ghost { from std.Path use ◌≡◌ };
+
+/// Scores with one column's values dealt to the wrong rows.
+#[derive(Debug, Clone, Drop)]
+pub struct Importance {
+    /// The score on the table as it is.
+    pub intact: f64,
+    /// For each column, the score after each shuffle of that column alone.
+    pub shuffled: Vec<Vec<f64>>,
+    /// For each column, how much worse its mean shuffled score is than `intact`.
+    pub worse: Vec<f64>,
+}
+
+/// Predicts with a fitted model and scores what it predicted.
+pub trait Examiner<M, T> {
+    /// What the model's outputs for a table are.
+    ghost predicts: { M → tables_types.Matrix → List T → Type 0 } = { λ _ _ _. ⊤ };
+    /// Which error the outputs give, or none when there are some.
+    ghost stops: { M → tables_types.Matrix → Option tables_types.Error → Type 0 } = { λ _ _ _. ⊤ };
+    /// What the score of some outputs is.
+    ghost scored: { List T → List T → Float → Type 0 } = { λ _ _ _. ⊤ };
+    /// Which error a score gives, or none when there is one.
+    ghost unscored: { List T → List T → Option tables_types.Error → Type 0 } = { λ _ _ _. ⊤ };
+    /// How much worse the second score is.
+    ghost lost: { Float → Float → Float };
+
+    fn outputs(model: &M, x: &Matrix) -> Result<Vec<T>, Error>
+        ensures predicted { (it : _) → result ≡ Ok it → predicts model.now x.now it }
+        ensures told { scoring.Told (stops model.now x.now) result };
+    fn score(actual: &[T], predicted: &[T]) -> Result<f64, Error>
+        ensures scored { (it : _) → result ≡ Ok it → scored actual.now predicted.now it }
+        ensures told { scoring.Told (unscored actual.now predicted.now) result };
+    fn loss(before: f64, after: f64) -> f64
+        ensures { numbers.number result ≡ lost (numbers.number before) (numbers.number after) };
+}
+
+impl<S: ClassifierScore, M: ClassifierModel> Examiner<M, usize> for S {
+    ghost predicts = { M-ClassifierModel.predicts };
+    ghost stops = { M-ClassifierModel.refuses };
+    ghost scored = { S-ClassifierScore.scored };
+    ghost unscored = { scoring.NoShare };
+    ghost lost = { λ before after. sub binary64 before after };
+
+    fn outputs(model: &M, x: &Matrix) -> Result<Vec<usize>, Error> { model.predict(x) }
+    fn score(actual: &[usize], predicted: &[usize]) -> Result<f64, Error> { S::measure(actual, predicted) }
+    fn loss(before: f64, after: f64) -> f64 { plain(MaybeNan::new(before) - MaybeNan::new(after)) }
+}
+
+impl<L: RegressorLoss, M: RegressorModel> Examiner<M, f64> for L {
+    ghost predicts = { M-RegressorModel.predicts };
+    ghost stops = { M-RegressorModel.refuses };
+    ghost scored = { L-RegressorLoss.scored };
+    ghost unscored = { L-RegressorLoss.unscored };
+    ghost lost = { λ before after. sub binary64 after before };
+
+    fn outputs(model: &M, x: &Matrix) -> Result<Vec<f64>, Error> { model.predict(x) }
+    fn score(actual: &[f64], predicted: &[f64]) -> Result<f64, Error> { L::measure(actual, predicted) }
+    fn loss(before: f64, after: f64) -> f64 { plain(MaybeNan::new(after) - MaybeNan::new(before)) }
+}
+
+fn examined<J: Examiner<M, T>, M, T: Copy>(model: &M, x: &Matrix, y: &[T]) -> Result<f64, Error>
+    panics_only_if { ⊤ }
+    ensures scored { (it : _) → result ≡ Ok it → meaning.Examined J-Examiner.predicts J-Examiner.scored model.now y.now x.now it }
+    ensures told { scoring.Told (meaning.Unexamined J-Examiner.predicts J-Examiner.stops J-Examiner.unscored model.now y.now x.now) result }
+{
+    let outputs = J::outputs(model, x)?;
+    J::score(y, &outputs)
+}
+
+/// The rows in the order of one shuffle.
+fn dealt(rows: usize, seed: u64) -> Vec<usize>
+    ensures exact { result ≡ counts.shuffled rows seed (counts.counting 0 rows) }
+    ensures long { length result ≡ rows }
+    ensures inside { specs.Below rows result }
+{
+    let mut order = counting::in_order(rows);
+    counting::shuffle(&mut order, seed);
+    order
+}
+
+fn cell(x: &Matrix, row: usize, column: usize) -> f64
+    requires high { row < x.now.height }
+    requires wide { column < x.now.width }
+    ensures { result ≡ get_or x.now.values (row * x.now.width + column) numbers.zero }
+{ x.data()[row * x.cols() + column] }
+
+/// The table with one column's values taken from the rows in `order`.
+fn moved(x: &Matrix, column: usize, order: &[usize]) -> Result<Matrix, Error>
+    requires long { length order.now ≡ x.now.height }
+    requires inside { specs.Below x.now.height order.now }
+    ensures made { (it : _) → result ≡ Ok it → meaning.Moved x.now column order.now it }
+    ensures always { (error : _) → result ≡ Err error → ⊥ }
+{
+    let mut cells = Vec::with_capacity(x.data().len());
+    let mut i = 0usize;
+    while i < order.len() {
+        let mut j = 0usize;
+        while j < x.cols() {
+            cells.push(if j == column { cell(x, order[i], j) } else { cell(x, i, j) });
+            j += 1;
+        }
+        i += 1;
+    }
+    Matrix::new(x.rows(), x.cols(), cells)
+}
+
+/// One column's scores, one for each shuffle.
+fn column_scores<J: Examiner<M, T>, M, T: Copy>(model: &M, x: &Matrix, y: &[T], column: usize, repeats: usize, seed: u64)
+    -> Result<Vec<f64>, Error>
+    panics_only_if { ⊤ }
+    ensures scored {
+        (it : _) → result ≡ Ok it
+          → meaning.ColumnScores (meaning.Examined J-Examiner.predicts J-Examiner.scored model.now y.now) x.now column repeats seed it
+    }
+    ensures told {
+        scoring.Told (meaning.Unscored (meaning.Unexamined J-Examiner.predicts J-Examiner.stops J-Examiner.unscored model.now y.now)
+          x.now column repeats seed) result
+    }
+{
+    let mut draws = Draws::new(seed);
+    let mut scores = Vec::new();
+    let mut i = 0usize;
+    while i < repeats {
+        let order = dealt(x.rows(), draws.next());
+        let table = moved(x, column, &order)?;
+        scores.push(examined::<J, _, _>(model, &table, y)?);
+        i += 1;
+    }
+    Ok(scores)
+}
+
+fn importance<J: Examiner<M, T>, M, T: Copy>(model: &M, x: &Matrix, y: &[T], repeats: usize, seed: u64) -> Result<Importance, Error>
+    panics_only_if { ⊤ }
+    ensures measured {
+        (it : _) → result ≡ Ok it
+          → meaning.Measured (meaning.Examined J-Examiner.predicts J-Examiner.scored model.now y.now) J-Examiner.lost x.now repeats seed it
+    }
+    ensures told {
+        scoring.Told (meaning.Unmeasured (meaning.Unexamined J-Examiner.predicts J-Examiner.stops J-Examiner.unscored model.now y.now)
+          x.now repeats seed) result
+    }
+{
+    if repeats == 0 { return Err(Error::InvalidParameter); }
+    let intact = examined::<J, _, _>(model, x, y)?;
+    let mut shuffled = Vec::with_capacity(x.cols());
+    let mut worse = Vec::with_capacity(x.cols());
+    let mut column = 0usize;
+    while column < x.cols() {
+        let scores = column_scores::<J, _, _>(model, x, y, column, repeats, seed)?;
+        worse.push(J::loss(intact, score_mean(&scores)));
+        shuffled.push(scores);
+        column += 1;
+    }
+    Ok(Importance { intact, shuffled, worse })
+}
+
+/// Shuffle each column `repeats` times and see how far the score falls. Every
+/// column gets the same shuffles. Use rows that the model wasn't fitted on.
+pub fn classifier_importance<S: ClassifierScore, M: ClassifierModel>(model: &M, x: &Matrix, y: &[usize], repeats: usize, seed: u64)
+    -> Result<Importance, Error>
+    panics_only_if { ⊤ }
+    ensures measured {
+        (it : _) → result ≡ Ok it
+          → meaning.Measured (meaning.Examined M-ClassifierModel.predicts S-ClassifierScore.scored model.now y.now)
+              (λ before after. sub binary64 before after) x.now repeats seed it
+    }
+    ensures told {
+        scoring.Told (meaning.Unmeasured (meaning.Unexamined M-ClassifierModel.predicts M-ClassifierModel.refuses scoring.NoShare model.now y.now)
+          x.now repeats seed) result
+    }
+{ importance::<S, _, _>(model, x, y, repeats, seed) }
+
+/// The same for numeric targets. `worse` says how far the loss rises.
+pub fn regressor_importance<L: RegressorLoss, M: RegressorModel>(model: &M, x: &Matrix, y: &[f64], repeats: usize, seed: u64)
+    -> Result<Importance, Error>
+    panics_only_if { ⊤ }
+    ensures measured {
+        (it : _) → result ≡ Ok it
+          → meaning.Measured (meaning.Examined M-RegressorModel.predicts L-RegressorLoss.scored model.now y.now)
+              (λ before after. sub binary64 after before) x.now repeats seed it
+    }
+    ensures told {
+        scoring.Told (meaning.Unmeasured (meaning.Unexamined M-RegressorModel.predicts M-RegressorModel.refuses L-RegressorLoss.unscored model.now y.now)
+          x.now repeats seed) result
+    }
+{ importance::<L, _, _>(model, x, y, repeats, seed) }

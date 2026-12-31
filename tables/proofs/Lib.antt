@@ -79,6 +79,27 @@ gathered-clean xs width [] clean = refl
 gathered-clean xs width (row ∷ rows) clean =
     row-clean xs (row * width) width (gathered xs width rows) clean (gathered-clean xs width rows clean)
 
+-- No row of a table without infinities has one.
+row-tame : (xs : List Float) (start width : ℕ) (rest : List Float)
+    → specs.infinite_fault xs ≡ None → specs.infinite_fault rest ≡ None
+    → specs.infinite_fault (take width (drop start xs) ++ rest) ≡ None
+row-tame [] (suc i) zero rest clean fine = fine
+row-tame [] (suc i) (suc w) rest clean fine = fine
+row-tame (fin _ _ _ ∷ xs) (suc i) w rest clean fine = row-tame xs i w rest clean fine
+row-tame (inf _ ∷ xs) (suc i) w rest clean fine = absurd (grind only clean)
+row-tame (nan _ _ _ ∷ xs) (suc i) w rest clean fine = row-tame xs i w rest clean fine
+row-tame xs zero zero rest clean fine = fine
+row-tame [] zero (suc w) rest clean fine = fine
+row-tame (fin _ _ _ ∷ xs) zero (suc w) rest clean fine = row-tame xs 0 w rest clean fine
+row-tame (inf _ ∷ xs) zero (suc w) rest clean fine = absurd (grind only clean)
+row-tame (nan _ _ _ ∷ xs) zero (suc w) rest clean fine = row-tame xs 0 w rest clean fine
+
+gathered-tame : (xs : List Float) (width : ℕ) (rows : List ℕ)
+    → specs.infinite_fault xs ≡ None → specs.infinite_fault (gathered xs width rows) ≡ None
+gathered-tame xs width [] clean = refl
+gathered-tame xs width (row ∷ rows) clean =
+    row-tame xs (row * width) width (gathered xs width rows) clean (gathered-tame xs width rows clean)
+
 pub impl-Matrix-select-invariant_of-result : goal.impl-Matrix-select-invariant_of-result-goal
 impl-Matrix-select-invariant_of-result known =
     let fits = impl-Matrix-select-gather-values-requires-clause-inside known.at-gather-values-requires-clause-inside in
@@ -87,6 +108,9 @@ impl-Matrix-select-invariant_of-result known =
         ∙ gathered-length known.deref.result.now known.args.self.now.width known.args.indices.now fits
         ∙ ap length (sym known.gather-values.ensures.value);
       wide = known.ranges.self-invariant.wide;
+      tame = ap specs.infinite_fault known.gather-values.ensures.value
+        ∙ gathered-tame known.deref.result.now known.args.self.now.width known.args.indices.now
+            (ap specs.infinite_fault known.deref.ensures.value ∙ known.ranges.self-invariant.tame);
       checked = grind (gathered-clean known.args.self.now.values known.args.self.now.width known.args.indices.now);
     }
 

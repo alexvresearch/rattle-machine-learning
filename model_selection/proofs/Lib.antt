@@ -27,6 +27,13 @@ from Rattle.model_selection.crate.proofs.Dealing use
     all-within, apart-snoc, Greedy, greedy-next, greedy-start, few-rows, names-of, names-long, spread, total-snoc, total-perm, total-room, unsorted-names
 pub mod Groups
 pub mod Lists
+pub mod Moves
+from Rattle.model_selection.crate.proofs.Moves use front, lost-next, past-end, rows-tame, scores-next, turn-next
+use Rattle.model_selection.specs.Importance as moves
+use Rattle.draws.specs as draws
+from Rattle.tables.specs.Faults use new-sized
+from Rattle.tables.specs use infinite_fault, new_fault
+from std.Bool use cond
 from Rattle.model_selection.crate.proofs.Groups use
     blocks-filled, blocks-trained, counting-at, Dealt, dealt-fills, empty, Fair, fair-next, fair-start, groups-trained, kind-at,
     named, named-split, no-heavy, one-fold-each, other-heavy, Runs, size, snoc-in, snoc-out, sorted-runs, still-dealt
@@ -40,7 +47,7 @@ from Rattle.model_selection.specs use turning
 from Rattle.core.specs.Sequences.Sort use IsStable
 from Rattle.tables.specs.Faults use says-err, says-ok, told-err, told-ok
 from Rattle.tables.specs use After, InTurn, needs, Next
-from Rattle.tables.types use Error, InvalidSplit
+from Rattle.tables.types use Error, InvalidSplit, Matrix
 from Rattle.model_selection.crate.proofs.Blocks use block-at, is, one-fold, one-place, positions-at, put-other, put-same, weighs, weighs-perm
 from Rattle.model_selection.crate.proofs.Lists use
     back-below, counting-long, Each, each-snoc, front-below, once-below, once-long, read, rising-few, rising-fits, rising-later, rising-le, rising-one, rising-snoc,
@@ -2465,4 +2472,178 @@ tuned-impl-Regressor-for-Tuned-L-E-fit-returns generics known =
           (λ candidate found. meaning.Evaluated meaning.Copied (meaning.Through fits predicts) generics.L-RegressorLoss.scored candidate x y plan found)
           (λ found. found.scores) (λ candidate. generics.E-Regressor.refuses candidate x y) self.candidates)
         plan clear dealt (rw (sym list) found.told);
+    }
+
+-- ---- One column's values on the wrong rows
+
+pub importance-dealt-returns-clause-exact : goal.importance-dealt-returns-clause-exact-goal
+importance-dealt-returns-clause-exact known =
+    let rows = known.args.rows in
+    let start = known.deref_mut.ensures.before ∙ known.in_order-order.ensures.value in
+    sym known.deref_mut.ensures.after ∙ known.shuffle.ensures.exact
+      ∙ ap (λ it. counts.shuffled (length it) known.args.seed it) start
+      ∙ ap (λ it. counts.shuffled it known.args.seed (counts.counting 0 rows)) (counting-long 0 rows)
+
+pub importance-dealt-returns-clause-long : goal.importance-dealt-returns-clause-long-goal
+importance-dealt-returns-clause-long known =
+    let start = known.deref_mut.ensures.before ∙ known.in_order-order.ensures.value in
+    once-long known.args.rows known.borrow-deref_mut.new
+      (subst (λ it. Perm it (counts.counting 0 known.args.rows)) known.deref_mut.ensures.after
+        (subst (Perm known.deref_mut.result.new) start known.shuffle.ensures.permuted))
+
+pub importance-dealt-returns-clause-inside : goal.importance-dealt-returns-clause-inside-goal
+importance-dealt-returns-clause-inside known =
+    let start = known.deref_mut.ensures.before ∙ known.in_order-order.ensures.value in
+    once-below known.args.rows known.borrow-deref_mut.new
+      (subst (λ it. Perm it (counts.counting 0 known.args.rows)) known.deref_mut.ensures.after
+        (subst (Perm known.deref_mut.result.new) start known.shuffle.ensures.permuted))
+
+pub importance-cell-returns : goal.importance-cell-returns-goal
+importance-cell-returns known =
+    let place = known.args.row * known.cols.result + known.args.column in
+    sym (read known.data.result.now place known.element-value.value numbers.zero known.element-value.is)
+      ∙ ap (λ it. get_or it place numbers.zero) known.data.ensures.value
+      ∙ ap (λ it. get_or known.args.x.now.values (known.args.row * it + known.args.column) numbers.zero) known.cols.ensures.value
+
+pub importance-moved-loop-j-init : goal.importance-moved-loop-j-init-goal
+importance-moved-loop-j-init known =
+    let x = known.args.x.now in
+    let order = known.args.order.now in
+    let column = known.args.column in
+    let i = known.loop-i.i in
+    let before = known.loop-i.invariant in
+    let inside : i < length order = omega only (known.loop-i-test.is, known.len-2.ensures.value) in
+    let whole : x.width - 0 ≡ x.width = omega in
+    record {
+      few = omega;
+      exact = ap (λ it. known.loop-i.cells ++ (moves.mixed_row x.values x.width column i (get_or order i 0) 0 it
+            ++ moves.mixed_rows x.values x.width column (i + 1) (drop (i + 1) order))) whole
+        ∙ ap (λ it. known.loop-i.cells ++ moves.mixed_rows x.values x.width column i it) (sym (front order i inside))
+        ∙ before.exact;
+      long = before.long ∙ omega;
+    }
+
+pub importance-moved-loop-j-preserved : goal.importance-moved-loop-j-preserved-goal
+importance-moved-loop-j-preserved known =
+    let x = known.args.x.now in
+    let order = known.args.order.now in
+    let column = known.args.column in
+    let i = known.loop-i.i in
+    let j = known.loop-j.j in
+    let other = get_or order i 0 in
+    let before = known.loop-j.invariant in
+    let width = known.cols.ensures.value in
+    let inside : j < x.width = omega only (known.loop-j-test.is, width) in
+    let left = x.width - (j + 1) in
+    let one : x.width - j ≡ suc left = omega only (inside) in
+    let value : known.if-j-column.value ≡ get_or x.values (cond (eqb j column) other i * x.width + j) numbers.zero =
+      elim known.if-j-column.branch [
+        | inl way ↦
+            let same : eqb j column ≡ true = grind only (way.if-j-column.is) in
+            way.value-is ∙ way.cell.ensures.value
+              ∙ ap (λ it. get_or x.values (it * x.width + j) numbers.zero) (sym (read order i way.element-order.value 0 way.element-order.is))
+              ∙ ap (λ it. get_or x.values (cond it other i * x.width + j) numbers.zero) (sym same)
+        | inr way ↦
+            let differ : eqb j column ≡ false = grind only (way.if-j-column.is) in
+            way.value-is ∙ way.cell-else-j-column.ensures.value
+              ∙ ap (λ it. get_or x.values (cond it other i * x.width + j) numbers.zero) (sym differ)
+        ] in
+    let pushed = known.push.ensures.value ∙ ap (λ it. known.loop-j.cells ++ [ it ]) value in
+    let rest = moves.mixed_rows x.values x.width column (i + 1) (drop (i + 1) order) in
+    let cell = get_or x.values (cond (eqb j column) other i * x.width + j) numbers.zero in
+    record {
+      few = omega only (inside, known.j.is);
+      exact = ap₂ (λ a b. a ++ (moves.mixed_row x.values x.width column i other b (x.width - b) ++ rest)) pushed known.j.is
+        ∙ append_assoc known.loop-j.cells [ cell ] (moves.mixed_row x.values x.width column i other (j + 1) left ++ rest)
+        ∙ ap (λ it. known.loop-j.cells ++ (moves.mixed_row x.values x.width column i other j it ++ rest)) (sym one)
+        ∙ before.exact;
+      long = ap length known.push.ensures.value ∙ snoc-long known.loop-j.cells known.if-j-column.value ∙ ap (λ it. it + 1) before.long
+        ∙ (let step : i * x.width + j + 1 ≡ i * x.width + known.j.result = omega only (known.j.is) in step);
+    }
+
+pub importance-moved-returns-clause-made : goal.importance-moved-returns-clause-made-goal
+importance-moved-returns-clause-made known it is =
+    let x = known.args.x.now in
+    let order = known.args.order.now in
+    let before = known.loop-i.invariant in
+    let over = past-end order known.loop-i.i (omega only (known.loop-i-test.is, known.len-2.ensures.value)) in
+    let kept = known.new.ensures.kept it is in
+    ( kept.0 ∙ known.rows.ensures.value
+    , kept.1 ∙ known.cols-2.ensures.value
+    , kept.2 ∙ sym (append-nil known.loop-i.cells)
+        ∙ ap (λ it. known.loop-i.cells ++ moves.mixed_rows x.values x.width known.args.column known.loop-i.i it) (sym over) ∙ before.exact )
+
+pub importance-moved-returns-clause-always : goal.importance-moved-returns-clause-always-goal
+importance-moved-returns-clause-always known error is =
+    let x = known.args.x.now in
+    let order = known.args.order.now in
+    let before = known.loop-i.invariant in
+    let out = known.loop-i.cells in
+    let over = past-end order known.loop-i.i (omega only (known.loop-i-test.is, known.len-2.ensures.value)) in
+    let exact : out ≡ moves.mixed_rows x.values x.width known.args.column 0 order =
+      sym (append-nil out) ∙ ap (λ it. out ++ moves.mixed_rows x.values x.width known.args.column known.loop-i.i it) (sym over) ∙ before.exact in
+    let end : known.loop-i.i ≡ x.height = omega only (known.loop-i-test.is, known.len-2.ensures.value, before.few, known.requires.long) in
+    let wide = known.ranges.x-invariant.wide in
+    let sized = new-sized known.rows.result known.cols-2.result out (omega only (wide, known.cols-2.ensures.value))
+      (ap₂ (λ (a b : ℕ). a * b) (known.rows.ensures.value ∙ sym end) known.cols-2.ensures.value ∙ sym before.long) in
+    let clean : infinite_fault out ≡ None =
+      ap infinite_fault exact ∙ rows-tame x.values x.width known.args.column 0 order known.ranges.x-invariant.tame in
+    let bad : new_fault known.rows.result known.cols-2.result out ≡ Some error = grind only (known.new.ensures.told, is) in
+    grind only (sized, clean, bad)
+
+pub importance-column_scores-loop-i-preserved : goal.importance-column_scores-loop-i-preserved-goal
+importance-column_scores-loop-i-preserved generics known =
+    let x = known.args.x.now in
+    let i = known.loop-i.i in
+    let seed = known.args.seed in
+    let before = known.loop-i.invariant in
+    let table = known.in_ok-table.field-0 in
+    let examined = moves.Examined generics.J-Examiner.predicts generics.J-Examiner.scored known.args.model.now known.args.y.now in
+    let unexamined = moves.Unexamined generics.J-Examiner.predicts generics.J-Examiner.stops generics.J-Examiner.unscored known.args.model.now known.args.y.now in
+    let state : known.borrow-next.new.field-0 ≡ draws.after (suc i) seed = known.next.ensures.moves ∙ ap draws.moved before.state in
+    let order : known.deref.result.now ≡ moves.order_at x.height seed i =
+      known.deref.ensures.value ∙ known.dealt-order.ensures.exact
+        ∙ ap₂ (λ a b. counts.shuffled a b (counts.counting 0 a)) known.rows.ensures.value (known.next.ensures.draws ∙ ap draws.drawn state) in
+    let made : moves.Moved x known.args.column (moves.order_at x.height seed i) table =
+      subst (λ it. moves.Moved x known.args.column it table) order (known.moved-table.ensures.made table known.in_ok-table.is) in
+    record {
+      few = omega only (known.loop-i-test.is, known.i.is);
+      state = state ∙ ap (λ it. draws.after it seed) (let up : suc i ≡ known.i.result = omega only (known.i.is) in up);
+      done = scores-next examined x known.args.column i known.i.result seed known.loop-i.scores known.borrow-push.new known.in_ok-examined.field-0 table
+        known.i.is known.push.ensures.value before.done made (known.examined.ensures.scored known.in_ok-examined.field-0 known.in_ok-examined.is);
+      clean = turn-next (λ i fault. (table : Matrix) × moves.Moved x known.args.column (moves.order_at x.height seed i) table × unexamined table fault)
+        i known.i.result known.i.is before.clean
+        (table, made, says-ok (unexamined table) known.examined.result known.in_ok-examined.field-0 known.in_ok-examined.is known.examined.ensures.told);
+    }
+
+pub importance-importance-loop-column-preserved : goal.importance-importance-loop-column-preserved-goal
+importance-importance-loop-column-preserved generics known =
+    let x = known.args.x.now in
+    let before = known.loop-column.invariant in
+    let scores = known.in_ok-scores.field-0 in
+    let examined = moves.Examined generics.J-Examiner.predicts generics.J-Examiner.scored known.args.model.now known.args.y.now in
+    let unexamined = moves.Unexamined generics.J-Examiner.predicts generics.J-Examiner.stops generics.J-Examiner.unscored known.args.model.now known.args.y.now in
+    let one = known.push-2.ensures.value in
+    let two = known.push.ensures.value in
+    let long-1 = ap length one ∙ snoc-long known.loop-column.shuffled scores in
+    let long-2 = ap length two ∙ snoc-long known.loop-column.worse known.loss.result in
+    let fresh = known.column_scores-scores.ensures.scored scores known.in_ok-scores.is in
+    record {
+      few = omega only (known.loop-column-test.is, known.cols-3.ensures.value, known.column.is);
+      even = omega only (long-1, long-2, before.even);
+      count = omega only (long-1, before.count, known.column.is);
+      done = λ column list at. elim (snoc-at known.loop-column.shuffled scores column list (ap (λ it. get_elem? it column) (sym one) ∙ at)) [
+        | inl old ↦ before.done column list old
+        | inr new ↦ subst (λ it. moves.ColumnScores examined x column known.args.repeats known.args.seed it) (sym new.1)
+            (subst (λ it. moves.ColumnScores examined x it known.args.repeats known.args.seed scores) (sym (new.0 ∙ before.count)) fresh)
+        ];
+      lost = lost-next (λ list worse. numbers.number worse ≡ generics.J-Examiner.lost (numbers.number known.in_ok-intact.field-0) (meaning.mean list))
+        known.loop-column.shuffled known.borrow-push-2.new scores known.loop-column.worse known.borrow-push.new known.loss.result
+        before.even one two
+        (known.loss.ensures.value ∙ ap (generics.J-Examiner.lost (numbers.number known.in_ok-intact.field-0))
+          (known.score_mean.ensures.value ∙ ap meaning.mean known.deref.ensures.value))
+        before.lost;
+      clean = turn-next (λ column. moves.Unscored unexamined x column known.args.repeats known.args.seed) known.loop-column.column known.column.result known.column.is
+        before.clean (says-ok (moves.Unscored unexamined x known.loop-column.column known.args.repeats known.args.seed) known.column_scores-scores.result scores
+          known.in_ok-scores.is known.column_scores-scores.ensures.told);
     }

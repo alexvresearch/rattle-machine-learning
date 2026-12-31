@@ -18,7 +18,7 @@ calibration counting,joint_models,numeric,scores,tables,wire
 neighbor_models counting,numeric,tables,wire
 cluster_models counting,draws,numeric,tables,wire
 tree_models counting,draws,numeric,scores,tables,wire
-model_selection counting,holdout,numeric,scores,tables
+model_selection counting,draws,holdout,numeric,scores,tables
 early_stopping counting,model_selection,tables,tree_models
 pipelines linear_models,scaling,tables,wire
 mixed_tables counting,linear_models,model_selection,numeric,pipelines,scaling,scores,tables,wire'
