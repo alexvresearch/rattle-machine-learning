@@ -1,0 +1,190 @@
+-- Which columns to keep, and one number per column that helps to choose them.
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌<◌
+from Rattle.column_choice.types use ColumnChoice
+from Rattle.column_stats.specs use around, column, floats, mean
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.counting.specs use Among, Ascending, Decodes, count
+from Rattle.newton_steps.specs use float, inner
+from Rattle.numeric.specs use item, number, rising
+from Rattle.numeric.specs use zero as nought
+from Rattle.tables.specs use After, finite_fault, first_fault, fit_fault, needs, or_next
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use Empty, FeatureMismatch, InvalidLabel, InvalidParameter, LengthMismatch, NonFinite
+from Rattle.core.specs.Traits.Cmp use Equal, Less
+from RattleGenerated.Prelude use Err, None, Ok, Result, Some
+from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
+from RattleIeee.Bits use of_bits
+from RattleIeee.Compare use eq, le, lt
+from RattleIeee.Float use Float, binary64
+from RattleOwnership.References use RefValue
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option
+from std.Path use ◌≡◌
+
+abbrev pub Told : {A : Type 0} → Option Error → Result A Error → Type 0
+Told fault result = elim result [ Err error ↦ fault ≡ Some error | Ok _ ↦ fault ≡ None ]
+
+-- ---- Columns to keep
+
+abbrev pub Below : ℕ → List ℕ → Type 0
+Below limit list = (i it : ℕ) → get_elem? list i ≡ Some it → it < limit
+
+-- At least one column, in ascending order, and all of them in the table.
+abbrev pub Sound : ℕ → List ℕ → Type 0
+Sound width columns = (0 < length columns) × Ascending columns × Below width columns
+
+-- The columns before `n` with a score above `least`.
+abbrev pub passing : List Float → Float → ℕ → List ℕ
+passing scores least zero = []
+passing scores least (suc n) = cond (lt least (item scores n)) (passing scores least n ++ [ n ]) (passing scores least n)
+
+abbrev pub above_fault : List Float → Float → Option Error
+above_fault scores least =
+    or_next (needs (is_finite least) InvalidParameter) (or_next (finite_fault scores)
+      (needs (not (eqb (length (passing scores least (length scores))) 0)) Empty))
+
+abbrev pub seconds : List (Float × ℕ) → List ℕ
+seconds [] = []
+seconds (pair ∷ rest) = pair.1 ∷ seconds rest
+
+-- Column `i` goes before column `j`: a larger score, or the same and further left.
+abbrev pub Before : List Float → ℕ → ℕ → Type 0
+Before scores i j =
+    (rising (item scores j) (item scores i) ≡ Less) ⊎ ((rising (item scores j) (item scores i) ≡ Equal) × (i < j))
+
+abbrev pub Ranked : List Float → List ℕ → Type 0
+Ranked scores order = (p q i j : ℕ) → p < q → get_elem? order p ≡ Some i → get_elem? order q ≡ Some j → Before scores i j
+
+-- This many columns, and each goes before every column that is left out.
+abbrev pub Best : List Float → ℕ → List ℕ → Type 0
+Best scores count kept =
+    (length kept ≡ count) × Sound (length scores) kept
+      × ((i j : ℕ) → Among i kept → j < length scores → (Among j kept → ⊥) → Before scores i j)
+
+abbrev pub best_fault : List Float → ℕ → Option Error
+best_fault scores count = or_next (needs (not (eqb count 0 || ltb (length scores) count)) InvalidParameter) (finite_fault scores)
+
+-- The first `n` of the kept cells of row `i`.
+abbrev pub picked : Matrix → List ℕ → ℕ → ℕ → List Float
+picked x kept i zero = []
+picked x kept i (suc n) = picked x kept i n ++ [ item x.values (i * x.width + get_or kept n 0) ]
+
+abbrev pub narrowed : Matrix → List ℕ → ℕ → List Float
+narrowed x kept zero = []
+narrowed x kept (suc i) = narrowed x kept i ++ picked x kept i (length kept)
+
+abbrev pub transform_fault : ColumnChoice → Matrix → Option Error
+transform_fault self x = needs (eqb x.width self.width) FeatureMismatch
+
+abbrev pub names_fault : ColumnChoice → ℕ → Option Error
+names_fault self count = needs (eqb count self.width) LengthMismatch
+
+abbrev pub Named : List ℕ → List (RefValue (List ℕ)) → List (List ℕ) → Type 0
+Named kept all names = (k column : ℕ) → get_elem? kept k ≡ Some column
+    → (name : List ℕ) × (get_elem? names k ≡ Some name) × (get_elem? all column ≡ Some (record { now = name }))
+
+-- ---- One number per column
+
+abbrev pub each : (ℕ → Float) → ℕ → List Float
+each f zero = []
+each f (suc n) = each f n ++ [ f n ]
+
+-- Whether the first `n` values equal the first of all.
+abbrev pub level_to : List Float → ℕ → Bool
+level_to values zero = true
+level_to values (suc n) = level_to values n && eq (item values n) (item values 0)
+
+abbrev pub level : List Float → Bool
+level values = level_to values (length values)
+
+abbrev pub spread : List Float → Float
+spread values = cond (level values) nought
+    (let gaps = around values (mean values) (length values) in inner gaps gaps (length gaps))
+
+abbrev pub variance_at : Matrix → ℕ → Float
+variance_at x j = div binary64 (spread (column x j x.height)) (float x.height)
+
+abbrev pub all_fine : (ℕ → Float) → ℕ → Option Error
+all_fine f width = first_fault (λ j. needs (is_finite (f j)) NonFinite) 0 width
+
+abbrev pub variances_fault : Matrix → Option Error
+variances_fault x = or_next (fit_fault x.height x) (all_fine (variance_at x) x.width)
+
+abbrev pub most : Float
+most = of_bits binary64 9218868437227405311
+
+abbrev pub ratio : Float → Float → Float
+ratio part rest = cond (lt nought rest && le (div binary64 part rest) most) (div binary64 part rest) most
+
+abbrev pub line_score : (values target : List Float) (square size : Float) → Float
+line_score values target square size =
+    let gaps = around values (mean values) (length values) in
+    let shared = div binary64 (div binary64 (inner gaps target (length gaps)) (sqrt binary64 square)) (sqrt binary64 size) in
+    let part = mul binary64 shared shared in
+    cond (eq square nought || eq size nought) nought
+      (ratio (mul binary64 part (float (length values - 2))) (sub binary64 (float 1) part))
+
+abbrev pub line_at : Matrix → List Float → ℕ → Float
+line_at x y j =
+    let values = column x j x.height in
+    line_score values (around y (mean y) (length y)) (spread values) (spread y)
+
+-- A score counts only if the column's spread is finite too.
+abbrev pub scores_fault : Matrix → (ℕ → Float) → Option Error
+scores_fault x score = first_fault (λ j. needs (is_finite (spread (column x j x.height)) && is_finite (score j)) NonFinite) 0 x.width
+
+abbrev pub line_fault : Matrix → List Float → Option Error
+line_fault x y =
+    let values = floats y (length y) in
+    or_next (fit_fault (length y) x) (or_next (finite_fault y) (or_next (needs (not (ltb (length y) 3)) InvalidParameter)
+      (or_next (needs (is_finite (spread values)) NonFinite) (scores_fault x (line_at x values)))))
+
+-- ---- Classes
+
+abbrev pub class_total : (values : List Float) (ids : List ℕ) (c : ℕ) → ℕ → Float
+class_total values ids c zero = nought
+class_total values ids c (suc i) =
+    cond (eqb (get_or ids i 0) c) (add binary64 (class_total values ids c i) (item values i)) (class_total values ids c i)
+
+abbrev pub centers : (values : List Float) (ids : List ℕ) (sizes : List Float) → ℕ → List Float
+centers values ids sizes n = each (λ c. div binary64 (class_total values ids c (length values)) (item sizes c)) n
+
+abbrev pub within : (values : List Float) (ids : List ℕ) (centers : List Float) → ℕ → Float
+within values ids centers zero = nought
+within values ids centers (suc i) =
+    let gap = sub binary64 (item values i) (item centers (get_or ids i 0)) in
+    add binary64 (within values ids centers i) (mul binary64 gap gap)
+
+abbrev pub between : (sizes centers : List Float) (middle : Float) → ℕ → Float
+between sizes centers middle zero = nought
+between sizes centers middle (suc c) =
+    let gap = sub binary64 (item centers c) middle in
+    add binary64 (between sizes centers middle c) (mul binary64 (item sizes c) (mul binary64 gap gap))
+
+abbrev pub class_sizes : List ℕ → ℕ → List Float
+class_sizes ids n = each (λ c. float (count c ids)) n
+
+abbrev pub class_score : (values : List Float) (ids : List ℕ) (sizes : List Float) (square : Float) → Float
+class_score values ids sizes square =
+    let middles = centers values ids sizes (length sizes) in
+    let apart = between sizes middles (mean values) (length sizes) in
+    cond (eq square nought || eq apart nought) nought
+      (ratio (div binary64 apart (float (length sizes - 1)))
+        (div binary64 (within values ids middles (length values)) (float (length values - length sizes))))
+
+abbrev pub class_at : Matrix → List ℕ → ℕ → ℕ → Float
+class_at x ids classes j =
+    let values = column x j x.height in class_score values ids (class_sizes ids classes) (spread values)
+
+abbrev pub class_fault : Matrix → ℕ → List ℕ → ℕ → Option Error
+class_fault x rows ids classes =
+    or_next (needs (not (ltb classes 2)) InvalidLabel) (or_next (needs (ltb classes rows) InvalidParameter)
+      (scores_fault x (class_at x ids classes)))
+
+abbrev pub ClassFault : Matrix → List ℕ → Option Error → Type 0
+ClassFault x labels = After (fit_fault (length labels) x) (λ fault.
+    (classes ids : List ℕ) × Ascending classes × Decodes classes ids labels × (fault ≡ class_fault x (length labels) ids (length classes)))

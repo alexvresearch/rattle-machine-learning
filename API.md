@@ -81,6 +81,49 @@ refusal. The order is scikit-learn's, and so is each product to the last bit
 in [11 compared tables](tests/polynomial.rt). There the column of ones is on
 unless you pass `include_bias=False`. Here it is off unless you ask for it.
 
+### Choose columns
+
+On `main`, give each column a score, then keep the ones you want:
+
+```rust
+let scores = learning::class_scores(&train, &labels)?;
+let best = ColumnChoice::best(&scores, 10)?;
+let model = LogisticRegression::new().fit(&best.transform(&train)?, &labels)?;
+let predicted = model.predict(&best.transform(&test)?)?;
+```
+
+| Score for each column | Meaning |
+| --- | --- |
+| `variances(x)` | How much it varies, over the number of rows. |
+| `class_scores(x, labels)` | How far apart the class means lie, next to the spread inside the classes. This is the F value of a one-way analysis of variance. |
+| `regression_scores(x, y)` | How well a line through that column alone fits the targets, also as an F value. |
+
+A column with a single value gets exactly zero in all three. If nothing is
+left over, such as when each class has a value of its own, the score is
+`f64::MAX`. The F values come without p-values. A score that isn't finite
+returns `Error::NonFinite`.
+
+| `ColumnChoice` | What it keeps |
+| --- | --- |
+| `above(scores, least)` | Every column above `least`. `above(&variances(x)?, 0.0)` drops the constant ones. None left returns `Error::Empty`. |
+| `best(scores, count)` | The `count` largest scores. Of equal scores, the earlier column wins. |
+| `new(width, columns)` | The columns you name, in ascending order. |
+
+`transform(x)` keeps the same columns of any table with that width, whatever
+the values there. `kept()` returns their positions, and `names(all)` picks
+their names. Your own scores work too, such as the `worse` field of
+[column importance](#which-columns-matter).
+
+Choose from training rows only. A choice made with the test rows makes the
+model look better than it is. A `ColumnChoice` isn't an estimator, so it
+can't go inside a `Pipeline` or a search yet.
+
+The proof covers each score as named steps in 64-bit arithmetic, that no
+column left out scores above one that `best` keeps, every cell of the
+smaller table, the names and which error each input gives. It doesn't bound
+rounding. On three tables of up to 200 rows, no score was off by more than
+one part in a billion from the same score in exact fractions. A [test](tests/column_choice.rt) has values you can check by hand.
+
 ### Sparse one-hot rows
 
 On `main`, a fitted `OneHotEncoder` can return the active column of each
@@ -647,6 +690,40 @@ log density of each measurement using that class's mean and variance.
   overflow in the fitted moments and nonfinite scores return `Error::NonFinite`.
 
 The model uses dense inputs and has no snapshot format.
+
+### Discriminant analysis
+
+On `main`, `Discriminant` fits a normal distribution to each class and
+predicts the class under which a row is most likely, given how common each
+class is. Unlike [Gaussian naive Bayes](#gaussian-naive-bayes), it learns how
+columns move together.
+
+```rust
+let model = Discriminant::quadratic().shrink(0.1).fit(&x, &labels)?;
+let chances = model.predict_proba(&new_rows)?;
+```
+
+- `Discriminant::linear()` gives all classes one covariance, so the borders
+  between them are flat. It divides by the rows less the number of classes.
+- `Discriminant::quadratic()` gives each class its own, so the borders can
+  bend. It divides by the rows of the class less one, so each class needs at
+  least two rows, and more rows than columns unless you shrink.
+- `shrink(share)` replaces a share from 0 to 1 of each covariance by the same
+  variance in every direction, namely the mean variance of the columns. Use it
+  with few rows or related columns. It isn't scikit-learn's `reg_param`, which
+  adds a variance of one whatever the scale.
+- `joint_log_scores(row)` returns one score per class in `classes()` order, without
+  the constant that all classes share. `predict_proba(x)` turns the scores
+  into probabilities.
+- A column that is constant or that others add up to returns
+  `Error::Singular` instead of a guess. [Drop it](#choose-columns) or shrink.
+- Models can't be saved yet.
+
+The proof covers the means, every cell of each covariance's triangle, the
+scores, the probabilities, the labels and which error each input gives, all as
+named steps in 64-bit arithmetic. It doesn't bound the rounding error. On
+four tables the labels were the same as scikit-learn's. The probabilities
+were within 4e-15 of its own, or 4e-10 for a table around one million.
 
 ### Decision trees
 

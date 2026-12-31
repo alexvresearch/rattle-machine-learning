@@ -1,0 +1,817 @@
+from RattleGenerated.Prelude use Err, None, Ok, Result, Some, ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.column_choice.crate.needs {𝓁} as goal
+use Rattle.column_choice.specs as specs
+use Rattle.column_stats.specs as stats
+use Rattle.counting.specs as counts
+use Rattle.newton_steps.specs as steps
+use Rattle.numeric.specs as numbers
+use Rattle.tables.specs as faults
+from Prim.Native.Nat use ℕ, suc, zero, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Lists use moves_to
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Numbers.F64.Plain use is_finite, is_infinite
+from Rattle.core.specs.Sequences.Sort use IsStable
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsAtMost, IsSorted, IsTotalOrder, Less, Ordering, nat_cmp, reversed
+from Rattle.numeric.specs.Order use rising-total
+from Rattle.tables.specs.Faults use all-clean, clean-next, number-finite, one-broken
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use FeatureMismatch, InvalidLabel, InvalidParameter, NonFinite
+from RattleIeee.Arithmetic use add
+from RattleIeee.Compare use eq, lt
+from RattleIeee.Float use Float, binary64
+from native.Bool use eqb, ltb
+from native.List use drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-drop, get_or-take, length, Perm-length-eq, set, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, Perm, Permᴰ, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, get_elem?-eq-get_or, append-nil, append_assoc)
+pub ruleset stepping = (auto, drop_next, drop_of_length-le, get_elem?-eq-get_or, append-nil, append_assoc)
+
+-- ---- Lists
+
+one-more : (n : ℕ) → n + 1 ≡ suc n
+one-more n = omega
+
+at-bound : {A : Type 0} (list : List A) (i : ℕ) {x : A} → get_elem? list i ≡ Some x → i < length list
+at-bound [] _ is = absurd (grind only is)
+at-bound (_ ∷ _) zero _ = omega
+at-bound (_ ∷ rest) (suc i) is = let less = at-bound rest i is in omega only less
+
+has-at : {A : Type 0} (list : List A) (i : ℕ) → i < length list → (x : A) × (get_elem? list i ≡ Some x)
+has-at [] _ less = absurd (omega only less)
+has-at (x ∷ _) zero _ = (x, refl)
+has-at (_ ∷ rest) (suc i) less = has-at rest i (omega only less)
+
+snoc-at : {A : Type 0} (list : List A) (last : A) (i : ℕ) {x : A}
+    → get_elem? (list ++ [ last ]) i ≡ Some x → (get_elem? list i ≡ Some x) ⊎ ((i ≡ length list) × (x ≡ last))
+snoc-at [] last zero at = inr (refl, grind only at)
+snoc-at [] last (suc i) at = absurd (grind only at)
+snoc-at (_ ∷ _) last zero at = inl at
+snoc-at (_ ∷ rest) last (suc i) at = elim (snoc-at rest last i at) [
+    inl old ↦ inl old
+  | inr new ↦ inr ((let place = new.0 in omega only place), new.1) ]
+
+is-item : (xs : List Float) (i : ℕ) {x : Float} → get_elem? xs i ≡ Some x → get_or xs i numbers.zero ≡ x
+is-item [] _ is = absurd (grind only is)
+is-item (_ ∷ _) zero is = grind only is
+is-item (_ ∷ xs) (suc i) is = is-item xs i is
+
+is-place : (xs : List ℕ) (i : ℕ) {x : ℕ} → get_elem? xs i ≡ Some x → get_or xs i 0 ≡ x
+is-place [] _ is = absurd (grind only is)
+is-place (_ ∷ _) zero is = grind only is
+is-place (_ ∷ xs) (suc i) is = is-place xs i is
+
+item-snoc : (xs : List Float) (y : Float) → get_or (xs ++ [ y ]) (length xs) numbers.zero ≡ y
+item-snoc [] _ = refl
+item-snoc (_ ∷ xs) y = item-snoc xs y
+
+item-before : (xs ys : List Float) (i : ℕ) → i < length xs → get_or (xs ++ ys) i numbers.zero ≡ get_or xs i numbers.zero
+item-before [] _ _ is = absurd (omega is)
+item-before (_ ∷ _) _ zero _ = refl
+item-before (_ ∷ xs) ys (suc i) is = item-before xs ys i (omega is)
+
+floats-before : (xs ys : List Float) (n : ℕ) → n ≤ length xs → stats.floats (xs ++ ys) n ≡ stats.floats xs n
+floats-before _ _ zero _ = refl
+floats-before xs ys (suc n) is = ap₂ (λ list x. list ++ [ numbers.number x ]) (floats-before xs ys n (omega is)) (item-before xs ys n (omega is))
+
+-- One more number at the end, and one more item in the list that it follows.
+each-next : (f : ℕ → Float) (out new : List Float) (value : Float) (j next : ℕ) → new ≡ out ++ [ value ] → length out ≡ j → next ≡ j + 1
+    → stats.floats out j ≡ specs.each f j → numbers.number value ≡ f j → stats.floats new next ≡ specs.each f next
+each-next f out new value j next pushed long step done here =
+    ap₂ stats.floats pushed (step ∙ one-more j)
+      ∙ ap₂ (λ list x. list ++ [ numbers.number x ])
+          (floats-before out [ value ] j (omega only long) ∙ done)
+          (ap (λ k. get_or (out ++ [ value ]) k numbers.zero) (sym long) ∙ item-snoc out value)
+      ∙ ap (λ x. specs.each f j ++ [ x ]) here
+      ∙ ap (specs.each f) (sym (step ∙ one-more j))
+
+-- ---- Loops that stop at a number which is not finite
+
+passes : (f : Float) (value : Float) → numbers.number value ≡ f → is_finite value ≡ true → is_finite f ≡ true
+passes f value same fine = ap is_finite (sym same) ∙ number-finite value ∙ fine
+
+fails : (f : Float) (value : Float) → numbers.number value ≡ f → is_finite value ≡ false → is_finite f ≡ false
+fails f value same bad = ap is_finite (sym same) ∙ number-finite value ∙ bad
+
+need-true : (b : Bool) → b ≡ true → faults.needs b NonFinite ≡ None
+need-true b is = ap (λ it. faults.needs it NonFinite) is
+
+need-false : (b : Bool) → b ≡ false → faults.needs b NonFinite ≡ Some NonFinite
+need-false b is = ap (λ it. faults.needs it NonFinite) is
+
+later : {a b c : Option Error} → a ≡ None → b ≡ c → faults.or_next a b ≡ c
+later {b = b} one two = ap (λ it. faults.or_next it b) one ∙ two
+
+pub rate-variances-loop-j-preserved : goal.rate-variances-loop-j-preserved-goal
+rate-variances-loop-j-preserved known =
+  let x = known.args.x.now in
+  let j = known.loop-j.j in
+  let here : numbers.number known.plain-value.result ≡ specs.variance_at x j = grind auto in
+  let fine = passes (specs.variance_at x j) known.plain-value.result here (sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is) in
+  record {
+    inside = grind stepping;
+    long = grind stepping;
+    done = each-next (specs.variance_at x) known.loop-j.out known.borrow-push.new known.plain-value.result j known.j.result known.push.ensures.value known.loop-j.invariant.long known.j.is known.loop-j.invariant.done here;
+    fine = clean-next (λ j. faults.needs (is_finite (specs.variance_at x j)) NonFinite) j known.j.result known.j.is known.loop-j.invariant.fine (need-true _ fine);
+  }
+
+pub rate-variances-returns-then-not-is_finite-clause-told : goal.rate-variances-returns-then-not-is_finite-clause-told-goal
+rate-variances-returns-then-not-is_finite-clause-told known =
+  let x = known.args.x.now in
+  let j = known.loop-j.j in
+  let here : numbers.number known.plain-value.result ≡ specs.variance_at x j = grind auto in
+  let bad = fails (specs.variance_at x j) known.plain-value.result here (sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is) in
+  later (grind auto) (one-broken (λ j. faults.needs (is_finite (specs.variance_at x j)) NonFinite) NonFinite x.width j (grind auto) known.loop-j.invariant.fine (need-false _ bad))
+
+pub rate-variances-returns-clause-told : goal.rate-variances-returns-clause-told-goal
+rate-variances-returns-clause-told known =
+  let x = known.args.x.now in
+  later (grind auto) (all-clean (λ j. faults.needs (is_finite (specs.variance_at x j)) NonFinite) x.width known.loop-j.j (grind auto) known.loop-j.invariant.fine)
+
+-- ---- Sums by class
+
+more-zero : (xs : List Float) (c : ℕ) → get_or (xs ++ [ numbers.zero ]) c numbers.zero ≡ get_or xs c numbers.zero
+more-zero [] zero = refl
+more-zero [] (suc c) = refl
+more-zero (_ ∷ _) zero = refl
+more-zero (_ ∷ xs) (suc c) = more-zero xs c
+
+filled-item : (n c : ℕ) → get_or (steps.filled n numbers.zero) c numbers.zero ≡ numbers.zero
+filled-item zero c = refl
+filled-item (suc n) c = more-zero (steps.filled n numbers.zero) c ∙ filled-item n c
+
+set-here : (xs : List Float) (i : ℕ) (y : Float) → i < length xs → get_or (set xs i y) i numbers.zero ≡ y
+set-here [] _ _ less = absurd (omega only less)
+set-here (_ ∷ _) zero _ _ = refl
+set-here (_ ∷ xs) (suc i) y less = set-here xs i y (omega only less)
+
+set-there : (xs : List Float) (i k : ℕ) (y : Float) → (i ≡ k → ⊥) → get_or (set xs i y) k numbers.zero ≡ get_or xs k numbers.zero
+set-there [] _ _ _ _ = refl
+set-there (_ ∷ _) zero zero _ apart = absurd (apart refl)
+set-there (_ ∷ _) zero (suc _) _ _ = refl
+set-there (_ ∷ _) (suc _) zero _ _ = refl
+set-there (_ ∷ xs) (suc i) (suc k) y apart = set-there xs i k y (λ same. apart (ap suc same))
+
+pub rate-totals-loop-i-init : goal.rate-totals-loop-i-init-goal
+rate-totals-loop-i-init known =
+  record { inside = omega; long = known.filled-out.ensures.long; done = λ c _. grind (filled-item known.args.classes c); }
+
+pub rate-totals-loop-i-preserved : goal.rate-totals-loop-i-preserved-goal
+rate-totals-loop-i-preserved known =
+  let i = known.loop-i.i in
+  let values = known.args.values.now in
+  let ids = known.args.ids.now in
+  let out = known.loop-i.out in
+  let c = known.element-ids.value in
+  let new = add binary64 (numbers.item out c) (numbers.item values i) in
+  let id-is : get_or ids i 0 ≡ c = is-place ids i known.element-ids.is in
+  let inside : c < length out = (let small = known.requires.inside i c known.element-ids.is in let long = known.loop-i.invariant.long in omega only (small, long)) in
+  let one = is-item values i known.element-values.is in
+  let two = is-item out c (subst (λ it. get_elem? it c ≡ Some known.element-value.value) known.deref.ensures.value known.element-value.is) in
+  let written : known.borrow-deref_mut.new ≡ set out c new = grind (stepping, one, two) in
+  record {
+    inside = grind stepping;
+    long = grind stepping;
+    done = λ k less.
+      ap (λ list. numbers.item list k) written
+        ∙ (let before = known.loop-i.invariant.done k less in
+           let cases : (c ≡ k) ⊎ (c ≡ k → ⊥) = grind auto in
+           elim cases [
+             inl same ↦ ap (λ it. numbers.item (set out c new) it) (sym same) ∙ set-here out c new inside
+               ∙ (let hit : eqb (get_or ids i 0) k ≡ true = grind (id-is, same) in grind only (hit, before, same))
+           | inr apart ↦ set-there out c k new apart ∙ before
+               ∙ (let miss : eqb (get_or ids i 0) k ≡ false = grind (id-is, apart) in grind only miss) ])
+        ∙ ap (specs.class_total values ids k) (sym (known.i.is ∙ one-more i));
+  }
+
+-- ---- Whether all values are equal
+
+pub rate-level-loop-i-preserved : goal.rate-level-loop-i-preserved-goal
+rate-level-loop-i-preserved known =
+  let i = known.loop-i.i in
+  let values = known.args.values.now in
+  let one = is-item values i known.element-values.is in
+  let first = is-item values 0 known.element-values-2.is in
+  let next : known.i.result ≡ suc i = known.i.is ∙ one-more i in
+  let same : eq (numbers.item values i) (numbers.item values 0) ≡ true = grind (auto, one, first) in
+  record { inside = grind stepping; done = ap (specs.level_to values) next ∙ ap₂ (λ a b. a && b) known.loop-i.invariant.done same; }
+
+level-stays : (values : List Float) (i n : ℕ) → i ≤ n → specs.level_to values i ≡ false → specs.level_to values n ≡ false
+level-stays values i zero less is = (let none : 0 ≡ i = omega only less in ap (specs.level_to values) none ∙ is)
+level-stays values i (suc n) less is =
+  let cases : (i ≤ n) ⊎ (suc n ≡ i) = omega only less in
+  elim cases [
+    inl low ↦ ap (λ it. it && eq (numbers.item values n) (numbers.item values 0)) (level-stays values i n low is)
+  | inr top ↦ ap (specs.level_to values) top ∙ is ]
+
+pub rate-level-returns-then-values-values : goal.rate-level-returns-then-values-values-goal
+rate-level-returns-then-values-values known =
+  let i = known.loop-i.i in
+  let values = known.args.values.now in
+  let one = is-item values i known.element-values.is in
+  let first = is-item values 0 known.element-values-2.is in
+  let apart : eq (numbers.item values i) (numbers.item values 0) ≡ false = grind (auto, one, first) in
+  sym (level-stays values (suc i) (length values) (at-bound values i known.element-values.is)
+    (ap₂ (λ a b. a && b) known.loop-i.invariant.done apart))
+
+-- ---- The columns in order of their scores
+
+take-next : {A : Type 0} (list : List A) (i : ℕ) {item : A} → get_elem? list i ≡ Some item → take (suc i) list ≡ take i list ++ [ item ]
+take-next [] _ is = absurd (grind only is)
+take-next (_ ∷ _) zero is = grind only is
+take-next (x ∷ rest) (suc i) is = ap (λ it. x ∷ it) (take-next rest i is)
+
+take-all : {A : Type 0} (list : List A) (n : ℕ) → length list ≤ n → take n list ≡ list
+take-all [] zero _ = refl
+take-all [] (suc _) _ = refl
+take-all (_ ∷ _) zero less = absurd (omega only less)
+take-all (x ∷ rest) (suc n) less = ap (λ it. x ∷ it) (take-all rest n (omega only less))
+
+seconds-snoc : (pairs : List (Float × ℕ)) (last : Float × ℕ) → specs.seconds (pairs ++ [ last ]) ≡ specs.seconds pairs ++ [ last.1 ]
+seconds-snoc [] last = refl
+seconds-snoc (first ∷ rest) last = ap (λ it. first.1 ∷ it) (seconds-snoc rest last)
+
+seconds-long : (pairs : List (Float × ℕ)) → length (specs.seconds pairs) ≡ length pairs
+seconds-long [] = refl
+seconds-long (_ ∷ rest) = ap suc (seconds-long rest)
+
+seconds-at : (pairs : List (Float × ℕ)) (p : ℕ) {pair : Float × ℕ} → get_elem? pairs p ≡ Some pair → get_elem? (specs.seconds pairs) p ≡ Some pair.1
+seconds-at [] _ is = absurd (grind only is)
+seconds-at (_ ∷ _) zero is = grind only is
+seconds-at (_ ∷ rest) (suc p) is = seconds-at rest p is
+
+seconds-from : (pairs : List (Float × ℕ)) (p : ℕ) {i : ℕ} → get_elem? (specs.seconds pairs) p ≡ Some i → (pair : Float × ℕ) × (get_elem? pairs p ≡ Some pair) × (pair.1 ≡ i)
+seconds-from [] _ is = absurd (grind only is)
+seconds-from (pair ∷ _) zero is = (pair, refl, grind only is)
+seconds-from (_ ∷ rest) (suc p) is = seconds-from rest p is
+
+pub ranked-loop-i-preserved : goal.ranked-loop-i-preserved-goal
+ranked-loop-i-preserved known =
+  let i = known.loop-i.i in
+  let scores = known.args.scores.now in
+  let before = known.loop-i.invariant in
+  let one = is-item scores i known.element-scores.is in
+  let long : length known.borrow-push.new ≡ known.i.result = grind stepping in
+  record {
+    inside = grind stepping;
+    long = long;
+    done = λ k pair at.
+      elim (snoc-at known.loop-i.pairs (known.element-scores.value, i) k (ap (λ it. get_elem? it k) (sym known.push.ensures.value) ∙ at)) [
+        inl old ↦ before.done k pair old
+      | inr new ↦
+          let here : k ≡ i = new.0 ∙ before.long in
+          (ap (λ it. it.1) new.1 ∙ sym here, ap (λ it. it.0) new.1 ∙ sym one ∙ ap (numbers.item scores) (sym here)) ];
+  }
+
+pub ranked-loop-i-2-preserved : goal.ranked-loop-i-2-preserved-goal
+ranked-loop-i-2-preserved known =
+  let i = known.loop-i-2.i in
+  let pairs = known.borrow-deref_mut.new in
+  let here = subst (λ it. get_elem? it i ≡ Some known.element-value.value) known.deref.ensures.value known.element-value.is in
+  record {
+    inside = grind stepping;
+    done = known.push-2.ensures.value ∙ ap (λ it. it ++ [ known.element-value.value.1 ]) known.loop-i-2.invariant.done
+      ∙ sym (seconds-snoc (take i pairs) known.element-value.value) ∙ ap specs.seconds (sym (take-next pairs i here))
+      ∙ ap (λ n. specs.seconds (take n pairs)) (sym (known.i.is ∙ one-more i));
+  }
+
+which : (it : Ordering) → (it ≡ Less) ⊎ ((it ≡ Equal) ⊎ (it ≡ Greater))
+which Less = inl refl
+which Equal = inr (inl refl)
+which Greater = inr (inr refl)
+
+Permᴰ-long : {A : Type 0} {old new : List A} → Permᴰ old new → length old ≡ length new
+Permᴰ-long same = Perm-length-eq ∣ same ∣₁
+
+abbrev down : Float × ℕ → Float × ℕ → Ordering
+down x y = numbers.rising y.0 x.0
+
+by-score : IsTotalOrder down
+by-score = record {
+    antisymm = λ x y. rising-total.antisymm y.0 x.0;
+    trans = λ x y z one two. rising-total.trans z.0 y.0 x.0 two one;
+    congr = λ x y z same. known-congr x.0 y.0 z.0 same;
+  }
+  where
+    known-congr : (x y z : Float) → numbers.rising y x ≡ Equal → numbers.rising z x ≡ numbers.rising z y
+    known-congr x y z same =
+      let turned : numbers.rising x y ≡ Equal = rising-total.antisymm x y ∙ ap reversed same in
+      rising-total.antisymm z x ∙ ap reversed (rising-total.congr x y z turned) ∙ sym (rising-total.antisymm z y)
+
+-- What a stable sort of the numbered scores gives.
+abbrev Sorted : (scores : List Float) (old new : List (Float × ℕ)) → Type 0
+Sorted scores old new = Permᴰ old new × IsSorted down new × IsStable down (record { old = old; new = new; })
+    × (length old ≡ length scores) × ((k : ℕ) (pair : Float × ℕ) → get_elem? old k ≡ Some pair → (pair.1 ≡ k) × (pair.0 ≡ numbers.item scores k))
+
+sorted-ranked : (scores : List Float) (old new : List (Float × ℕ)) → Sorted scores old new → specs.Ranked scores (specs.seconds new)
+sorted-ranked scores old new facts p q i j less at-i at-j =
+  let one = seconds-from new p at-i in
+  let two = seconds-from new q at-j in
+  let stable = facts.2 in
+  let order = facts.1 p q one.0 two.0 less one.1 two.1 in
+  let from-one = facts.4 (stable.0 p) one.0 (stable.1 p one.0 one.1) in
+  let from-two = facts.4 (stable.0 q) two.0 (stable.1 q two.0 two.1) in
+  let same-i : one.0.0 ≡ numbers.item scores i = from-one.1 ∙ ap (numbers.item scores) (sym from-one.0 ∙ one.2) in
+  let same-j : two.0.0 ≡ numbers.item scores j = from-two.1 ∙ ap (numbers.item scores) (sym from-two.0 ∙ two.2) in
+  let whole : numbers.rising two.0.0 one.0.0 ≡ numbers.rising (numbers.item scores j) (numbers.item scores i) = ap₂ numbers.rising same-j same-i in
+  elim (which (numbers.rising two.0.0 one.0.0)) [
+    inl above ↦ inl (sym whole ∙ above)
+  | inr rest ↦ elim rest [
+      inl level ↦ inr (sym whole ∙ level,
+        (let first = stable.2 p q one.0 two.0 less one.1 two.1 level in
+         let a = sym from-one.0 ∙ one.2 in let b = sym from-two.0 ∙ two.2 in omega only (first, a, b)))
+    | inr below ↦ absurd (order below) ] ]
+
+sorted-inside : (scores : List Float) (old new : List (Float × ℕ)) → Sorted scores old new → specs.Below (length scores) (specs.seconds new)
+sorted-inside scores old new facts p i at-i =
+  let one = seconds-from new p at-i in
+  let stable = facts.2 in
+  let there = stable.1 p one.0 one.1 in
+  let from-one = facts.4 (stable.0 p) one.0 there in
+  let small = at-bound old (stable.0 p) there in
+  let long = facts.3 in let a = from-one.0 in let b = one.2 in omega only (small, long, a, b)
+
+sorted-all : (scores : List Float) (old new : List (Float × ℕ)) → Sorted scores old new → (j : ℕ) → j < length scores → counts.Among j (specs.seconds new)
+sorted-all scores old new facts j less =
+  let there = has-at old j (let long = facts.3 in omega only (less, long)) in
+  let named = facts.4 j there.0 there.1 in
+  let moved = moves_to facts.0 j there.0 there.1 in
+  (moved.0, seconds-at new moved.0 moved.1 ∙ ap Some named.0)
+
+-- What the sort did here, and what was read back from it.
+ranked-facts : (known : goal.ranked-at-returns-clause-order) → Sorted known.args.scores.now known.loop-i.pairs known.borrow-deref_mut.new × (known.loop-i-2.out ≡ specs.seconds known.borrow-deref_mut.new)
+ranked-facts known =
+  let scores = known.args.scores.now in
+  let before = known.loop-i.invariant in
+  let from = known.deref_mut.ensures.before in
+  let after = known.deref_mut.ensures.after in
+  let sorts = known.sort_by.ensures.sorts down (by-score, λ before two result after reached made. (λ less. sym made.lower ∙ less, λ less. made.lower ∙ less)) in
+  let test = known.loop-i-test.is in let count = known.len-2.ensures.value in let top = before.inside in
+  let test-2 = known.loop-i-2-test.is in let count-2 = known.len-4.ensures.value in
+  ( ( subst (λ it. Permᴰ it known.borrow-deref_mut.new) from (subst (Permᴰ known.deref_mut.result.old) after known.sort_by.ensures.moves)
+    , subst (IsSorted down) after sorts.0
+    , subst (λ it. IsStable down (record { old = it; new = known.borrow-deref_mut.new; })) from
+        (subst (λ it. IsStable down (record { old = known.deref_mut.result.old; new = it; })) after sorts.1)
+    , before.long ∙ (omega only (test, count, top))
+    , before.done )
+  , known.loop-i-2.invariant.done ∙ ap specs.seconds (take-all known.borrow-deref_mut.new known.loop-i-2.i (omega only (test-2, count-2))) )
+
+pub ranked-returns-clause-order : goal.ranked-returns-clause-order-goal
+ranked-returns-clause-order known =
+  let facts = ranked-facts known in
+  subst (specs.Ranked known.args.scores.now) (sym facts.1) (sorted-ranked _ _ _ facts.0)
+
+pub ranked-returns-clause-inside : goal.ranked-returns-clause-inside-goal
+ranked-returns-clause-inside known =
+  let facts = ranked-facts known in
+  subst (specs.Below (length known.args.scores.now)) (sym facts.1) (sorted-inside _ _ _ facts.0)
+
+pub ranked-returns-clause-all : goal.ranked-returns-clause-all-goal
+ranked-returns-clause-all known j less =
+  let facts = ranked-facts known in
+  subst (counts.Among j) (sym facts.1) (sorted-all _ _ _ facts.0 j less)
+
+pub ranked-returns-clause-long : goal.ranked-returns-clause-long-goal
+ranked-returns-clause-long known =
+  let facts = ranked-facts known in
+  ap length facts.1 ∙ seconds-long known.borrow-deref_mut.new ∙ sym (Permᴰ-long facts.0.0) ∙ facts.0.3
+
+-- ---- Ascending columns
+
+ascend-all : (list : List ℕ) (n : ℕ)
+    → ((k a b : ℕ) → suc k < n → get_elem? list k ≡ Some a → get_elem? list (suc k) ≡ Some b → a < b)
+    → length list ≤ n → counts.Ascending list
+ascend-all list n step all i zero x y less at-x at-y = absurd (omega only less)
+ascend-all list n step all i (suc j) x y less at-x at-y =
+  let top = at-bound list (suc j) at-y in
+  let middle = has-at list j (omega only top) in
+  let last = step j middle.0 y (omega only (top, all)) middle.1 at-y in
+  let cases : (i ≡ j) ⊎ (i < j) = omega only less in
+  elim cases [
+    inl same ↦
+      let one : x ≡ middle.0 = some-same (sym at-x ∙ ap (get_elem? list) same ∙ middle.1) in omega only (one, last)
+  | inr before ↦ let low = ascend-all list n step all i j x middle.0 before at-x middle.1 in omega only (low, last) ]
+  where
+    some-same : {a b : ℕ} → Some a ≡ Some b → a ≡ b
+    some-same same = grind only same
+
+pub sound-returns-clause-yes : goal.sound-returns-clause-yes-goal
+sound-returns-clause-yes known fine =
+  let columns = known.args.columns.now in
+  let i = known.loop-i.i in
+  let all : length columns ≤ i = grind auto in
+  ( grind auto
+  , ascend-all columns i known.loop-i.invariant.rises all
+  , λ k it at. known.loop-i.invariant.below k it (let small = at-bound columns k at in omega only (small, all)) at )
+
+passing-below : (scores : List Float) (least : Float) (n : ℕ) → specs.Below n (specs.passing scores least n)
+passing-below scores least zero i it at = absurd (grind only at)
+passing-below scores least (suc n) i it at =
+  let cases : (lt least (numbers.item scores n) ≡ true) ⊎ (lt least (numbers.item scores n) ≡ false) = grind auto in
+  let before = passing-below scores least n in
+  elim cases [
+    inl over ↦ elim (snoc-at (specs.passing scores least n) n i (ap (λ b. get_elem? (cond b (specs.passing scores least n ++ [ n ]) (specs.passing scores least n)) i) (sym over) ∙ at)) [
+        inl old ↦ (let small = before i it old in omega only small)
+      | inr new ↦ (let is = new.1 in omega only is) ]
+  | inr no-pass ↦ (let small = before i it (ap (λ b. get_elem? (cond b (specs.passing scores least n ++ [ n ]) (specs.passing scores least n)) i) (sym no-pass) ∙ at) in omega only small) ]
+
+snoc-ascends : (list : List ℕ) (n : ℕ) → specs.Below n list → counts.Ascending list → counts.Ascending (list ++ [ n ])
+snoc-ascends list n below up i j x y less at-x at-y =
+  elim (snoc-at list n i at-x) [
+    inl one ↦ elim (snoc-at list n j at-y) [
+        inl two ↦ up i j x y less one two
+      | inr two ↦ (let small = below i x one in let is = two.1 in omega only (small, is)) ]
+  | inr one ↦ elim (snoc-at list n j at-y) [
+        inl two ↦ (let small = at-bound list j two in let is = one.0 in absurd (omega only (small, is, less)))
+      | inr two ↦ (let a = one.0 in let b = two.0 in absurd (omega only (a, b, less))) ] ]
+
+passing-ascends : (scores : List Float) (least : Float) (n : ℕ) → counts.Ascending (specs.passing scores least n)
+passing-ascends scores least zero = λ i j x y less at-x at-y. absurd (grind only at-x)
+passing-ascends scores least (suc n) =
+  let cases : (lt least (numbers.item scores n) ≡ true) ⊎ (lt least (numbers.item scores n) ≡ false) = grind auto in
+  let before = passing-ascends scores least n in
+  elim cases [
+    inl over ↦ subst (λ b. counts.Ascending (cond b (specs.passing scores least n ++ [ n ]) (specs.passing scores least n))) (sym over)
+      (snoc-ascends (specs.passing scores least n) n (passing-below scores least n) before)
+  | inr no-pass ↦ subst (λ b. counts.Ascending (cond b (specs.passing scores least n ++ [ n ]) (specs.passing scores least n))) (sym no-pass) before ]
+
+pub impl-ColumnChoice-above-invariant_of-result : goal.impl-ColumnChoice-above-invariant_of-result-goal
+impl-ColumnChoice-above-invariant_of-result known =
+  let scores = known.args.scores.now in
+  let least = known.args.least in
+  let test = known.loop-i-test.is in let count = known.len.ensures.value in let top = known.loop-i.invariant.inside in
+  let all : known.loop-i.i ≡ length scores = omega only (test, count, top) in
+  let same : known.loop-i.kept ≡ specs.passing scores least (length scores) = known.loop-i.invariant.done ∙ ap (specs.passing scores least) all in
+  let sound : specs.Sound (length scores) known.loop-i.kept = ( grind auto
+    , subst counts.Ascending (sym same) (passing-ascends scores least (length scores))
+    , subst (specs.Below (length scores)) (sym same) (passing-below scores least (length scores)) ) in
+  record { sound = subst (λ w. specs.Sound w known.loop-i.kept) (sym known.len-2.ensures.value) sound; }
+
+-- ---- The best columns
+
+take-from : {A : Type 0} (list : List A) (n i : ℕ) {x : A} → get_elem? (take n list) i ≡ Some x → (i < n) × (get_elem? list i ≡ Some x)
+take-from [] zero _ is = absurd (grind only is)
+take-from [] (suc _) _ is = absurd (grind only is)
+take-from (_ ∷ _) zero _ is = absurd (grind only is)
+take-from (_ ∷ _) (suc _) zero is = (omega, is)
+take-from (_ ∷ rest) (suc n) (suc i) is = let low = take-from rest n i is in ((let less = low.0 in omega only less), low.1)
+
+take-at : {A : Type 0} (list : List A) (n i : ℕ) {x : A} → i < n → get_elem? list i ≡ Some x → get_elem? (take n list) i ≡ Some x
+take-at [] _ _ _ is = absurd (grind only is)
+take-at (_ ∷ _) zero _ less _ = absurd (omega only less)
+take-at (_ ∷ _) (suc _) zero _ is = is
+take-at (_ ∷ rest) (suc n) (suc i) less is = take-at rest n i (omega only less) is
+
+take-long : {A : Type 0} (list : List A) (n : ℕ) → n ≤ length list → length (take n list) ≡ n
+take-long [] zero _ = refl
+take-long [] (suc _) less = absurd (omega only less)
+take-long (_ ∷ _) zero _ = refl
+take-long (_ ∷ rest) (suc n) less = ap suc (take-long rest n (omega only less))
+
+not-above-itself : (x : Float) → numbers.rising x x ≡ Less → ⊥
+not-above-itself x is = (let turned : Less ≡ Greater = sym is ∙ rising-total.antisymm x x ∙ ap reversed is in absurd (grind only turned))
+
+apart-from-itself : (scores : List Float) (i : ℕ) → specs.Before scores i i → ⊥
+apart-from-itself scores i before = elim before [
+    inl above ↦ not-above-itself (numbers.item scores i) above
+  | inr level ↦ (let less = level.1 in absurd (omega only less)) ]
+
+-- The first `count` of a ranking, sorted by position, are the best `count`.
+best-sound : (scores : List Float) (count : ℕ) (order kept : List ℕ)
+    → 0 < count → count ≤ length scores → length order ≡ length scores → specs.Below (length scores) order
+    → ((j : ℕ) → j < length scores → counts.Among j order) → specs.Ranked scores order
+    → Permᴰ (take count order) kept → IsSorted nat_cmp kept → IsStable nat_cmp (record { old = take count order; new = kept; })
+    → specs.Best scores count kept
+best-sound scores count order kept some fits long inside all ranked moves sorted stable =
+  let size : length kept ≡ count = sym (Permᴰ-long moves) ∙ take-long order count (omega only (fits, long)) in
+  let back = λ (i x : ℕ) (at : get_elem? kept i ≡ Some x). take-from order count (stable.0 i) (stable.1 i x at) in
+  ( size
+  , ( (omega only (size, some))
+    , (λ i j x y less at-x at-y.
+        let cases : (x < y) ⊎ ((x ≡ y) ⊎ (y < x)) = omega in
+        elim cases [
+          inl fine ↦ fine
+        | inr rest ↦ elim rest [
+            inl same ↦
+              let level : nat_cmp x y ≡ Equal = grind only same in
+              let first = stable.2 i j x y less at-x at-y level in
+              let one = back i x at-x in let two = back j y at-y in
+              absurd (apart-from-itself scores x (ranked (stable.0 i) (stable.0 j) x x first one.1 (two.1 ∙ ap Some (sym same))))
+          | inr over ↦ absurd (sorted i j x y less at-x at-y (grind only over)) ] ])
+    , (λ i x at. inside (stable.0 i) x (back i x at).1) )
+  , λ i j found less left.
+      let one = back found.0 i found.1 in
+      let two = all j less in
+      let cases : (two.0 < count) ⊎ (count ≤ two.0) = omega in
+      elim cases [
+        inl low ↦ absurd (left (let moved = moves_to moves two.0 j (take-at order count two.0 low two.1) in (moved.0, moved.1)))
+      | inr past ↦ ranked (stable.0 found.0) two.0 i j (let small = one.0 in omega only (small, past)) one.1 two.1 ] )
+
+best-facts : (known : goal.impl-ColumnChoice-best-at-invariant_of-result) → specs.Best known.args.scores.now known.args.count known.borrow-deref_mut.new
+best-facts known =
+  let scores = known.args.scores.now in
+  let count = known.args.count in
+  let order = known.ranked-order.result in
+  let copied : known.to_vec-kept.result ≡ take count order =
+    equal_clones _ known.to_vec-kept.result known.to_vec-kept.ensures.value ∙ grind auto in
+  let from : known.deref_mut.result.old ≡ take count order = known.deref_mut.ensures.before ∙ copied in
+  let after = known.deref_mut.ensures.after in
+  best-sound scores count order known.borrow-deref_mut.new (grind auto) (grind auto)
+    known.ranked-order.ensures.long known.ranked-order.ensures.inside known.ranked-order.ensures.all known.ranked-order.ensures.order
+    (subst (λ it. Permᴰ it known.borrow-deref_mut.new) from (subst (Permᴰ known.deref_mut.result.old) after known.sort.ensures.moves))
+    (subst (IsSorted nat_cmp) after known.sort.ensures.sorts.0)
+    (subst (λ it. IsStable nat_cmp (record { old = it; new = known.borrow-deref_mut.new; })) from
+      (subst (λ it. IsStable nat_cmp (record { old = known.deref_mut.result.old; new = it; })) after known.sort.ensures.sorts.1))
+
+pub impl-ColumnChoice-best-invariant_of-result : goal.impl-ColumnChoice-best-invariant_of-result-goal
+impl-ColumnChoice-best-invariant_of-result known =
+  record { sound = subst (λ w. specs.Sound w known.borrow-deref_mut.new) (sym known.len-2.ensures.value) (best-facts known).1; }
+
+pub impl-ColumnChoice-best-returns-clause-kept : goal.impl-ColumnChoice-best-returns-clause-kept-goal
+impl-ColumnChoice-best-returns-clause-kept known it same =
+  let best = best-facts known.at-invariant_of-result in
+  subst (λ it. (it.width ≡ length known.args.scores.now) × specs.Best known.args.scores.now known.args.count it.kept) (ok-same same)
+    (known.len-2.ensures.value, best)
+  where
+    ok-same : {A : Type 0} {a b : A} → ◌≡◌ {A = Result A Error} (Ok a) (Ok b) → a ≡ b
+    ok-same same = grind only same
+
+-- ---- The kept cells
+
+drop-at : {A : Type 0} (list : List A) (n i : ℕ) → get_elem? (drop n list) i ≡ get_elem? list (n + i)
+drop-at list zero i = ap (get_elem? list) (omega)
+drop-at [] (suc n) i = (let up : suc n + i ≡ suc (n + i) = omega in grind only up)
+drop-at (x ∷ rest) (suc n) i = drop-at rest n i ∙ (let up : suc n + i ≡ suc (n + i) = omega in ap (get_elem? (x ∷ rest)) (sym up))
+
+pub impl-ColumnChoice-transform-loop-k-preserved : goal.impl-ColumnChoice-transform-loop-k-preserved-goal
+impl-ColumnChoice-transform-loop-k-preserved known =
+  let x = known.args.x.now in
+  let kept = known.args.self.now.kept in
+  let i = known.loop-i.i in
+  let k = known.loop-k.k in
+  let column = known.element-value.value in
+  let place = is-place kept k (subst (λ it. get_elem? it k ≡ Some column) known.deref.ensures.value known.element-value.is) in
+  let cut = take-from (drop (i * x.width) x.values) x.width column
+    (subst (λ it. get_elem? it column ≡ Some known.element-row.value) known.row-row.ensures.value known.element-row.is) in
+  let cell = is-item x.values (i * x.width + column) (sym (drop-at x.values (i * x.width) column) ∙ cut.1) in
+  let same : known.element-row.value ≡ numbers.item x.values (i * x.width + get_or kept k 0) =
+    sym cell ∙ ap (λ c. numbers.item x.values (i * x.width + c)) (sym place) in
+  record {
+    inside = grind stepping;
+    done = known.push.ensures.value ∙ ap₂ (λ list it. list ++ [ it ]) known.loop-k.invariant.done same
+      ∙ append_assoc (specs.narrowed x kept i) (specs.picked x kept i k) _
+      ∙ ap (λ n. specs.narrowed x kept i ++ specs.picked x kept i n) (sym (known.k.is ∙ one-more k));
+  }
+
+joined-long : (a b : List Float) → length (a ++ b) ≡ length a + length b
+joined-long [] b = (let none : length b ≡ 0 + length b = omega in none)
+joined-long (_ ∷ a) b = (let low = joined-long a b in omega only low)
+
+picked-long : (x : Matrix) (kept : List ℕ) (i n : ℕ) → length (specs.picked x kept i n) ≡ n
+picked-long x kept i zero = refl
+picked-long x kept i (suc n) = joined-long (specs.picked x kept i n) _ ∙ ap (λ it. it + 1) (picked-long x kept i n) ∙ one-more n
+
+narrowed-long : (x : Matrix) (kept : List ℕ) (n : ℕ) → length (specs.narrowed x kept n) ≡ n * length kept
+narrowed-long x kept zero = grind auto
+narrowed-long x kept (suc n) =
+  joined-long (specs.narrowed x kept n) _ ∙ ap₂ (λ a b. a + b) (narrowed-long x kept n) (picked-long x kept n (length kept))
+    ∙ grind auto
+
+tame-both : (a b : List Float) → faults.infinite_fault a ≡ None → faults.infinite_fault b ≡ None → faults.infinite_fault (a ++ b) ≡ None
+tame-both [] b _ two = two
+tame-both (cell ∷ rest) b one two =
+  let cases : (is_infinite cell ≡ true) ⊎ (is_infinite cell ≡ false) = grind auto in
+  elim cases [
+    inl bad ↦ absurd (grind only (bad, one))
+  | inr fine ↦ (let low = tame-both rest b (grind only (fine, one)) two in grind only (fine, low)) ]
+
+tame-cell : (cells : List Float) (i : ℕ) → faults.infinite_fault cells ≡ None → faults.infinite_fault [ numbers.item cells i ] ≡ None
+tame-cell [] i _ = refl
+tame-cell (cell ∷ rest) zero fine =
+  let cases : (is_infinite cell ≡ true) ⊎ (is_infinite cell ≡ false) = grind auto in
+  elim cases [ inl bad ↦ absurd (grind only (bad, fine)) | inr good ↦ grind only good ]
+tame-cell (cell ∷ rest) (suc i) fine =
+  let cases : (is_infinite cell ≡ true) ⊎ (is_infinite cell ≡ false) = grind auto in
+  tame-cell rest i (elim cases [ inl bad ↦ absurd (grind only (bad, fine)) | inr good ↦ grind only (good, fine) ])
+
+picked-tame : (x : Matrix) (kept : List ℕ) (i n : ℕ) → faults.infinite_fault x.values ≡ None → faults.infinite_fault (specs.picked x kept i n) ≡ None
+picked-tame x kept i zero _ = refl
+picked-tame x kept i (suc n) fine = tame-both (specs.picked x kept i n) _ (picked-tame x kept i n fine) (tame-cell x.values _ fine)
+
+narrowed-tame : (x : Matrix) (kept : List ℕ) (n : ℕ) → faults.infinite_fault x.values ≡ None → faults.infinite_fault (specs.narrowed x kept n) ≡ None
+narrowed-tame x kept zero _ = refl
+narrowed-tame x kept (suc n) fine = tame-both (specs.narrowed x kept n) _ (narrowed-tame x kept n fine) (picked-tame x kept n (length kept) fine)
+
+fine-table : (rows cols : ℕ) (cells : List Float) → 0 < cols → rows * cols ≡ length cells → faults.infinite_fault cells ≡ None → faults.new_fault rows cols cells ≡ None
+fine-table rows cols cells some full tame = grind (auto, some, full, tame)
+
+pub impl-ColumnChoice-transform-returns-clause-told : goal.impl-ColumnChoice-transform-returns-clause-told-goal
+impl-ColumnChoice-transform-returns-clause-told known =
+  let x = known.args.x.now in
+  let kept = known.args.self.now.kept in
+  let test = known.loop-i-test.is in let count = known.rows.ensures.value in let top = known.loop-i.invariant.inside in
+  let all : known.loop-i.i ≡ x.height = omega only (test, count, top) in
+  let cells : known.loop-i.values ≡ specs.narrowed x kept x.height = known.loop-i.invariant.done ∙ ap (specs.narrowed x kept) all in
+  let none : faults.new_fault known.rows-2.result known.len-2.result known.loop-i.values ≡ None =
+    ap₂ (λ r c. faults.new_fault r c known.loop-i.values) known.rows-2.ensures.value known.len-2.ensures.value
+      ∙ fine-table x.height (length kept) known.loop-i.values known.ranges.self-invariant.sound.0
+          (sym (narrowed-long x kept x.height) ∙ ap length (sym cells))
+          (ap faults.infinite_fault cells ∙ narrowed-tame x kept x.height known.ranges.x-invariant.tame) in
+  let same : eqb x.width known.args.self.now.width ≡ true = grind auto in
+  fine-told known.new.result (known.new.ensures.told) none (ap (λ b. faults.needs b FeatureMismatch) same)
+  where
+    fine-told : {fault other : Option Error} (result : Result Matrix Error)
+      → (elim result [ Err error ↦ fault ≡ Some error | Ok _ ↦ fault ≡ None ]) → fault ≡ None → other ≡ None → specs.Told other result
+    fine-told (Ok _) _ _ fine = fine
+    fine-told (Err _) told none _ = absurd (let both = sym none ∙ told in grind only both)
+
+-- ---- Names
+
+pub impl-ColumnChoice-names-loop-k-preserved : goal.impl-ColumnChoice-names-loop-k-preserved-goal
+impl-ColumnChoice-names-loop-k-preserved known =
+  let k = known.loop-k.k in
+  let kept = known.args.self.now.kept in
+  let all = known.args.all.now in
+  let out = known.loop-k.out in
+  let name = known.from.result in
+  let column = known.element-value.value in
+  let here : get_elem? kept k ≡ Some column = subst (λ it. get_elem? it k ≡ Some column) known.deref.ensures.value known.element-value.is in
+  let long = known.loop-k.invariant.long in
+  let next : known.k.result ≡ suc k = known.k.is ∙ one-more k in
+  record {
+    inside = grind stepping;
+    long = grind stepping;
+    done = λ at c is.
+      let split = snoc-at (take k kept) column at (ap (λ it. get_elem? it at) (sym (ap (λ n. take n kept) next ∙ take-next kept k here)) ∙ is) in
+      elim split [
+        inl old ↦
+          let found = known.loop-k.invariant.done at c old in
+          (found.0, ap (λ it. get_elem? it at) known.push.ensures.value ∙ front-at out name at found.1, found.2)
+      | inr new ↦
+          let size = take-long kept k (let low = at-bound kept k here in omega only low) in
+          let place : at ≡ length out = new.0 ∙ size ∙ sym long in
+          ( name
+          , ap (λ it. get_elem? it at) known.push.ensures.value ∙ ap (get_elem? (out ++ [ name ])) place ∙ last-at out name
+          , ap (get_elem? all) new.1 ∙ known.element-all.is ∙ ap (λ it. Some (record { now = it })) (sym known.from.ensures.value) ) ];
+  }
+  where
+    front-at : {A : Type 0} (list : List A) (last : A) (i : ℕ) {x : A} → get_elem? list i ≡ Some x → get_elem? (list ++ [ last ]) i ≡ Some x
+    front-at [] _ _ is = absurd (grind only is)
+    front-at (_ ∷ _) _ zero is = is
+    front-at (_ ∷ rest) last (suc i) is = front-at rest last i is
+    last-at : {A : Type 0} (list : List A) (last : A) → get_elem? (list ++ [ last ]) (length list) ≡ Some last
+    last-at [] _ = refl
+    last-at (_ ∷ rest) last = last-at rest last
+
+pub impl-ColumnChoice-names-returns-clause-kept : goal.impl-ColumnChoice-names-returns-clause-kept-goal
+impl-ColumnChoice-names-returns-clause-kept known it same =
+  let kept = known.args.self.now.kept in
+  let test = known.loop-k-test.is in let count = known.len-3.ensures.value in let top = known.loop-k.invariant.inside in
+  let all : known.loop-k.k ≡ length kept = grind auto in
+  subst (λ it. (length it ≡ length kept) × specs.Named kept known.args.all.now it) (ok-same same)
+    ( known.loop-k.invariant.long ∙ all
+    , subst (λ list. specs.Named list known.args.all.now known.loop-k.out) (take-all kept known.loop-k.k (omega only all)) known.loop-k.invariant.done )
+  where
+    ok-same : {A : Type 0} {a b : A} → ◌≡◌ {A = Result A Error} (Ok a) (Ok b) → a ≡ b
+    ok-same same = grind only same
+
+-- ---- Scores for every column
+
+both-true : (a b : Bool) → a ≡ true → b ≡ true → a && b ≡ true
+both-true a b one two = ap₂ (λ a b. a && b) one two
+
+one-bad : (a b : Bool) → (a ≡ false) ⊎ (b ≡ false) → a && b ≡ false
+one-bad a b (inl is) = grind only is
+one-bad a b (inr is) = grind only is
+
+line-start : (x : Matrix) (y : List Float) (rest : Option Error)
+    → faults.fit_fault (length y) x ≡ None → faults.finite_fault y ≡ None → 3 ≤ length y → is_finite (specs.spread (stats.floats y (length y))) ≡ true
+    → specs.scores_fault x (specs.line_at x (stats.floats y (length y))) ≡ rest → specs.line_fault x y ≡ rest
+line-start x y rest one two three four five =
+  later one (later two (later many (later (need-true _ four) five)))
+  where
+    many : faults.needs (not (ltb (length y) 3)) InvalidParameter ≡ None
+    many = (let no-less : ltb (length y) 3 ≡ false = grind only three in ap (λ b. faults.needs (not b) InvalidParameter) no-less)
+
+pub rate-regression_scores-loop-j-preserved : goal.rate-regression_scores-loop-j-preserved-goal
+rate-regression_scores-loop-j-preserved known =
+  let x = known.args.x.now in
+  let y = stats.floats known.args.y.now (length known.args.y.now) in
+  let j = known.loop-j.j in
+  let score = specs.line_at x y in
+  let part : numbers.number known.plain-2.result ≡ specs.spread (stats.column x j x.height) = grind auto in
+  let here : numbers.number known.plain-score.result ≡ score j = grind auto in
+  let one = passes _ known.plain-2.result part (sym known.is_finite-2.ensures.value ∙ known.if-not-is_finite-2.is) in
+  let two = passes _ known.plain-score.result here (sym known.is_finite-else-not-is_finite.ensures.value ∙ known.if-not-is_finite-else-not-is_finite.is) in
+  record {
+    inside = grind stepping;
+    long = grind stepping;
+    done = each-next score known.loop-j.out known.borrow-push.new known.plain-score.result j known.j.result known.push.ensures.value known.loop-j.invariant.long known.j.is known.loop-j.invariant.done here;
+    fine = clean-next (λ j. faults.needs (is_finite (specs.spread (stats.column x j x.height)) && is_finite (score j)) NonFinite) j known.j.result known.j.is known.loop-j.invariant.fine
+      (need-true _ (both-true _ _ one two));
+  }
+
+pub rate-regression_scores-returns-then-not-is_finite-2-clause-told : goal.rate-regression_scores-returns-then-not-is_finite-2-clause-told-goal
+rate-regression_scores-returns-then-not-is_finite-2-clause-told known =
+  let x = known.args.x.now in
+  let y = stats.floats known.args.y.now (length known.args.y.now) in
+  let j = known.loop-j.j in
+  let score = specs.line_at x y in
+  let part : numbers.number known.plain-2.result ≡ specs.spread (stats.column x j x.height) = grind auto in
+  let here : numbers.number known.plain-score.result ≡ score j = grind auto in
+  let bad : (is_finite (specs.spread (stats.column x j x.height)) ≡ false) ⊎ (is_finite (score j) ≡ false) =
+    elim known.after-if-not-is_finite-2.branch [
+      inl way ↦ inl (fails _ known.plain-2.result part (sym known.is_finite-2.ensures.value ∙ way.if-not-is_finite-2.is))
+    | inr way ↦ inr (fails _ known.plain-score.result here (sym way.is_finite-else-not-is_finite.ensures.value ∙ way.if-not-is_finite-else-not-is_finite.is)) ] in
+  line-start x known.args.y.now (Some NonFinite) (grind auto) (grind auto) (grind auto) (grind auto)
+    (one-broken (λ j. faults.needs (is_finite (specs.spread (stats.column x j x.height)) && is_finite (score j)) NonFinite) NonFinite x.width j (grind auto) known.loop-j.invariant.fine (need-false _ (one-bad _ _ bad)))
+
+pub rate-regression_scores-returns-clause-told : goal.rate-regression_scores-returns-clause-told-goal
+rate-regression_scores-returns-clause-told known =
+  let x = known.args.x.now in
+  let y = stats.floats known.args.y.now (length known.args.y.now) in
+  let score = specs.line_at x y in
+  line-start x known.args.y.now None (grind auto) (grind auto) (grind auto) (grind auto)
+    (all-clean (λ j. faults.needs (is_finite (specs.spread (stats.column x j x.height)) && is_finite (score j)) NonFinite) x.width known.loop-j.j (grind auto) known.loop-j.invariant.fine)
+
+-- ---- Classes
+
+ids-below : (classes ids labels : List ℕ) → counts.Decodes classes ids labels → specs.Below (length classes) ids
+ids-below classes ids labels decodes i id at =
+  let long = decodes.0 in
+  let inside = at-bound ids i at in
+  let label = has-at labels i (omega only (long, inside)) in
+  let there = decodes.1 i label.0 label.1 in
+  let same : id ≡ there.0 = (let both : Some id ≡ Some there.0 = sym at ∙ there.1 in grind only both) in
+  let low = at-bound classes there.0 there.2 in omega only (same, low)
+
+pub rate-class_scores-class_score-requires-clause-inside : goal.rate-class_scores-class_score-requires-clause-inside-goal
+rate-class_scores-class_score-requires-clause-inside known =
+  let classes = known.encode-classes.result.0 in
+  let ids = known.encode-classes.result.1 in
+  let low = ids-below classes ids known.args.labels.now known.encode-classes.ensures.decodes in
+  let wide : length known.deref-5.result.now ≡ length classes = grind auto in
+  let same : known.deref-4.result.now ≡ ids = grind auto in
+  subst (specs.Below (length known.deref-5.result.now)) (sym same) (subst (λ n. specs.Below n ids) (sym wide) low)
+
+pub rate-class_scores-loop-j-preserved : goal.rate-class_scores-loop-j-preserved-goal
+rate-class_scores-loop-j-preserved known =
+  let x = known.args.x.now in
+  let j = known.loop-j.j in
+  let score = specs.class_at x known.encode-classes.result.1 (length known.encode-classes.result.0) in
+  let part : numbers.number known.plain.result ≡ specs.spread (stats.column x j x.height) = grind auto in
+  let here : numbers.number known.plain-score.result ≡ score j = grind auto in
+  let one = passes _ known.plain.result part (sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is) in
+  let two = passes _ known.plain-score.result here (sym known.is_finite-else-not-is_finite.ensures.value ∙ known.if-not-is_finite-else-not-is_finite.is) in
+  record {
+    inside = grind stepping;
+    long = grind stepping;
+    done = each-next score known.loop-j.out known.borrow-push.new known.plain-score.result j known.j.result known.push.ensures.value known.loop-j.invariant.long known.j.is known.loop-j.invariant.done here;
+    fine = clean-next (λ j. faults.needs (is_finite (specs.spread (stats.column x j x.height)) && is_finite (score j)) NonFinite) j known.j.result known.j.is known.loop-j.invariant.fine
+      (need-true _ (both-true _ _ one two));
+  }
+
+class-start : (x : Matrix) (labels classes ids : List ℕ) (rest : Option Error)
+    → faults.fit_fault (length labels) x ≡ None → counts.Ascending classes → counts.Decodes classes ids labels
+    → 2 ≤ length classes → length classes < length labels
+    → specs.scores_fault x (specs.class_at x ids (length classes)) ≡ rest → specs.ClassFault x labels rest
+class-start x labels classes ids rest fit up decodes several many scores =
+  subst (λ f. faults.After f (λ fault. (classes ids : List ℕ) × counts.Ascending classes × counts.Decodes classes ids labels × (fault ≡ specs.class_fault x (length labels) ids (length classes))) rest) (sym fit)
+    ( classes, ids, up, decodes, sym (later two (later more scores)) )
+  where
+    two : faults.needs (not (ltb (length classes) 2)) InvalidLabel ≡ None
+    two = (let is : ltb (length classes) 2 ≡ false = grind only several in ap (λ b. faults.needs (not b) InvalidLabel) is)
+    more : faults.needs (ltb (length classes) (length labels)) InvalidParameter ≡ None
+    more = (let is : ltb (length classes) (length labels) ≡ true = grind only many in ap (λ b. faults.needs b InvalidParameter) is)
+
+pub rate-class_scores-returns-then-not-is_finite-clause-told : goal.rate-class_scores-returns-then-not-is_finite-clause-told-goal
+rate-class_scores-returns-then-not-is_finite-clause-told known =
+  let x = known.args.x.now in
+  let j = known.loop-j.j in
+  let classes = known.encode-classes.result.0 in
+  let ids = known.encode-classes.result.1 in
+  let score = specs.class_at x ids (length classes) in
+  let part : numbers.number known.plain.result ≡ specs.spread (stats.column x j x.height) = grind auto in
+  let here : numbers.number known.plain-score.result ≡ score j = grind auto in
+  let bad : (is_finite (specs.spread (stats.column x j x.height)) ≡ false) ⊎ (is_finite (score j) ≡ false) =
+    elim known.after-if-not-is_finite-2.branch [
+      inl way ↦ inl (fails _ known.plain.result part (sym known.is_finite.ensures.value ∙ way.if-not-is_finite.is))
+    | inr way ↦ inr (fails _ known.plain-score.result here (sym way.is_finite-else-not-is_finite.ensures.value ∙ way.if-not-is_finite-else-not-is_finite.is)) ] in
+  class-start x known.args.labels.now classes ids (Some NonFinite) (grind auto) known.encode-classes.ensures.ascending known.encode-classes.ensures.decodes (grind auto) (grind auto)
+    (one-broken (λ j. faults.needs (is_finite (specs.spread (stats.column x j x.height)) && is_finite (score j)) NonFinite) NonFinite x.width j (grind auto) known.loop-j.invariant.fine (need-false _ (one-bad _ _ bad)))
+
+pub rate-class_scores-returns-clause-told : goal.rate-class_scores-returns-clause-told-goal
+rate-class_scores-returns-clause-told known =
+  let x = known.args.x.now in
+  let classes = known.encode-classes.result.0 in
+  let ids = known.encode-classes.result.1 in
+  let score = specs.class_at x ids (length classes) in
+  class-start x known.args.labels.now classes ids None (grind auto) known.encode-classes.ensures.ascending known.encode-classes.ensures.decodes (grind auto) (grind auto)
+    (all-clean (λ j. faults.needs (is_finite (specs.spread (stats.column x j x.height)) && is_finite (score j)) NonFinite) x.width known.loop-j.j (grind auto) known.loop-j.invariant.fine)

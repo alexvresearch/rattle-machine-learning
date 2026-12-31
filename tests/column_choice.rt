@@ -1,0 +1,103 @@
+//! Choosing columns by a score. The scores were compared with exact fractions.
+use learning::{class_scores, regression_scores, variances, ColumnChoice, Error, Matrix};
+
+fn close(found: f64, wanted: f64) {
+    assert!((found - wanted).abs() <= 1e-12 * wanted.abs(), "{found} is not {wanted}");
+}
+
+// The second column never changes. The last one tells the classes apart.
+fn table() -> Matrix {
+    Matrix::new(6, 4, vec![
+        1.0, 0.1, 4.0, 0.0,
+        2.0, 0.1, 1.0, 1.0,
+        3.0, 0.1, 5.0, 5.0,
+        4.0, 0.1, 2.0, 6.0,
+        5.0, 0.1, 6.0, 10.0,
+        6.0, 0.1, 3.0, 11.0,
+    ]).unwrap()
+}
+
+const LABELS: [usize; 6] = [3, 3, 8, 8, 20, 20];
+
+fn main() {
+    let x = table();
+
+    // Adding 0.1 six times doesn't give 0.6, yet a constant column has a variance of exactly zero.
+    let spread = variances(&x).unwrap();
+    close(spread[0], 35.0 / 12.0);
+    assert_eq!(spread[1], 0.0);
+    let moving = ColumnChoice::above(&spread, 0.0).unwrap();
+    assert_eq!(moving.kept(), &[0, 2, 3]);
+    assert_eq!(moving.width(), 4);
+
+    // By class: 8 between over 0.5 inside, then 2 over 4.5, then 50 over 0.5.
+    let classes = class_scores(&x, &LABELS).unwrap();
+    close(classes[0], 16.0);
+    assert_eq!(classes[1], 0.0);
+    close(classes[2], 2.0 / 4.5);
+    close(classes[3], 100.0);
+
+    // Along a line. The first column gives the targets back, so its score is the largest number.
+    let line = regression_scores(&x, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]).unwrap();
+    assert!(line[0] > 1e15);
+    assert_eq!(line[1], 0.0);
+    // The correlation is 0.2, so F is 4 * 0.04 / 0.96.
+    close(line[2], 1.0 / 6.0);
+    assert_eq!(regression_scores(&x, &[7.0; 6]).unwrap(), vec![0.0; 4]);
+
+    let best = ColumnChoice::best(&classes, 2).unwrap();
+    assert_eq!(best.kept(), &[0, 3]);
+    let small = best.transform(&x).unwrap();
+    assert_eq!((small.rows(), small.cols()), (6, 2));
+    assert_eq!(small.data(), &[1.0, 0.0, 2.0, 1.0, 3.0, 5.0, 4.0, 6.0, 5.0, 10.0, 6.0, 11.0]);
+    assert_eq!(best.names(&["age", "bias", "noise", "size"]).unwrap(), vec![String::from("age"), String::from("size")]);
+
+    // Equal scores: the earlier column wins. Zero and minus zero are equal.
+    assert_eq!(ColumnChoice::best(&[2.0, 5.0, 5.0, 5.0], 2).unwrap().kept(), &[1, 2]);
+    assert_eq!(ColumnChoice::best(&[-0.0, 0.0, -1.0], 1).unwrap().kept(), &[0]);
+    assert_eq!(ColumnChoice::best(&[1.0, 2.0], 2).unwrap().kept(), &[0, 1]);
+
+    // The choice comes from the training rows. A column that starts to change later stays out,
+    // and one that stops changing stays in.
+    let later = Matrix::new(2, 4, vec![9.0, 7.0, 1.0, 2.0, 9.0, 8.0, 1.0, f64::NAN]).unwrap();
+    let kept = moving.transform(&later).unwrap();
+    assert_eq!(&kept.data()[..5], &[9.0, 1.0, 2.0, 9.0, 1.0]);
+    assert!(kept.data()[5].is_nan());
+
+    // No rows stay no rows.
+    let none = Matrix::new(0, 4, Vec::new()).unwrap();
+    assert_eq!(best.transform(&none).unwrap().rows(), 0);
+
+    // Your own columns must ascend and exist.
+    assert_eq!(ColumnChoice::new(4, vec![1, 3]).unwrap().kept(), &[1, 3]);
+    for wrong in [vec![], vec![3, 1], vec![1, 1], vec![4]] {
+        assert!(matches!(ColumnChoice::new(4, wrong), Err(Error::InvalidParameter)));
+    }
+
+    assert!(matches!(ColumnChoice::above(&classes, 1e9), Err(Error::Empty)));
+    assert!(matches!(ColumnChoice::above(&classes, f64::NAN), Err(Error::InvalidParameter)));
+    assert!(matches!(ColumnChoice::above(&[f64::NAN], 0.0), Err(Error::NonFinite)));
+    assert!(matches!(ColumnChoice::best(&classes, 0), Err(Error::InvalidParameter)));
+    assert!(matches!(ColumnChoice::best(&classes, 5), Err(Error::InvalidParameter)));
+    assert!(matches!(ColumnChoice::best(&[1.0, f64::INFINITY], 1), Err(Error::NonFinite)));
+    assert!(matches!(best.transform(&small), Err(Error::FeatureMismatch)));
+    assert!(matches!(best.names(&["age"]), Err(Error::LengthMismatch)));
+    assert!(matches!(variances(&none), Err(Error::Empty)));
+    assert!(matches!(variances(&later), Err(Error::NonFinite)));
+    assert!(matches!(regression_scores(&x, &[1.0]), Err(Error::LengthMismatch)));
+    assert!(matches!(regression_scores(&x, &[1.0, 2.0, 3.0, 4.0, 5.0, f64::NAN]), Err(Error::NonFinite)));
+    assert!(matches!(class_scores(&x, &[1; 6]), Err(Error::InvalidLabel)));
+    assert!(matches!(class_scores(&x, &[1, 2, 3, 4, 5, 6]), Err(Error::InvalidParameter)));
+    let huge = Matrix::new(3, 1, vec![1e300, -1e300, 0.0]).unwrap();
+    assert!(matches!(variances(&huge), Err(Error::NonFinite)));
+    assert!(matches!(class_scores(&huge, &[0, 0, 1]), Err(Error::NonFinite)));
+
+    // Two rows are too few for a line score.
+    let short = Matrix::new(2, 1, vec![1.0, 2.0]).unwrap();
+    assert!(matches!(regression_scores(&short, &[1.0, 2.0]), Err(Error::InvalidParameter)));
+
+    // Classes with no spread inside get the largest number.
+    let clean = Matrix::new(4, 1, vec![1.0, 1.0, 2.0, 2.0]).unwrap();
+    assert_eq!(class_scores(&clean, &[0, 0, 1, 1]).unwrap(), vec![f64::MAX]);
+    println!("ok");
+}

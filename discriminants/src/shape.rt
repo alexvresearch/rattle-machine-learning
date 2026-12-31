@@ -1,0 +1,162 @@
+//! The spread of some centered columns, as a triangle that undoes it.
+
+use column_stats::{around, mean};
+use joint_models::ln;
+use newton_steps::{Float, count, float, inner};
+use numeric::plain;
+use tables::Error;
+
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Ok };
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+
+/// The lower triangle whose product with its mirror image is the covariance.
+#[derive(Clone, Drop)]
+pub(crate) struct Shape {
+    rows: Vec<Vec<Float>>,
+    logs: Float,
+}
+
+/// The values of one class.
+fn part(values: &[Float], ids: &[usize], class: usize) -> Vec<Float>
+    requires paired { length ids.now ≡ length values.now }
+    ensures { result ≡ specs.part values.now ids.now class (length values.now) }
+{
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < values.len() {
+        if ids[i] == class { out.push(values[i]); }
+        i += 1;
+    }
+    out
+}
+
+/// The mean, and each value less the mean. The first value is taken away
+/// before the rest, so equal values are at a distance of exactly zero.
+fn centered(values: &[Float]) -> (Float, Vec<Float>)
+    ensures middle { result.0 ≡ specs.middle values.now }
+    ensures gaps { result.1 ≡ specs.gaps values.now }
+{
+    let first = if values.is_empty() { float(0.0) } else { values[0] };
+    let near = around(values, first);
+    let middle = mean(&near);
+    (first + middle, around(&near, middle))
+}
+
+/// The mean of one class.
+pub(crate) fn middle(values: &[Float], ids: &[usize], class: usize) -> Float
+    requires paired { length ids.now ≡ length values.now }
+    ensures { result ≡ specs.middle (specs.part values.now ids.now class (length values.now)) }
+{
+    centered(&part(values, ids, class)).0
+}
+
+/// The distances from the class mean in one class.
+pub(crate) fn own_gaps(values: &[Float], ids: &[usize], class: usize) -> Vec<Float>
+    requires paired { length ids.now ≡ length values.now }
+    ensures { result ≡ specs.own_gaps values.now ids.now class }
+{
+    centered(&part(values, ids, class)).1
+}
+
+/// The distances from the class means in all classes, one class after another.
+pub(crate) fn joined_gaps(values: &[Float], ids: &[usize], classes: usize) -> Vec<Float>
+    requires paired { length ids.now ≡ length values.now }
+    ensures { result ≡ specs.joined_gaps values.now ids.now classes }
+{
+    let mut out = Vec::new();
+    let mut c = 0usize;
+    while c < classes {
+        out.extend_from_slice(&own_gaps(values, ids, c));
+        c += 1;
+    }
+    out
+}
+
+/// Solve the triangle's first equations, one for each value of `goal`.
+fn solved(rows: &[Vec<Float>], goal: &[Float]) -> Vec<Float>
+    requires triangle { specs.Triangle rows.now }
+    requires enough { length goal.now ≤ length rows.now }
+    ensures { result ≡ specs.solved rows.now goal.now (length goal.now) }
+    ensures long { length result ≡ length goal.now }
+{
+    let mut out = Vec::with_capacity(goal.len());
+    let mut i = 0usize;
+    while i < goal.len() {
+        let row = &rows[i];
+        out.push((goal[i] - inner(&out, &row[..i])) / row[i]);
+        i += 1;
+    }
+    out
+}
+
+/// The products of column `i` with the columns before it.
+fn products(columns: &[Vec<Float>], i: usize, scale: Float) -> Vec<Float>
+    requires even { specs.Even columns.now }
+    requires inside { i < length columns.now }
+    ensures { result ≡ specs.products columns.now i scale i }
+    ensures long { length result ≡ i }
+{
+    let mut out = Vec::with_capacity(i);
+    let mut j = 0usize;
+    while j < i {
+        out.push(inner(&columns[i], &columns[j]) * scale);
+        j += 1;
+    }
+    out
+}
+
+/// The mean of the columns' summed squares.
+fn average(columns: &[Vec<Float>]) -> Float
+    ensures { result ≡ specs.average columns.now }
+{
+    let mut total = float(0.0);
+    let mut j = 0usize;
+    while j < columns.len() {
+        total = total + inner(&columns[j], &columns[j]);
+        j += 1;
+    }
+    total / count(columns.len())
+}
+
+impl Shape {
+    /// The covariance is the sum of products over `freedom`. A part `share`
+    /// of it gives way to the same variance in every direction.
+    pub(crate) fn of(columns: &[Vec<Float>], freedom: Float, share: Float, tolerance: Float) -> Result<Self, Error>
+        requires even { specs.Even columns.now }
+        ensures made { (it : _) → result ≡ Ok it → specs.Shaped columns.now freedom share it }
+        ensures wide { (it : _) → result ≡ Ok it → specs.Triangle it.rows × (length it.rows ≡ length columns.now) }
+        ensures told { specs.Told (specs.shape_fault columns.now freedom share tolerance) result }
+    {
+        let scale = (float(1.0) - share) / freedom;
+        let extra = share * (average(columns) / freedom);
+        let mut rows = Vec::with_capacity(columns.len());
+        let mut logs = float(0.0);
+        let mut i = 0usize;
+        while i < columns.len() {
+            let mut row = solved(&rows, &products(columns, i, scale));
+            let own = inner(&columns[i], &columns[i]) * scale + extra;
+            let left = own - inner(&row, &row);
+            if !plain(left).is_finite() { return Err(Error::NonFinite); }
+            if left <= tolerance * own { return Err(Error::Singular); }
+            let pivot = left.sqrt();
+            logs = logs + ln(pivot);
+            row.push(pivot);
+            rows.push(row);
+            i += 1;
+        }
+        Ok(Shape { rows, logs })
+    }
+
+    /// The log density at this distance from the mean, less what every class shares.
+    pub(crate) fn density(&self, gap: &[Float]) -> Float
+        requires triangle { specs.Triangle self.now.rows }
+        requires enough { length gap.now ≤ length self.now.rows }
+        ensures { result ≡ specs.density self.now.rows self.now.logs gap.now }
+    {
+        let steps = solved(&self.rows, gap);
+        float(-0.5) * inner(&steps, &steps) - self.logs
+    }
+}

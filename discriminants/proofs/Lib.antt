@@ -1,0 +1,414 @@
+from RattleGenerated.Prelude use Err, None, Ok, Result, Some, ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.discriminants.crate.needs {𝓁} as goal
+use Rattle.discriminants.specs as specs
+use Rattle.discriminants.contracts {𝓁} as contracts
+use Rattle.column_stats.specs as stats
+use Rattle.joint_models.specs as joints
+use Rattle.newton_steps.specs as steps
+use Rattle.numeric.specs as numbers
+use Rattle.tables.specs as faults
+from Prim.Native.Nat use ℕ, suc, zero, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.core.specs.Traits.Clone use all_equal, IsEquality, same as same-number
+from Rattle.tables.specs.Faults use all-clean, clean-next, one-broken
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use NonFinite, Shape
+from RattleIeee.Float use fin, Float, inf, nan
+from native.Bool use eqb, ltb
+from native.List use drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option
+from RattleLanguage.Options use is_some
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, get_elem?-eq-get_or, append-nil, append_assoc)
+pub ruleset stepping = (auto, drop_next, drop_of_length-le, get_elem?-eq-get_or, append-nil, append_assoc)
+
+-- ---- Lists
+
+one-more : (n : ℕ) → n + 1 ≡ suc n
+one-more n = omega
+
+at-bound : {A : Type 0} (list : List A) (i : ℕ) {x : A} → get_elem? list i ≡ Some x → i < length list
+at-bound [] _ is = absurd (grind only is)
+at-bound (_ ∷ _) zero _ = omega
+at-bound (_ ∷ rest) (suc i) is = let less = at-bound rest i is in omega only less
+
+snoc-at : {A : Type 0} (list : List A) (last : A) (i : ℕ) {x : A}
+    → get_elem? (list ++ [ last ]) i ≡ Some x → (get_elem? list i ≡ Some x) ⊎ ((i ≡ length list) × (x ≡ last))
+snoc-at [] last zero at = inr (refl, grind only at)
+snoc-at [] last (suc i) at = absurd (grind only at)
+snoc-at (_ ∷ _) last zero at = inl at
+snoc-at (_ ∷ rest) last (suc i) at = elim (snoc-at rest last i at) [
+    inl old ↦ inl old
+  | inr new ↦ inr ((let place = new.0 in omega only place), new.1) ]
+
+long-snoc : {A : Type 0} (list : List A) (last : A) → length (list ++ [ last ]) ≡ suc (length list)
+long-snoc [] last = refl
+long-snoc (_ ∷ rest) last = ap suc (long-snoc rest last)
+
+joined-long : {A : Type 0} (a b : List A) → length (a ++ b) ≡ length a + length b
+joined-long [] b = (let none : length b ≡ 0 + length b = omega in none)
+joined-long (_ ∷ a) b = (let low = joined-long a b in omega only low)
+
+each-long : {A : Type 0} (f : ℕ → A) (n : ℕ) → length (specs.each f n) ≡ n
+each-long f zero = refl
+each-long f (suc n) = long-snoc (specs.each f n) (f n) ∙ ap suc (each-long f n)
+
+each-at : {A : Type 0} (f : ℕ → A) (n i : ℕ) {x : A} → get_elem? (specs.each f n) i ≡ Some x → x ≡ f i
+each-at f zero i is = absurd (grind only is)
+each-at f (suc n) i is = elim (snoc-at (specs.each f n) (f n) i is) [
+    inl old ↦ each-at f n i old
+  | inr new ↦ new.1 ∙ ap f (sym (new.0 ∙ each-long f n)) ]
+
+each-next : {A : Type 0} (f : ℕ → A) (out new : List A) (value : A) (j next : ℕ)
+    → new ≡ out ++ [ value ] → out ≡ specs.each f j → next ≡ j + 1 → value ≡ f j → new ≡ specs.each f next
+each-next f out new value j next pushed done step here =
+    pushed ∙ ap₂ (λ list x. list ++ [ x ]) done here ∙ ap (specs.each f) (sym (step ∙ one-more j))
+
+-- What holds for all of a list and for one more holds for the longer list.
+all-next : {A : Type 0} (P : ℕ → A → Type 0) (out new : List A) (value : A) → new ≡ out ++ [ value ]
+    → ((i : ℕ) (x : A) → get_elem? out i ≡ Some x → P i x) → P (length out) value
+    → (i : ℕ) (x : A) → get_elem? new i ≡ Some x → P i x
+all-next P out new value pushed old here i x is = elim (snoc-at out value i (ap (λ list. get_elem? list i) (sym pushed) ∙ is)) [
+    inl before ↦ old i x before
+  | inr last ↦ subst (λ i. P i x) (sym last.0) (subst (P (length out)) (sym last.1) here) ]
+
+-- ---- Copies of a model are equal to it
+
+clone-equality : {A : Type 0} {R : A → A → Type 0} (exact : Option (IsEquality R)) → is_some exact ≡ true → IsEquality R
+clone-equality None never = absurd (grind only never)
+clone-equality (Some it) _ = it
+
+pub DiscriminantModel-impl-Clone-clone-invariant_of-result : goal.DiscriminantModel-impl-Clone-clone-invariant_of-result-goal
+DiscriminantModel-impl-Clone-clone-invariant_of-result known =
+  let classes : known.clone-2.result ≡ known.args.self.now.classes = all_equal same-number _ _ known.clone-2.ensures.value in
+  let priors : known.clone-3.result ≡ known.args.self.now.priors = all_equal same-number _ _ known.clone-3.ensures.value in
+  let means : known.clone-4.result ≡ known.args.self.now.means = all_equal (all_equal same-number) _ _ known.clone-4.ensures.value in
+  let shapes : known.clone-5.result ≡ known.args.self.now.shapes =
+    all_equal (clone-equality contracts.shape-Shape-impl-Clone-members.exact refl) _ _ known.clone-5.ensures.value in
+  let before = known.ranges.self-invariant in
+  record {
+    several = rw classes before.several;
+    sorted = rw classes before.sorted;
+    priors_long = rw (priors, classes) before.priors_long;
+    means_long = rw (means, classes) before.means_long;
+    means_wide = rw (means, known.clone-6.ensures.value) before.means_wide;
+    shapes_long = rw (shapes, classes, known.clone.ensures.value) before.shapes_long;
+    shapes_wide = rw (shapes, known.clone-6.ensures.value) before.shapes_wide;
+  }
+
+-- ---- Columns
+
+around-long : (values : List Float) (middle : Float) (n : ℕ) → length (stats.around values middle n) ≡ n
+around-long values middle zero = refl
+around-long values middle (suc n) = long-snoc (stats.around values middle n) _ ∙ ap suc (around-long values middle n)
+
+gaps-long : (values : List Float) → length (specs.gaps values) ≡ length values
+gaps-long values = around-long (specs.near values) _ (length (specs.near values)) ∙ around-long values _ (length values)
+
+part-same : (a b : List Float) (ids : List ℕ) (class n : ℕ) → length (specs.part a ids class n) ≡ length (specs.part b ids class n)
+part-same a b ids class zero = refl
+part-same a b ids class (suc n) =
+  let before = part-same a b ids class n in
+  let cases : (eqb (get_or ids n 0) class ≡ true) ⊎ (eqb (get_or ids n 0) class ≡ false) = grind auto in
+  elim cases [
+    inl hit ↦ grind (hit, before, long-snoc)
+  | inr miss ↦ grind only (miss, before) ]
+
+own-same : (a b : List Float) (ids : List ℕ) (class : ℕ) → length a ≡ length b → length (specs.own_gaps a ids class) ≡ length (specs.own_gaps b ids class)
+own-same a b ids class same =
+  gaps-long _ ∙ part-same a b ids class (length a) ∙ ap (λ n. length (specs.part b ids class n)) same ∙ sym (gaps-long _)
+
+joined-same : (a b : List Float) (ids : List ℕ) (n : ℕ) → length a ≡ length b → length (specs.joined_gaps a ids n) ≡ length (specs.joined_gaps b ids n)
+joined-same a b ids zero same = refl
+joined-same a b ids (suc n) same =
+  joined-long (specs.joined_gaps a ids n) _ ∙ ap₂ (λ p q. p + q) (joined-same a b ids n same) (own-same a b ids n same)
+    ∙ sym (joined-long (specs.joined_gaps b ids n) _)
+
+column-long : (x : Matrix) (j n : ℕ) → length (stats.column x j n) ≡ n
+column-long x j zero = refl
+column-long x j (suc n) = long-snoc (stats.column x j n) _ ∙ ap suc (column-long x j n)
+
+gaps-even : (pooled : Bool) (x : Matrix) (ids : List ℕ) (which i j : ℕ) → length (specs.gaps_at pooled x ids which i) ≡ length (specs.gaps_at pooled x ids which j)
+gaps-even true x ids which i j = joined-same _ _ ids which (column-long x i x.height ∙ sym (column-long x j x.height))
+gaps-even false x ids which i j = own-same _ _ ids which (column-long x i x.height ∙ sym (column-long x j x.height))
+
+all-even : (pooled : Bool) (x : Matrix) (ids : List ℕ) (which n : ℕ) → specs.Even (specs.all_gaps pooled x ids which n)
+all-even pooled x ids which n i j a b at-i at-j =
+  let f = specs.gaps_at pooled x ids which in
+  ap length (each-at f n i at-i) ∙ gaps-even pooled x ids which i j ∙ sym (ap length (each-at f n j at-j))
+
+pub all_gaps-returns-clause-even : goal.all_gaps-returns-clause-even-goal
+all_gaps-returns-clause-even known =
+  subst specs.Even (sym known.loop-j.invariant.done) (all-even known.args.pooled known.args.x.now known.args.ids.now known.args.which known.loop-j.j)
+
+pub all_gaps-loop-j-preserved : goal.all_gaps-loop-j-preserved-goal
+all_gaps-loop-j-preserved known =
+  let f = specs.gaps_at known.args.pooled known.args.x.now known.args.ids.now known.args.which in
+  let here : known.if-pooled.value ≡ f known.loop-j.j = grind auto in
+  record {
+    inside = grind stepping;
+    long = grind stepping;
+    done = each-next f known.loop-j.out known.borrow-push.new known.if-pooled.value known.loop-j.j known.j.result known.push.ensures.value known.loop-j.invariant.done known.j.is here;
+  }
+
+pub class_means-loop-j-preserved : goal.class_means-loop-j-preserved-goal
+class_means-loop-j-preserved known =
+  let f = specs.mean_at known.args.x.now known.args.ids.now known.args.class in
+  let here : known.middle.result ≡ f known.loop-j.j = grind auto in
+  record {
+    inside = grind stepping;
+    long = grind stepping;
+    done = each-next f known.loop-j.out known.borrow-push.new known.middle.result known.loop-j.j known.j.result known.push.ensures.value known.loop-j.invariant.done known.j.is here;
+  }
+
+pub all_means-loop-c-preserved : goal.all_means-loop-c-preserved-goal
+all_means-loop-c-preserved known =
+  let x = known.args.x.now in
+  let f = λ (c : ℕ). specs.class_means x known.args.ids.now c x.width in
+  record {
+    inside = grind stepping;
+    long = grind stepping;
+    done = each-next f known.loop-c.out known.borrow-push.new known.class_means.result known.loop-c.c known.c.result known.push.ensures.value known.loop-c.invariant.done known.c.is known.class_means.ensures.value;
+    wide = all-next (λ c mean. length mean ≡ x.width) known.loop-c.out known.borrow-push.new known.class_means.result known.push.ensures.value known.loop-c.invariant.wide known.class_means.ensures.long;
+  }
+
+pub all_priors-loop-c-preserved : goal.all_priors-loop-c-preserved-goal
+all_priors-loop-c-preserved known =
+  let f = specs.prior known.args.ids.now in
+  let here : known.ln.result ≡ f known.loop-c.c = grind auto in
+  record {
+    inside = grind stepping;
+    long = grind stepping;
+    done = each-next f known.loop-c.out known.borrow-push.new known.ln.result known.loop-c.c known.c.result known.push.ensures.value known.loop-c.invariant.done known.c.is here;
+  }
+
+pub shape-joined_gaps-loop-c-preserved : goal.shape-joined_gaps-loop-c-preserved-goal
+shape-joined_gaps-loop-c-preserved known =
+  let values = known.args.values.now in let ids = known.args.ids.now in
+  let more : known.borrow-extend_from_slice.new ≡ known.loop-c.out ++ known.deref.result.now = equal_appends known.extend_from_slice.ensures.value in
+  let gaps : known.deref.result.now ≡ specs.own_gaps values ids known.loop-c.c = grind auto in
+  record {
+    inside = grind stepping;
+    done = more ∙ ap₂ (λ a b. a ++ b) known.loop-c.invariant.done gaps ∙ ap (specs.joined_gaps values ids) (sym (known.c.is ∙ one-more known.loop-c.c));
+  }
+
+-- ---- Groups
+
+pub groups-loop-c-preserved : goal.groups-loop-c-preserved-goal
+groups-loop-c-preserved known =
+  let x = known.args.x.now in let ids = known.args.ids.now in let pooled = known.args.pooled in let classes = known.args.classes in
+  let c = known.loop-c.c in let it = known.in_ok-group.field-0 in
+  let old = known.loop-c.invariant in
+  let which : known.if-pooled-2.value ≡ cond pooled classes c = grind auto in
+  let made = subst (λ w. specs.Grouped pooled known.args.share x ids w it) which (known.group.ensures.made it known.in_ok-group.is) in
+  let none : specs.group_fault pooled known.args.share x ids (cond pooled classes c) ≡ None = grind auto in
+  record {
+    inside = grind stepping;
+    long = grind stepping;
+    done = all-next (λ c it. specs.Grouped pooled known.args.share x ids (cond pooled classes c) it) known.loop-c.out known.borrow-push.new it known.push.ensures.value old.done
+      (subst (λ c. specs.Grouped pooled known.args.share x ids (cond pooled classes c) it) (sym old.long) made);
+    wide = all-next (λ c it. specs.Triangle it.rows × (length it.rows ≡ x.width)) known.loop-c.out known.borrow-push.new it known.push.ensures.value old.wide
+      (known.group.ensures.wide it known.in_ok-group.is);
+    clean = clean-next (λ c. specs.group_fault pooled known.args.share x ids (cond pooled classes c)) c known.c.result known.c.is old.clean none;
+  }
+
+pub groups-returns-in_err-group-clause-told : goal.groups-returns-in_err-group-clause-told-goal
+groups-returns-in_err-group-clause-told known =
+  let x = known.args.x.now in let ids = known.args.ids.now in let pooled = known.args.pooled in let classes = known.args.classes in
+  let c = known.loop-c.c in
+  let bad : specs.group_fault pooled known.args.share x ids (cond pooled classes c) ≡ Some known.in_err-group.field-0 = grind auto in
+  let number : known.if-pooled.number ≡ specs.how_many pooled classes = grind auto in
+  let less : c < specs.how_many pooled classes = (let test = known.loop-c-test.is in grind only (test, number)) in
+  one-broken (λ c. specs.group_fault pooled known.args.share x ids (cond pooled classes c)) known.in_err-group.field-0 (specs.how_many pooled classes) c less known.loop-c.invariant.clean bad
+
+pub groups-returns-clause-told : goal.groups-returns-clause-told-goal
+groups-returns-clause-told known =
+  let x = known.args.x.now in let ids = known.args.ids.now in let pooled = known.args.pooled in let classes = known.args.classes in
+  let c = known.loop-c.c in
+  let number : known.if-pooled.number ≡ specs.how_many pooled classes = grind auto in
+  let all : specs.how_many pooled classes ≤ c = (let test = known.loop-c-test.is in grind only (test, number)) in
+  all-clean (λ c. specs.group_fault pooled known.args.share x ids (cond pooled classes c)) (specs.how_many pooled classes) c all known.loop-c.invariant.clean
+
+-- ---- The triangle
+
+pub shape-solved-loop-i-preserved : goal.shape-solved-loop-i-preserved-goal
+shape-solved-loop-i-preserved known =
+  let rows = known.args.rows.now in let goal = known.args.goal.now in let i = known.loop-i.i in
+  let old = known.loop-i.invariant in
+  let row : specs.at rows i ≡ known.element-rows.value = grind stepping in
+  let done : known.borrow-push.new ≡ specs.solved rows goal (suc i) = grind (stepping, row, old.done, old.long) in
+  record {
+    inside = grind stepping;
+    long = grind stepping;
+    done = done ∙ ap (specs.solved rows goal) (sym (known.i.is ∙ one-more i));
+  }
+
+pub shape-impl-Shape-of-loop-i-preserved : goal.shape-impl-Shape-of-loop-i-preserved-goal
+shape-impl-Shape-of-loop-i-preserved known =
+  let columns = known.args.columns.now in let freedom = known.args.freedom in let share = known.args.share in let i = known.loop-i.i in
+  let old = known.loop-i.invariant in
+  let above = specs.triangle columns freedom share i in
+  let scale : known.scale.result ≡ specs.scale_of freedom share = grind auto in
+  let row : known.solved-row.result ≡ specs.front columns freedom share above i = grind (auto, old.done, scale) in
+  let own : known.own.result ≡ specs.own columns freedom share i = grind (stepping, scale) in
+  let left : known.left.result ≡ specs.left columns freedom share above i = grind (auto, row, own) in
+  let next : known.i.result ≡ suc i = known.i.is ∙ one-more i in
+  record {
+    inside = grind stepping;
+    long = grind stepping;
+    wide = all-next (λ i row. length row ≡ suc i) known.loop-i.rows known.borrow-push-2.new known.borrow-push.new known.push-2.ensures.value old.wide
+      (grind stepping);
+    done = grind (auto, old.done, row, left, next);
+    sum = grind (auto, old.sum, left, next);
+    clean = clean-next (specs.pivot_fault columns freedom share known.args.tolerance) i known.i.result known.i.is old.clean (grind (auto, left, own));
+  }
+
+pub shape-impl-Shape-of-returns-then-not-is_finite-clause-told : goal.shape-impl-Shape-of-returns-then-not-is_finite-clause-told-goal
+shape-impl-Shape-of-returns-then-not-is_finite-clause-told known =
+  let columns = known.args.columns.now in let freedom = known.args.freedom in let share = known.args.share in let i = known.loop-i.i in
+  let old = known.loop-i.invariant in
+  let above = specs.triangle columns freedom share i in
+  let scale : known.scale.result ≡ specs.scale_of freedom share = grind auto in
+  let row : known.solved-row.result ≡ specs.front columns freedom share above i = grind (auto, old.done, scale) in
+  let own : known.own.result ≡ specs.own columns freedom share i = grind (stepping, scale) in
+  let left : known.left.result ≡ specs.left columns freedom share above i = grind (auto, row, own) in
+  one-broken (specs.pivot_fault columns freedom share known.args.tolerance) _ (length columns) i (grind auto) old.clean (grind (auto, left))
+
+pub shape-impl-Shape-of-returns-then-left-tolerance-clause-told : goal.shape-impl-Shape-of-returns-then-left-tolerance-clause-told-goal
+shape-impl-Shape-of-returns-then-left-tolerance-clause-told known =
+  let columns = known.args.columns.now in let freedom = known.args.freedom in let share = known.args.share in let i = known.loop-i.i in
+  let old = known.loop-i.invariant in
+  let above = specs.triangle columns freedom share i in
+  let scale : known.scale.result ≡ specs.scale_of freedom share = grind auto in
+  let row : known.solved-row.result ≡ specs.front columns freedom share above i = grind (auto, old.done, scale) in
+  let own : known.own.result ≡ specs.own columns freedom share i = grind (stepping, scale) in
+  let left : known.left.result ≡ specs.left columns freedom share above i = grind (auto, row, own) in
+  one-broken (specs.pivot_fault columns freedom share known.args.tolerance) _ (length columns) i (grind auto) old.clean (grind (auto, left, own))
+
+pub shape-impl-Shape-of-returns-clause-told : goal.shape-impl-Shape-of-returns-clause-told-goal
+shape-impl-Shape-of-returns-clause-told known =
+  all-clean (specs.pivot_fault known.args.columns.now known.args.freedom known.args.share known.args.tolerance) (length known.args.columns.now) known.loop-i.i (grind auto) known.loop-i.invariant.clean
+
+-- ---- Predictions
+
+answers-next : (says : ℕ → ℕ) (out : List ℕ) (i next : ℕ) → length out ≡ i → next ≡ i + 1 → ((j : ℕ) → j < i → get_or out j 0 ≡ says j)
+  → (j : ℕ) → j < next → get_or (out ++ [ says i ]) j 0 ≡ says j
+answers-next says out i next long step old j less =
+  let cases : (j < i) ⊎ (j ≡ i) = omega only (step, less) in
+  elim cases [ inl before ↦ kept out (says i) j (omega only (before, long)) ∙ old j before | inr same ↦ ap (λ j. get_or (out ++ [ says i ]) j 0) (same ∙ sym long) ∙ last out (says i) ∙ ap says (sym same) ]
+  where
+    kept : (out : List ℕ) (x j : ℕ) → j < length out → get_or (out ++ [ x ]) j 0 ≡ get_or out j 0
+    kept [] x j less = absurd (omega only less)
+    kept (y ∷ out) x zero less = refl
+    kept (y ∷ out) x (suc j) less = kept out x j (omega only less)
+    last : (out : List ℕ) (x : ℕ) → get_or (out ++ [ x ]) (length out) 0 ≡ x
+    last [] x = refl
+    last (y ∷ out) x = last out x
+
+numbers-long : (values : List Float) → length (joints.numbers_of values) ≡ length values
+numbers-long [] = refl
+numbers-long (x ∷ values) = ap suc (numbers-long values)
+
+numbers-infinite : (values : List Float) → faults.infinite_fault (joints.numbers_of values) ≡ faults.infinite_fault values
+numbers-infinite [] = refl
+numbers-infinite (fin _ _ _ ∷ values) = numbers-infinite values
+numbers-infinite (inf _ ∷ values) = refl
+numbers-infinite (nan _ _ _ ∷ values) = numbers-infinite values
+
+numbers-new : (rows cols : ℕ) (values : List Float) → faults.new_fault rows cols (joints.numbers_of values) ≡ faults.new_fault rows cols values
+numbers-new rows cols values =
+  ap₂ (λ n fault. cond (eqb cols 0) (Some Shape) (cond (eqb (rows * cols) n) fault (Some Shape))) (numbers-long values) (numbers-infinite values)
+
+answers-as : (says : ℕ → ℕ) {out new : List ℕ} {n : ℕ} → new ≡ out → ((j : ℕ) → j < n → get_or out j 0 ≡ says j) → (j : ℕ) → j < n → get_or new j 0 ≡ says j
+answers-as says same each j less = ap (λ l. get_or l j 0) same ∙ each j less
+
+told-as : {A : Type 0} {a b : Option Error} {result : Result A Error} → a ≡ b
+  → elim result [ Err error ↦ a ≡ Some error | Ok _ ↦ a ≡ None ] → elim result [ Err error ↦ b ≡ Some error | Ok _ ↦ b ≡ None ]
+told-as {A} {a} {b} {result} same told = subst (λ fault. elim result [ Err error ↦ fault ≡ Some error | Ok _ ↦ fault ≡ None ]) same told
+
+pub impl-ClassifierModel-for-DiscriminantModel-predict-loop-i-preserved : goal.impl-ClassifierModel-for-DiscriminantModel-predict-loop-i-preserved-goal
+impl-ClassifierModel-for-DiscriminantModel-predict-loop-i-preserved known =
+  let me = known.args.self.now in let x = known.args.x.now in let i = known.loop-i.i in let old = known.loop-i.invariant in
+  let z = specs.scores_at me x i in
+  let score : known.scores-scores.result ≡ z = grind auto in
+  let long : length z ≡ length me.classes = each-long (specs.score me (numbers.row_of x.width x.values i)) (length me.classes) in
+  let fine : steps.sound z ≡ true = grind (auto, score) in
+  let label : known.element-value.value ≡ specs.label me x i = grind (auto, get_elem?-eq-get_or, score, long) in
+  let pushed : known.borrow-push.new ≡ known.loop-i.out ++ [ specs.label me x i ] = grind (auto, label) in
+  record {
+    inside = grind stepping;
+    long = grind stepping;
+    clean = sound-next (λ j. steps.sound (specs.scores_at me x j)) i known.i.result known.i.is old.clean fine;
+    done = answers-as (specs.label me x) pushed (answers-next (specs.label me x) known.loop-i.out i known.i.result old.long known.i.is old.done);
+  }
+  where
+    sound-next : (f : ℕ → Bool) (i next : ℕ) → next ≡ i + 1 → ((j : ℕ) → j < i → f j ≡ true) → f i ≡ true → (j : ℕ) → j < next → f j ≡ true
+    sound-next f i next step old here j less =
+      let cases : (j < i) ⊎ (j ≡ i) = omega only (step, less) in
+      elim cases [ inl before ↦ old j before | inr same ↦ ap f same ∙ here ]
+
+pub impl-ClassifierModel-for-DiscriminantModel-predict-returns-then-not-sound : goal.impl-ClassifierModel-for-DiscriminantModel-predict-returns-then-not-sound-goal
+impl-ClassifierModel-for-DiscriminantModel-predict-returns-then-not-sound known =
+  let me = known.args.self.now in let x = known.args.x.now in let i = known.loop-i.i in let old = known.loop-i.invariant in
+  let bad : steps.sound (specs.scores_at me x i) ≡ false = grind auto in
+  let width : faults.width_fault me.width x ≡ None = grind auto in
+  record {
+    rows = λ it is. absurd (grind only is);
+    predicted = λ it is. absurd (grind only is);
+    told = ap (λ first. faults.or_next first (faults.first_fault (specs.row_fault me x) 0 x.height)) width
+      ∙ one-broken (specs.row_fault me x) NonFinite x.height i (grind auto) (λ j less. ap (λ b. faults.needs b NonFinite) (old.clean j less)) (ap (λ b. faults.needs b NonFinite) bad);
+  }
+
+pub impl-ClassifierModel-for-DiscriminantModel-predict-returns : goal.impl-ClassifierModel-for-DiscriminantModel-predict-returns-goal
+impl-ClassifierModel-for-DiscriminantModel-predict-returns known =
+  let me = known.args.self.now in let x = known.args.x.now in let i = known.loop-i.i in let old = known.loop-i.invariant in
+  let done : i ≡ x.height = grind auto in
+  let width : faults.width_fault me.width x ≡ None = grind auto in
+  record {
+    rows = λ it is. subst (λ it. length it ≡ x.height) (ok-same is) (old.long ∙ done);
+    predicted = λ it is. subst (specs.Predicted me x) (ok-same is) (λ j less. old.done j (omega only (less, done)));
+    told = ap (λ first. faults.or_next first (faults.first_fault (specs.row_fault me x) 0 x.height)) width
+      ∙ all-clean (specs.row_fault me x) x.height i (grind only done) (λ j less. ap (λ b. faults.needs b NonFinite) (old.clean j less));
+  }
+  where
+    ok-same : {A : Type 0} {a b : A} → ◌≡◌ {A = Result A Error} (Ok a) (Ok b) → a ≡ b
+    ok-same same = grind only same
+
+pub impl-DiscriminantModel-predict_proba-returns-then-not-sound-clause-told : goal.impl-DiscriminantModel-predict_proba-returns-then-not-sound-clause-told-goal
+impl-DiscriminantModel-predict_proba-returns-then-not-sound-clause-told known =
+  let me = known.args.self.now in let x = known.args.x.now in let i = known.loop-i.i in let old = known.loop-i.invariant in
+  let k = length me.classes in let h = x.height in
+  let bad : steps.sound (specs.scores_at me x i) ≡ false = grind auto in
+  let width : faults.width_fault me.width x ≡ None = grind auto in
+  let small : ltb (h * k) (2 ^ 64) ≡ true = grind auto in
+  let after = faults.new_fault h k (specs.probabilities me x h) in
+  let tail : Option Error → Option Error = λ first. faults.or_next first after in
+  ap (λ first. faults.or_next first (faults.or_next (faults.needs (ltb (h * k) (2 ^ 64)) Shape) (tail (faults.first_fault (specs.row_fault me x) 0 h)))) width
+    ∙ ap (λ b. faults.or_next (faults.needs b Shape) (tail (faults.first_fault (specs.row_fault me x) 0 h))) small
+    ∙ ap tail (one-broken (specs.row_fault me x) NonFinite h i (grind auto) (λ j less. ap (λ b. faults.needs b NonFinite) (old.clean j less)) (ap (λ b. faults.needs b NonFinite) bad))
+
+pub impl-DiscriminantModel-predict_proba-returns-clause-told : goal.impl-DiscriminantModel-predict_proba-returns-clause-told-goal
+impl-DiscriminantModel-predict_proba-returns-clause-told known =
+  let me = known.args.self.now in let x = known.args.x.now in let i = known.loop-i.i in let old = known.loop-i.invariant in
+  let k = length me.classes in let h = x.height in
+  let width : faults.width_fault me.width x ≡ None = grind auto in
+  let small : ltb (h * k) (2 ^ 64) ≡ true = grind auto in
+  let done : i ≡ h = grind auto in
+  let last : faults.new_fault h k (specs.probabilities me x h) ≡ faults.new_fault h k known.loop-i.out =
+    ap (faults.new_fault h k) (sym (old.done ∙ ap (specs.probabilities me x) done)) ∙ numbers-new h k known.loop-i.out in
+  let sound : faults.first_fault (specs.row_fault me x) 0 h ≡ None =
+    all-clean (specs.row_fault me x) h i (grind only done) (λ j less. ap (λ b. faults.needs b NonFinite) (old.clean j less)) in
+  let whole : specs.proba_fault me x ≡ faults.new_fault h k known.loop-i.out =
+    ap (λ first. faults.or_next first (faults.or_next (faults.needs (ltb (h * k) (2 ^ 64)) Shape)
+          (faults.or_next (faults.first_fault (specs.row_fault me x) 0 h) (faults.new_fault h k (specs.probabilities me x h))))) width
+      ∙ ap (λ b. faults.or_next (faults.needs b Shape) (faults.or_next (faults.first_fault (specs.row_fault me x) 0 h) (faults.new_fault h k (specs.probabilities me x h)))) small
+      ∙ ap₂ faults.or_next sound last in
+  told-as (ap₂ (λ h k. faults.new_fault h k known.loop-i.out) known.rows-3.ensures.value known.len-k.ensures.value ∙ sym whole) known.new.ensures.told

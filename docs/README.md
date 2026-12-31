@@ -10,6 +10,7 @@
 | Fit a line or regularize the coefficients | `Ridge` | [Select a penalty and reload the model](../examples/regression.rt) |
 | Fit a curve with a linear model (main) | `PolynomialFeatures`, `Ridge` | [A parabola](../tests/polynomial.rt) |
 | Predict the probability of a binary label | `LogisticRegression` | [Read and classify CSV rows](../examples/integrations/train.rt) |
+| Separate classes that spread differently (main) | `Discriminant` | [A narrow class inside a wide one](../tests/discriminant.rt) |
 | Learn a series of threshold decisions | `DecisionTreeClassifier`, `DecisionTreeRegressor` | [Tree examples in the test suite](../tests/tree.rt) |
 | Fit a sequence of corrections (main) | `GradientBoostingRegressor` | [Estimate shipping charges](../examples/boosting.rt) |
 | Train a forest on named numeric and categorical columns | `MixedPipeline`, `RandomForestClassifier` | [Group machines and save a model](../examples/forest.rt) |
@@ -19,6 +20,7 @@
 | Learn those columns inside each fold (main) | `Projected` | [Forecast from repeating sensors](../examples/projected.rt) |
 | Replace many related columns with a few | `Pca` | [Keep two of four columns](../examples/reduce.rt) |
 | Record how a model was trained (main) | `Manifest`, `sha256` | [Check a rerun](../examples/manifest.rt) |
+| Keep the columns that tell the most (main) | `class_scores`, `regression_scores`, `ColumnChoice` | [Drop a constant column](../tests/column_choice.rt) |
 | See which columns a model relies on (main) | `classifier_importance`, `regressor_importance` | [A column that is never used](../tests/importance.rt) |
 | Turn scores into probabilities (main) | `SigmoidCalibration`, `best_cutoff` | [Predict failing machines](../examples/calibration.rt) |
 | Distinguish two models with the same accuracy | `confusion_matrix`, `classification_report`, `roc_auc_score` | [Scoring examples](../tests/metrics.rt) |

@@ -1,0 +1,281 @@
+//! Discriminant analysis: a normal distribution for each class, with a
+//! covariance of its own or one that all classes share.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod shape;
+
+use column_stats::column;
+use joint_models::{best, ln, pour, share};
+use newton_steps::{Float, count, float, sound};
+use shape::{Shape, joined_gaps, middle, own_gaps};
+use tables::{Classifier, ClassifierModel, Error, Matrix};
+
+ghost { use Rattle.counting.specs as counts };
+ghost { use Rattle.joint_models.specs as joints };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌ };
+ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from native.List use get_elem?, get_or, length };
+ghost { from std.Bool use cond, false, true };
+ghost { from std.Path use ◌≡◌ };
+
+/// Fits a normal distribution to each class.
+#[derive(Clone, Debug, Drop)]
+pub struct Discriminant {
+    pooled: bool,
+    share: f64,
+}
+
+impl Discriminant {
+    /// All classes share one covariance, so the borders between them are flat.
+    pub fn linear() -> Self
+        ensures { (result.pooled ≡ true) × (result.share ≡ specs.none) }
+    { Self { pooled: true, share: 0.0 } }
+
+    /// Each class has its own covariance, so the borders can bend.
+    pub fn quadratic() -> Self
+        ensures { (result.pooled ≡ false) × (result.share ≡ specs.none) }
+    { Self { pooled: false, share: 0.0 } }
+
+    /// Replace this share of each covariance by the same variance in every
+    /// direction. It is the mean variance of the columns.
+    pub fn shrink(mut self, share: f64) -> Self
+        ensures { (result.pooled ≡ self.pooled) × (result.share ≡ share) }
+    { self.share = share; self }
+}
+
+#[derive(Clone, Drop)]
+pub struct DiscriminantModel {
+    pooled: bool,
+    classes: Vec<usize>,
+    priors: Vec<Float>,
+    means: Vec<Vec<Float>>,
+    shapes: Vec<Shape>,
+    width: usize,
+    ghost several: { 1 < length classes },
+    ghost sorted: { counts.Ascending classes },
+    ghost priors_long: { length priors ≡ length classes },
+    ghost means_long: { length means ≡ length classes },
+    ghost means_wide: { (c : ℕ) (mean : _) → get_elem? means c ≡ Some mean → length mean ≡ width },
+    ghost shapes_long: { length shapes ≡ cond pooled 1 (length classes) },
+    ghost shapes_wide: { (c : ℕ) (it : _) → get_elem? shapes c ≡ Some it → specs.Triangle it.rows × (length it.rows ≡ width) },
+}
+
+/// The distances from the class means in every column. They come from one
+/// class, or from all of them if these share a covariance.
+fn all_gaps(pooled: bool, x: &Matrix, ids: &[usize], which: usize) -> Vec<Vec<Float>>
+    requires paired { length ids.now ≡ x.now.height }
+    ensures { result ≡ specs.all_gaps pooled x.now ids.now which x.now.width }
+    ensures even { specs.Even result }
+    ensures long { length result ≡ x.now.width }
+{
+    let mut out = Vec::with_capacity(x.cols());
+    let mut j = 0usize;
+    while j < x.cols() {
+        let values = column(x, j);
+        out.push(if pooled { joined_gaps(&values, ids, which) } else { own_gaps(&values, ids, which) });
+        j += 1;
+    }
+    out
+}
+
+/// The mean of every column in one class.
+fn class_means(x: &Matrix, ids: &[usize], class: usize) -> Vec<Float>
+    requires paired { length ids.now ≡ x.now.height }
+    ensures { result ≡ specs.class_means x.now ids.now class x.now.width }
+    ensures long { length result ≡ x.now.width }
+{
+    let mut out = Vec::with_capacity(x.cols());
+    let mut j = 0usize;
+    while j < x.cols() {
+        out.push(middle(&column(x, j), ids, class));
+        j += 1;
+    }
+    out
+}
+
+fn all_means(x: &Matrix, ids: &[usize], classes: usize) -> Vec<Vec<Float>>
+    requires paired { length ids.now ≡ x.now.height }
+    ensures { result ≡ specs.all_means x.now ids.now classes }
+    ensures long { length result ≡ classes }
+    ensures wide { (c : ℕ) (mean : _) → get_elem? result c ≡ Some mean → length mean ≡ x.now.width }
+{
+    let mut out = Vec::with_capacity(classes);
+    let mut c = 0usize;
+    while c < classes {
+        out.push(class_means(x, ids, c));
+        c += 1;
+    }
+    out
+}
+
+/// The logarithm of each class's share of the rows.
+fn all_priors(ids: &[usize], classes: usize) -> Vec<Float>
+    ensures { result ≡ specs.all_priors ids.now classes }
+    ensures long { length result ≡ classes }
+{
+    let mut out = Vec::with_capacity(classes);
+    let mut c = 0usize;
+    while c < classes {
+        out.push(ln(count(counting::class_counts(ids, ids, c).0) / count(ids.len())));
+        c += 1;
+    }
+    out
+}
+
+/// How near to zero a variance counts as zero, next to the whole variance.
+fn tolerance(x: &Matrix) -> Float
+    ensures { result ≡ specs.tolerance x.now }
+{
+    let most = if x.rows() > x.cols() { x.rows() } else { x.cols() };
+    float(f64::EPSILON) * count(most)
+}
+
+/// The covariance of class `which`, or of all `which` classes together.
+fn group(pooled: bool, share: f64, x: &Matrix, ids: &[usize], which: usize) -> Result<Shape, Error>
+    requires paired { length ids.now ≡ x.now.height }
+    ensures made { (it : _) → result ≡ Ok it → specs.Grouped pooled share x.now ids.now which it }
+    ensures wide { (it : _) → result ≡ Ok it → specs.Triangle it.rows × (length it.rows ≡ x.now.width) }
+    ensures told { specs.Told (specs.group_fault pooled share x.now ids.now which) result }
+{
+    let size = if pooled { x.rows() } else { counting::class_counts(ids, ids, which).0 };
+    let taken = if pooled { which } else { 1 };
+    if size <= taken { return Err(Error::InvalidParameter); }
+    Shape::of(&all_gaps(pooled, x, ids, which), count(size - taken), float(share), tolerance(x))
+}
+
+/// One covariance for all classes, or one for each.
+fn groups(pooled: bool, share: f64, x: &Matrix, ids: &[usize], classes: usize) -> Result<Vec<Shape>, Error>
+    requires paired { length ids.now ≡ x.now.height }
+    ensures made { (it : _) → result ≡ Ok it → specs.Groups pooled share x.now ids.now classes it }
+    ensures wide { (it : _) → result ≡ Ok it → (c : ℕ) (shape : _) → get_elem? it c ≡ Some shape → specs.Triangle shape.rows × (length shape.rows ≡ x.now.width) }
+    ensures told { specs.Told (specs.groups_fault pooled share x.now ids.now classes) result }
+{
+    let number = if pooled { 1 } else { classes };
+    let mut out = Vec::with_capacity(number);
+    let mut c = 0usize;
+    while c < number {
+        out.push(group(pooled, share, x, ids, if pooled { classes } else { c })?);
+        c += 1;
+    }
+    Ok(out)
+}
+
+impl Classifier for Discriminant {
+    type Model = DiscriminantModel;
+    ghost fits = { specs.Fitted };
+    ghost refuses = { specs.Refused };
+
+    fn fit(&self, x: &Matrix, y: &[usize]) -> Result<DiscriminantModel, Error> {
+        x.check_fit(y.len())?;
+        if !self.share.is_finite() || self.share < 0.0 || self.share > 1.0 { return Err(Error::InvalidParameter); }
+        let (classes, ids) = counting::encode(y);
+        let k = classes.len();
+        if k < 2 { return Err(Error::InvalidLabel); }
+        let shapes = groups(self.pooled, self.share, x, &ids, k)?;
+        Ok(DiscriminantModel {
+            pooled: self.pooled, priors: all_priors(&ids, k), means: all_means(x, &ids, k), classes, shapes, width: x.cols(),
+        })
+    }
+}
+
+/// Each value less the mean.
+fn away(row: &[f64], mean: &[Float]) -> Vec<Float>
+    requires paired { length mean.now ≡ length row.now }
+    ensures { result ≡ specs.away row.now mean.now (length row.now) }
+    ensures long { length result ≡ length row.now }
+{
+    let mut out = Vec::with_capacity(row.len());
+    let mut j = 0usize;
+    while j < row.len() {
+        out.push(float(row[j]) - mean[j]);
+        j += 1;
+    }
+    out
+}
+
+impl DiscriminantModel {
+    /// The labels, in ascending order.
+    pub fn classes(&self) -> &[usize]
+        ensures { result.now ≡ self.now.classes }
+    { &self.classes }
+
+    fn score(&self, row: &[f64], c: usize) -> Float
+        requires wide { length row.now ≡ self.now.width }
+        requires inside { c < length self.now.classes }
+        ensures { result ≡ specs.score self.now row.now c }
+    {
+        let shape = &self.shapes[if self.pooled { 0 } else { c }];
+        self.priors[c] + shape.density(&away(row, &self.means[c]))
+    }
+
+    fn scores(&self, row: &[f64]) -> Vec<Float>
+        requires wide { length row.now ≡ self.now.width }
+        ensures { result ≡ specs.scores self.now row.now }
+        ensures long { length result ≡ length self.now.classes }
+    {
+        let mut out = Vec::with_capacity(self.classes.len());
+        let mut c = 0usize;
+        while c < self.classes.len() {
+            out.push(self.score(row, c));
+            c += 1;
+        }
+        out
+    }
+
+    /// The log of each class's share of the training rows plus its log
+    /// density, in `classes()` order. A constant that all classes share is
+    /// left out.
+    pub fn joint_log_scores(&self, row: &[f64]) -> Result<Vec<f64>, Error>
+        ensures exact { (it : _) → result ≡ Ok it → joints.numbers_of it ≡ specs.scores self.now row.now }
+        ensures told { specs.Told (specs.query_fault self.now row.now) result }
+    {
+        if row.len() != self.width { return Err(Error::FeatureMismatch); }
+        if !column_stats::all_finite(row) { return Err(Error::NonFinite); }
+        let scores = self.scores(row);
+        if !sound(&scores) { return Err(Error::NonFinite); }
+        let mut out = Vec::with_capacity(scores.len());
+        pour(&mut out, &scores);
+        Ok(out)
+    }
+
+    /// One probability per class, in `classes()` order, for each row.
+    pub fn predict_proba(&self, x: &Matrix) -> Result<Matrix, Error>
+        ensures exact { (it : _) → result ≡ Ok it → specs.Spread self.now x.now it }
+        ensures told { specs.Told (specs.proba_fault self.now x.now) result }
+    {
+        x.check_width(self.width)?;
+        let k = self.classes.len();
+        let Some(cells) = x.rows().checked_mul(k) else { return Err(Error::Shape); };
+        let mut out = Vec::with_capacity(cells);
+        let mut i = 0usize;
+        while i < x.rows() {
+            let mut scores = self.scores(x.row(i));
+            if !sound(&scores) { return Err(Error::NonFinite); }
+            share(&mut scores);
+            pour(&mut out, &scores);
+            i += 1;
+        }
+        Matrix::new(x.rows(), k, out)
+    }
+}
+
+impl ClassifierModel for DiscriminantModel {
+    ghost predicts = { specs.Predicted };
+    ghost refuses = { λ self x fault. specs.model_fault self x ≡ fault };
+
+    fn predict(&self, x: &Matrix) -> Result<Vec<usize>, Error> {
+        x.check_width(self.width)?;
+        let mut out = Vec::with_capacity(x.rows());
+        let mut i = 0usize;
+        while i < x.rows() {
+            let scores = self.scores(x.row(i));
+            if !sound(&scores) { return Err(Error::NonFinite); }
+            out.push(self.classes[best(&scores)]);
+            i += 1;
+        }
+        Ok(out)
+    }
+}

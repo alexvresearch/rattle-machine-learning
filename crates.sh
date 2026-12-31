@@ -7,10 +7,13 @@ numeric
 tables counting
 wire tables
 newton_steps numeric,tables
+column_stats newton_steps,numeric,tables
+column_choice column_stats,counting,newton_steps,numeric,tables
 scaling counting,numeric,tables
 linear_models counting,draws,numeric,tables,wire,matrices,squares
 joint_models counting,newton_steps,numeric,tables,wire
-elastic_net linear_models,newton_steps,numeric,tables
+discriminants column_stats,counting,joint_models,newton_steps,numeric,tables
+elastic_net column_stats,linear_models,newton_steps,numeric,tables
 reductions numeric,scaling,tables,wire,matrices,spectra
 projections reductions,tables,wire
 scores counting,numeric,tables

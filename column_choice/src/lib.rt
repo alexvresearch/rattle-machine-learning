@@ -1,0 +1,163 @@
+//! Which columns of a table to keep, and numbers that help to choose them.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+mod rate;
+
+pub use rate::{class_scores, regression_scores, variances};
+
+use column_stats::all_finite;
+use tables::{Error, Matrix};
+
+ghost { use Rattle.counting.specs as counts };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.tables.specs as faults };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use length };
+ghost { from Rattle.tables.types use InvalidParameter };
+ghost { from std.Bool use false, true };
+ghost { from std.Path use ◌≡◌ };
+
+/// Columns of a table, in ascending order.
+#[derive(Clone, Debug, PartialEq, Drop)]
+pub struct ColumnChoice {
+    width: usize,
+    kept: Vec<usize>,
+    ghost sound: { specs.Sound width kept },
+}
+
+/// Every column, the ones with the largest scores first. Of equal scores, the
+/// earlier column comes first.
+fn ranked(scores: &[f64]) -> Vec<usize>
+    ensures long { length result ≡ length scores.now }
+    ensures inside { specs.Below (length scores.now) result }
+    ensures all { (j : ℕ) → j < length scores.now → counts.Among j result }
+    ensures order { specs.Ranked scores.now result }
+{
+    let mut pairs = Vec::with_capacity(scores.len());
+    let mut i = 0usize;
+    while i < scores.len() {
+        pairs.push((scores[i], i));
+        i += 1;
+    }
+    pairs.sort_by(
+        |a, b| ensures { result ≡ numbers.rising b.now.0 a.now.0 } { numeric::rising(b.0, a.0) },
+    );
+    let mut out = Vec::with_capacity(pairs.len());
+    let mut i = 0usize;
+    while i < pairs.len() {
+        out.push(pairs[i].1);
+        i += 1;
+    }
+    out
+}
+
+/// Whether these columns ascend and lie in a table this wide.
+fn sound(width: usize, columns: &[usize]) -> bool
+    ensures yes { result ≡ true → specs.Sound width columns.now }
+    ensures no { result ≡ false → specs.Sound width columns.now → ⊥ }
+{
+    if columns.is_empty() { return false; }
+    let mut i = 0usize;
+    while i < columns.len() {
+        if columns[i] >= width { return false; }
+        if i > 0 && columns[i] <= columns[i - 1] { return false; }
+        i += 1;
+    }
+    true
+}
+
+impl ColumnChoice {
+    /// Keep these columns of a table with `width` columns. They must ascend.
+    pub fn new(width: usize, columns: Vec<usize>) -> Result<Self, Error>
+        ensures kept { (it : _) → result ≡ Ok it → (it.width ≡ width) × (it.kept ≡ columns) }
+        ensures told { elim result [ Err error ↦ (error ≡ InvalidParameter) × (specs.Sound width columns → ⊥) | Ok _ ↦ specs.Sound width columns ] }
+    {
+        if !sound(width, &columns) { return Err(Error::InvalidParameter); }
+        Ok(Self { width, kept: columns })
+    }
+
+    /// Keep the columns whose score is above `least`.
+    pub fn above(scores: &[f64], least: f64) -> Result<Self, Error>
+        ensures kept { (it : _) → result ≡ Ok it → (it.width ≡ length scores.now) × (it.kept ≡ specs.passing scores.now least (length scores.now)) }
+        ensures told { specs.Told (specs.above_fault scores.now least) result }
+    {
+        if !least.is_finite() { return Err(Error::InvalidParameter); }
+        if !all_finite(scores) { return Err(Error::NonFinite); }
+        let mut kept = Vec::new();
+        let mut i = 0usize;
+        while i < scores.len() {
+            if scores[i] > least { kept.push(i); }
+            i += 1;
+        }
+        if kept.is_empty() { return Err(Error::Empty); }
+        Ok(Self { width: scores.len(), kept })
+    }
+
+    /// Keep the `count` columns with the largest scores. Of equal scores, the
+    /// earlier column wins.
+    pub fn best(scores: &[f64], count: usize) -> Result<Self, Error>
+        ensures kept { (it : _) → result ≡ Ok it → (it.width ≡ length scores.now) × specs.Best scores.now count it.kept }
+        ensures told { specs.Told (specs.best_fault scores.now count) result }
+    {
+        if count == 0 || count > scores.len() { return Err(Error::InvalidParameter); }
+        if !all_finite(scores) { return Err(Error::NonFinite); }
+        let order = ranked(scores);
+        let mut kept = order[..count].to_vec();
+        kept.sort();
+        Ok(Self { width: scores.len(), kept })
+    }
+
+    /// The columns that stay, in ascending order.
+    pub fn kept(&self) -> &[usize]
+        ensures value { result.now ≡ self.now.kept }
+        ensures sound { specs.Sound self.now.width result.now }
+    { &self.kept }
+
+    /// How many columns a table must have.
+    pub fn width(&self) -> usize
+        ensures { result ≡ self.now.width }
+    { self.width }
+
+    /// Only the kept columns of every row. Missing cells stay missing.
+    pub fn transform(&self, x: &Matrix) -> Result<Matrix, Error>
+        ensures kept {
+            (it : _) → result ≡ Ok it → (it.height ≡ x.now.height) × (it.width ≡ length self.now.kept)
+              × (it.values ≡ specs.narrowed x.now self.now.kept x.now.height)
+        }
+        ensures told { specs.Told (specs.transform_fault self.now x.now) result }
+    {
+        if x.cols() != self.width { return Err(Error::FeatureMismatch); }
+        let mut values = Vec::new();
+        let mut i = 0usize;
+        while i < x.rows() {
+            let row = x.row(i);
+            let mut k = 0usize;
+            while k < self.kept.len() {
+                values.push(row[self.kept[k]]);
+                k += 1;
+            }
+            i += 1;
+        }
+        Matrix::new(x.rows(), self.kept.len(), values)
+    }
+
+    /// The names of the kept columns, given every column's name.
+    pub fn names(&self, all: &[&str]) -> Result<Vec<String>, Error>
+        ensures kept {
+            (it : _) → result ≡ Ok it → (length it ≡ length self.now.kept) × specs.Named self.now.kept all.now it
+        }
+        ensures told { specs.Told (specs.names_fault self.now (length all.now)) result }
+    {
+        if all.len() != self.width { return Err(Error::LengthMismatch); }
+        let mut out = Vec::with_capacity(self.kept.len());
+        let mut k = 0usize;
+        while k < self.kept.len() {
+            out.push(String::from(all[self.kept[k]]));
+            k += 1;
+        }
+        Ok(out)
+    }
+}

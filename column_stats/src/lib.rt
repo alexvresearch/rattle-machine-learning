@@ -1,0 +1,79 @@
+//! One column at a time: its values, their mean and their distances from it.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use newton_steps::{Float, count, float};
+use tables::Matrix;
+
+ghost { use Rattle.tables.specs as faults };
+ghost { from Prim.Native.Nat use ◌<◌ };
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+
+/// The sum in order, over how many there are.
+pub fn mean(values: &[Float]) -> Float
+    ensures { result ≡ specs.mean values.now }
+{
+    let mut total = float(0.0);
+    let mut i = 0usize;
+    while i < values.len() {
+        total = total + values[i];
+        i += 1;
+    }
+    total / count(values.len())
+}
+
+/// Each value less the middle.
+pub fn around(values: &[Float], middle: Float) -> Vec<Float>
+    ensures { result ≡ specs.around values.now middle (length values.now) }
+    ensures long { length result ≡ length values.now }
+{
+    let mut out = Vec::with_capacity(values.len());
+    let mut i = 0usize;
+    while i < values.len() {
+        out.push(values[i] - middle);
+        i += 1;
+    }
+    out
+}
+
+/// One column from top to bottom.
+pub fn column(x: &Matrix, j: usize) -> Vec<Float>
+    requires inside { j < x.now.width }
+    ensures { result ≡ specs.column x.now j x.now.height }
+    ensures long { length result ≡ x.now.height }
+{
+    let mut out = Vec::with_capacity(x.rows());
+    let mut i = 0usize;
+    while i < x.rows() {
+        out.push(float(x.row(i)[j]));
+        i += 1;
+    }
+    out
+}
+
+/// The same values, for arithmetic.
+pub fn floats(values: &[f64]) -> Vec<Float>
+    ensures { result ≡ specs.floats values.now (length values.now) }
+    ensures long { length result ≡ length values.now }
+{
+    let mut out = Vec::with_capacity(values.len());
+    let mut i = 0usize;
+    while i < values.len() {
+        out.push(float(values[i]));
+        i += 1;
+    }
+    out
+}
+
+pub fn all_finite(values: &[f64]) -> bool
+    ensures { faults.finite_fault values.now ≡ faults.finite_when result }
+{
+    let mut i = 0usize;
+    while i < values.len() {
+        if !values[i].is_finite() { return false; }
+        i += 1;
+    }
+    true
+}

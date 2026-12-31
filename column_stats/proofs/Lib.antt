@@ -1,0 +1,40 @@
+from RattleGenerated.Prelude use Some, ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.column_stats.crate.needs {𝓁} as goal
+use Rattle.column_stats.specs as specs
+use Rattle.numeric.specs as numbers
+use Rattle.tables.specs as faults
+from Prim.Native.Nat use ℕ, suc, zero, ◌*◌, ◌+◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from RattleIeee.Float use Float
+from native.List use drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-drop, get_or-take
+from Rattle.tables.types.Error use NonFinite
+from std.Bool use cond
+from std.List use List, append-nil, append_assoc, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, get_elem?-eq-get_or, append-nil, append_assoc)
+pub ruleset stepping = (auto, drop_next, drop_of_length-le, get_elem?-eq-get_or, append-nil, append_assoc)
+
+is-item : (xs : List Float) (i : ℕ) {x : Float} → get_elem? xs i ≡ Some x → get_or xs i numbers.zero ≡ x
+is-item [] _ is = absurd (grind only is)
+is-item (_ ∷ _) zero is = grind only is
+is-item (_ ∷ xs) (suc i) is = is-item xs i is
+
+pub column-loop-i-preserved : goal.column-loop-i-preserved-goal
+column-loop-i-preserved known =
+  let x = known.args.x.now in
+  let i = known.loop-i.i in
+  let start = i * x.width in
+  let cell : numbers.item x.values (start + known.args.j) ≡ known.element-value.value =
+        sym (get_or-drop start x.values known.args.j numbers.zero) ∙ sym (get_or-take x.width (drop start x.values) known.args.j numbers.zero known.requires.inside)
+          ∙ ap (λ row. numbers.item row known.args.j) (sym known.row.ensures.value) ∙ is-item (known.row.result.now) known.args.j known.element-value.is in
+  record { inside = grind stepping; long = grind stepping; done = grind (stepping, cell); }
+
+pub all_finite-returns-then-not-is_finite : goal.all_finite-returns-then-not-is_finite-goal
+all_finite-returns-then-not-is_finite known =
+  let i = known.loop-i.i in
+  let values = known.args.values.now in
+  sym known.loop-i.invariant ∙ ap faults.finite_fault (drop_next values i known.element-values.is)
+    ∙ ap (λ it. cond it (faults.finite_fault (drop (i + 1) values)) (Some NonFinite)) (sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is)

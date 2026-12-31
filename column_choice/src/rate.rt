@@ -1,0 +1,224 @@
+//! One number per column: how much it varies, and how much it says about the target.
+
+use column_stats::{around, column, floats, mean};
+use newton_steps::{Float, count, filled, float, inner};
+use numeric::plain;
+use tables::{Error, Matrix};
+
+ghost { use Rattle.column_stats.specs as stats };
+ghost { use Rattle.counting.specs as counts };
+ghost { use Rattle.newton_steps.specs as steps };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Ok };
+ghost { from native.List use length };
+ghost { from std.List use List };
+ghost { from std.Path use ◌≡◌ };
+
+/// Whether every value equals the first one.
+fn level(values: &[Float]) -> bool
+    ensures { result ≡ specs.level values.now }
+{
+    let mut i = 0usize;
+    while i < values.len() {
+        if values[i] != values[0] { return false; }
+        i += 1;
+    }
+    true
+}
+
+/// The summed squared distances from the mean. They are exactly zero if all are equal.
+fn spread(values: &[Float]) -> Float
+    ensures { result ≡ specs.spread values.now }
+{
+    if level(values) { return float(0.0); }
+    let gaps = around(values, mean(values));
+    inner(&gaps, &gaps)
+}
+
+/// The variance of every column, over the number of rows. A column with a
+/// single value has exactly zero.
+pub fn variances(x: &Matrix) -> Result<Vec<f64>, Error>
+    ensures values { (it : _) → result ≡ Ok it → stats.floats it (length it) ≡ specs.each (specs.variance_at x.now) x.now.width }
+    ensures told { specs.Told (specs.variances_fault x.now) result }
+{
+    x.check_fit(x.rows())?;
+    let mut out = Vec::with_capacity(x.cols());
+    let mut j = 0usize;
+    while j < x.cols() {
+        let value = plain(spread(&column(x, j)) / count(x.rows()));
+        if !value.is_finite() { return Err(Error::NonFinite); }
+        out.push(value);
+        j += 1;
+    }
+    Ok(out)
+}
+
+/// `part` over `rest`. The largest number stands for a ratio past it.
+fn ratio(part: Float, rest: Float) -> Float
+    ensures { result ≡ specs.ratio part rest }
+{
+    let value = part / rest;
+    if rest > float(0.0) && value <= float(f64::MAX) { value } else { float(f64::MAX) }
+}
+
+/// The F value of a line through one column, given the distances of the
+/// targets from their mean and both sums of squared distances.
+fn line_score(values: &[Float], target: &[Float], square: Float, size: Float) -> Float
+    requires { length values.now ≡ length target.now }
+    requires many { 3 ≤ length values.now }
+    ensures { result ≡ specs.line_score values.now target.now square size }
+{
+    if square == float(0.0) || size == float(0.0) { return float(0.0); }
+    let shared = inner(&around(values, mean(values)), target) / square.sqrt() / size.sqrt();
+    let part = shared * shared;
+    ratio(part * count(values.len() - 2), float(1.0) - part)
+}
+
+/// How well a line through each column alone fits the targets, as an F value.
+/// A column or target with a single value scores zero.
+pub fn regression_scores(x: &Matrix, y: &[f64]) -> Result<Vec<f64>, Error>
+    ensures values { (it : _) → result ≡ Ok it → stats.floats it (length it) ≡ specs.each (specs.line_at x.now (stats.floats y.now (length y.now))) x.now.width }
+    ensures told { specs.Told (specs.line_fault x.now y.now) result }
+{
+    x.check_fit(y.len())?;
+    if !column_stats::all_finite(y) { return Err(Error::NonFinite); }
+    if y.len() < 3 { return Err(Error::InvalidParameter); }
+    let y = floats(y);
+    let size = spread(&y);
+    if !plain(size).is_finite() { return Err(Error::NonFinite); }
+    let target = around(&y, mean(&y));
+    let mut out = Vec::with_capacity(x.cols());
+    let mut j = 0usize;
+    while j < x.cols() {
+        let values = column(x, j);
+        let square = spread(&values);
+        let score = plain(line_score(&values, &target, square, size));
+        if !plain(square).is_finite() || !score.is_finite() { return Err(Error::NonFinite); }
+        out.push(score);
+        j += 1;
+    }
+    Ok(out)
+}
+
+/// The sum of the values in each class.
+fn totals(values: &[Float], ids: &[usize], classes: usize) -> Vec<Float>
+    requires paired { length ids.now ≡ length values.now }
+    requires inside { specs.Below classes ids.now }
+    ensures long { length result ≡ classes }
+    ensures each { (c : ℕ) → c < classes → numbers.item result c ≡ specs.class_total values.now ids.now c (length values.now) }
+{
+    let mut out = filled(classes, float(0.0));
+    let mut i = 0usize;
+    while i < values.len() {
+        let c = ids[i];
+        out[c] = out[c] + values[i];
+        i += 1;
+    }
+    out
+}
+
+/// The mean of the values in each class.
+fn centers(values: &[Float], ids: &[usize], sizes: &[Float]) -> Vec<Float>
+    requires paired { length ids.now ≡ length values.now }
+    requires inside { specs.Below (length sizes.now) ids.now }
+    ensures { result ≡ specs.centers values.now ids.now sizes.now (length sizes.now) }
+    ensures long { length result ≡ length sizes.now }
+{
+    let sums = totals(values, ids, sizes.len());
+    let mut out = Vec::with_capacity(sizes.len());
+    let mut c = 0usize;
+    while c < sizes.len() {
+        out.push(sums[c] / sizes[c]);
+        c += 1;
+    }
+    out
+}
+
+/// The summed squared distances of the values from the means of their classes.
+fn within(values: &[Float], ids: &[usize], centers: &[Float]) -> Float
+    requires paired { length ids.now ≡ length values.now }
+    requires inside { specs.Below (length centers.now) ids.now }
+    ensures { result ≡ specs.within values.now ids.now centers.now (length values.now) }
+{
+    let mut total = float(0.0);
+    let mut i = 0usize;
+    while i < values.len() {
+        let gap = values[i] - centers[ids[i]];
+        total = total + gap * gap;
+        i += 1;
+    }
+    total
+}
+
+/// The summed squared distances of the class means from the overall mean, once per value.
+fn between(sizes: &[Float], centers: &[Float], middle: Float) -> Float
+    requires { length centers.now ≡ length sizes.now }
+    ensures { result ≡ specs.between sizes.now centers.now middle (length sizes.now) }
+{
+    let mut total = float(0.0);
+    let mut c = 0usize;
+    while c < sizes.len() {
+        let gap = centers[c] - middle;
+        total = total + sizes[c] * (gap * gap);
+        c += 1;
+    }
+    total
+}
+
+/// The F value of one column over the classes.
+fn class_score(values: &[Float], ids: &[usize], sizes: &[Float], square: Float) -> Float
+    requires paired { length ids.now ≡ length values.now }
+    requires inside { specs.Below (length sizes.now) ids.now }
+    requires several { 2 ≤ length sizes.now }
+    requires many { length sizes.now < length values.now }
+    ensures { result ≡ specs.class_score values.now ids.now sizes.now square }
+{
+    let centers = centers(values, ids, sizes);
+    let apart = between(sizes, &centers, mean(values));
+    if square == float(0.0) || apart == float(0.0) { return float(0.0); }
+    ratio(apart / count(sizes.len() - 1), within(values, ids, &centers) / count(values.len() - sizes.len()))
+}
+
+/// How many rows each class has.
+fn class_sizes(ids: &[usize], classes: usize) -> Vec<Float>
+    ensures { result ≡ specs.class_sizes ids.now classes }
+    ensures long { length result ≡ classes }
+{
+    let mut out = Vec::with_capacity(classes);
+    let mut c = 0usize;
+    while c < classes {
+        out.push(count(counting::class_counts(ids, ids, c).0));
+        c += 1;
+    }
+    out
+}
+
+/// How far each column's class means lie apart next to the spread inside the
+/// classes, as the F value of a one-way analysis of variance. A column with a
+/// single value scores zero.
+pub fn class_scores(x: &Matrix, labels: &[usize]) -> Result<Vec<f64>, Error>
+    ensures values {
+        (it : _) → result ≡ Ok it
+        → (classes ids : List ℕ) × counts.Ascending classes × counts.Decodes classes ids labels.now
+          × (stats.floats it (length it) ≡ specs.each (specs.class_at x.now ids (length classes)) x.now.width)
+    }
+    ensures told { elim result [ Err error ↦ specs.ClassFault x.now labels.now (Some error) | Ok _ ↦ specs.ClassFault x.now labels.now None ] }
+{
+    x.check_fit(labels.len())?;
+    let (classes, ids) = counting::encode(labels);
+    if classes.len() < 2 { return Err(Error::InvalidLabel); }
+    if classes.len() >= labels.len() { return Err(Error::InvalidParameter); }
+    let sizes = class_sizes(&ids, classes.len());
+    let mut out = Vec::with_capacity(x.cols());
+    let mut j = 0usize;
+    while j < x.cols() {
+        let values = column(x, j);
+        let square = spread(&values);
+        let score = plain(class_score(&values, &ids, &sizes, square));
+        if !plain(square).is_finite() || !score.is_finite() { return Err(Error::NonFinite); }
+        out.push(score);
+        j += 1;
+    }
+    Ok(out)
+}

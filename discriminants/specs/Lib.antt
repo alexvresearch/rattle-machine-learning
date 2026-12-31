@@ -1,0 +1,268 @@
+-- A normal distribution for each class, with a covariance of its own or one
+-- that all classes share.
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌^◌
+use Rattle.column_stats.specs as stats
+use Rattle.counting.specs as counts
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.discriminants.types use Discriminant, DiscriminantModel, shape-Shape as Shape
+use Rattle.joint_models.specs as joints
+from Rattle.newton_steps.specs use float, inner, sound
+from Rattle.numeric.specs use item, number, pick, row_of, smaller
+from Rattle.numeric.specs use zero as nought
+from Rattle.tables.specs use After, finite_fault, first_fault, fit_fault, needs, new_fault, or_next, width_fault
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use FeatureMismatch, InvalidLabel, InvalidParameter, NonFinite, Shape as WrongShape, Singular
+from RattleGenerated.Prelude use Err, None, Ok, Result, Some
+from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
+from RattleIeee.Bits use of_bits
+from RattleIeee.Compare use le, lt
+from RattleIeee.Float use Float, binary64
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option
+from std.Path use ◌≡◌
+
+abbrev pub Told : {A : Type 0} → Option Error → Result A Error → Type 0
+Told fault result = elim result [ Err error ↦ fault ≡ Some error | Ok _ ↦ fault ≡ None ]
+
+abbrev pub each : {A : Type 0} → (ℕ → A) → ℕ → List A
+each f zero = []
+each f (suc n) = each f n ++ [ f n ]
+
+-- ---- One column in one class
+
+abbrev pub part : (values : List Float) (ids : List ℕ) (class : ℕ) → ℕ → List Float
+part values ids class zero = []
+part values ids class (suc i) =
+    cond (eqb (get_or ids i 0) class) (part values ids class i ++ [ item values i ]) (part values ids class i)
+
+-- The first value comes off before the mean is taken.
+abbrev pub near : List Float → List Float
+near values = stats.around values (item values 0) (length values)
+
+abbrev pub middle : List Float → Float
+middle values = add binary64 (item values 0) (stats.mean (near values))
+
+abbrev pub gaps : List Float → List Float
+gaps values = stats.around (near values) (stats.mean (near values)) (length (near values))
+
+abbrev pub own_gaps : (values : List Float) (ids : List ℕ) (class : ℕ) → List Float
+own_gaps values ids class = gaps (part values ids class (length values))
+
+abbrev pub joined_gaps : (values : List Float) (ids : List ℕ) → ℕ → List Float
+joined_gaps values ids zero = []
+joined_gaps values ids (suc c) = joined_gaps values ids c ++ own_gaps values ids c
+
+-- ---- The triangle of a covariance
+
+abbrev pub Row : Type 0
+Row = List Float
+
+abbrev pub at : List Row → ℕ → Row
+at rows i = get_or rows i []
+
+abbrev pub Triangle : List Row → Type 0
+Triangle rows = (i : ℕ) (row : Row) → get_elem? rows i ≡ Some row → length row ≡ suc i
+
+abbrev pub Even : List Row → Type 0
+Even columns = (i j : ℕ) (a b : Row) → get_elem? columns i ≡ Some a → get_elem? columns j ≡ Some b → length a ≡ length b
+
+-- The first `n` unknowns, each from the ones before it.
+abbrev pub solved : (rows : List Row) (goal : List Float) → ℕ → List Float
+solved rows goal zero = []
+solved rows goal (suc i) =
+    let before = solved rows goal i in
+    before ++ [ div binary64 (sub binary64 (item goal i) (inner before (take i (at rows i)) (length before))) (item (at rows i) i) ]
+
+abbrev pub squared : List Float → Float
+squared values = inner values values (length values)
+
+abbrev pub products : (columns : List Row) (i : ℕ) (scale : Float) → ℕ → List Float
+products columns i scale zero = []
+products columns i scale (suc j) =
+    products columns i scale j ++ [ mul binary64 (inner (at columns i) (at columns j) (length (at columns i))) scale ]
+
+abbrev pub squares : List Row → ℕ → Float
+squares columns zero = nought
+squares columns (suc j) = add binary64 (squares columns j) (squared (at columns j))
+
+abbrev pub average : List Row → Float
+average columns = div binary64 (squares columns (length columns)) (float (length columns))
+
+abbrev pub scale_of : (freedom share : Float) → Float
+scale_of freedom share = div binary64 (sub binary64 (float 1) share) freedom
+
+abbrev pub extra_of : (columns : List Row) (freedom share : Float) → Float
+extra_of columns freedom share = mul binary64 share (div binary64 (average columns) freedom)
+
+-- The variance of column `i` after shrinking.
+abbrev pub own : (columns : List Row) (freedom share : Float) → ℕ → Float
+own columns freedom share i =
+    add binary64 (mul binary64 (squared (at columns i)) (scale_of freedom share)) (extra_of columns freedom share)
+
+-- Row `i` of the triangle without its last cell, given the rows above it.
+abbrev pub front : (columns : List Row) (freedom share : Float) → List Row → ℕ → List Float
+front columns freedom share rows i = solved rows (products columns i (scale_of freedom share) i) i
+
+-- What the columns before it leave of a variance.
+abbrev pub left : (columns : List Row) (freedom share : Float) → List Row → ℕ → Float
+left columns freedom share rows i = sub binary64 (own columns freedom share i) (squared (front columns freedom share rows i))
+
+abbrev pub triangle : (columns : List Row) (freedom share : Float) → ℕ → List Row
+triangle columns freedom share zero = []
+triangle columns freedom share (suc i) =
+    let above = triangle columns freedom share i in
+    above ++ [ front columns freedom share above i ++ [ sqrt binary64 (left columns freedom share above i) ] ]
+
+abbrev pub logs : (columns : List Row) (freedom share : Float) → ℕ → Float
+logs columns freedom share zero = nought
+logs columns freedom share (suc i) =
+    add binary64 (logs columns freedom share i) (joints.ln_of (sqrt binary64 (left columns freedom share (triangle columns freedom share i) i)))
+
+abbrev pub Shaped : (columns : List Row) (freedom share : Float) → Shape → Type 0
+Shaped columns freedom share it =
+    (it.rows ≡ triangle columns freedom share (length columns)) × (it.logs ≡ logs columns freedom share (length columns))
+
+abbrev pub pivot_fault : (columns : List Row) (freedom share tolerance : Float) → ℕ → Option Error
+pivot_fault columns freedom share tolerance i =
+    let rest = left columns freedom share (triangle columns freedom share i) i in
+    or_next (needs (is_finite rest) NonFinite) (needs (not (le rest (mul binary64 tolerance (own columns freedom share i)))) Singular)
+
+abbrev pub shape_fault : (columns : List Row) (freedom share tolerance : Float) → Option Error
+shape_fault columns freedom share tolerance = first_fault (pivot_fault columns freedom share tolerance) 0 (length columns)
+
+abbrev pub minus_half : Float
+minus_half = of_bits binary64 13826050856027422720
+
+abbrev pub density : List Row → Float → List Float → Float
+density rows logs gap = sub binary64 (mul binary64 minus_half (squared (solved rows gap (length gap)))) logs
+
+-- ---- Fitting
+
+abbrev pub none : Float
+none = of_bits binary64 0
+
+abbrev pub gaps_at : (pooled : Bool) → Matrix → (ids : List ℕ) (which : ℕ) → ℕ → List Float
+gaps_at pooled x ids which j =
+    let values = stats.column x j x.height in cond pooled (joined_gaps values ids which) (own_gaps values ids which)
+
+abbrev pub all_gaps : (pooled : Bool) → Matrix → (ids : List ℕ) (which : ℕ) → ℕ → List Row
+all_gaps pooled x ids which n = each (gaps_at pooled x ids which) n
+
+abbrev pub mean_at : Matrix → (ids : List ℕ) (class : ℕ) → ℕ → Float
+mean_at x ids class j = middle (part (stats.column x j x.height) ids class (length (stats.column x j x.height)))
+
+abbrev pub class_means : Matrix → (ids : List ℕ) (class : ℕ) → ℕ → List Float
+class_means x ids class n = each (mean_at x ids class) n
+
+abbrev pub all_means : Matrix → (ids : List ℕ) → ℕ → List Row
+all_means x ids n = each (λ c. class_means x ids c x.width) n
+
+abbrev pub prior : List ℕ → ℕ → Float
+prior ids c = joints.ln_of (div binary64 (float (counts.count c ids)) (float (length ids)))
+
+abbrev pub all_priors : List ℕ → ℕ → List Float
+all_priors ids n = each (prior ids) n
+
+abbrev pub tolerance : Matrix → Float
+tolerance x = mul binary64 (of_bits binary64 4372995238176751616) (float (cond (ltb x.width x.height) x.height x.width))
+
+-- The rows that say something about the covariance, and the means they cost.
+abbrev pub size_of : (pooled : Bool) → Matrix → (ids : List ℕ) (which : ℕ) → ℕ
+size_of pooled x ids which = cond pooled x.height (counts.count which ids)
+
+abbrev pub taken : (pooled : Bool) (which : ℕ) → ℕ
+taken pooled which = cond pooled which 1
+
+abbrev pub freedom_of : (pooled : Bool) → Matrix → (ids : List ℕ) (which : ℕ) → Float
+freedom_of pooled x ids which = float (size_of pooled x ids which - taken pooled which)
+
+abbrev pub Grouped : (pooled : Bool) (share : Float) → Matrix → (ids : List ℕ) (which : ℕ) → Shape → Type 0
+Grouped pooled share x ids which it =
+    Shaped (all_gaps pooled x ids which x.width) (freedom_of pooled x ids which) (number share) it
+
+abbrev pub group_fault : (pooled : Bool) (share : Float) → Matrix → (ids : List ℕ) (which : ℕ) → Option Error
+group_fault pooled share x ids which =
+    or_next (needs (ltb (taken pooled which) (size_of pooled x ids which)) InvalidParameter)
+      (shape_fault (all_gaps pooled x ids which x.width) (freedom_of pooled x ids which) (number share) (tolerance x))
+
+abbrev pub how_many : (pooled : Bool) (classes : ℕ) → ℕ
+how_many pooled classes = cond pooled 1 classes
+
+abbrev pub Groups : (pooled : Bool) (share : Float) → Matrix → (ids : List ℕ) (classes : ℕ) → List Shape → Type 0
+Groups pooled share x ids classes shapes =
+    (length shapes ≡ how_many pooled classes)
+      × ((c : ℕ) (it : Shape) → get_elem? shapes c ≡ Some it → Grouped pooled share x ids (cond pooled classes c) it)
+
+abbrev pub groups_fault : (pooled : Bool) (share : Float) → Matrix → (ids : List ℕ) (classes : ℕ) → Option Error
+groups_fault pooled share x ids classes =
+    first_fault (λ c. group_fault pooled share x ids (cond pooled classes c)) 0 (how_many pooled classes)
+
+abbrev pub Fitted : Discriminant → Matrix → List ℕ → DiscriminantModel → Type 0
+Fitted self x y model =
+    (ids : List ℕ) × counts.Ascending model.classes × counts.Decodes model.classes ids y
+      × (model.width ≡ x.width) × (model.pooled ≡ self.pooled)
+      × (model.priors ≡ all_priors ids (length model.classes))
+      × (model.means ≡ all_means x ids (length model.classes))
+      × Groups self.pooled self.share x ids (length model.classes) model.shapes
+
+abbrev pub share_fault : Float → Option Error
+share_fault share = needs (is_finite share && not (lt share nought) && not (lt (float 1) share)) InvalidParameter
+
+abbrev pub Refused : Discriminant → Matrix → List ℕ → Option Error → Type 0
+Refused self x y = After (or_next (fit_fault (length y) x) (share_fault self.share)) (λ fault.
+    (classes ids : List ℕ) × counts.Ascending classes × counts.Decodes classes ids y
+      × (fault ≡ or_next (needs (not (ltb (length classes) 2)) InvalidLabel) (groups_fault self.pooled self.share x ids (length classes))))
+
+-- ---- Scoring
+
+abbrev pub away : (row mean : List Float) → ℕ → List Float
+away row mean zero = []
+away row mean (suc j) = away row mean j ++ [ sub binary64 (number (item row j)) (item mean j) ]
+
+abbrev pub shape_density : Option Shape → List Float → Float
+shape_density None gap = nought
+shape_density (Some it) gap = density it.rows it.logs gap
+
+abbrev pub score : DiscriminantModel → (row : List Float) → ℕ → Float
+score self row c =
+    add binary64 (item self.priors c)
+      (shape_density (get_elem? self.shapes (cond self.pooled 0 c)) (away row (at self.means c) (length row)))
+
+abbrev pub scores : DiscriminantModel → (row : List Float) → List Float
+scores self row = each (score self row) (length self.classes)
+
+abbrev pub query_fault : DiscriminantModel → (row : List Float) → Option Error
+query_fault self row =
+    or_next (needs (eqb (length row) self.width) FeatureMismatch) (or_next (finite_fault row) (needs (sound (scores self row)) NonFinite))
+
+abbrev pub scores_at : DiscriminantModel → Matrix → ℕ → List Float
+scores_at self x i = scores self (row_of x.width x.values i)
+
+abbrev pub row_fault : DiscriminantModel → Matrix → ℕ → Option Error
+row_fault self x i = needs (sound (scores_at self x i)) NonFinite
+
+abbrev pub model_fault : DiscriminantModel → Matrix → Option Error
+model_fault self x = or_next (width_fault self.width x) (first_fault (row_fault self x) 0 x.height)
+
+-- The first of the largest scores decides.
+abbrev pub label : DiscriminantModel → Matrix → ℕ → ℕ
+label self x i = get_or self.classes (pick smaller (item (scores_at self x i)) (length self.classes)) 0
+
+abbrev pub Predicted : DiscriminantModel → Matrix → List ℕ → Type 0
+Predicted self x labels = (i : ℕ) → i < x.height → get_or labels i 0 ≡ label self x i
+
+abbrev pub probabilities : DiscriminantModel → Matrix → ℕ → List Float
+probabilities self x zero = []
+probabilities self x (suc i) = probabilities self x i ++ joints.shares (scores_at self x i)
+
+abbrev pub Spread : DiscriminantModel → Matrix → Matrix → Type 0
+Spread self x it =
+    (it.height ≡ x.height) × (it.width ≡ length self.classes) × (joints.numbers_of it.values ≡ probabilities self x x.height)
+
+abbrev pub proba_fault : DiscriminantModel → Matrix → Option Error
+proba_fault self x =
+    or_next (width_fault self.width x) (or_next (needs (ltb (x.height * length self.classes) (2 ^ 64)) WrongShape)
+      (or_next (first_fault (row_fault self x) 0 x.height) (new_fault x.height (length self.classes) (probabilities self x x.height))))
