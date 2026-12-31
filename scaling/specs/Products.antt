@@ -1,0 +1,82 @@
+-- Products of columns: which ones there are, and what a table of them holds.
+mod Products where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌
+from Rattle.numeric.specs use number, row_of
+from Rattle.numeric.specs use zero as nought
+from Rattle.scaling.types use products-PolynomialFeatures as PolynomialFeatures
+from Rattle.tables.specs use finite_fault, or_next, width_fault
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use InvalidParameter
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Arithmetic use mul
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from native.Bool use eqb, leb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, cond, not, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ◌≡◌
+
+-- The most columns that a table of products may have.
+abbrev pub most : ℕ
+most = 1000000
+
+abbrev pub Below : ℕ → List ℕ → Type 0
+Below columns term = (i column : ℕ) → get_elem? term i ≡ Some column → column < columns
+
+abbrev pub Inside : ℕ → List (List ℕ) → Type 0
+Inside columns terms = (i : ℕ) (term : List ℕ) → get_elem? terms i ≡ Some term → Below columns term
+
+-- ---- The terms
+
+-- Columns never go down in a term. Without repeats they go up.
+abbrev pub first_after : (repeats : Bool) → List ℕ → ℕ
+first_after repeats term = elim (get_elem? term (length term - 1)) [ None ↦ 0 | Some last ↦ cond repeats last (last + 1) ]
+
+abbrev pub additions : List ℕ → (column count : ℕ) → List (List ℕ)
+additions term column zero = []
+additions term column (suc count) = (term ++ [ column ]) ∷ additions term (column + 1) count
+
+abbrev pub longer : (repeats : Bool) (columns : ℕ) → List ℕ → List (List ℕ)
+longer repeats columns term = additions term (first_after repeats term) (columns - first_after repeats term)
+
+-- Each term with one more column, in dictionary order if the terms are.
+abbrev pub grown : (repeats : Bool) (columns : ℕ) → List (List ℕ) → List (List ℕ)
+grown repeats columns [] = []
+grown repeats columns (term ∷ rest) = longer repeats columns term ++ grown repeats columns rest
+
+abbrev pub levels : (repeats : Bool) (columns : ℕ) → ℕ → List (List ℕ) → List (List ℕ)
+levels repeats columns zero level = []
+levels repeats columns (suc more) level = grown repeats columns level ++ levels repeats columns more (grown repeats columns level)
+
+-- All terms of one column, then of two, up to `degree`.
+abbrev pub terms : (repeats : Bool) (columns degree : ℕ) → List (List ℕ)
+terms repeats columns degree = levels repeats columns degree [ [] ]
+
+abbrev pub fault : (repeats : Bool) (columns degree : ℕ) → Option Error
+fault repeats columns degree =
+    cond (eqb columns 0 || eqb degree 0) (Some InvalidParameter)
+      (cond (leb (length (terms repeats columns degree)) most) None (Some InvalidParameter))
+
+-- ---- The products
+
+-- Multiplied from the last column to the first, starting from one.
+abbrev pub product : List Float → List ℕ → Float
+product row [] = of_int binary64 (pos 1)
+product row (column ∷ rest) = mul binary64 (product row rest) (number (get_or row column nought))
+
+abbrev pub row_products : List Float → List (List ℕ) → List Float
+row_products row [] = []
+row_products row (term ∷ rest) = product row term ∷ row_products row rest
+
+abbrev pub expanded : List (List ℕ) → (width : ℕ) (table : List Float) → ℕ → List Float
+expanded terms width table zero = []
+expanded terms width table (suc n) = expanded terms width table n ++ row_products (row_of width table n) terms
+
+abbrev pub numbered : List Float → List Float
+numbered [] = []
+numbered (value ∷ rest) = number value ∷ numbered rest
+
+abbrev pub expand_fault : PolynomialFeatures → Matrix → Option Error
+expand_fault made x = or_next (width_fault made.columns x) (finite_fault (expanded made.terms x.width x.values x.height))

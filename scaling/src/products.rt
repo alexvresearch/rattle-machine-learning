@@ -1,0 +1,191 @@
+//! Products of columns, so that a linear model can fit curves and joint effects.
+
+use numeric::plain;
+use std::num::MaybeNan;
+use tables::{Error, Matrix};
+
+ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.scaling.specs.Products as products };
+ghost { from Prim.Native.Nat use ◌+◌, ◌-◌, ◌<◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.Bool use leb };
+ghost { from native.List use length };
+ghost { from std.Bool use cond };
+ghost { from std.List use [], ◌∷◌, ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// The most output columns that a `PolynomialFeatures` may have.
+const MOST: usize = 1000000;
+
+/// Turns each row into products of its columns.
+#[derive(Debug, Drop)]
+pub struct PolynomialFeatures {
+    columns: usize,
+    terms: Vec<Vec<usize>>,
+    ghost inside: { products.Inside columns terms },
+    ghost some: { 0 < length terms },
+}
+
+impl PolynomialFeatures {
+    /// Every product of one through `degree` columns, repeats included. For the
+    /// columns `a` and `b` and degree two these are `a`, `b`, `a*a`, `a*b`
+    /// and `b*b`.
+    pub fn new(columns: usize, degree: usize) -> Result<Self, Error>
+        ensures made { (it : _) → result ≡ Ok it → (it.columns ≡ columns) × (it.terms ≡ products.terms true columns degree) }
+        ensures told { elim result [ Err error ↦ products.fault true columns degree ≡ Some error | Ok _ ↦ products.fault true columns degree ≡ None ] }
+    { Self::build(true, columns, degree) }
+
+    /// The same without repeats: `a`, `b` and `a*b`.
+    pub fn interactions(columns: usize, degree: usize) -> Result<Self, Error>
+        ensures made { (it : _) → result ≡ Ok it → (it.columns ≡ columns) × (it.terms ≡ products.terms false columns degree) }
+        ensures told { elim result [ Err error ↦ products.fault false columns degree ≡ Some error | Ok _ ↦ products.fault false columns degree ≡ None ] }
+    { Self::build(false, columns, degree) }
+
+    fn build(repeats: bool, columns: usize, degree: usize) -> Result<Self, Error>
+        ensures made { (it : _) → result ≡ Ok it → (it.columns ≡ columns) × (it.terms ≡ products.terms repeats columns degree) }
+        ensures told { elim result [ Err error ↦ products.fault repeats columns degree ≡ Some error | Ok _ ↦ products.fault repeats columns degree ≡ None ] }
+    {
+        if columns == 0 || degree == 0 { return Err(Error::InvalidParameter); }
+        let Some(terms) = all_terms(repeats, columns, degree) else { return Err(Error::InvalidParameter); };
+        Ok(PolynomialFeatures { columns, terms })
+    }
+
+    /// Put a column of ones first. The linear models here fit an intercept of
+    /// their own, so they don't need it.
+    pub fn with_ones(self) -> Self
+        ensures { (result.columns ≡ self.columns) × (result.terms ≡ [] ∷ self.terms) }
+    {
+        let mut terms = Vec::with_capacity(1);
+        terms.push(Vec::new());
+        let mut rest = self.terms;
+        terms.append(&mut rest);
+        PolynomialFeatures { columns: self.columns, terms }
+    }
+
+    /// The columns that each output column multiplies, in ascending order.
+    pub fn terms(&self) -> &[Vec<usize>]
+        ensures { result.now ≡ self.now.terms }
+    { &self.terms }
+
+    /// One output column per term. Refuses a missing cell, and a product that
+    /// doesn't fit in an f64.
+    pub fn transform(&self, x: &Matrix) -> Result<Matrix, Error>
+        ensures kept {
+            (it : _) → result ≡ Ok it
+              → (it.height ≡ x.now.height) × (it.width ≡ length self.now.terms)
+                × (products.numbered it.values ≡ products.expanded self.now.terms x.now.width x.now.values x.now.height)
+        }
+        ensures told { elim result [ Err error ↦ products.expand_fault self.now x.now ≡ Some error | Ok _ ↦ products.expand_fault self.now x.now ≡ None ] }
+    {
+        x.check_width(self.columns)?;
+        let mut values = Vec::new();
+        let mut i = 0usize;
+        while i < x.rows() {
+            multiply(&self.terms, x.row(i), &mut values);
+            i += 1;
+        }
+        let table = Matrix::new(x.rows(), self.terms.len(), values)?;
+        table.validate()?;
+        Ok(table)
+    }
+}
+
+impl Clone for PolynomialFeatures {
+    ghost is_clone = { λ made clone. clone ≡ made };
+
+    fn clone(&self) -> Self {
+        let mut terms = Vec::with_capacity(self.terms.len());
+        append_copies(&mut terms, &self.terms);
+        PolynomialFeatures { columns: self.columns, terms }
+    }
+}
+
+/// Add one row's products.
+fn multiply(terms: &[Vec<usize>], row: &[f64], values: &mut Vec<f64>)
+    requires inside { products.Inside (length row.now) terms.now }
+    ensures { products.numbered values.new ≡ products.numbered values.old ++ products.row_products row.now terms.now }
+    ensures long { length values.new ≡ length values.old + length terms.now }
+{
+    for term in terms { values.push(product(row, term)); }
+}
+
+/// The columns' product, from the last column to the first.
+fn product(row: &[f64], term: &[usize]) -> f64
+    requires inside { products.Below (length row.now) term.now }
+    ensures { numbers.number result ≡ products.product row.now term.now }
+{
+    let mut value = 1.0;
+    let mut left = term.len();
+    while left > 0 {
+        left -= 1;
+        value = plain(MaybeNan::new(value) * MaybeNan::new(row[term[left]]));
+    }
+    value
+}
+
+/// All terms, unless there are more than the limit.
+fn all_terms(repeats: bool, columns: usize, degree: usize) -> Option<Vec<Vec<usize>>>
+    ensures exact {
+        result ≡ cond (leb (length (products.terms repeats columns degree)) products.most)
+          (Some (products.terms repeats columns degree)) None
+    }
+{
+    let mut level = Vec::with_capacity(1);
+    level.push(Vec::new());
+    let mut terms = Vec::new();
+    let mut left = degree;
+    while left > 0 {
+        if level.is_empty() { return Some(terms); }
+        level = grown(repeats, columns, &level, MOST - terms.len())?;
+        append_copies(&mut terms, &level);
+        left -= 1;
+    }
+    Some(terms)
+}
+
+fn append_copies(terms: &mut Vec<Vec<usize>>, more: &[Vec<usize>])
+    ensures { terms.new ≡ terms.old ++ more.now }
+{
+    for term in more { terms.push(copied(term)); }
+}
+
+fn copied(term: &[usize]) -> Vec<usize>
+    ensures { result ≡ term.now }
+{
+    let mut copy = Vec::with_capacity(term.len() + 1);
+    copy.extend_from_slice(term);
+    copy
+}
+
+/// Each term with one more column at its end, unless there are more than `room`.
+fn grown(repeats: bool, columns: usize, level: &[Vec<usize>], room: usize) -> Option<Vec<Vec<usize>>>
+    requires inside { products.Inside columns level.now }
+    ensures exact {
+        result ≡ cond (leb (length (products.grown repeats columns level.now)) room)
+          (Some (products.grown repeats columns level.now)) None
+    }
+{
+    let mut next = Vec::new();
+    for term in level {
+        let mut column = first_after(repeats, columns, term);
+        while column < columns {
+            if next.len() == room { return None; }
+            let mut longer = copied(term);
+            longer.push(column);
+            next.push(longer);
+            column += 1;
+        }
+    }
+    Some(next)
+}
+
+/// The first column that may follow this term.
+fn first_after(repeats: bool, columns: usize, term: &[usize]) -> usize
+    requires inside { products.Below columns term.now }
+    ensures { result ≡ products.first_after repeats term.now }
+{
+    match term.last() {
+        None => 0,
+        Some(last) => if repeats { *last } else { *last + 1 },
+    }
+}

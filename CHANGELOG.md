@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Fit curves and joint effects with a linear model. [`PolynomialFeatures`](API.md#curves-and-joint-effects)
+  makes the products of columns that scikit-learn makes, in the same order.
+
 - Find clusters of any shape and leave outliers out with [`Dbscan`](API.md#clusters-of-any-shape).
   What every label means is proved.
 

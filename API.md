@@ -50,6 +50,37 @@ program can rely on, from the contracts of the public calls alone.
 | `StandardScaler::fit(x)` | `transform(x)` centers and scales. `inverse_transform(x)` reverses it. Inspect `means()` and `scales()`. Variances use the population denominator. |
 | `OneHotEncoder::fit(labels)` | Fit one `&[&str]` column. `categories()` gives output order. `transform(labels)` rejects unknowns. `transform_or_zero(labels)` encodes an unknown as a row of zeros. |
 
+### Curves and joint effects
+
+On `main`, `PolynomialFeatures` turns each row into products of its columns,
+so that a linear model can fit a curve, or an effect that two columns have
+only together.
+
+| Call | Result |
+| --- | --- |
+| `PolynomialFeatures::new(columns, degree)` | Every product of one through `degree` columns, repeats included. Columns `a` and `b` with degree two give `a`, `b`, `a*a`, `a*b` and `b*b`. |
+| `PolynomialFeatures::interactions(columns, degree)` | The same without repeats: `a`, `b` and `a*b`. |
+| `with_ones()` | Put a column of ones first. The linear models here fit an intercept of their own and don't need it. |
+| `terms()` | The columns that each output column multiplies, as in `[[0], [1], [0, 0], [0, 1], [1, 1]]`. |
+| `transform(x)` | One output column per term. |
+
+```rust
+let curve = PolynomialFeatures::new(1, 2)?;
+let model = Ridge::new(1e-9).fit(&curve.transform(&x)?, &y)?;
+let predicted = model.predict(&curve.transform(&new_rows)?)?;
+```
+
+Nothing is learned from the rows, so it is safe to transform them before
+splitting. Scale columns with large values first, since powers grow quickly.
+A product beyond the range of an `f64` returns `Error::NonFinite`. No columns,
+a degree of zero, or more than 1,000,000 output columns return
+`Error::InvalidParameter`.
+
+The proof covers which terms there are, their order, every product and every
+refusal. The order is scikit-learn's, and so is each product to the last bit
+in [11 compared tables](tests/polynomial.rt). There the column of ones is on
+unless you pass `include_bias=False`. Here it is off unless you ask for it.
+
 ### Sparse one-hot rows
 
 On `main`, a fitted `OneHotEncoder` can return the active column of each

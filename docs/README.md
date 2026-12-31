@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | Classify new rows from similar examples | `KNeighborsClassifier` | [Quick start](../examples/quickstart.rt) |
 | Fit a line or regularize the coefficients | `Ridge` | [Select a penalty and reload the model](../examples/regression.rt) |
+| Fit a curve with a linear model (main) | `PolynomialFeatures`, `Ridge` | [A parabola](../tests/polynomial.rt) |
 | Predict the probability of a binary label | `LogisticRegression` | [Read and classify CSV rows](../examples/integrations/train.rt) |
 | Learn a series of threshold decisions | `DecisionTreeClassifier`, `DecisionTreeRegressor` | [Tree examples in the test suite](../tests/tree.rt) |
 | Fit a sequence of corrections (main) | `GradientBoostingRegressor` | [Estimate shipping charges](../examples/boosting.rt) |

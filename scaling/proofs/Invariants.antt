@@ -2,6 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.scaling.crate.given {𝓁} as goal
 use Rattle.scaling.specs as specs
+use Rattle.scaling.specs.Products as products
+from Prim.Native.Nat use ◌+◌, ◌-◌
+from std.List use ◌++◌
 use Rattle.numeric.specs as numbers
 use Rattle.tables.specs as faults
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
@@ -130,4 +133,60 @@ impl-StandardScaler-from_parts = record {
 abbrev pub all_finite : goal.all_finite-given {0}
 all_finite = record {
   loop-i = λ now. faults.finite_fault (drop now.i now.values.now) ≡ faults.finite_fault now.values.now;
+}
+
+abbrev pub products-impl-PolynomialFeatures-transform : goal.products-impl-PolynomialFeatures-transform-given {0}
+products-impl-PolynomialFeatures-transform = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ now.x.now.height;
+    exact : products.numbered now.values ≡ products.expanded now.self.now.terms now.x.now.width now.x.now.values now.i;
+    long : length now.values ≡ now.i * length now.self.now.terms;
+  };
+}
+
+abbrev pub products-multiply : goal.products-multiply-given {0}
+products-multiply = record {
+  loop-term = λ now. record {
+    exact : products.numbered now.values.old ++ products.row_products now.row.now now.term-iterator
+      ≡ products.numbered now.args.values.old ++ products.row_products now.row.now now.terms.now;
+    long : length now.values.old + length now.term-iterator ≡ length now.args.values.old + length now.terms.now;
+    inside : products.Inside (length now.row.now) now.term-iterator;
+  };
+}
+
+abbrev pub products-product : goal.products-product-given {0}
+products-product = record {
+  loop-left = λ now. record {
+    inside : now.left ≤ length now.term.now;
+    exact : numbers.number now.value ≡ products.product now.row.now (drop now.left now.term.now);
+  };
+}
+
+abbrev pub products-all_terms : goal.products-all_terms-given {0}
+products-all_terms = record {
+  loop-left = λ now. record {
+    exact : now.terms ++ products.levels now.repeats now.columns now.left now.level ≡ products.terms now.repeats now.columns now.degree;
+    few : length now.terms ≤ products.most;
+    inside : products.Inside now.columns now.level;
+  };
+}
+
+abbrev pub products-append_copies : goal.products-append_copies-given {0}
+products-append_copies = record {
+  loop-term = λ now. now.terms.old ++ now.term-iterator ≡ now.args.terms.old ++ now.more.now;
+}
+
+abbrev pub products-grown : goal.products-grown-given {0}
+products-grown = record {
+  loop-term = λ now. record {
+    exact : now.next ++ products.grown now.repeats now.columns now.term-iterator ≡ products.grown now.repeats now.columns now.level.now;
+    few : length now.next ≤ now.room;
+    inside : products.Inside now.columns now.term-iterator;
+  };
+  loop-column = λ now. record {
+    exact : now.next ++ (products.additions now.term.now now.column (now.columns - now.column) ++ products.grown now.repeats now.columns now.term-iterator)
+      ≡ products.grown now.repeats now.columns now.level.now;
+    few : length now.next ≤ now.room;
+    inside : products.Inside now.columns now.term-iterator;
+  };
 }

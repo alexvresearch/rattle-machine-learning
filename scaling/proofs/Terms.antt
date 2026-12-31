@@ -1,0 +1,118 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Terms ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.numeric.specs use number
+from Rattle.scaling.specs.Products use Below, Inside, additions, first_after, grown, levels, longer, numbered, terms
+from Rattle.tables.specs use finite_fault
+from Rattle.tables.specs.Faults use number-finite
+from Rattle.tables.types.Error use NonFinite
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Float use Float
+from native.Bool use leb
+from native.List use drop, get_elem?, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+pub joined : {A : Type 0} (a b c : List A) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+joined [] b c = refl
+joined (x ∷ a) b c = ap (λ it. x ∷ it) (joined a b c)
+
+pub no-end : {A : Type 0} (a : List A) → a ++ [] ≡ a
+no-end [] = refl
+no-end (x ∷ a) = ap (λ it. x ∷ it) (no-end a)
+
+nothing-at : {A : Type 0} {x : A} (i : ℕ) → get_elem? {A = A} [] i ≡ Some x → ⊥
+nothing-at i at = grind only (at)
+
+pub below-more : (columns column : ℕ) (term : List ℕ) → Below columns term → column < columns → Below columns (term ++ [ column ])
+below-more columns column [] below less zero it at = grind only (at, less)
+below-more columns column [] below less (suc i) it at = grind only (at)
+below-more columns column (x ∷ term) below less zero it at = below 0 it at
+below-more columns column (x ∷ term) below less (suc i) it at =
+    below-more columns column term (λ j c found. below (suc j) c found) less i it at
+
+pub inside-both : (columns : ℕ) (a b : List (List ℕ)) → Inside columns a → Inside columns b → Inside columns (a ++ b)
+inside-both columns [] b one two i term at = two i term at
+inside-both columns (x ∷ a) b one two zero term at = one 0 term at
+inside-both columns (x ∷ a) b one two (suc i) term at = inside-both columns a b (λ j t found. one (suc j) t found) two i term at
+
+pub additions-inside : (columns : ℕ) (term : List ℕ) (column count : ℕ) → Below columns term
+    → ((k : ℕ) → k < count → column + k < columns) → Inside columns (additions term column count)
+additions-inside columns term column zero below room i it at = grind only (at)
+additions-inside columns term column (suc count) below room zero it at =
+    let here : (term ++ [ column ]) ≡ it = grind only (at) in
+    let less : column < columns = let far = room 0 (omega) in omega only (far) in
+    subst (λ it. Below columns it) here (below-more columns column term below less)
+additions-inside columns term column (suc count) below room (suc i) it at =
+    additions-inside columns term (column + 1) count below
+      (λ k less. let far = room (suc k) (omega only (less)) in omega only (far)) i it at
+
+pub grown-inside : (repeats : Bool) (columns : ℕ) (level : List (List ℕ)) → Inside columns level → Inside columns (grown repeats columns level)
+grown-inside repeats columns [] inside = λ i it at. absurd (nothing-at i at)
+grown-inside repeats columns (term ∷ rest) inside =
+    inside-both columns (longer repeats columns term) (grown repeats columns rest)
+      (additions-inside columns term (first_after repeats term) (columns - first_after repeats term) (λ i it at. inside 0 term refl i it at)
+        (λ k less. omega only (less)))
+      (grown-inside repeats columns rest (λ i it at. inside (suc i) it at))
+
+pub levels-inside : (repeats : Bool) (columns more : ℕ) (level : List (List ℕ)) → Inside columns level → Inside columns (levels repeats columns more level)
+levels-inside repeats columns zero level inside = λ i it at. absurd (nothing-at i at)
+levels-inside repeats columns (suc more) level inside =
+    let next = grown-inside repeats columns level inside in
+    inside-both columns (grown repeats columns level) (levels repeats columns more (grown repeats columns level)) next
+      (levels-inside repeats columns more (grown repeats columns level) next)
+
+pub start-inside : (columns : ℕ) → Inside columns [ [] ]
+start-inside columns zero term at i column found =
+    let same : [] ≡ term = grind only (at) in grind only (same, found)
+start-inside columns (suc n) term at i column found = grind only (at)
+
+pub terms-inside : (repeats : Bool) (columns degree : ℕ) → Inside columns (terms repeats columns degree)
+terms-inside repeats columns degree = levels-inside repeats columns degree [ [] ] (start-inside columns)
+
+pub counted : {A : Type 0} (a b : List A) → length (a ++ b) ≡ length a + length b
+counted [] b = omega
+counted (x ∷ a) b = let rest = counted a b in omega only (rest)
+
+additions-long : (term : List ℕ) (column count : ℕ) → length (additions term column count) ≡ count
+additions-long term column zero = refl
+additions-long term column (suc count) = ap suc (additions-long term (column + 1) count)
+
+pub terms-some : (repeats : Bool) (columns degree : ℕ) → 0 < columns → 0 < degree → 0 < length (terms repeats columns degree)
+terms-some repeats columns zero wide some = absurd (omega only (some))
+terms-some repeats columns (suc degree) wide some =
+    let level = grown repeats columns [ [] ] in
+    let from : first_after repeats [] ≡ 0 = grind in
+    let first : length (longer repeats columns []) ≡ columns =
+      ap (λ it. length (additions [] it (columns - it))) from ∙ additions-long [] 0 (columns - 0) ∙ omega in
+    let one = counted (longer repeats columns []) [] in
+    let all = counted level (levels repeats columns degree level) in
+    omega only (first, one, all, wide)
+
+pub levels-none : (repeats : Bool) (columns more : ℕ) → levels repeats columns more [] ≡ []
+levels-none repeats columns zero = refl
+levels-none repeats columns (suc more) = levels-none repeats columns more
+
+pub fits : {A : Type 0} (list : List A) (room : ℕ) → length list ≤ room → cond (leb (length list) room) (Some list) None ≡ Some list
+fits list room less = let yes : leb (length list) room ≡ true = grind only (less) in ap (λ it. cond it (Some list) None) yes
+
+pub kept : {A : Type 0} (list it : List A) (room : ℕ) → cond (leb (length list) room) (Some list) None ≡ Some it
+    → (it ≡ list) × (length list ≤ room)
+kept list it room = go (leb (length list) room) refl where
+  go : (b : Bool) → leb (length list) room ≡ b → cond b (Some list) None ≡ Some it → (it ≡ list) × (length list ≤ room)
+  go true is same = (grind only (same), grind only (is))
+  go false is same = grind only (same)
+
+pub last-first : {A : Type 0} (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → drop i list ≡ x ∷ drop (suc i) list
+last-first [] i x at = grind only (at)
+last-first (y ∷ list) zero x at = let same : y ≡ x = grind only (at) in ap (λ it. it ∷ list) same
+last-first (y ∷ list) (suc i) x at = last-first list i x at
+
+pub numbered-more : (values : List Float) (value : Float) → numbered (values ++ [ value ]) ≡ numbered values ++ [ number value ]
+numbered-more [] value = refl
+numbered-more (x ∷ values) value = ap (λ it. number x ∷ it) (numbered-more values value)
+
+pub numbered-fault : (values : List Float) → finite_fault (numbered values) ≡ finite_fault values
+numbered-fault [] = refl
+numbered-fault (x ∷ values) = ap₂ (λ a b. cond a b (Some NonFinite)) (number-finite x) (numbered-fault values)

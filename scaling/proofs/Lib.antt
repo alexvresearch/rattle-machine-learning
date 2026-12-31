@@ -4,13 +4,17 @@ pub mod Cells
 pub mod Marks
 pub mod Rows
 pub mod Sound
+pub mod Terms
 use Rattle.scaling.crate.needs {𝓁} as goal
 use Rattle.scaling.specs as specs
+use Rattle.scaling.specs.Products as products
+from Rattle.scaling.crate.proofs.Terms use counted, fits, grown-inside, joined, kept, last-first, levels-none, no-end, numbered-fault, numbered-more, terms-inside, terms-some
 use Rattle.numeric.specs as numbers
 from Rattle.scaling.crate.proofs.Cells use Partly, partly-next
 from Rattle.scaling.crate.proofs.Marks use ExpandedRows, all-zero, empty-row, expand-none, expand-some, marked-row, matches-indices, row-before
 from Rattle.scaling.crate.proofs.Rows use past, read, row-long, within
 from Rattle.scaling.specs use state
+from native.Bool use leb
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, same_or_not
@@ -1013,3 +1017,231 @@ single-returns-clause-told known =
     let fine : faults.finite_fault known.in_ok-output.field-0.values ≡ None = grind only (known.validate.ensures.told, known.in_ok-validate.is) in
     let clean = ap faults.finite_fault (sym made) ∙ fine in
     grind (clean, parts.1)
+
+-- ---- Products of columns
+
+pub products-impl-PolynomialFeatures-build-invariant_of-result : goal.products-impl-PolynomialFeatures-build-invariant_of-result-goal
+products-impl-PolynomialFeatures-build-invariant_of-result known =
+    let same = (kept (products.terms known.args.repeats known.args.columns known.args.degree) known.in-Some.field-0 products.most
+      (sym known.all_terms-terms.ensures.exact ∙ known.in-Some.is)).0 in
+    record {
+      inside = subst (products.Inside known.args.columns) (sym same) (terms-inside known.args.repeats known.args.columns known.args.degree);
+      some = subst (λ it. 0 < length it) (sym same)
+        (terms-some known.args.repeats known.args.columns known.args.degree (omega only (known.if-columns-eq0.is)) (omega only (known.if-degree-eq0.is)));
+    }
+
+pub products-append_copies-loop-term-preserved : goal.products-append_copies-loop-term-preserved-goal
+products-append_copies-loop-term-preserved known =
+    let steps : known.loop-term.term-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new = grind_qf in
+    let same : known.copied.result ≡ known.in-Some.field-0.now = known.copied.ensures.value ∙ known.deref.ensures.value in
+    ap (λ it. it ++ known.borrow-next.new) (known.push.ensures.value ∙ ap (λ it. known.loop-term.terms ++ [ it ]) same)
+      ∙ joined known.loop-term.terms [ known.in-Some.field-0.now ] known.borrow-next.new
+      ∙ ap (λ it. known.loop-term.terms ++ it) (sym steps)
+      ∙ known.loop-term.invariant
+
+pub products-append_copies-returns : goal.products-append_copies-returns-goal
+products-append_copies-returns known =
+    let done : known.loop-term.term-iterator ≡ [] = grind_qf in
+    known.end-terms ∙ sym (no-end known.loop-term.terms) ∙ ap (λ it. known.loop-term.terms ++ it) (sym done) ∙ known.loop-term.invariant
+
+pub products-multiply-product-requires-clause-inside : goal.products-multiply-product-requires-clause-inside-goal
+products-multiply-product-requires-clause-inside known =
+    let steps : known.loop-term.term-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new = grind_qf in
+    subst (products.Below (length known.args.row.now)) (sym known.deref.ensures.value)
+      (known.loop-term.invariant.inside 0 known.in-Some.field-0.now (ap (λ it. get_elem? it 0) steps))
+
+pub products-multiply-loop-term-preserved : goal.products-multiply-loop-term-preserved-goal
+products-multiply-loop-term-preserved known =
+    let row = known.args.row.now in
+    let old = known.loop-term.values in
+    let rest = known.borrow-next.new in
+    let term = known.in-Some.field-0.now in
+    let steps : known.loop-term.term-iterator ≡ term ∷ rest = grind_qf in
+    let before = known.loop-term.invariant in
+    let value : numbers.number known.product.result ≡ products.product row term =
+      known.product.ensures.value ∙ ap (products.product row) known.deref.ensures.value in
+    let pushed = known.push.ensures.value in
+    let count = ap length steps in
+    let long = ap length pushed ∙ counted old [ known.product.result ] in
+    record {
+      exact = ap (λ it. products.numbered it ++ products.row_products row rest) pushed
+        ∙ ap (λ it. it ++ products.row_products row rest) (numbered-more old known.product.result ∙ ap (λ it. products.numbered old ++ [ it ]) value)
+        ∙ joined (products.numbered old) [ products.product row term ] (products.row_products row rest)
+        ∙ ap (λ it. products.numbered old ++ products.row_products row it) (sym steps)
+        ∙ before.exact;
+      long = grind only (count, long, before.long);
+      inside = λ i it at. before.inside (suc i) it (ap (λ it. get_elem? it (suc i)) steps ∙ at);
+    }
+
+pub products-multiply-returns : goal.products-multiply-returns-goal
+products-multiply-returns known =
+    let row = known.args.row.now in
+    let done : known.loop-term.term-iterator ≡ [] = grind_qf in
+    ap products.numbered known.end-values ∙ sym (no-end (products.numbered known.loop-term.values))
+      ∙ ap (λ it. products.numbered known.loop-term.values ++ products.row_products row it) (sym done) ∙ known.loop-term.invariant.exact
+
+pub products-product-loop-left-preserved : goal.products-product-loop-left-preserved-goal
+products-product-loop-left-preserved known =
+    let row = known.args.row.now in
+    let term = known.args.term.now in
+    let left = known.left.result in
+    let column = known.element-term.value in
+    let next : suc left ≡ known.loop-left.left = omega only (known.left.is, known.loop-left-test.is) in
+    let before = known.loop-left.invariant in
+    let list : drop left term ≡ column ∷ drop known.loop-left.left term =
+      last-first term left column known.element-term.is ∙ ap (λ it. column ∷ drop it term) next in
+    let held = read row column known.element-row.value numbers.zero known.element-row.is in
+    record {
+      inside = omega only (before.inside, next);
+      exact = known.plain-value.ensures.value
+        ∙ ap₂ (mul binary64) (known.new.ensures.value ∙ before.exact) (known.new-2.ensures.value ∙ ap numbers.number (sym held))
+        ∙ ap (products.product row) (sym list);
+    }
+
+pub products-all_terms-returns-then-is_empty-clause-exact : goal.products-all_terms-returns-then-is_empty-clause-exact-goal
+products-all_terms-returns-then-is_empty-clause-exact known =
+    let args = known.args in
+    let before = known.loop-left.invariant in
+    let none-left : known.loop-left.level ≡ [] = grind only (known.is_empty.ensures.value, known.if-is_empty.is) in
+    let whole : known.loop-left.terms ≡ products.terms args.repeats args.columns args.degree =
+      sym (no-end known.loop-left.terms)
+        ∙ ap (λ it. known.loop-left.terms ++ it) (sym (levels-none args.repeats args.columns known.loop-left.left))
+        ∙ ap (λ it. known.loop-left.terms ++ products.levels args.repeats args.columns known.loop-left.left it) (sym none-left) ∙ before.exact in
+    ap Some whole ∙ sym (fits (products.terms args.repeats args.columns args.degree) products.most (subst (λ it. length it ≤ products.most) whole before.few))
+
+pub products-all_terms-returns-clause-exact : goal.products-all_terms-returns-clause-exact-goal
+products-all_terms-returns-clause-exact known =
+    let args = known.args in
+    let before = known.loop-left.invariant in
+    let done : known.loop-left.left ≡ 0 = omega only (known.loop-left-test.is) in
+    let whole : known.loop-left.terms ≡ products.terms args.repeats args.columns args.degree =
+      sym (no-end known.loop-left.terms)
+        ∙ ap (λ it. known.loop-left.terms ++ products.levels args.repeats args.columns it known.loop-left.level) (sym done) ∙ before.exact in
+    ap Some whole ∙ sym (fits (products.terms args.repeats args.columns args.degree) products.most (subst (λ it. length it ≤ products.most) whole before.few))
+
+pub products-all_terms-loop-left-preserved : goal.products-all_terms-loop-left-preserved-goal
+products-all_terms-loop-left-preserved known =
+    let args = known.args in
+    let before = known.loop-left.invariant in
+    let old = known.loop-left.terms in
+    let next = products.grown args.repeats args.columns known.loop-left.level in
+    let room = products.most - length old in
+    let found : cond (leb (length next) room) (Some next) None ≡ Some known.in_ok-level.field-0 =
+      sym (ap₂ (λ a b. cond (leb (length (products.grown args.repeats args.columns a)) (products.most - b)) (Some (products.grown args.repeats args.columns a)) None)
+          known.deref.ensures.value known.len.ensures.value)
+        ∙ sym known.grown-level.ensures.exact ∙ known.in_ok-level.is in
+    let parts = kept next known.in_ok-level.field-0 room found in
+    let now : known.borrow-append_copies.new ≡ old ++ next =
+      known.append_copies.ensures.value ∙ ap (λ it. old ++ it) (known.deref-2.ensures.value ∙ parts.0) in
+    let one : known.loop-left.left ≡ suc known.left.result = omega only (known.left.is, known.loop-left-test.is) in
+    let long = ap length now ∙ counted old next in
+    record {
+      exact = ap₂ (λ a b. a ++ products.levels args.repeats args.columns known.left.result b) now parts.0
+        ∙ joined old next (products.levels args.repeats args.columns known.left.result next)
+        ∙ ap (λ it. old ++ products.levels args.repeats args.columns it known.loop-left.level) (sym one) ∙ before.exact;
+      few = omega only (long, parts.1, before.few);
+      inside = subst (products.Inside args.columns) (sym parts.0) (grown-inside args.repeats args.columns known.loop-left.level before.inside);
+    }
+
+pub products-grown-first_after-column-requires-clause-inside : goal.products-grown-first_after-column-requires-clause-inside-goal
+products-grown-first_after-column-requires-clause-inside known =
+    let steps : known.loop-term.term-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new = grind_qf in
+    subst (products.Below known.args.columns) (sym known.deref.ensures.value)
+      (known.loop-term.invariant.inside 0 known.in-Some.field-0.now (ap (λ it. get_elem? it 0) steps))
+
+pub products-grown-loop-column-init : goal.products-grown-loop-column-init-goal
+products-grown-loop-column-init known =
+    let args = known.args in
+    let before = known.loop-term.invariant in
+    let rest = known.borrow-next.new in
+    let term = known.in-Some.field-0.now in
+    let steps : known.loop-term.term-iterator ≡ term ∷ rest = grind_qf in
+    let start : known.first_after-column.result ≡ products.first_after args.repeats term =
+      known.first_after-column.ensures.value ∙ ap (products.first_after args.repeats) known.deref.ensures.value in
+    record {
+      exact = ap (λ it. known.loop-term.next ++ (products.additions term it (args.columns - it) ++ products.grown args.repeats args.columns rest)) start
+        ∙ ap (λ it. known.loop-term.next ++ products.grown args.repeats args.columns it) (sym steps) ∙ before.exact;
+      few = before.few;
+      inside = λ i it at. before.inside (suc i) it (ap (λ it. get_elem? it (suc i)) steps ∙ at);
+    }
+
+pub products-grown-loop-column-preserved : goal.products-grown-loop-column-preserved-goal
+products-grown-loop-column-preserved known =
+    let args = known.args in
+    let before = known.loop-column.invariant in
+    let old = known.loop-column.next in
+    let term = known.in-Some.field-0.now in
+    let column = known.loop-column.column in
+    let more = products.grown args.repeats args.columns known.borrow-next.new in
+    let left = args.columns - known.column.result in
+    let one : args.columns - column ≡ suc left = omega only (known.column.is, known.loop-column-test.is) in
+    let made : known.borrow-push.new ≡ term ++ [ column ] =
+      known.push.ensures.value ∙ ap (λ it. it ++ [ column ]) (known.copied-longer.ensures.value ∙ known.deref-2.ensures.value) in
+    let pushed : known.borrow-push-2.new ≡ old ++ [ term ++ [ column ] ] = known.push-2.ensures.value ∙ ap (λ it. old ++ [ it ]) made in
+    let long = ap length pushed ∙ counted old [ term ++ [ column ] ] in
+    record {
+      exact = ap₂ (λ a b. a ++ (products.additions term b left ++ more)) pushed known.column.is
+        ∙ joined old [ term ++ [ column ] ] (products.additions term (column + 1) left ++ more)
+        ∙ ap (λ it. old ++ (products.additions term column it ++ more)) (sym one) ∙ before.exact;
+      few = grind only (long, before.few, known.len.ensures.value, known.if-len-room.is);
+      inside = before.inside;
+    }
+
+pub products-grown-returns-clause-exact : goal.products-grown-returns-clause-exact-goal
+products-grown-returns-clause-exact known =
+    let args = known.args in
+    let before = known.loop-term.invariant in
+    let done : known.loop-term.term-iterator ≡ [] = grind_qf in
+    let whole : known.loop-term.next ≡ products.grown args.repeats args.columns args.level.now =
+      sym (no-end known.loop-term.next) ∙ ap (λ it. known.loop-term.next ++ products.grown args.repeats args.columns it) (sym done) ∙ before.exact in
+    ap Some whole ∙ sym (fits (products.grown args.repeats args.columns args.level.now) args.room (subst (λ it. length it ≤ args.room) whole before.few))
+
+-- What the finished cells say about the table made of them.
+expanded-fault : (x : Matrix) (terms : List (List ℕ)) (rows cols i : ℕ) (out : List Float)
+    → rows ≡ x.height → cols ≡ length terms → 0 < length terms → i ≡ x.height
+    → products.numbered out ≡ products.expanded terms x.width x.values i → length out ≡ i * length terms
+    → (faults.new_fault rows cols out ≡ faults.infinite_fault out)
+        × (faults.finite_fault out ≡ faults.finite_fault (products.expanded terms x.width x.values x.height))
+expanded-fault x terms rows cols i out tall wide some end exact long =
+    ( new-sized rows cols out (omega only (wide, some)) (ap₂ (λ (a b : ℕ). a * b) (tall ∙ sym end) wide ∙ sym long)
+    , sym (numbered-fault out) ∙ ap faults.finite_fault (exact ∙ ap (products.expanded terms x.width x.values) end) )
+
+pub products-impl-PolynomialFeatures-transform-returns-in_err-table-clause-told : goal.products-impl-PolynomialFeatures-transform-returns-in_err-table-clause-told-goal
+products-impl-PolynomialFeatures-transform-returns-in_err-table-clause-told known =
+    let x = known.args.x.now in
+    let out = known.loop-i.values in
+    let before = known.loop-i.invariant in
+    let end : known.loop-i.i ≡ x.height = omega only (known.loop-i-test.is, before.inside, known.rows.ensures.value) in
+    let parts = expanded-fault x known.args.self.now.terms known.rows-2.result known.len.result known.loop-i.i out
+      known.rows-2.ensures.value known.len.ensures.value known.ranges.self-invariant.some end before.exact before.long in
+    let error = known.in_err-table.field-0 in
+    let bad : faults.new_fault known.rows-2.result known.len.result out ≡ Some error = grind only (known.new-table.ensures.told, known.in_err-table.is) in
+    let refused = infinite-refused out error (sym parts.0 ∙ bad) in
+    grind (refused, parts.1, known.check_width.ensures.told, known.in_ok-check_width.is)
+
+pub products-impl-PolynomialFeatures-transform-returns-in_err-validate-clause-told : goal.products-impl-PolynomialFeatures-transform-returns-in_err-validate-clause-told-goal
+products-impl-PolynomialFeatures-transform-returns-in_err-validate-clause-told known =
+    let x = known.args.x.now in
+    let out = known.loop-i.values in
+    let before = known.loop-i.invariant in
+    let end : known.loop-i.i ≡ x.height = omega only (known.loop-i-test.is, before.inside, known.rows.ensures.value) in
+    let parts = expanded-fault x known.args.self.now.terms known.rows-2.result known.len.result known.loop-i.i out
+      known.rows-2.ensures.value known.len.ensures.value known.ranges.self-invariant.some end before.exact before.long in
+    let error = known.in_err-validate.field-0 in
+    let made = (known.new-table.ensures.kept known.in_ok-table.field-0 known.in_ok-table.is).2 in
+    let bad : faults.finite_fault known.in_ok-table.field-0.values ≡ Some error = grind only (known.validate.ensures.told, known.in_err-validate.is) in
+    let refused = ap faults.finite_fault (sym made) ∙ bad in
+    grind (refused, parts.1, known.check_width.ensures.told, known.in_ok-check_width.is)
+
+pub products-impl-PolynomialFeatures-transform-returns-clause-told : goal.products-impl-PolynomialFeatures-transform-returns-clause-told-goal
+products-impl-PolynomialFeatures-transform-returns-clause-told known =
+    let x = known.args.x.now in
+    let out = known.loop-i.values in
+    let before = known.loop-i.invariant in
+    let end : known.loop-i.i ≡ x.height = omega only (known.loop-i-test.is, before.inside, known.rows.ensures.value) in
+    let parts = expanded-fault x known.args.self.now.terms known.rows-2.result known.len.result known.loop-i.i out
+      known.rows-2.ensures.value known.len.ensures.value known.ranges.self-invariant.some end before.exact before.long in
+    let made = (known.new-table.ensures.kept known.in_ok-table.field-0 known.in_ok-table.is).2 in
+    let fine : faults.finite_fault known.in_ok-table.field-0.values ≡ None = grind only (known.validate.ensures.told, known.in_ok-validate.is) in
+    let clean = ap faults.finite_fault (sym made) ∙ fine in
+    grind (clean, parts.1, known.check_width.ensures.told, known.in_ok-check_width.is)
