@@ -1,0 +1,429 @@
+//! Linear regression that sets the slopes of unhelpful columns to exactly zero.
+//! One slope moves at a time, and a gap says how far the answer can be from the best.
+
+#![targets("x86_64-linux")]
+
+use linear_models::RidgeModel;
+use newton_steps::{Float, count, filled, float, inner};
+use numeric::plain;
+use tables::{Error, Matrix, Regressor, RegressorModel};
+
+ghost { use Rattle.elastic_net.specs as specs };
+ghost { use Rattle.linear_models.specs as lines };
+ghost { use Rattle.newton_steps.specs as steps };
+ghost { use Rattle.numeric.specs as numbers };
+ghost { use Rattle.tables.specs as faults };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use get_elem?, get_or, length };
+ghost { from std.Bool use Bool, false, true };
+ghost { from std.List use ◌∷◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// Least squares with a penalty on the size of the slopes and one on their squares.
+#[derive(Clone, Debug, Drop)]
+pub struct ElasticNet {
+    alpha: f64,
+    share: f64,
+    max_iter: usize,
+    tolerance: f64,
+}
+
+impl ElasticNet {
+    /// Minimize half the mean squared residual, plus `alpha` times `share` times
+    /// the sizes of the slopes, plus `alpha / 2` times the rest of the share
+    /// times their squares.
+    pub fn new(alpha: f64, share: f64) -> Self
+        ensures { (result.alpha ≡ alpha) × (result.share ≡ share) × (result.max_iter ≡ 1000) × (result.tolerance ≡ specs.usual_tolerance) }
+    {
+        Self { alpha, share, max_iter: 1000, tolerance: 1e-4 }
+    }
+
+    /// Only the penalty on the sizes, which is the lasso.
+    pub fn lasso(alpha: f64) -> Self
+        ensures { (result.alpha ≡ alpha) × (result.share ≡ steps.float 1) × (result.max_iter ≡ 1000) × (result.tolerance ≡ specs.usual_tolerance) }
+    {
+        Self { alpha, share: 1.0, max_iter: 1000, tolerance: 1e-4 }
+    }
+
+    /// Go over the columns at most `max_iter` times. Stop when the gap is within
+    /// `tolerance` times the squared distance of the targets from their mean.
+    pub fn with_solver(mut self, max_iter: usize, tolerance: f64) -> Self
+        ensures { (result.alpha ≡ self.alpha) × (result.share ≡ self.share) × (result.max_iter ≡ max_iter) × (result.tolerance ≡ tolerance) }
+    {
+        self.max_iter = max_iter;
+        self.tolerance = tolerance;
+        self
+    }
+
+    fn settings_fine(&self) -> bool
+        ensures { result ≡ specs.settings_fine self.now }
+    {
+        self.alpha.is_finite() && self.alpha > 0.0 && self.share > 0.0 && self.share <= 1.0
+            && self.max_iter != 0 && self.tolerance.is_finite() && self.tolerance > 0.0
+    }
+}
+
+/// The columns and targets around their means.
+#[derive(Drop)]
+struct Centred {
+    columns: Vec<Vec<Float>>,
+    /// The squared length of each column.
+    squares: Vec<Float>,
+    target: Vec<Float>,
+    /// Both penalties, times the number of rows.
+    soft: Float,
+    hard: Float,
+    ghost paired: { length squares ≡ length columns },
+    ghost long: { (j : ℕ) (column : _) → get_elem? columns j ≡ Some column → length column ≡ length target },
+}
+
+/// The slopes so far and what they leave of the targets. After a round, also
+/// the largest slope and the largest step.
+#[derive(Drop)]
+struct Place {
+    slopes: Vec<Float>,
+    rest: Vec<Float>,
+    largest: Float,
+    farthest: Float,
+}
+
+#[derive(Drop)]
+struct Answer {
+    slopes: Vec<Float>,
+    rounds: usize,
+    gap: Float,
+    settled: bool,
+}
+
+fn mean(values: &[Float]) -> Float
+    ensures { result ≡ specs.mean values.now }
+{
+    let mut total = float(0.0);
+    let mut i = 0usize;
+    while i < values.len() {
+        total = total + values[i];
+        i += 1;
+    }
+    total / count(values.len())
+}
+
+fn around(values: &[Float], middle: Float) -> Vec<Float>
+    ensures { result ≡ specs.around values.now middle (length values.now) }
+    ensures long { length result ≡ length values.now }
+{
+    let mut out = Vec::with_capacity(values.len());
+    let mut i = 0usize;
+    while i < values.len() {
+        out.push(values[i] - middle);
+        i += 1;
+    }
+    out
+}
+
+fn column(x: &Matrix, j: usize) -> Vec<Float>
+    requires inside { j < x.now.width }
+    ensures { result ≡ specs.column x.now j x.now.height }
+    ensures long { length result ≡ x.now.height }
+{
+    let mut out = Vec::with_capacity(x.rows());
+    let mut i = 0usize;
+    while i < x.rows() {
+        out.push(float(x.row(i)[j]));
+        i += 1;
+    }
+    out
+}
+
+fn floats(values: &[f64]) -> Vec<Float>
+    ensures { result ≡ specs.floats values.now (length values.now) }
+    ensures long { length result ≡ length values.now }
+{
+    let mut out = Vec::with_capacity(values.len());
+    let mut i = 0usize;
+    while i < values.len() {
+        out.push(float(values[i]));
+        i += 1;
+    }
+    out
+}
+
+/// Add `t` times the column.
+fn shift(out: &mut Vec<Float>, t: Float, column: &[Float])
+    requires paired { length column.now ≡ length out.old }
+    ensures { out.new ≡ steps.moved out.old t column.now (length out.old) }
+    ensures long { length out.new ≡ length out.old }
+{
+    let mut i = 0usize;
+    while i < column.len() {
+        out[i] = out[i] + t * column[i];
+        i += 1;
+    }
+}
+
+/// Move toward zero by `soft`, and stop there.
+fn shrunk(pull: Float, soft: Float) -> Float
+    ensures { result ≡ specs.shrunk pull soft }
+{
+    if pull > soft { pull - soft } else if pull < -soft { pull + soft } else { float(0.0) }
+}
+
+fn greater(a: Float, b: Float) -> Float
+    ensures { result ≡ specs.greater a b }
+{ if b > a { b } else { a } }
+
+impl Centred {
+    /// Find the best slope for one column while the others stay.
+    fn turn(&self, j: usize, mut place: Place) -> Place
+        requires inside { j < length self.now.columns }
+        requires slopes { length place.slopes ≡ length self.now.columns }
+        requires rest { length place.rest ≡ length self.now.target }
+        ensures { result ≡ specs.turn self.now j place }
+        ensures slopes { length result.slopes ≡ length self.now.columns }
+        ensures rest { length result.rest ≡ length self.now.target }
+    {
+        let square = self.squares[j];
+        if !(square > float(0.0)) { return place; }
+        let old = place.slopes[j];
+        let pull = inner(&self.columns[j], &place.rest) + old * square;
+        let new = shrunk(pull, self.soft) / (square + self.hard);
+        let step = new - old;
+        place.largest = greater(place.largest, new.abs());
+        place.farthest = greater(place.farthest, step.abs());
+        if step == float(0.0) { return place; }
+        shift(&mut place.rest, -step, &self.columns[j]);
+        place.slopes[j] = new;
+        place
+    }
+
+    /// Give every column one turn.
+    fn round(&self, slopes: Vec<Float>, rest: Vec<Float>) -> Place
+        requires slopes { length slopes ≡ length self.now.columns }
+        requires rest { length rest ≡ length self.now.target }
+        ensures { result ≡ specs.round self.now slopes rest }
+        ensures slopes { length result.slopes ≡ length self.now.columns }
+        ensures rest { length result.rest ≡ length self.now.target }
+    {
+        let mut place = Place { slopes, rest, largest: float(0.0), farthest: float(0.0) };
+        let mut j = 0usize;
+        while j < self.columns.len() {
+            place = self.turn(j, place);
+            j += 1;
+        }
+        place
+    }
+
+    /// What these slopes leave of the targets.
+    fn left(&self, slopes: &[Float]) -> Vec<Float>
+        requires slopes { length slopes.now ≡ length self.now.columns }
+        ensures { result ≡ specs.left self.now slopes.now (length slopes.now) }
+        ensures long { length result ≡ length self.now.target }
+    {
+        let mut rest = self.target.clone();
+        let mut j = 0usize;
+        while j < slopes.len() {
+            if !(slopes[j] == float(0.0)) { shift(&mut rest, -slopes[j], &self.columns[j]); }
+            j += 1;
+        }
+        rest
+    }
+
+    /// The strongest pull that is left on any slope.
+    fn strongest(&self, slopes: &[Float], rest: &[Float]) -> Float
+        requires slopes { length slopes.now ≡ length self.now.columns }
+        requires rest { length rest.now ≡ length self.now.target }
+        ensures { result ≡ specs.strongest self.now slopes.now rest.now (length slopes.now) }
+    {
+        let mut top = float(0.0);
+        let mut j = 0usize;
+        while j < slopes.len() {
+            let pull = inner(&self.columns[j], rest) - self.hard * slopes[j];
+            top = greater(top, pull.abs());
+            j += 1;
+        }
+        top
+    }
+
+    /// No slopes can do better than these by more than this, apart from rounding.
+    fn gap(&self, slopes: &[Float], rest: &[Float]) -> Float
+        requires slopes { length slopes.now ≡ length self.now.columns }
+        requires rest { length rest.now ≡ length self.now.target }
+        ensures { result ≡ specs.gap self.now slopes.now rest.now }
+    {
+        let top = self.strongest(slopes, rest);
+        let scale = if top > self.soft { self.soft / top } else { float(1.0) };
+        let both = float(0.5) * (float(1.0) + scale * scale);
+        let misses = both * inner(rest, rest);
+        let squares = both * (self.hard * inner(slopes, slopes));
+        let sizes = self.soft * total_size(slopes);
+        (misses - scale * inner(rest, &self.target)) + (sizes + squares)
+    }
+
+    /// Rounds from these slopes, until the gap is within the bound.
+    fn descend(&self, start: Vec<Float>, tolerance: Float, bound: Float, most: usize) -> Answer
+        requires slopes { length start ≡ length self.now.columns }
+        ensures { result ≡ specs.descended self.now tolerance bound start most }
+        ensures long { length result.slopes ≡ length self.now.columns }
+    {
+        let mut rest = self.left(&start);
+        let mut slopes = start;
+        let mut left = most;
+        while left > 0 {
+            let place = self.round(slopes, rest);
+            slopes = place.slopes;
+            rest = place.rest;
+            left -= 1;
+            if place.farthest <= tolerance * place.largest {
+                rest = self.left(&slopes);
+                let gap = self.gap(&slopes, &rest);
+                if gap <= bound { return Answer { slopes, rounds: most - left, gap, settled: true }; }
+            }
+        }
+        let gap = self.gap(&slopes, &self.left(&slopes));
+        let settled = gap <= bound;
+        Answer { slopes, rounds: most, gap, settled }
+    }
+}
+
+fn total_size(slopes: &[Float]) -> Float
+    ensures { result ≡ specs.total_size slopes.now (length slopes.now) }
+{
+    let mut total = float(0.0);
+    let mut j = 0usize;
+    while j < slopes.len() {
+        total = total + slopes[j].abs();
+        j += 1;
+    }
+    total
+}
+
+/// The columns and targets around their means, and the means of the columns.
+fn centre(x: &Matrix, y: &[Float], middle: Float, soft: Float, hard: Float) -> (Centred, Vec<Float>)
+    requires rows { length y.now ≡ x.now.height }
+    ensures columns { result.0.columns ≡ specs.columns x.now x.now.width }
+    ensures wide { length result.0.columns ≡ x.now.width }
+    ensures squares { result.0.squares ≡ specs.squares x.now x.now.width }
+    ensures rest { (result.0.target ≡ specs.around y.now middle (length y.now)) × (result.0.soft ≡ soft) × (result.0.hard ≡ hard) }
+    ensures means { result.1 ≡ specs.means x.now x.now.width }
+    ensures long { length result.1 ≡ x.now.width }
+{
+    let mut columns: Vec<Vec<Float>> = Vec::with_capacity(x.cols());
+    let mut squares = Vec::with_capacity(x.cols());
+    let mut means = Vec::with_capacity(x.cols());
+    let mut j = 0usize;
+    while j < x.cols() {
+        let values = column(x, j);
+        let middle = mean(&values);
+        let centred = around(&values, middle);
+        squares.push(inner(&centred, &centred));
+        columns.push(centred);
+        means.push(middle);
+        j += 1;
+    }
+    (Centred { columns, squares, target: around(y, middle), soft, hard }, means)
+}
+
+fn plains(values: &[Float]) -> Vec<f64>
+    ensures { specs.floats result (length values.now) ≡ values.now }
+    ensures long { length result ≡ length values.now }
+{
+    let mut out = Vec::with_capacity(values.len());
+    let mut i = 0usize;
+    while i < values.len() {
+        out.push(plain(values[i]));
+        i += 1;
+    }
+    out
+}
+
+/// A line with some slopes at exactly zero.
+#[derive(Clone, Debug, Drop)]
+pub struct ElasticNetModel {
+    line: RidgeModel,
+    rounds: usize,
+    gap: f64,
+    settled: bool,
+}
+
+impl ElasticNetModel {
+    /// One slope per column, zero where the column doesn't help.
+    pub fn coefficients(&self) -> &[f64]
+        ensures { result.now ≡ self.now.line.coefficients }
+    { self.line.coefficients() }
+
+    pub fn intercept(&self) -> f64
+        ensures { result ≡ self.now.line.intercept }
+    { self.line.intercept() }
+
+    /// The line alone, which can be saved.
+    pub fn line(&self) -> &RidgeModel
+        ensures { result.now ≡ self.now.line }
+    { &self.line }
+
+    pub fn into_line(self) -> RidgeModel
+        ensures { result ≡ self.line }
+    { self.line }
+
+    /// How often the fit went over the columns.
+    pub fn rounds(&self) -> usize
+        ensures { result ≡ self.now.rounds }
+    { self.rounds }
+
+    /// The most that other slopes could lower the objective, times the number
+    /// of rows and apart from rounding.
+    pub fn gap(&self) -> f64
+        ensures { result ≡ self.now.gap }
+    { self.gap }
+
+    /// Whether the gap came within the tolerance.
+    pub fn settled(&self) -> bool
+        ensures { result ≡ self.now.settled }
+    { self.settled }
+}
+
+impl RegressorModel for ElasticNetModel {
+    ghost predicts = {
+        λ self x scores.
+            (i : ℕ) → i < x.height → get_or scores i numbers.zero ≡ lines.score self.line.intercept self.line.coefficients x.values x.width i
+    };
+    ghost refuses = { λ self x fault. lines.scores_fault self.line x ≡ fault };
+
+    fn predict(&self, x: &Matrix) -> Result<Vec<f64>, Error> { self.line.predict(x) }
+}
+
+impl Regressor for ElasticNet {
+    type Model = ElasticNetModel;
+    ghost fits = { specs.Fits };
+    ghost refuses = { specs.Refuses };
+
+    fn fit(&self, x: &Matrix, y: &[f64]) -> Result<ElasticNetModel, Error> {
+        x.check_fit(y.len())?;
+        if !all_finite(y) { return Err(Error::NonFinite); }
+        if !self.settings_fine() { return Err(Error::InvalidParameter); }
+        let targets = floats(y);
+        let middle = mean(&targets);
+        let whole = float(self.alpha) * count(x.rows());
+        let share = float(self.share);
+        let (problem, means) = centre(x, &targets, middle, whole * share, whole * (float(1.0) - share));
+        let bound = float(self.tolerance) * inner(&problem.target, &problem.target);
+        let Answer { slopes, rounds, gap, settled } = problem.descend(filled(x.cols(), float(0.0)), float(self.tolerance), bound, self.max_iter);
+        let gap = plain(gap);
+        if !gap.is_finite() { return Err(Error::NonFinite); }
+        let intercept = plain(middle - inner(&slopes, &means));
+        match RidgeModel::from_parts(plains(&slopes), intercept) {
+            Ok(line) => Ok(ElasticNetModel { line, rounds, gap, settled }),
+            Err(_) => Err(Error::NonFinite),
+        }
+    }
+}
+
+fn all_finite(values: &[f64]) -> bool
+    ensures { faults.finite_fault values.now ≡ lines.finite_when result }
+{
+    let mut i = 0usize;
+    while i < values.len() {
+        if !values[i].is_finite() { return false; }
+        i += 1;
+    }
+    true
+}

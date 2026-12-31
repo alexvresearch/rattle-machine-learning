@@ -1,0 +1,281 @@
+from RattleGenerated.Prelude use Err, None, Ok, Some, ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.elastic_net.crate.needs {𝓁} as goal
+use Rattle.elastic_net.specs as specs
+use Rattle.linear_models.specs as lines
+use Rattle.newton_steps.specs as steps
+use Rattle.numeric.specs as numbers
+use Rattle.tables.specs as faults
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.tables.specs.Faults use number-finite
+from Rattle.tables.types use Error, Matrix
+from Rattle.tables.types.Error use InvalidModel, InvalidParameter, NonFinite
+from RattleIeee.Arithmetic use add, mul, sub
+from RattleIeee.Float use Float, binary64
+from native.Bool use eqb
+from native.List use drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-drop, get_or-take, length, length-append, set, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, get_elem?-eq-get_or, append-nil, append_assoc)
+pub ruleset stepping = (auto, drop_next, drop_of_length-le, get_elem?-eq-get_or, append-nil, append_assoc)
+
+-- ---- Lists
+
+item-snoc : (xs : List Float) (y : Float) → get_or (xs ++ [ y ]) (length xs) numbers.zero ≡ y
+item-snoc [] _ = refl
+item-snoc (_ ∷ xs) y = item-snoc xs y
+
+is-item : (xs : List Float) (i : ℕ) {x : Float} → get_elem? xs i ≡ Some x → get_or xs i numbers.zero ≡ x
+is-item [] _ is = absurd (grind only is)
+is-item (_ ∷ _) zero is = grind only is
+is-item (_ ∷ xs) (suc i) is = is-item xs i is
+
+item-before : (xs ys : List Float) (i : ℕ) → i < length xs → get_or (xs ++ ys) i numbers.zero ≡ get_or xs i numbers.zero
+item-before [] _ _ is = absurd (omega is)
+item-before (_ ∷ _) _ zero _ = refl
+item-before (_ ∷ xs) ys (suc i) is = item-before xs ys i (omega is)
+
+set-next : (xs : List Float) (x y : Float) (rest : List Float) → set (xs ++ (x ∷ rest)) (length xs) y ≡ (xs ++ [ y ]) ++ rest
+set-next [] _ _ _ = refl
+set-next (it ∷ xs) x y rest = ap (λ list. it ∷ list) (set-next xs x y rest)
+
+item-after : (xs : List Float) (x : Float) (rest : List Float) → get_or (xs ++ (x ∷ rest)) (length xs) numbers.zero ≡ x
+item-after [] _ _ = refl
+item-after (_ ∷ xs) x rest = item-after xs x rest
+
+opened : (xs : List Float) (i : ℕ) → i < length xs → drop i xs ≡ get_or xs i numbers.zero ∷ drop (suc i) xs
+opened [] _ is = absurd (omega is)
+opened (_ ∷ _) zero _ = refl
+opened (_ ∷ xs) (suc i) is = opened xs i (omega is)
+
+one-more : (n : ℕ) → n + 1 ≡ suc n
+one-more n = omega
+
+moved-long : (a b : List Float) (t : Float) (n : ℕ) → length (steps.moved a t b n) ≡ n
+moved-long _ _ _ zero = refl
+moved-long a b t (suc n) =
+  let done = steps.moved a t b n in
+  length-append done _ ∙ ap (λ it. it + 1) (moved-long a b t n) ∙ one-more n
+
+around-long : (values : List Float) (middle : Float) (n : ℕ) → length (specs.around values middle n) ≡ n
+around-long _ _ zero = refl
+around-long values middle (suc n) = length-append (specs.around values middle n) _ ∙ ap (λ it. it + 1) (around-long values middle n) ∙ one-more n
+
+column-long : (x : _) (j n : ℕ) → length (specs.column x j n) ≡ n
+column-long _ _ zero = refl
+column-long x j (suc n) = length-append (specs.column x j n) _ ∙ ap (λ it. it + 1) (column-long x j n) ∙ one-more n
+
+floats-long : (values : List Float) (n : ℕ) → length (specs.floats values n) ≡ n
+floats-long _ zero = refl
+floats-long values (suc n) = length-append (specs.floats values n) _ ∙ ap (λ it. it + 1) (floats-long values n) ∙ one-more n
+
+floats-before : (xs ys : List Float) (n : ℕ) → n ≤ length xs → specs.floats (xs ++ ys) n ≡ specs.floats xs n
+floats-before _ _ zero _ = refl
+floats-before xs ys (suc n) is = ap₂ (λ list x. list ++ [ numbers.number x ]) (floats-before xs ys n (omega is)) (item-before xs ys n (omega is))
+
+-- Every column has one entry per row.
+columns-long : (x : Matrix) (n k : ℕ) {column : List Float} → get_elem? (specs.columns x n) k ≡ Some column → length column ≡ x.height
+columns-long x zero _ is = absurd (grind only is)
+columns-long x (suc n) k is = elim (last-or-before (specs.columns x n) (specs.centred (specs.column x n x.height)) k is) [
+    inl before ↦ columns-long x n k before
+  | inr same ↦ ap length same ∙ around-long (specs.column x n x.height) (specs.mean (specs.column x n x.height)) (length (specs.column x n x.height)) ∙ column-long x n x.height
+  ]
+  where
+    last-or-before : (xs : List (List Float)) (y : List Float) (k : ℕ) {it : List Float} → get_elem? (xs ++ [ y ]) k ≡ Some it → (get_elem? xs k ≡ Some it) ⊎ (it ≡ y)
+    last-or-before [] y zero is = inr (grind only is)
+    last-or-before [] y (suc _) is = absurd (grind only is)
+    last-or-before (_ ∷ _) y zero is = inl is
+    last-or-before (_ ∷ xs) y (suc k) is = last-or-before xs y k is
+
+-- ---- Loops
+
+pub column-loop-i-preserved : goal.column-loop-i-preserved-goal
+column-loop-i-preserved known =
+  let x = known.args.x.now in
+  let i = known.loop-i.i in
+  let start = i * x.width in
+  let cell : numbers.item x.values (start + known.args.j) ≡ known.element-value.value =
+        sym (get_or-drop start x.values known.args.j numbers.zero) ∙ sym (get_or-take x.width (drop start x.values) known.args.j numbers.zero known.requires.inside)
+          ∙ ap (λ row. numbers.item row known.args.j) (sym known.row.ensures.value) ∙ is-item (known.row.result.now) known.args.j known.element-value.is in
+  record { inside = grind stepping; long = grind stepping; done = grind (stepping, cell); }
+
+pub shift-loop-i-preserved : goal.shift-loop-i-preserved-goal
+shift-loop-i-preserved known =
+  let i = known.loop-i.i in
+  let old = known.args.out.old in
+  let column = known.args.column.now in
+  let done = steps.moved old known.args.t column i in
+  let long : length done ≡ i = moved-long old column known.args.t i in
+  let inside : i < length old = (let test = known.loop-i-test.is in let end = known.len.ensures.value in let same = known.requires.paired in omega (test, end, same)) in
+  let rest = drop (suc i) old in
+  let now : known.loop-i.out ≡ done ++ (numbers.item old i ∷ rest) = known.loop-i.invariant.done ∙ ap (λ it. done ++ it) (opened old i inside) in
+  let here : numbers.item known.loop-i.out i ≡ numbers.item old i = ap (λ it. numbers.item it i) now ∙ ap (numbers.item (done ++ (numbers.item old i ∷ rest))) (sym long) ∙ item-after done (numbers.item old i) rest in
+  let new = add binary64 (numbers.item old i) (mul binary64 known.args.t (numbers.item column i)) in
+  let written : known.borrow-deref_mut.new ≡ set known.loop-i.out i new = grind (stepping, here) in
+  let next : known.i.result ≡ suc i = omega (known.i.is) in
+  let all : known.borrow-deref_mut.new ≡ steps.moved old known.args.t column (suc i) ++ rest =
+        written ∙ ap (λ it. set it i new) now ∙ ap (λ k. set (done ++ (numbers.item old i ∷ rest)) k new) (sym long) ∙ set-next done (numbers.item old i) new rest in
+  record { inside = grind stepping; done = all ∙ ap (λ n. steps.moved old known.args.t column n ++ drop n old) (sym next); long = grind stepping; }
+
+pub impl-Centred-strongest-loop-j-preserved : goal.impl-Centred-strongest-loop-j-preserved-goal
+impl-Centred-strongest-loop-j-preserved known =
+  let j = known.loop-j.j in
+  let next : known.j.result ≡ suc j = omega (known.j.is) in
+  record { inside = grind stepping; done = grind stepping ∙ ap (specs.strongest known.args.self.now known.args.slopes.now known.args.rest.now) (sym next); }
+
+pub plains-loop-i-preserved : goal.plains-loop-i-preserved-goal
+plains-loop-i-preserved known =
+  let i = known.loop-i.i in
+  let values = known.args.values.now in
+  let out = known.loop-i.out in
+  let new = known.plain.result in
+  let long = known.loop-i.invariant.long in
+  let pushed : known.borrow-push.new ≡ out ++ [ new ] = grind auto in
+  let last : numbers.number (numbers.item (out ++ [ new ]) i) ≡ known.element-values.value =
+        ap (λ k. numbers.number (numbers.item (out ++ [ new ]) k)) (sym long) ∙ ap numbers.number (item-snoc out new) ∙ known.plain.ensures.value in
+  let next : known.i.result ≡ suc i = omega (known.i.is) in
+  let all : specs.floats (out ++ [ new ]) (suc i) ++ drop (suc i) values ≡ values =
+        ap₂ (λ list x. (list ++ [ x ]) ++ drop (suc i) values) (floats-before out [ new ] i (omega long)) last
+          ∙ append_assoc (specs.floats out i) [ known.element-values.value ] (drop (suc i) values) ∙ ap (λ n. specs.floats out i ++ (known.element-values.value ∷ drop n values)) (sym (one-more i)) ∙ ap (λ it. specs.floats out i ++ it) (sym (drop_next values i known.element-values.is)) ∙ known.loop-i.invariant.done in
+  record { inside = grind stepping; long = grind stepping; done = ap₂ (λ list n. specs.floats list n ++ drop n values) pushed next ∙ all; }
+
+pub plains-returns : goal.plains-returns-goal
+plains-returns known =
+  let values = known.args.values.now in
+  let now = known.loop-i in
+  let end : now.i ≡ length values = grind stepping in
+  sym (append-nil _) ∙ ap (λ it. specs.floats now.out (length values) ++ it) (sym (drop_of_length-le values omega)) ∙ ap (λ n. specs.floats now.out n ++ drop n values) (sym end) ∙ now.invariant.done
+
+pub centre-invariant_of-result : goal.centre-invariant_of-result-goal
+centre-invariant_of-result known =
+  let x = known.args.x.now in
+  let now = known.loop-j.invariant in
+  record {
+    paired = now.square ∙ sym now.wide;
+    long = λ j column is. columns-long x known.loop-j.j j (sym (ap (λ it. get_elem? it j) now.columns) ∙ is) ∙ sym (known.around.ensures.long ∙ known.requires.rows);
+  }
+
+-- ---- The whole fit
+
+pub all_finite-returns-then-not-is_finite : goal.all_finite-returns-then-not-is_finite-goal
+all_finite-returns-then-not-is_finite known =
+  let i = known.loop-i.i in
+  let values = known.args.values.now in
+  sym known.loop-i.invariant ∙ ap faults.finite_fault (drop_next values i known.element-values.is)
+    ∙ ap (λ it. cond it (faults.finite_fault (drop (i + 1) values)) (Some NonFinite)) (sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is)
+
+unfine : (it : Bool) (error : Error) → it ≡ false → faults.needs it error ≡ Some error
+unfine it error is = ap (λ b. faults.needs b error) is
+
+-- A list of numbers and its floats fail alike.
+floats-fault : (values : List Float) (n : ℕ) → n ≡ length values → faults.finite_fault (specs.floats values n) ≡ faults.finite_fault values
+floats-fault values _ is = ap (λ n. faults.finite_fault (specs.floats values n)) is ∙ whole values
+  where
+    cons : (value : Float) (values : List Float) (n : ℕ) → specs.floats (value ∷ values) (suc n) ≡ numbers.number value ∷ specs.floats values n
+    cons _ _ zero = refl
+    cons value values (suc n) = ap (λ it. it ++ [ numbers.number (numbers.item values n) ]) (cons value values n)
+
+    whole : (values : List Float) → faults.finite_fault (specs.floats values (length values)) ≡ faults.finite_fault values
+    whole [] = refl
+    whole (value ∷ values) = ap faults.finite_fault (cons value values (length values)) ∙ ap₂ (λ fine rest. cond fine rest (Some NonFinite)) (number-finite value) (whole values)
+
+only-infinite : (values : List Float) (error : Error) → faults.finite_fault values ≡ Some error → error ≡ NonFinite
+only-infinite [] _ is = absurd (grind only is)
+only-infinite (value ∷ values) error is = by (is_finite value) (only-infinite values error) is
+  where
+    by : (fine : Bool) → (faults.finite_fault values ≡ Some error → error ≡ NonFinite) → cond fine (faults.finite_fault values) (Some NonFinite) ≡ Some error → error ≡ NonFinite
+    by true rest is = rest is
+    by false _ is = grind only is
+
+-- The line is refused for the same numbers, under another name.
+parts-none : (slopes : List Float) (start : Float) → lines.parts_fault slopes start ≡ None → faults.or_next (faults.needs (is_finite start) NonFinite) (faults.finite_fault slopes) ≡ None
+parts-none slopes start is = by (eqb (length slopes) 0) (is_finite start) (faults.finite_fault slopes) is
+  where
+    by : (empty fine : Bool) (rest : Option Error) → faults.or_next (faults.needs (not empty && fine) InvalidModel) (lines.unsound rest) ≡ None → faults.or_next (faults.needs fine NonFinite) rest ≡ None
+    by true _ _ is = absurd (grind only is)
+    by false false _ is = absurd (grind only is)
+    by false true None _ = refl
+    by false true (Some _) is = absurd (grind only is)
+
+parts-some : (slopes : List Float) (start : Float) → 0 < length slopes → (error : Error) → lines.parts_fault slopes start ≡ Some error
+  → faults.or_next (faults.needs (is_finite start) NonFinite) (faults.finite_fault slopes) ≡ Some NonFinite
+parts-some slopes start some-slope error is = by (eqb (length slopes) 0) refl (is_finite start) (faults.finite_fault slopes) refl is
+  where
+    by : (empty : Bool) → eqb (length slopes) 0 ≡ empty → (fine : Bool) (rest : Option Error) → faults.finite_fault slopes ≡ rest
+      → faults.or_next (faults.needs (not empty && fine) InvalidModel) (lines.unsound rest) ≡ Some error → faults.or_next (faults.needs fine NonFinite) rest ≡ Some NonFinite
+    by true empty _ _ _ _ = absurd (let none : length slopes ≡ 0 = grind only empty in omega (none, some-slope))
+    by false _ false _ _ _ = refl
+    by false _ true None _ is = absurd (grind only is)
+    by false _ true (Some error) rest _ = ap (λ it. Some it) (only-infinite slopes error rest)
+
+pub impl-Regressor-for-ElasticNet-fit-returns : goal.impl-Regressor-for-ElasticNet-fit-returns-goal
+impl-Regressor-for-ElasticNet-fit-returns known =
+  let self = known.args.self.now in
+  let x = known.args.x.now in
+  let y = known.args.y.now in
+  let problem = known.centre-problem.result.0 in
+  let means = known.centre-problem.result.1 in
+  let slopes = known.descend-slopes.result.slopes in
+  let targets-are : known.floats-targets.result ≡ specs.targets y = known.floats-targets.ensures.value in
+  let middle-is : known.mean-middle.result ≡ specs.mean (specs.targets y) = known.mean-middle.ensures.value ∙ ap specs.mean (known.deref.ensures.value ∙ targets-are) in
+  let whole-is : known.whole.result ≡ specs.whole self x = grind auto in
+  let made = known.centre-problem.ensures in
+  let target-is : problem.target ≡ specs.centred (specs.targets y) =
+        made.rest.0 ∙ ap₂ (λ values middle. specs.around values middle (length values)) (known.deref-2.ensures.value ∙ targets-are) middle-is in
+  let soft-is : problem.soft ≡ mul binary64 (specs.whole self x) (numbers.number self.share) = grind (auto, made.rest, whole-is) in
+  let hard-is : problem.hard ≡ mul binary64 (specs.whole self x) (sub binary64 (steps.float 1) (numbers.number self.share)) = grind (auto, made.rest, whole-is) in
+  let is-problem : specs.IsProblem self x y problem = (made.columns, made.squares, target-is, soft-is, hard-is) in
+  let fits : faults.fit_fault (length y) x ≡ None = grind auto in
+  let clean : faults.finite_fault y ≡ None = known.all_finite.ensures.value ∙ ap lines.finite_when known.if-not-all_finite.is in
+  let fine : specs.settings_fine self ≡ true = grind auto in
+  let none : specs.fit_checks self x y ≡ None = ap₂ faults.or_next fits (ap₂ faults.or_next clean (ap (λ it. faults.needs it InvalidParameter) fine)) in
+  let same : known.descend-slopes.result ≡ specs.answer self problem = grind auto in
+  let intercept-is : numbers.number known.plain-intercept.result ≡ specs.intercept x y slopes = grind auto in
+  let gap-is : numbers.number known.plain-gap.result ≡ known.descend-slopes.result.gap = known.plain-gap.ensures.value in
+  let plain-slopes = known.plains.result in
+  let long : length plain-slopes ≡ length slopes = grind auto in
+  let kept : specs.floats plain-slopes (length plain-slopes) ≡ slopes = grind auto in
+  let slopes-fault : faults.finite_fault slopes ≡ faults.finite_fault plain-slopes = ap faults.finite_fault (sym kept) ∙ floats-fault plain-slopes (length plain-slopes) refl in
+  let gap-fine : is_finite known.descend-slopes.result.gap ≡ true =
+        ap is_finite (sym gap-is) ∙ number-finite known.plain-gap.result ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is in
+  let line-fine : is_finite (specs.intercept x y slopes) ≡ is_finite known.plain-intercept.result = ap is_finite (sym intercept-is) ∙ number-finite known.plain-intercept.result in
+  let answer = known.descend-slopes.result in
+  let fault-is : specs.answer_fault x y answer ≡ faults.or_next (faults.needs (is_finite known.plain-intercept.result) NonFinite) (faults.finite_fault plain-slopes) =
+        ap₂ (λ fine rest. faults.or_next (faults.needs fine NonFinite) rest) (ap₂ (λ a b. a && b) gap-fine line-fine) slopes-fault in
+  let some-column : 0 < x.width = known.ranges.x-invariant.wide in
+  let some-slope : 0 < length plain-slopes = grind auto in
+  elim known.match-from_parts.branch [
+    inl way ↦
+      let line = way.in-Ok.field-0 in
+      let (slopes-are, intercept-are) = known.from_parts.ensures.kept line way.in-Ok.is in
+      let good : lines.parts_fault plain-slopes known.plain-intercept.result ≡ None = grind auto in
+      let whole : specs.answer_fault x y answer ≡ None = fault-is ∙ parts-none plain-slopes known.plain-intercept.result good in
+      record {
+        fitted = λ it is.
+          let it-is : it ≡ record { line = line; rounds = answer.rounds; gap = known.plain-gap.result; settled = answer.settled; } = grind only (way.value-is, is) in
+          ( problem, is-problem
+          , ap (λ it. specs.floats it.line.coefficients (length it.line.coefficients)) it-is ∙ ap (λ it. specs.floats it (length it)) slopes-are ∙ kept ∙ ap (λ it. it.slopes) same
+          , ap (λ it. numbers.number it.line.intercept) it-is ∙ ap numbers.number intercept-are ∙ intercept-is ∙ ap (λ it. specs.intercept x y it.slopes) same
+          , ap (λ it. it.rounds) it-is ∙ ap (λ it. it.rounds) same
+          , ap (λ it. numbers.number it.gap) it-is ∙ gap-is ∙ ap (λ it. it.gap) same
+          , ap (λ it. it.settled) it-is ∙ ap (λ it. it.settled) same );
+        told = subst (λ it. elim it [ Err error ↦ specs.Refuses self x y (Some error) | Ok _ ↦ specs.Refuses self x y None ]) (sym way.value-is)
+          (inr (none, (problem, is-problem, sym (ap (specs.answer_fault x y) (sym same) ∙ whole))));
+      }
+  | inr way ↦
+      let error = way.in-Err.field-0 in
+      let bad : lines.parts_fault plain-slopes known.plain-intercept.result ≡ Some error = grind auto in
+      let whole : specs.answer_fault x y answer ≡ Some NonFinite = fault-is ∙ parts-some plain-slopes known.plain-intercept.result some-slope error bad in
+      record {
+        fitted = λ it is. absurd (grind only (way.value-is, is));
+        told = subst (λ it. elim it [ Err error ↦ specs.Refuses self x y (Some error) | Ok _ ↦ specs.Refuses self x y None ]) (sym way.value-is)
+          (inr (none, (problem, is-problem, sym (ap (specs.answer_fault x y) (sym same) ∙ whole))));
+      }
+  ]

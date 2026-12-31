@@ -450,6 +450,39 @@ binary64, that a model reported as converged has every gradient component
 within the tolerance, and which error each input gives. The proof doesn't
 bound rounding error or promise that a fit converges.
 
+#### Lasso and elastic net
+
+On `main`, `learning::linear::ElasticNet` fits a line and sets the slopes of
+columns that don't help to exactly zero.
+
+```rust
+let model = ElasticNet::lasso(0.5).fit(&x, &y)?;
+let used: Vec<usize> = (0..x.cols()).filter(|j| model.coefficients()[*j] != 0.0).collect();
+```
+
+- `ElasticNet::new(alpha, share)` minimizes `sum(miss²) / (2 * rows) +
+  alpha * share * sum(|slope|) + alpha * (1 - share) / 2 * sum(slope²)`, like
+  scikit-learn with `l1_ratio = share`. The intercept has no penalty.
+  `ElasticNet::lasso(alpha)` has a share of one.
+- Alpha must be above zero and the share above zero and at most one. For the
+  squares alone, use [`Ridge`](#linear-models), which solves them directly.
+- Columns that move together share a slope with a share below one. The lasso
+  tends to keep one of them. Bring columns to
+  [a common scale](#features) first, since the penalty treats all slopes alike.
+- `with_solver(max_iter, tolerance)` limits how often the fit goes over the
+  columns. The usual values are 1000 and 1e-4.
+- The model has `coefficients()`, `intercept()`, `rounds()`, `gap()` and
+  `settled()`. Without rounding, no other line could lower the sum of the
+  objective over the rows by more than `gap()`. A model is settled when that is
+  within `tolerance` times the squared distance of `y` from its mean.
+- `line()` is a `RidgeModel`, which can be [saved](#persistence).
+
+The contract names each step of the fit in 64-bit arithmetic, and it is proved
+that the code takes those steps and which error each input gives. It doesn't
+bound the rounding error or promise that a fit settles. The gap comes from the
+final slopes alone, not from what the steps kept track of.
+On 15 tables the zeros and the values were the same as scikit-learn's, to 12 digits.
+
 #### Linear support vector machine
 
 On `main`, `learning::linear::LinearSvm::new(alpha)` looks for a line with a

@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Fit lines that leave out columns which don't help, with [`ElasticNet`](API.md#lasso-and-elastic-net) and its lasso.
+
 - See which columns a fitted model relies on, by [shuffling them one at a time](API.md#which-columns-matter).
   It works with every classifier, regressor, score and loss.
 

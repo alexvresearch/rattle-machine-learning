@@ -1,0 +1,66 @@
+//! Lasso and elastic net. The numbers come from scikit-learn 1.8 with a tolerance of 1e-12.
+use learning::linear::ElasticNet;
+use learning::{Error, Matrix, Regressor, RegressorModel};
+
+fn close(found: f64, wanted: f64) {
+    assert!((found - wanted).abs() < 1e-9, "{found} is not {wanted}");
+}
+
+fn check(alpha: f64, share: f64, rounds: usize, intercept: f64, slopes: [f64; 3]) {
+    let model = ElasticNet::new(alpha, share).with_solver(100_000, 1e-12).fit(&table(), &targets()).unwrap();
+    assert!(model.settled());
+    assert_eq!(model.rounds(), rounds);
+    close(model.intercept(), intercept);
+    for j in 0..3usize { close(model.coefficients()[j], slopes[j]); }
+}
+
+fn table() -> Matrix {
+    Matrix::new(6, 3, vec![1.0, 2.0, 0.5, 2.0, 1.0, -1.0, 3.0, 4.0, 0.0, 4.0, 3.0, 2.0, 5.0, 6.0, -0.5, 6.0, 5.0, 1.0]).unwrap()
+}
+
+fn targets() -> [f64; 6] { [3.1, 4.2, 8.9, 9.8, 15.2, 15.9] }
+
+fn main() {
+    check(0.5, 1.0, 71, -0.23958333333506054, [1.8437500000028804, 0.9437499999976134, 0.0]);
+    check(0.5, 0.5, 51, -0.11616915423010532, [1.6761194029865834, 1.0761194029839232, 0.0]);
+    check(2.0, 1.0, 70, 1.7291666666649004, [1.5625000000029445, 0.6624999999975604, 0.0]);
+    check(100.0, 1.0, 1, 9.516666666666667, [0.0, 0.0, 0.0]);
+
+    // The third column doesn't help. Its slope is exactly zero, not just small.
+    let lasso = ElasticNet::lasso(0.5).fit(&table(), &targets()).unwrap();
+    assert_eq!(lasso.coefficients()[2], 0.0);
+    assert!(lasso.settled() && lasso.gap() >= 0.0);
+
+    // Orthogonal columns around zero have a closed form: each slope moves toward zero by alpha.
+    let square = Matrix::new(4, 2, vec![1.0, 1.0, 1.0, -1.0, -1.0, 1.0, -1.0, -1.0]).unwrap();
+    let exact = ElasticNet::lasso(0.5).fit(&square, &[3.25, 2.75, -2.75, -3.25]).unwrap();
+    close(exact.coefficients()[0], 2.5);
+    assert_eq!(exact.coefficients()[1], 0.0);
+    close(exact.intercept(), 0.0);
+
+    // The line predicts and can be taken out on its own.
+    let scores = lasso.predict(&table()).unwrap();
+    assert_eq!(scores, lasso.line().predict(&table()).unwrap());
+    assert_eq!(scores, lasso.clone().into_line().predict(&table()).unwrap());
+
+    // Too few rounds still give a line, which says that it isn't settled.
+    let early = ElasticNet::new(0.5, 1.0).with_solver(2, 1e-12).fit(&table(), &targets()).unwrap();
+    assert!(!early.settled() && early.rounds() == 2 && early.gap() > 0.0);
+
+    // A constant column gets no slope, and neither does anything for a constant target.
+    let flat = Matrix::new(3, 2, vec![7.0, 1.0, 7.0, 2.0, 7.0, 3.0]).unwrap();
+    assert_eq!(ElasticNet::lasso(0.01).fit(&flat, &[1.0, 2.0, 3.0]).unwrap().coefficients()[0], 0.0);
+    assert_eq!(ElasticNet::lasso(0.01).fit(&table(), &[4.0; 6]).unwrap().coefficients(), &[0.0, 0.0, 0.0]);
+
+    for wrong in [
+        ElasticNet::lasso(0.0), ElasticNet::lasso(-1.0), ElasticNet::lasso(f64::NAN), ElasticNet::lasso(f64::INFINITY), ElasticNet::new(1.0, 0.0), ElasticNet::new(1.0, 1.5),
+        ElasticNet::lasso(1.0).with_solver(0, 1e-4), ElasticNet::lasso(1.0).with_solver(10, 0.0), ElasticNet::lasso(1.0).with_solver(10, f64::NAN),
+    ] {
+        assert!(matches!(wrong.fit(&table(), &targets()), Err(Error::InvalidParameter)));
+    }
+    assert!(matches!(ElasticNet::lasso(1.0).fit(&table(), &[1.0; 5]), Err(Error::LengthMismatch)));
+    assert!(matches!(ElasticNet::lasso(1.0).fit(&table(), &[1.0, 2.0, f64::NAN, 4.0, 5.0, 6.0]), Err(Error::NonFinite)));
+    let huge = Matrix::new(2, 1, vec![1e200, -1e200]).unwrap();
+    assert!(matches!(ElasticNet::lasso(1.0).fit(&huge, &[1e200, -1e200]), Err(Error::NonFinite)));
+    println!("ok elastic net");
+}

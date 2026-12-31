@@ -10,6 +10,7 @@ newton_steps numeric,tables
 scaling counting,numeric,tables
 linear_models counting,draws,numeric,tables,wire,matrices,squares
 joint_models counting,newton_steps,numeric,tables,wire
+elastic_net linear_models,newton_steps,numeric,tables
 reductions numeric,scaling,tables,wire,matrices,spectra
 projections reductions,tables,wire
 scores counting,numeric,tables
