@@ -45,8 +45,8 @@ requirements, the library is proved to stay inside its slices, not to overflow
 an integer and not to panic. `Matrix::row(i)` requires `i < rows()`. Functions
 that fit or predict with your own estimator can panic if it does.
 
-`holdout`, `counting` and `numeric` use `#![total]`, so they are also proved
-to finish. The [holdout crate](holdout/src/lib.rt) covers fold positions.
+`holdout`, `counting`, `numeric` and `tables` use `#![total]`, so they are also
+proved to finish. The [holdout crate](holdout/src/lib.rt) covers fold positions.
 
 | Function | What its contract covers |
 | --- | --- |
@@ -75,12 +75,17 @@ The [numeric crate](numeric/src/lib.rt) covers prediction and transforms.
 | `squared`, `linear` | Equal a left-to-right sum of squared differences or products. |
 | `fill`, `standardize`, `restore` | Give each cell from its value and its column's statistics. |
 
+The [tables crate](tables/src/lib.rt) keeps exactly height times width cells
+in a matrix. `row`, `select` and `hstack` return the right cells. `validate`
+accepts only finite cells. [Sparse rows](tables/src/sparse.rt) store finite
+values in strictly increasing feature order. Each [loop measure](tables/proofs/Invariants.antt)
+counts the cells, rows or indices left to visit.
+
 Every public function of the other crates has a contract too. Some get theirs
 from the trait that they implement.
 
 | Crate | What its contracts cover |
 | --- | --- |
-| [tables](tables/src/lib.rt) | A matrix always holds height times width values. `row`, `select` and `hstack` return the right cells. `validate` accepts only finite cells. |
 | [draws](draws/src/lib.rt) | Each number is the one that SplitMix64 gives for the seed. |
 | [scaling](scaling/src/lib.rt) | The learned means, scales and categories, and every cell of a transform. Means and scales are finite and scales are above zero. Sparse one-hot rows preserve input length and identify the fitted column or an unseen label. Both dense transforms and `expand` give one exactly in the selected column and zero elsewhere, including every cell of a `None` row. |
 | [scores](scores/src/lib.rt) | Every metric equals its formula. Balanced accuracy includes only labels observed in the actual rows. ROC AUC is the share of pairs that the positives win, where a tie counts half. |

@@ -32,6 +32,9 @@ program can rely on, from the contracts of the public calls alone.
 ## Features
 
 [Matrix](tables/src/lib.rt) stores double-precision values in row-major order.
+The termination contract covers the methods of both `Matrix` and
+[`SparseRows`](tables/src/sparse.rt) when their preconditions hold.
+An estimator that uses these tables needs its own termination proof.
 
 | Call | Result |
 | --- | --- |
