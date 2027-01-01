@@ -67,8 +67,8 @@ that restore the path.
 
 The 21 explicit exceptions keep their panic and result guarantees. They
 cover sampling and tree growth, including the training routines that call
-them. Bootstrap draws and random feature selection can retry. Fitting with
-all features can skip those draws, but still uses the shared growth routine.
+them. The index draws now have a termination proof. The loops that
+use them and the shared growth routine still need their own proofs.
 This includes watched boosting.
 
 The [counting crate](counting/src/lib.rt) covers labels and row plans.
@@ -167,8 +167,11 @@ iteration limit. For a [pipeline](pipelines/src/lib.rt), the methods on its
 estimator and model bounds must terminate. Wrapping a dense ridge fit
 does not supply a termination proof for its triangular solver.
 
-[Draws](draws/src/lib.rt) proves termination for initialization and the next
-number. An index draw can reject a sample and retry, so it is excluded.
+[Draws](draws/src/lib.rt) proves termination for initialization, the next
+number and index sampling for every nonzero bound. The [proof](draws/proofs/Lib.antt)
+counts the steps to state zero modulo 2⁶⁴. From zero the next output is
+16,294,208,416,658,607,535, above every rejection threshold. An index draw
+therefore finishes within 2⁶⁴ draws. This bound says little about typical cost.
 
 The [clustering crate](cluster_models/src/lib.rt) checks termination for
 `KMeans::fit_from`, farthest-first seeding, Lloyd iterations, prediction,
@@ -176,9 +179,9 @@ batch updates, snapshots, silhouette scoring and DBSCAN. Each DBSCAN stack
 push labels a previously unlabelled row. Each pop therefore reduces the
 sum of pending and unlabelled rows over a full loop iteration.
 `KMeans::fit` also proves termination when `with_farthest_first()` selects
-deterministic seeding. The default k-means++ path can retry an index draw
-in `plus_plus` or `weighted`. Both helpers retain their panic and result
-guarantees.
+deterministic seeding. The default k-means++ path still needs termination
+proofs for `plus_plus` and `weighted`. Both helpers retain their panic
+and result guarantees.
 
 The [linear models](linear_models/src/lib.rt) prove termination for prediction,
 snapshots, naive Bayes, sparse fitting and online updates. Dense ridge and

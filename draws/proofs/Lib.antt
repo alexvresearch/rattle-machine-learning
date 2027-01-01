@@ -2,7 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.draws.crate.needs {𝓁} as goal
 use Rattle.draws.specs as specs
-from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
+from native.Nat use div-add-mod, mod-lt, mul-le-mul_right
 from Rattle.core.specs.Lemmas.Auto use auto
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
@@ -14,6 +15,147 @@ skip-is : (bound n skip space : ℕ) → n ≡ bound → bound < space → space
 skip-is bound n skip space same small wide is =
     let part : (18446744073709551615 - n) + 1 ≡ 2 ^ 64 - bound = omega only (same, small, wide) in
     is ∙ ap (λ it. it % n) part ∙ ap (λ it. (2 ^ 64 - bound) % it) same
+
+-- Progress of the draws. The step 11400714819323198485 is odd, so the states
+-- visit zero. The factor 1018231460777725123 times the step is one less than a
+-- multiple of 2 ^ 64, so each step takes one from the state times the factor.
+
+skipped-high : (bound q : ℕ) → 9223372036854775808 < bound → bound * q + specs.skipped bound ≡ 2 ^ 64 - bound
+    → specs.skipped bound ≤ 9223372036854775808
+skipped-high bound zero high part =
+    let wide : 2 ^ 64 ≡ 18446744073709551616 = refl in
+    let none : bound * 0 ≡ 0 = grind in
+    omega only (part, none, high, wide)
+skipped-high bound (suc q) high part =
+    let wide : 2 ^ 64 ≡ 18446744073709551616 = refl in
+    let one : bound * suc q ≡ bound * q + bound = grind in
+    omega only (part, one, high, wide)
+
+-- At most half of the numbers are skipped.
+skipped-half : (bound : ℕ) → 0 < bound → specs.skipped bound ≤ 9223372036854775808
+skipped-half bound some =
+    let cases : (bound ≤ 9223372036854775808) ⊎ (9223372036854775808 < bound) = omega in
+    elim cases [
+      | inl low ↦
+          let small : specs.skipped bound < bound = mod-lt (2 ^ 64 - bound) some in
+          omega only (small, low)
+      | inr high ↦
+          skipped-high bound ((2 ^ 64 - bound) / bound) high (div-add-mod (2 ^ 64 - bound) bound)
+    ]
+
+-- A remainder goes down when all but one of the modulus is added.
+one-less : (m d e a b : ℕ) → d < m → e < m → 0 < d → e + a * m ≡ d + b * m + (m - 1) → e < d
+one-less m d e a b first second some same =
+    let cases : (a ≤ b) ⊎ ((a ≡ b + 1) ⊎ (b + 2 ≤ a)) = omega in
+    elim cases [
+      | inl under ↦
+          let less = mul-le-mul_right m under in
+          omega only (less, same, first, second, some)
+      | inr rest ↦ elim rest [
+          | inl next ↦
+              let step : (b + 1) * m ≡ b * m + m = grind in
+              let is = ap (λ it. it * m) next ∙ step in
+              omega only (is, same, first, some)
+          | inr over ↦
+              let more = mul-le-mul_right m over in
+              let two : (b + 2) * m ≡ b * m + m + m = grind in
+              omega only (more, two, same, first, second)
+        ]
+    ]
+
+-- Two remainders of one number agree.
+exactly : (m d e a b : ℕ) → d < m → e < m → a * m + d ≡ b * m + e → e ≡ d
+exactly m d e a b first second same =
+    let cases : (a ≡ b) ⊎ ((a + 1 ≤ b) ⊎ (b + 1 ≤ a)) = omega in
+    elim cases [
+      | inl equal ↦
+          let is = ap (λ it. it * m) equal in
+          omega only (is, same)
+      | inr rest ↦ elim rest [
+          | inl under ↦
+              let less = mul-le-mul_right m under in
+              let step : (a + 1) * m ≡ a * m + m = grind in
+              omega only (less, step, same, first, second)
+          | inr over ↦
+              let less = mul-le-mul_right m over in
+              let step : (b + 1) * m ≡ b * m + m = grind in
+              omega only (less, step, same, first, second)
+        ]
+    ]
+
+-- One step takes one from a positive remainder.
+step-less : (m state next turn step k c : ℕ) → 0 < m → m * k + next ≡ state + step → step * turn ≡ c * m + (m - 1)
+    → 0 < (state * turn) % m → (next * turn) % m < (state * turn) % m
+step-less m state next turn step k c some whole inverse nonzero =
+    let x = state * turn in
+    let y = next * turn in
+    let first = div-add-mod x m in
+    let second = div-add-mod y m in
+    let spread : (m * k + next) * turn ≡ (k * turn) * m + y = grind in
+    let split : (state + step) * turn ≡ x + step * turn = grind in
+    let joined = sym spread ∙ ap (λ it. it * turn) whole ∙ split in
+    let x-turn : m * (x / m) ≡ (x / m) * m = grind in
+    let y-turn : m * (y / m) ≡ (y / m) * m = grind in
+    let left : (y / m + k * turn) * m ≡ (y / m) * m + (k * turn) * m = grind in
+    let right : (x / m + c) * m ≡ (x / m) * m + c * m = grind in
+    one-less m (x % m) (y % m) (y / m + k * turn) (x / m + c) (mod-lt x some) (mod-lt y some) nonzero
+      (omega only (joined, first, second, inverse, x-turn, y-turn, left, right))
+
+-- Only a multiple of the modulus has remainder zero, so the next state is the
+-- step itself.
+step-from-zero : (m state turn step c : ℕ) → 0 < m → step < m → step * turn + 1 ≡ (c + 1) * m
+    → (state * turn) % m ≡ 0 → (state + step) % m ≡ step
+step-from-zero m state turn step c some small full none =
+    let q = (state * turn) / m in
+    let whole = div-add-mod (state * turn) m in
+    let order : m * q ≡ q * m = grind in
+    let exact : state * turn ≡ q * m = omega only (whole, none, order) in
+    -- Multiply by the step: the state is a multiple of the modulus.
+    let both : state * (step * turn + 1) ≡ (state * turn) * step + state = grind in
+    let left : state * ((c + 1) * m) ≡ (state * (c + 1)) * m = grind in
+    let right : (q * m) * step ≡ (q * step) * m = grind in
+    let multiple : (state * (c + 1)) * m ≡ (q * step) * m + state =
+      sym left ∙ ap (λ it. state * it) (sym full) ∙ both ∙ ap (λ it. it * step + state) exact
+        ∙ ap (λ it. it + state) right in
+    let t = (state + step) / m in
+    let r = (state + step) % m in
+    let after = div-add-mod (state + step) m in
+    let turned : m * t ≡ t * m = grind in
+    let total : (q * step + t) * m ≡ (q * step) * m + t * m = grind in
+    let same : (state * (c + 1)) * m + step ≡ (q * step + t) * m + r = omega only (multiple, after, turned, total) in
+    exactly m step r (state * (c + 1)) (q * step + t) small (mod-lt (state + step) some) same
+
+-- A rejected draw brings the state one step closer to zero.
+closer : (state next : ℕ) → next ≡ specs.moved state → specs.drawn next < 9223372036854775808
+    → next * 1018231460777725123 % 18446744073709551616 < state * 1018231460777725123 % 18446744073709551616
+closer state next moved rejected =
+    let m : ℕ = 18446744073709551616 in
+    let step : ℕ = 11400714819323198485 in
+    let turn : ℕ = 1018231460777725123 in
+    let wide : 2 ^ 64 ≡ m = refl in
+    let some : 0 < m = omega in
+    let c = (step * turn) / m in
+    let product : (step * turn) % m ≡ m - 1 = refl in
+    let parts = div-add-mod (step * turn) m in
+    let order : m * c ≡ c * m = grind in
+    let inverse : step * turn ≡ c * m + (m - 1) = omega only (parts, product, order) in
+    let full : step * turn + 1 ≡ (c + 1) * m =
+      let one : (c + 1) * m ≡ c * m + m = grind in omega only (inverse, one, some) in
+    let whole : m * ((state + step) / 2 ^ 64) + next ≡ state + step =
+      ap (λ it. it * ((state + step) / 2 ^ 64) + next) (sym wide) ∙ ap (λ it. 2 ^ 64 * ((state + step) / 2 ^ 64) + it) moved
+        ∙ div-add-mod (state + step) (2 ^ 64) in
+    let cases : ((state * turn) % m ≡ 0) ⊎ (0 < (state * turn) % m) = omega in
+    elim cases [
+      | inl none ↦
+          let small : step < m = omega in
+          let landed : specs.moved state ≡ step =
+            ap (λ it. (state + step) % it) wide ∙ step-from-zero m state turn step c some small full none in
+          let kept : specs.drawn step ≡ 16294208416658607535 = refl in
+          let is = ap specs.drawn (moved ∙ landed) ∙ kept in
+          absurd (omega only (is, rejected))
+      | inr nonzero ↦
+          step-less m state next turn step ((state + step) / 2 ^ 64) c some whole inverse nonzero
+    ]
 
 pub impl-Draws-index-loop-draw-init : goal.impl-Draws-index-loop-draw-init-goal
 impl-Draws-index-loop-draw-init known = (0, refl, λ j never. absurd (omega only never))
@@ -35,6 +177,16 @@ impl-Draws-index-loop-draw-preserved known =
                 known.next-draw.ensures.draws ∙ ap specs.drawn (moved ∙ ap (λ it. specs.after (suc it) old) (sym last)) in
               omega only (same, skip, less)
           ] )
+
+pub impl-Draws-index-loop-draw-smaller : goal.impl-Draws-index-loop-draw-smaller-goal
+impl-Draws-index-loop-draw-smaller known =
+    let skip = skip-is known.args.bound known.n.result known.skip.result _ known.n.is known.ranges.bound known.wide_words.address_space known.skip.is in
+    let half = skipped-half known.args.bound known.requires.positive in
+    let less = known.if-draw-skip.is in
+    let drawn = known.next-draw.ensures.draws in
+    let rejected : specs.drawn known.borrow-next.new.field-0 < 9223372036854775808 =
+      omega only (drawn, skip, less, half) in
+    closer _ known.borrow-next.new.field-0 known.next-draw.ensures.moves rejected
 
 pub impl-Draws-index-returns-then-draw-skip-clause-settled : goal.impl-Draws-index-returns-then-draw-skip-clause-settled-goal
 impl-Draws-index-returns-then-draw-skip-clause-settled known =
