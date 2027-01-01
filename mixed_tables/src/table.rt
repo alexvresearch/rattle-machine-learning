@@ -24,6 +24,7 @@ pub enum Column {
 }
 
 impl Column {
+    #[total]
     pub fn categorical(values: &[&str]) -> Self
         ensures {
             (texts : _) × (result ≡ Categorical texts) × (length texts ≡ length values.now)
@@ -41,6 +42,7 @@ impl Column {
 
     /// A numeric column from values that may be missing. None becomes NaN,
     /// which `impute` fills.
+    #[total]
     pub fn numbers(values: &[Option<f64>]) -> Self
         ensures { (cells : _) × (result ≡ Numeric cells) × specs.Paired specs.Measured values.now cells }
     {
@@ -55,6 +57,7 @@ impl Column {
 
     /// A numeric column from integers that may be missing. Integers beyond
     /// 2^53 in either direction are refused, since they could be rounded.
+    #[total]
     pub fn integers(values: &[Option<i64>]) -> Result<Self, Error>
         ensures kept { (it : _) → result ≡ Ok it → (cells : _) × (it ≡ Numeric cells) × specs.Paired specs.Counted values.now cells }
         ensures told {
@@ -81,6 +84,7 @@ impl Column {
 
     /// A categorical column from texts that may be missing. A missing text
     /// takes the label in `missing`. Without one it is refused.
+    #[total]
     pub fn texts(values: &[Option<String>], missing: Option<&str>) -> Result<Self, Error>
         ensures kept {
             (it : _) → result ≡ Ok it → (cells : _) × (it ≡ Categorical cells) × specs.Paired (specs.Worded (specs.heard missing)) values.now cells
@@ -104,6 +108,7 @@ impl Column {
         Ok(Column::Categorical(cells))
     }
 
+    #[total]
     fn len(&self) -> usize
         ensures { result ≡ specs.long self.now }
     {
@@ -115,6 +120,7 @@ impl Column {
 }
 
 /// Whether there are names, none is empty, and no two are the same.
+#[total]
 pub(crate) fn valid_names(names: &[String]) -> bool
     ensures { elim result [ true ↦ specs.Named names.now | false ↦ specs.Named names.now → ⊥ ] }
 {
@@ -135,6 +141,7 @@ pub(crate) fn valid_names(names: &[String]) -> bool
     true
 }
 
+#[total]
 fn has_infinite(values: &[f64]) -> bool
     ensures { elim result [ true ↦ infinite_fault values.now ≡ Some NonFinite | false ↦ infinite_fault values.now ≡ None ] }
 {
@@ -147,6 +154,7 @@ fn has_infinite(values: &[f64]) -> bool
 }
 
 /// Where a name is in the list.
+#[total]
 fn place_of(names: &[String], name: &str) -> Option<usize>
     ensures place { (i : ℕ) → result ≡ Some i → get_elem? names.now i ≡ Some name.now }
     ensures missing { result ≡ None → texts.Listed name.now names.now → ⊥ }
@@ -160,6 +168,7 @@ fn place_of(names: &[String], name: &str) -> Option<usize>
 }
 
 /// The numbers at these rows.
+#[total]
 fn numbers_at(values: &[f64], rows: &[usize]) -> Vec<f64>
     requires inside { specs.Below (length values.now) rows.now }
     ensures taken { specs.Taken rows.now values.now result }
@@ -175,6 +184,7 @@ fn numbers_at(values: &[f64], rows: &[usize]) -> Vec<f64>
 }
 
 /// The texts at these rows.
+#[total]
 fn texts_at(values: &[String], rows: &[usize]) -> Vec<String>
     requires inside { specs.Below (length values.now) rows.now }
     ensures taken { specs.Taken rows.now values.now result }
@@ -202,6 +212,7 @@ pub struct Table {
 
 impl Table {
     /// Columns must be equally long and names must be unique and nonempty.
+    #[total]
     pub fn new(fields: Vec<(&str, Column)>) -> Result<Self, Error>
         ensures kept {
             (it : _) → result ≡ Ok it → (it.names ≡ specs.field-names fields) × (it.columns ≡ specs.field-columns fields)
@@ -224,11 +235,13 @@ impl Table {
         Ok(Table { names, columns })
     }
 
+    #[total]
     pub fn names(&self) -> &[String]
         ensures { result.now ≡ self.now.names }
     { &self.names }
 
     /// Reject a training table that still contains the named response.
+    #[total]
     pub fn check_target_absent(&self, target: &str) -> Result<(), Error>
         ensures exact {
             elim result [
@@ -249,6 +262,7 @@ impl Table {
     /// Copy the columns with these names, in the order of the names. Use it
     /// to keep the features and leave out the target. A name that the table
     /// lacks gives `FeatureMismatch`.
+    #[total]
     pub fn pick(&self, names: &[&str]) -> Result<Self, Error>
         ensures kept { (it : _) → result ≡ Ok it → specs.Gathering (specs.spoken names.now) self.now it }
         ensures told { (error : _) → result ≡ Err error → specs.Ungathered (specs.spoken names.now) self.now error }
@@ -262,6 +276,7 @@ impl Table {
         self.gather(wanted)
     }
 
+    #[total]
     pub(crate) fn gather(&self, names: Vec<String>) -> Result<Self, Error>
         ensures kept { (it : _) → result ≡ Ok it → specs.Gathering names self.now it }
         ensures told { (error : _) → result ≡ Err error → specs.Ungathered names self.now error }
@@ -277,15 +292,18 @@ impl Table {
         Ok(Table { names, columns })
     }
 
+    #[total]
     pub fn rows(&self) -> usize
         ensures { result ≡ specs.height self.now.columns }
     { self.columns[0].len() }
 
+    #[total]
     pub fn cols(&self) -> usize
         ensures { result ≡ length self.now.columns }
     { self.columns.len() }
 
     /// Copy the requested rows in order, preserving all column names and types.
+    #[total]
     pub fn select(&self, indices: &[usize]) -> Result<Self, Error>
         ensures size {
             (it : _) → result ≡ Ok it
@@ -319,6 +337,7 @@ impl Table {
     }
 
     /// The numeric columns side by side, if there are any.
+    #[total]
     pub(crate) fn numeric(&self) -> Result<Option<Matrix>, Error>
         ensures size {
             (it : _) (values : _) → result ≡ Ok it → it ≡ Some values
@@ -359,6 +378,8 @@ impl Samples for Table {
     ghost misses = { specs.Unpicked };
     ghost counted = { specs.Rows };
 
+    #[total]
     fn row_count(&self) -> usize { self.rows() }
+    #[total]
     fn subset(&self, rows: &[usize]) -> Result<Self, Error> { self.select(rows) }
 }

@@ -48,7 +48,7 @@ that fit or predict with your own estimator can panic if it does.
 `holdout`, `counting`, `numeric`, `tables`, `scaling`, `column_stats`, `newton_steps`,
 `wire`, `digests`, `manifests`, `scores`, `column_choice`, `joint_models`,
 `calibration`, `discriminants`, `neighbor_models`, `reductions`, `projections`, `draws`,
-`linear_models`, `pipelines` and `elastic_net`
+`linear_models`, `pipelines`, `elastic_net` and `early_stopping`
 use `#![total]` to check termination. The [holdout crate](holdout/src/lib.rt) covers fold positions.
 
 | Function | What its contract covers |
@@ -119,6 +119,14 @@ The [neighbor index](neighbor_models/proofs/Invariants.antt) can split one
 pending range into two. A range of `n` rows accounts for `2n − 1` units
 of remaining work. Splitting it reduces the total by one even as the stack
 grows. Finishing a leaf removes its whole contribution.
+
+The [mixed table module](mixed_tables/src/table.rt) proves termination for
+column construction, name checks, row and column selection, and numeric
+conversion. Other mixed-table modules have separate contracts.
+[Early stopping](early_stopping/src/lib.rt) proves that construction
+terminates. Fitting is panic-free and still needs termination guarantees
+from fold creation and splitting, label selection and the watched
+training loop.
 
 [Elastic net](elastic_net/src/lib.rt) counts down the steps left in
 coordinate descent. Termination does not guarantee convergence before the
