@@ -48,7 +48,7 @@ that fit or predict with your own estimator can panic if it does.
 `holdout`, `counting`, `numeric`, `tables`, `scaling`, `column_stats`, `newton_steps`,
 `wire`, `digests`, `manifests`, `scores`, `column_choice`, `joint_models`,
 `calibration`, `discriminants`, `cluster_models`, `neighbor_models`, `reductions`, `projections`, `draws`,
-`linear_models`, `pipelines`, `elastic_net`, `early_stopping` and `tree_models`
+`linear_models`, `pipelines`, `elastic_net`, `model_selection`, `early_stopping` and `tree_models`
 use `#![total]` to check termination. The [holdout crate](holdout/src/lib.rt) covers fold positions.
 
 | Function | What its contract covers |
@@ -137,12 +137,22 @@ The [mixed table module](mixed_tables/src/table.rt) proves termination for
 column construction, name checks, row and column selection, and numeric
 conversion. Other mixed-table modules have separate contracts.
 
-The [fold routines](model_selection/src/folds.rt) prove termination
-for splitting rows, selecting labels and constructing or reading a
-`FoldPlan`, including shuffled, stratified and grouped plans. This
-also covers preparing the split for [early stopping](early_stopping/src/lib.rt).
-Its constructor terminates. Fitting remains panic-free and still needs
-a termination guarantee from `fit_watched`.
+[Model selection](model_selection/src/lib.rt) checks termination for row
+splits, label selection, shuffled, stratified and grouped folds, time windows,
+scoring, cross-validation, backtesting, search, refitting, `Tuned` and
+permutation importance. The [loop measures](model_selection/proofs/Invariants.antt)
+count down the remaining work. For example, each successful search step
+adds one score to the list of candidates already evaluated. Permutation
+importance uses `Draws::next` and a bounded shuffle for each repeat.
+
+The generic proofs assume that all methods on each trait bound terminate.
+This includes timestamp comparisons, sample selection, estimation,
+prediction, scoring and refitting. A concrete estimator or callback needs
+its own termination proof.
+
+[Early stopping](early_stopping/src/lib.rt) checks termination for its
+constructor and split preparation. Fitting remains panic-free and still
+needs a termination guarantee from `fit_watched`.
 
 [Elastic net](elastic_net/src/lib.rt) counts down the steps left in
 coordinate descent. Termination does not guarantee convergence before the

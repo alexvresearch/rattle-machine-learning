@@ -20,18 +20,15 @@ pub struct Split {
 }
 
 impl Split {
-    #[total]
     pub fn train(&self) -> &[usize]
         ensures { result.now ≡ self.now.train }
     { &self.train }
 
-    #[total]
     pub fn test(&self) -> &[usize]
         ensures { result.now ≡ self.now.test }
     { &self.test }
 }
 
-#[total]
 pub fn train_test_split(rows: usize, test_rows: usize, seed: u64) -> Result<Split, Error>
     ensures once { (it : _) → result ≡ Ok it → Perm (it.test ++ it.train) (counts.counting 0 rows) }
     ensures size { (it : _) → result ≡ Ok it → length it.test ≡ test_rows }
@@ -63,7 +60,6 @@ pub struct FoldPlan {
     ghost within: { specs.Within rows count },
 }
 
-#[total]
 fn row_order(rows: usize, k: usize, seed: Option<u64>) -> Result<Vec<usize>, Error>
     ensures once { (it : _) → result ≡ Ok it → Perm it (counts.counting 0 rows) }
     ensures some { (it : _) → result ≡ Ok it → (2 ≤ k) × (k ≤ rows) }
@@ -78,7 +74,6 @@ fn row_order(rows: usize, k: usize, seed: Option<u64>) -> Result<Vec<usize>, Err
 }
 
 /// Put the rows in the order of their keys. Rows with equal keys keep theirs.
-#[total]
 fn arranged(order: &[usize], keys: &[usize]) -> Vec<usize>
     requires paired { length keys.now ≡ length order.now }
     ensures same { Perm result order.now }
@@ -101,7 +96,6 @@ fn arranged(order: &[usize], keys: &[usize]) -> Vec<usize>
 }
 
 /// The value of each row in turn.
-#[total]
 pub fn picked<T: Copy>(values: &[T], rows: &[usize]) -> Vec<T>
     requires inside { specs.Below (length values.now) rows.now }
     ensures long { length result ≡ length rows.now }
@@ -117,7 +111,6 @@ pub fn picked<T: Copy>(values: &[T], rows: &[usize]) -> Vec<T>
 }
 
 /// Runs of rows with the same group, as a length and a start.
-#[total]
 fn runs(groups: &[usize], order: &[usize]) -> Vec<(usize, usize)>
     requires inside { specs.Below (length groups.now) order.now }
     ensures inside { specs.Runs (length order.now) result }
@@ -141,7 +134,6 @@ fn runs(groups: &[usize], order: &[usize]) -> Vec<(usize, usize)>
 }
 
 /// Assign the rows at places `start` up to `stop` to a fold.
-#[total]
 fn deal(assignment: &mut Vec<usize>, order: &[usize], start: usize, stop: usize, id: usize)
     requires inside { (start ≤ stop) × (stop ≤ length order.now) × specs.Below (length assignment.old) order.now }
     ensures long { length assignment.new ≡ length assignment.old }
@@ -161,7 +153,6 @@ fn deal(assignment: &mut Vec<usize>, order: &[usize], start: usize, stop: usize,
 }
 
 impl FoldPlan {
-    #[total]
     pub fn k_fold(rows: usize, k: usize) -> Result<Self, Error>
         ensures rows { (it : _) → result ≡ Ok it → specs.size it.rows ≡ rows }
         ensures plan { (it : _) → result ≡ Ok it → (it.rows ≡ Ordered (counts.counting 0 rows)) × (it.count ≡ k) }
@@ -171,7 +162,6 @@ impl FoldPlan {
         Ok(FoldPlan { rows: FoldRows::Ordered(order), count: k })
     }
 
-    #[total]
     pub fn shuffled(rows: usize, k: usize, seed: u64) -> Result<Self, Error>
         ensures rows { (it : _) → result ≡ Ok it → specs.size it.rows ≡ rows }
         ensures plan {
@@ -186,7 +176,6 @@ impl FoldPlan {
 
     /// Consecutive rows of each class cycle through all folds. Carrying the
     /// offset across classes also balances total fold lengths.
-    #[total]
     pub fn stratified(y: &[usize], k: usize, seed: u64) -> Result<Self, Error>
         ensures rows { (it : _) → result ≡ Ok it → specs.size it.rows ≡ length y.now }
         ensures count { (it : _) → result ≡ Ok it → it.count ≡ k }
@@ -208,7 +197,6 @@ impl FoldPlan {
 
     /// Assign whole groups, largest first, to the least populated fold.
     /// Ties favor smaller group IDs, then smaller fold numbers.
-    #[total]
     pub fn grouped(groups: &[usize], k: usize) -> Result<Self, Error>
         ensures rows { (it : _) → result ≡ Ok it → specs.size it.rows ≡ length groups.now }
         ensures count { (it : _) → result ≡ Ok it → it.count ≡ k }
@@ -246,12 +234,10 @@ impl FoldPlan {
         Ok(FoldPlan { rows: FoldRows::Grouped(assignment), count: k })
     }
 
-    #[total]
     pub fn len(&self) -> usize
         ensures { result ≡ self.now.count }
     { self.count }
 
-    #[total]
     pub fn rows(&self) -> usize
         ensures { result ≡ specs.size self.now.rows }
     {
@@ -262,7 +248,6 @@ impl FoldPlan {
     }
 
     /// Return the validation fold for every row in the original input order.
-    #[total]
     pub fn assignments(&self) -> Vec<usize>
         ensures long { length result ≡ specs.size self.now.rows }
         ensures assigned { specs.Assigned self.now.rows self.now.count result }
@@ -282,7 +267,6 @@ impl FoldPlan {
     }
 
     /// The rows of one fold, and all others. Each row is on exactly one side.
-    #[total]
     pub fn fold(&self, i: usize) -> Result<Split, Error>
         ensures once {
             (it : _) → result ≡ Ok it
