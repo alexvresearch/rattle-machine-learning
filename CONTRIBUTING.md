@@ -45,8 +45,8 @@ requirements, the library is proved to stay inside its slices, not to overflow
 an integer and not to panic. `Matrix::row(i)` requires `i < rows()`. Functions
 that fit or predict with your own estimator can panic if it does.
 
-`holdout`, `counting`, `numeric`, `tables` and `scaling` use `#![total]`, so they
-are also proved to finish. The [holdout crate](holdout/src/lib.rt) covers fold positions.
+`holdout`, `counting`, `numeric`, `tables`, `scaling`, `column_stats` and `newton_steps`
+use `#![total]` to check termination. The [holdout crate](holdout/src/lib.rt) covers fold positions.
 
 | Function | What its contract covers |
 | --- | --- |
@@ -91,6 +91,14 @@ zeros. For [polynomial features](scaling/src/products.rt), the
 terms, candidate columns and factors. The number of terms can grow as
 the number of remaining degrees falls.
 
+The [column scans](column_stats/proofs/Invariants.antt) and [Newton vector
+operations](newton_steps/proofs/Invariants.antt) count the elements left.
+Conjugate gradients, line search and Newton descent count remaining steps.
+The termination proof for `descend` assumes that all six `Objective` methods
+terminate. Termination of the concrete softmax and margin implementations
+remains open. Exhausting the step budget can leave the gradient outside the
+requested tolerance.
+
 Every public function of the other crates has a contract too. Some get theirs
 from the trait that they implement.
 
@@ -133,8 +141,8 @@ These have runtime tests only:
 - That every fitted tree, forest or pipeline meets the
   [conditions for loading again](API.md#persistence). The contracts prove
   that a model which meets them does load as the same model.
-- That a fit, a transform or a load finishes. Only the `#![total]` crates are
-  proved to.
+- That every fit, transform or load finishes. The termination proofs above
+  cover only the named crates.
 
 Example, test and benchmark programs compile with `--unproved`. See
 the [split tests](tests/split.rt), [time and group tests](tests/time.rt),
