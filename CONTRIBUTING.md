@@ -46,7 +46,8 @@ an integer and not to panic. `Matrix::row(i)` requires `i < rows()`. Functions
 that fit or predict with your own estimator can panic if it does.
 
 `holdout`, `counting`, `numeric`, `tables`, `scaling`, `column_stats`, `newton_steps`,
-`wire`, `digests`, `manifests`, `scores`, `column_choice` and `joint_models`
+`wire`, `digests`, `manifests`, `scores`, `column_choice`, `joint_models`,
+`calibration`, `discriminants` and `neighbor_models`
 use `#![total]` to check termination. The [holdout crate](holdout/src/lib.rt) covers fold positions.
 
 | Function | What its contract covers |
@@ -112,6 +113,11 @@ The [scores crate](scores/proofs/Invariants.antt) proves termination for
 classification, regression and ranking metrics, including ties.
 [Column selection](column_choice/proofs/Invariants.antt) terminates when
 it ranks columns and when it copies the selected values into a new table.
+
+The [neighbor index](neighbor_models/proofs/Invariants.antt) can split one
+pending range into two. A range of `n` rows accounts for `2n − 1` units
+of remaining work. Splitting it reduces the total by one even as the stack
+grows. Finishing a leaf removes its whole contribution.
 
 Every public function of the other crates has a contract too. Some get theirs
 from the trait that they implement.

@@ -12,7 +12,7 @@ from std.Logic use ◌⊎◌
 from Rattle.neighbor_models.types use Neighbor
 from RattleIeee.Arithmetic use div
 from RattleIeee.Float use Float, binary64
-from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌-◌, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
 from native.List use drop, get_elem?, get_or, length
 from Rattle.core.specs.Numbers.F64 use from_bits, to_bits
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
@@ -34,6 +34,7 @@ impl-NearestNeighbors-rows_near = record {
       → specs.Nearest now.self.now.k now.self.now.train.height
           (specs.away (specs.row_of now.x.now.width now.x.now.values i) now.self.now.train.width now.self.now.train.values) hits;
   };
+  loop-i-measure = λ now. now.x.height - now.i;
 }
 
 abbrev pub impl-NearestNeighbors-nearest : goal.impl-NearestNeighbors-nearest-given {0}
@@ -48,6 +49,7 @@ impl-NearestNeighbors-nearest = record {
     amount : Amount now.self.now.k (length now.heap)
       (specs.near_count (specs.away now.row.now now.self.now.train.width now.self.now.train.values) now.index);
   };
+  loop-index-measure = λ now. now.self.train.height - now.index;
 }
 
 abbrev pub nearest_first : goal.nearest_first-given {0}
@@ -56,12 +58,14 @@ nearest_first = record {
     inside : now.i ≤ length now.keys;
     made : map specs.hit_of now.keys ≡ now.hits ++ map specs.hit_of (drop now.i now.keys);
   };
+  loop-i-measure = λ now. length now.keys - now.i;
 }
 
 abbrev pub euclidean : goal.euclidean-given {0}
 euclidean = record {
   loop-i = λ now. specs.stretched (now.sum, now.scale) (drop now.i now.a.now) (drop now.i now.b.now)
     ≡ specs.stretched (numeric_specs.zero, numeric_specs.zero) now.a.now now.b.now;
+  loop-i-measure = λ now. length now.a - now.i;
 }
 
 abbrev pub impl-KNeighborsClassifierModel-votes : goal.impl-KNeighborsClassifierModel-votes-given {0}
@@ -69,6 +73,7 @@ impl-KNeighborsClassifierModel-votes = record {
   loop-i = λ now. (length now.votes ≡ length now.self.now.classes) × (now.i ≤ length now.hits.now)
     × ((c : ℕ) → c < length now.self.now.classes → numeric_specs.number (numeric_specs.item now.votes c)
         ≡ specs.voted now.self.now.weights now.self.now.targets now.hits.now c now.i);
+  loop-i-measure = λ now. length now.hits - now.i;
 }
 
 abbrev pub impl-KNeighborsClassifierModel-shares : goal.impl-KNeighborsClassifierModel-shares-given {0}
@@ -84,18 +89,22 @@ impl-KNeighborsClassifierModel-shares = record {
               → numeric_specs.number (numeric_specs.item (specs.row_of (length now.self.now.classes) now.data i) c)
                 ≡ div binary64 (specs.votes now.self.now.weights now.self.now.targets hits c)
                     (specs.summed (specs.votes now.self.now.weights now.self.now.targets hits) (length now.self.now.classes))));
+  loop-row-measure = λ now. now.x.height - now.row;
   loop-c = λ now. (now.c ≤ length now.votes)
     × (now.total ≡ specs.summed (λ c. numeric_specs.number (numeric_specs.item now.votes c)) now.c);
+  loop-c-measure = λ now. length now.votes - now.c;
   loop-c-2 = λ now. (now.c ≤ length now.votes)
     × (made : List Float) × (now.data ≡ now.data-initial ++ made) × (length made ≡ now.c)
     × ((c : ℕ) → c < now.c → numeric_specs.number (numeric_specs.item made c)
         ≡ div binary64 (numeric_specs.number (numeric_specs.item now.votes c)) now.total);
+  loop-c-2-measure = λ now. length now.votes - now.c;
 }
 
 abbrev pub impl-KNeighborsRegressorModel-blend : goal.impl-KNeighborsRegressorModel-blend-given {0}
 impl-KNeighborsRegressorModel-blend = record {
   loop-i = λ now. (now.i ≤ length now.hits.now)
     × ((now.mean, now.total) ≡ specs.blended now.self.now.weights now.self.now.targets now.hits.now now.i);
+  loop-i-measure = λ now. length now.hits - now.i;
 }
 
 abbrev pub impl-KNeighborsClassifierModel-labels :
@@ -113,6 +122,7 @@ impl-KNeighborsClassifierModel-labels = record {
           (length now.self.now.classes) best
       × (get_elem? now.self.now.classes best ≡ Some (get_or now.out i 0));
   };
+  loop-i-measure = λ now. now.x.height - now.i;
 }
 
 abbrev pub impl-KNeighborsRegressorModel-means :
@@ -128,6 +138,7 @@ impl-KNeighborsRegressorModel-means = record {
       × (numeric_specs.number (numeric_specs.item now.out i)
           ≡ numeric_specs.number (specs.blended now.self.now.weights now.self.now.targets hits (length hits)).0);
   };
+  loop-i-measure = λ now. now.x.height - now.i;
 }
 
 abbrev pub saved-impl-Snapshot-for-KNeighborsClassifierModel-to_bytes :
@@ -138,11 +149,13 @@ saved-impl-Snapshot-for-KNeighborsClassifierModel-to_bytes = record {
     done : now.bytes ++ specs.named now.self.now.classes (drop now.i now.self.now.targets)
       ≡ specs.saved 67 now.self.now.search now.self.now.weights ++ specs.named now.self.now.classes now.self.now.targets;
   };
+  loop-i-measure = λ now. length now.self.targets - now.i;
 }
 
 abbrev pub impl-Regressor-for-KNeighborsRegressor-fit : goal.impl-Regressor-for-KNeighborsRegressor-fit-given {0}
 impl-Regressor-for-KNeighborsRegressor-fit = record {
   loop-i = λ now. faults.finite_fault (drop now.i now.y.now) ≡ faults.finite_fault now.y.now;
+  loop-i-measure = λ now. length now.y - now.i;
 }
 
 -- ---- The index
@@ -152,6 +165,7 @@ index-reach = record {
   loop-j = λ now.
     numeric_specs.squares now.total (drop now.j now.row.now) (boxes.corners (drop now.j now.row.now) (drop now.j now.low.now) (drop now.j now.high.now))
       ≡ numeric_specs.squared now.row.now (boxes.corners now.row.now now.low.now now.high.now);
+  loop-j-measure = λ now. length now.row - now.j;
 }
 
 abbrev pub index-settled : goal.index-settled-given {0}
@@ -160,6 +174,7 @@ index-settled = record {
     (boxes.widened now.total (drop now.j now.row.now) (drop now.j now.low.now) (drop now.j now.high.now)
       ≡ boxes.widened numeric_specs.zero now.row.now now.low.now now.high.now)
     × ((i : ℕ) → i < now.j → boxes.Finite (numeric_specs.item now.row.now i));
+  loop-j-measure = λ now. length now.row - now.j;
 }
 
 abbrev pub index-range : goal.index-range-given {0}
@@ -167,6 +182,7 @@ index-range = record {
   loop-p = λ now. (now.args.start < now.p) × (now.p ≤ now.end)
     × ((p row : ℕ) → now.args.start ≤ p → p < now.p → get_elem? now.order.now p ≡ Some row
         → boxes.InSides now.low now.high (numeric_specs.item (numeric_specs.row_of now.x.now.width now.x.now.values row) now.column));
+  loop-p-measure = λ now. now.end - now.p;
 }
 
 abbrev pub index-bounds : goal.index-bounds-given {0}
@@ -174,22 +190,31 @@ index-bounds = record {
   loop-j = λ now. (now.j ≤ now.x.now.width) × (length now.low ≡ now.j) × (length now.high ≡ now.j)
     × ((p row : ℕ) → now.start ≤ p → p < now.end → get_elem? now.order.now p ≡ Some row
         → boxes.Boxed now.j now.low now.high (numeric_specs.row_of now.x.now.width now.x.now.values row));
+  loop-j-measure = λ now. now.x.width - now.j;
 }
 
 abbrev pub index-widest : goal.index-widest-given {0}
 index-widest = record {
   loop-j = λ now. now.best < length now.low.now;
+  loop-j-measure = λ now. length now.low - now.j;
 }
 
 abbrev pub index-middle : goal.index-middle-given {0}
 index-middle = record {
   loop-p = λ now. (now.p ≡ now.args.start) ⊎ (0 < length now.some);
+  loop-p-measure = λ now. now.end - now.p;
 }
 
 abbrev pub index-split : goal.index-split-given {0}
 index-split = record {
   loop-p = λ now. (now.start ≤ now.cut) × (now.cut ≤ now.p) × (now.p ≤ now.end) × Perm now.order.old now.args.order.old;
+  loop-p-measure = λ now. now.end - now.p;
 }
+
+-- A range of n rows can yield at most 2n - 1 nodes, including its root.
+abbrev pub remaining : List (ℕ × ℕ) → ℕ
+remaining [] = 0
+remaining (part ∷ rest) = (2 * (part.1 - part.0) - 1) + remaining rest
 
 abbrev pub index-plant : goal.index-plant-given {0}
 index-plant = record {
@@ -198,14 +223,18 @@ index-plant = record {
     × boxes.Whole now.x.now.height now.nodes
     × ((i : ℕ) (part : ℕ × ℕ) → get_elem? now.open i ≡ Some part → (part.0 < part.1) × (part.1 ≤ now.x.now.height))
     × ((now.nodes ≡ []) → now.open ≡ (0, now.x.now.height) ∷ []);
+  loop-open-measure = λ now. remaining now.open;
 }
 
 abbrev pub index-link : goal.index-link-given {0}
 index-link = record {
   loop-i = λ now. (now.i ≤ length now.nodes.old)
     × ((rows : ℕ) → boxes.Ranged rows now.args.nodes.old → boxes.Ranged rows now.nodes.old)
-    × ((rows : ℕ) → boxes.Whole rows now.args.nodes.old → boxes.Whole rows now.nodes.old);
-  loop-next = λ now. Unit;
+    × ((rows : ℕ) → boxes.Whole rows now.args.nodes.old → boxes.Whole rows now.nodes.old)
+    × ((j : ℕ) (node : Node) → now.i ≤ j → get_elem? now.nodes.old j ≡ Some node → j < node.next);
+  loop-i-measure = λ now. now.i;
+  loop-next = λ now. now.i < now.next;
+  loop-next-measure = λ now. length now.nodes - now.next;
 }
 
 abbrev pub index-impl-Index-build : goal.index-impl-Index-build-given {0}
@@ -215,6 +244,13 @@ index-impl-Index-build = record {
     × ((i : ℕ) (node : Node) → i < now.i → get_elem? now.nodes i ≡ Some node
         → boxes.Holds now.x.now now.order node.start node.end
             (numeric_specs.row_of now.x.now.width now.low i) (numeric_specs.row_of now.x.now.width now.high i));
+  loop-i-measure = λ now. length now.nodes - now.i;
+}
+
+abbrev pub index-impl-Index-home : goal.index-impl-Index-home-given {0}
+index-impl-Index-home = record {
+  loop-i = λ now. Unit;
+  loop-i-measure = λ now. length now.self.nodes - now.i;
 }
 
 abbrev pub index-impl-Index-scan : goal.index-impl-Index-scan-given {0}
@@ -224,6 +260,7 @@ index-impl-Index-scan = record {
         → boxes.Found now.k seen (specs.away now.row.now now.x.now.width now.x.now.values) now.args.heap.old
         → boxes.Found now.k (boxes.also seen (boxes.part now.self.now.order now.args.start now.p))
             (specs.away now.row.now now.x.now.width now.x.now.values) now.heap.old);
+  loop-p-measure = λ now. now.end - now.p;
 }
 
 abbrev pub index-impl-Index-nearest : goal.index-impl-Index-nearest-given {0}
@@ -232,4 +269,5 @@ index-impl-Index-nearest = record {
     × boxes.Found now.search.now.k
         (boxes.also (boxes.also (λ row. false) (boxes.part now.self.now.order now.from now.to)) (boxes.part now.self.now.order 0 now.done))
         (specs.away now.row.now now.search.now.train.width now.search.now.train.values) now.heap;
+  loop-i-measure = λ now. length now.self.nodes - now.i;
 }

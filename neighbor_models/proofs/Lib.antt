@@ -28,7 +28,7 @@ use Rattle.tables.specs as faults
 from Rattle.tables.specs.Faults use first-broken, first-clean
 from Rattle.tables.types use Error, Matrix
 from Rattle.tables.types.Error use Shape
-from Rattle.neighbor_models.crate.invariants {𝓁} use Amount
+from Rattle.neighbor_models.crate.invariants {𝓁} use Amount, remaining
 from std.Logic use ◌≢◌
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
 use Rattle.numeric.specs as numeric_specs
@@ -1184,6 +1184,42 @@ index-plant-split-cut-requires-clause-inside known =
     let same = ap length known.deref_mut.ensures.before in
     let inside = part.1 in omega only (inside, long, same)
 
+remaining-last : (parts : List (ℕ × ℕ)) (i : ℕ) (part : ℕ × ℕ)
+    → length parts ≡ i + 1 → get_elem? parts i ≡ Some part
+    → remaining parts ≡ remaining (take i parts) + (2 * (part.1 - part.0) - 1)
+remaining-last [] i part long at = absurd (omega only long)
+remaining-last (first ∷ []) zero part long at = let same : first ≡ part = grind only at in grind only same
+remaining-last (first ∷ second ∷ rest) zero part long at = absurd (omega only long)
+remaining-last (first ∷ rest) (suc i) part long at =
+    let tail = remaining-last rest i part (omega only long) at in omega only tail
+
+remaining-push : (parts : List (ℕ × ℕ)) (part : ℕ × ℕ)
+    → remaining (parts ++ [ part ]) ≡ remaining parts + (2 * (part.1 - part.0) - 1)
+remaining-push [] part = omega
+remaining-push (first ∷ rest) part = let tail = remaining-push rest part in omega only tail
+
+pub index-plant-loop-open-smaller : goal.index-plant-loop-open-smaller-goal
+index-plant-loop-open-smaller known =
+    let old = known.loop-open.open in
+    let rest = known.borrow-pop.new in
+    let part = known.in-Some.field-0 in
+    let last = sym known.pop.ensures.last ∙ known.in-Some.is in
+    let some = at_bound old (length old - 1) last in
+    let before = remaining-last old (length old - 1) part (omega only some) last in
+    let kept = ap remaining known.pop.ensures.rest in
+    let nonempty = (known.loop-open.invariant.3 (length old - 1) part last).0 in
+    elim known.if-not-leaf.branch [
+      | inl way ↦
+          let cut = way.split-cut.result in
+          let low = way.split-cut.ensures.cut.0 in
+          let high = way.split-cut.ensures.cut.1 in
+          let right = ap remaining way.push-then-not-leaf.ensures.value ∙ remaining-push rest (cut, part.1) in
+          let left = ap remaining (way.open-is ∙ way.push-then-not-leaf-2.ensures.value)
+            ∙ remaining-push way.borrow-push-then-not-leaf.new (part.0, cut) in
+          omega only (before, kept, low, high, right, left)
+      | inr way ↦ let after = ap remaining way.open-is in omega only (before, kept, nonempty, after)
+      ]
+
 pub index-plant-loop-open-preserved : goal.index-plant-loop-open-preserved-goal
 index-plant-loop-open-preserved known =
     let rows = known.args.x.now.height in
@@ -1263,7 +1299,16 @@ index-link-loop-i-preserved known =
         let fine = before.1 rows ranged k prior found in omega only (fine, one, two))
     , (λ rows whole it at.
         let (prior, found, one, two) = from 0 it at in
-        let fine = before.2 rows whole prior found in (one ∙ fine.0, two ∙ fine.1)) )
+        let fine = before.2 rows whole prior found in (one ∙ fine.0, two ∙ fine.1))
+    , (λ k it lower at. elim (at_set old i k node (ap (λ list. get_elem? list k) (sym new) ∙ at)) [
+        | inl here ↦
+            let same = here.0 in
+            let link = ap (λ (it : Node). it.next) here.1 in
+            let forward = known.loop-next.invariant in omega only (same, link, forward)
+        | inr other ↦
+            let different = other.0 in let step = known.i.is in let test = known.loop-i-test.is in
+            before.3 k it (omega only (different, lower, step, test)) other.1
+        ]) )
 
 pub index-impl-Index-build-bounds-sides-requires-clause-rows : goal.index-impl-Index-build-bounds-sides-requires-clause-rows-goal
 index-impl-Index-build-bounds-sides-requires-clause-rows known =
