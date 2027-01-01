@@ -21,23 +21,31 @@ ranked = record {
     long : length now.pairs ≡ now.i;
     done : (k : ℕ) (pair : Float × ℕ) → get_elem? now.pairs k ≡ Some pair → (pair.1 ≡ k) × (pair.0 ≡ numbers.item now.scores.now k);
   };
+  loop-i-measure = λ now. length now.scores - now.i;
   loop-i-2 = λ now. record {
     inside : now.i ≤ length now.pairs;
     done : now.out ≡ specs.seconds (take now.i now.pairs);
   };
+  loop-i-2-measure = λ now. length now.pairs - now.i;
 }
 
 abbrev pub sound : goal.sound-given {0}
-sound = record { loop-i = λ now. record {
+sound = record {
+  loop-i = λ now. record {
     below : (k it : ℕ) → k < now.i → get_elem? now.columns.now k ≡ Some it → it < now.width;
     rises : (k a b : ℕ) → suc k < now.i → get_elem? now.columns.now k ≡ Some a → get_elem? now.columns.now (suc k) ≡ Some b → a < b;
-  }; }
+  };
+  loop-i-measure = λ now. length now.columns - now.i;
+}
 
 abbrev pub impl-ColumnChoice-above : goal.impl-ColumnChoice-above-given {0}
-impl-ColumnChoice-above = record { loop-i = λ now. record {
+impl-ColumnChoice-above = record {
+  loop-i = λ now. record {
     inside : now.i ≤ length now.scores.now;
     done : now.kept ≡ specs.passing now.scores.now now.least now.i;
-  }; }
+  };
+  loop-i-measure = λ now. length now.scores - now.i;
+}
 
 abbrev pub impl-ColumnChoice-transform : goal.impl-ColumnChoice-transform-given {0}
 impl-ColumnChoice-transform = record {
@@ -45,21 +53,32 @@ impl-ColumnChoice-transform = record {
     inside : now.i ≤ now.x.now.height;
     done : now.values ≡ specs.narrowed now.x.now now.self.now.kept now.i;
   };
+  loop-i-measure = λ now. now.x.height - now.i;
   loop-k = λ now. record {
     inside : now.k ≤ length now.self.now.kept;
     done : now.values ≡ specs.narrowed now.x.now now.self.now.kept now.i ++ specs.picked now.x.now now.self.now.kept now.i now.k;
   };
+  loop-k-measure = λ now. length now.self.kept - now.k;
 }
 
 abbrev pub impl-ColumnChoice-names : goal.impl-ColumnChoice-names-given {0}
-impl-ColumnChoice-names = record { loop-k = λ now. record {
+impl-ColumnChoice-names = record {
+  loop-k = λ now. record {
     inside : now.k ≤ length now.self.now.kept;
     long : length now.out ≡ now.k;
     done : specs.Named (take now.k now.self.now.kept) now.all.now now.out;
-  }; }
+  };
+  loop-k-measure = λ now. length now.self.kept - now.k;
+}
 
 abbrev pub rate-level : goal.rate-level-given {0}
-rate-level = record { loop-i = λ now. record { inside : now.i ≤ length now.values.now; done : specs.level_to now.values.now now.i ≡ true; }; }
+rate-level = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.values.now;
+    done : specs.level_to now.values.now now.i ≡ true;
+  };
+  loop-i-measure = λ now. length now.values - now.i;
+}
 
 abbrev pub Fine : (ℕ → Float) → ℕ → Type 0
 Fine f n = (j : ℕ) → j < n → needs (is_finite (f j)) NonFinite ≡ None
@@ -68,48 +87,82 @@ abbrev pub Finer : (f g : ℕ → Float) → ℕ → Type 0
 Finer f g n = (j : ℕ) → j < n → needs (is_finite (f j) && is_finite (g j)) NonFinite ≡ None
 
 abbrev pub rate-variances : goal.rate-variances-given {0}
-rate-variances = record { loop-j = λ now. record {
+rate-variances = record {
+  loop-j = λ now. record {
     inside : now.j ≤ now.x.now.width;
     long : length now.out ≡ now.j;
     done : stats.floats now.out now.j ≡ specs.each (specs.variance_at now.x.now) now.j;
     fine : Fine (specs.variance_at now.x.now) now.j;
-  }; }
+  };
+  loop-j-measure = λ now. now.x.width - now.j;
+}
 
 abbrev pub rate-regression_scores : goal.rate-regression_scores-given {0}
-rate-regression_scores = record { loop-j = λ now. let y = stats.floats now.args.y.now (length now.args.y.now) in record {
+rate-regression_scores = record {
+  loop-j = λ now. let y = stats.floats now.args.y.now (length now.args.y.now) in record {
     inside : now.j ≤ now.x.now.width;
     long : length now.out ≡ now.j;
     done : stats.floats now.out now.j ≡ specs.each (specs.line_at now.x.now y) now.j;
     fine : Finer (λ j. specs.spread (stats.column now.x.now j now.x.now.height)) (specs.line_at now.x.now y) now.j;
-  }; }
+  };
+  loop-j-measure = λ now. now.x.width - now.j;
+}
 
 abbrev pub rate-totals : goal.rate-totals-given {0}
-rate-totals = record { loop-i = λ now. record {
+rate-totals = record {
+  loop-i = λ now. record {
     inside : now.i ≤ length now.values.now;
     long : length now.out ≡ now.classes;
     done : (c : ℕ) → c < now.classes → numbers.item now.out c ≡ specs.class_total now.values.now now.ids.now c now.i;
-  }; }
+  };
+  loop-i-measure = λ now. length now.values - now.i;
+}
 
 abbrev pub rate-centers : goal.rate-centers-given {0}
-rate-centers = record { loop-c = λ now. record {
+rate-centers = record {
+  loop-c = λ now. record {
     inside : now.c ≤ length now.sizes.now;
     long : length now.out ≡ now.c;
     done : now.out ≡ specs.centers now.values.now now.ids.now now.sizes.now now.c;
-  }; }
+  };
+  loop-c-measure = λ now. length now.sizes - now.c;
+}
 
 abbrev pub rate-within : goal.rate-within-given {0}
-rate-within = record { loop-i = λ now. record { inside : now.i ≤ length now.values.now; done : now.total ≡ specs.within now.values.now now.ids.now now.centers.now now.i; }; }
+rate-within = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.values.now;
+    done : now.total ≡ specs.within now.values.now now.ids.now now.centers.now now.i;
+  };
+  loop-i-measure = λ now. length now.values - now.i;
+}
 
 abbrev pub rate-between : goal.rate-between-given {0}
-rate-between = record { loop-c = λ now. record { inside : now.c ≤ length now.sizes.now; done : now.total ≡ specs.between now.sizes.now now.centers.now now.middle now.c; }; }
+rate-between = record {
+  loop-c = λ now. record {
+    inside : now.c ≤ length now.sizes.now;
+    done : now.total ≡ specs.between now.sizes.now now.centers.now now.middle now.c;
+  };
+  loop-c-measure = λ now. length now.sizes - now.c;
+}
 
 abbrev pub rate-class_sizes : goal.rate-class_sizes-given {0}
-rate-class_sizes = record { loop-c = λ now. record { inside : now.c ≤ now.classes; long : length now.out ≡ now.c; done : now.out ≡ specs.class_sizes now.ids.now now.c; }; }
+rate-class_sizes = record {
+  loop-c = λ now. record {
+    inside : now.c ≤ now.classes;
+    long : length now.out ≡ now.c;
+    done : now.out ≡ specs.class_sizes now.ids.now now.c;
+  };
+  loop-c-measure = λ now. now.classes - now.c;
+}
 
 abbrev pub rate-class_scores : goal.rate-class_scores-given {0}
-rate-class_scores = record { loop-j = λ now. record {
+rate-class_scores = record {
+  loop-j = λ now. record {
     inside : now.j ≤ now.x.now.width;
     long : length now.out ≡ now.j;
     done : stats.floats now.out now.j ≡ specs.each (specs.class_at now.x.now now.ids (length now.classes)) now.j;
     fine : Finer (λ j. specs.spread (stats.column now.x.now j now.x.now.height)) (specs.class_at now.x.now now.ids (length now.classes)) now.j;
-  }; }
+  };
+  loop-j-measure = λ now. now.x.width - now.j;
+}
