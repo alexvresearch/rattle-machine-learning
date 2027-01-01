@@ -123,10 +123,13 @@ grows. Finishing a leaf removes its whole contribution.
 The [mixed table module](mixed_tables/src/table.rt) proves termination for
 column construction, name checks, row and column selection, and numeric
 conversion. Other mixed-table modules have separate contracts.
-[Early stopping](early_stopping/src/lib.rt) proves that construction
-terminates. Fitting is panic-free and still needs termination guarantees
-from fold creation and splitting, label selection and the watched
-training loop.
+
+The [fold routines](model_selection/src/folds.rt) prove termination
+for splitting rows, selecting labels and constructing or reading a
+`FoldPlan`, including shuffled, stratified and grouped plans. This
+also covers preparing the split for [early stopping](early_stopping/src/lib.rt).
+Its constructor terminates. Fitting remains panic-free and still needs
+a termination guarantee from `fit_watched`.
 
 [Elastic net](elastic_net/src/lib.rt) counts down the steps left in
 coordinate descent. Termination does not guarantee convergence before the
