@@ -47,7 +47,8 @@ that fit or predict with your own estimator can panic if it does.
 
 `holdout`, `counting`, `numeric`, `tables`, `scaling`, `column_stats`, `newton_steps`,
 `wire`, `digests`, `manifests`, `scores`, `column_choice`, `joint_models`,
-`calibration`, `discriminants`, `neighbor_models`, `reductions` and `projections`
+`calibration`, `discriminants`, `neighbor_models`, `reductions`, `projections`, `draws`
+and `linear_models`
 use `#![total]` to check termination. The [holdout crate](holdout/src/lib.rt) covers fold positions.
 
 | Function | What its contract covers |
@@ -118,6 +119,13 @@ The [neighbor index](neighbor_models/proofs/Invariants.antt) can split one
 pending range into two. A range of `n` rows accounts for `2n − 1` units
 of remaining work. Splitting it reduces the total by one even as the stack
 grows. Finishing a leaf removes its whole contribution.
+
+[Draws](draws/src/lib.rt) proves termination for initialization and the next
+number. An index draw can reject a sample and retry, so it is excluded.
+The [linear models](linear_models/src/lib.rt) prove termination for prediction,
+snapshots, naive Bayes, sparse fitting and online updates. Dense ridge and
+logistic fitting, including one-vs-rest, still depend on the pinned
+triangular solver.
 
 The [PCA crate](reductions/src/lib.rt) proves termination for transforms,
 inverse transforms and snapshots. Fitting still calls matrix and eigenvalue

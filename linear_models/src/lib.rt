@@ -2,6 +2,7 @@
 
 #![targets("x86_64-linux")]
 #![never_panics]
+#![total]
 
 mod bayes;
 mod counts;
@@ -71,6 +72,8 @@ fn failed(error: matrices::Error) -> Error
 }
 
 /// Start with sqrt(alpha) times the identity, excluding the intercept.
+#[partial]
+#[never_panics]
 fn triangle(size: usize, alpha: f64) -> Result<Triangle, Error>
     ensures sized { (it : _) → result ≡ Ok it → it.size ≡ size }
     ensures start { (it : _) → result ≡ Ok it → specs.Agrees size (specs.start 1 alpha) it.cells }
@@ -83,6 +86,8 @@ fn triangle(size: usize, alpha: f64) -> Result<Triangle, Error>
 }
 
 /// Take in one weighted row. `row` is room to work in.
+#[partial]
+#[never_panics]
 fn absorb(upper: &mut Triangle, row: &mut [Float], features: &[f64], weight: Float, response: Float)
     requires wide { length row.old ≡ length features.now + 2 }
     requires tall { upper.old.size ≡ length features.now + 1 }
@@ -102,6 +107,8 @@ fn absorb(upper: &mut Triangle, row: &mut [Float], features: &[f64], weight: Flo
     upper.absorb(row);
 }
 
+#[partial]
+#[never_panics]
 fn solve(upper: &Triangle, rows: usize) -> Result<Vec<f64>, Error>
     ensures solved { (it : _) → result ≡ Ok it → specs.Solves upper.now.size (specs.cells upper.now.size upper.now.cells) it }
     ensures told {
@@ -218,6 +225,8 @@ impl Regressor for Ridge {
     };
     ghost refuses = { specs.ridge_refuses };
 
+    #[partial]
+    #[never_panics]
     fn fit(&self, x: &Matrix, y: &[f64]) -> Result<RidgeModel, Error> {
         x.check_fit(y.len())?;
         if !all_finite(y) {
@@ -580,6 +589,8 @@ fn search(x: &Matrix, y: &[usize], task: BinaryTask, params: &[f64], alpha: f64,
 
 /// One Newton step is a penalized weighted least-squares fit. `None` means
 /// that every component of the gradient is already within tolerance.
+#[partial]
+#[never_panics]
 fn step(x: &Matrix, y: &[usize], task: BinaryTask, params: &[f64], alpha: f64, tolerance: f64) -> Result<Option<Triangle>, Error>
     requires rows { length y.now ≤ x.now.height }
     requires wide { length params.now ≡ x.now.width + 1 }
@@ -653,6 +664,8 @@ impl Classifier for LogisticRegression {
     ghost fits = { specs.logistic_fits };
     ghost refuses = { specs.logistic_refuses };
 
+    #[partial]
+    #[never_panics]
     fn fit(&self, x: &Matrix, y: &[usize]) -> Result<LogisticModel, Error> {
         x.check_fit(y.len())?;
         if !settings_fine(self.alpha, self.max_iter, self.tolerance, self.weights) {

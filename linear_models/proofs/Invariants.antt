@@ -24,6 +24,7 @@ from std.Path use ◌≡◌
 abbrev pub all_finite : goal.all_finite-given {0}
 all_finite = record {
   loop-i = λ now. faults.finite_fault (drop now.i now.values.now) ≡ faults.finite_fault now.values.now;
+  loop-i-measure = λ now. length now.values - now.i;
 }
 
 abbrev pub absorb : goal.absorb-given {0}
@@ -44,6 +45,7 @@ impl-RidgeModel-scores = record {
     done : (k : ℕ) → k < now.i → get_or now.out k numbers.zero
       ≡ specs.score now.self.now.intercept now.self.now.coefficients now.x.now.values now.x.now.width k;
   };
+  loop-i-measure = λ now. now.x.height - now.i;
 }
 
 abbrev pub impl-Regressor-for-Ridge-fit : goal.impl-Regressor-for-Ridge-fit-given {0}
@@ -68,6 +70,7 @@ impl-LogisticModel-predict_proba = record {
     later : (k : ℕ) → now.i ≤ k → k < now.x.now.height → numbers.item now.scores k
       ≡ specs.score now.self.now.linear.intercept now.self.now.linear.coefficients now.x.now.values now.x.now.width k;
   };
+  loop-i-measure = λ now. now.x.height - now.i;
 }
 
 abbrev pub impl-LogisticModel-labels : goal.impl-LogisticModel-labels-given {0}
@@ -78,6 +81,7 @@ impl-LogisticModel-labels = record {
     done : (k : ℕ) → k < now.i → get_or now.labels k 0
       ≡ specs.label now.self.now.classes (specs.score now.self.now.linear.intercept now.self.now.linear.coefficients now.x.now.values now.x.now.width k);
   };
+  loop-i-measure = λ now. length now.scores - now.i;
 }
 
 abbrev pub two_labels : goal.two_labels-given {0}
@@ -93,6 +97,8 @@ two_labels = record {
     inside : now.i ≤ length now.y.now;
     either : (k label : ℕ) → k < now.i → get_elem? now.y.now k ≡ Some label → (label ≡ now.lo) ⊎ (label ≡ now.hi);
   };
+  loop-i-measure = λ now. length now.y - now.i;
+  loop-i-2-measure = λ now. length now.y - now.i;
 }
 
 abbrev pub step : goal.step-given {0}
@@ -150,6 +156,8 @@ loss = record {
     inside : now.i ≤ length now.y.now;
     done : now.total ≡ specs.loss now.alpha now.task now.x.now.width now.x.now.values now.y.now now.params.now now.i;
   };
+  loop-j-measure = λ now. length now.params - now.j;
+  loop-i-measure = λ now. length now.y - now.i;
 }
 
 abbrev pub halfway : goal.halfway-given {0}
@@ -162,6 +170,7 @@ halfway = record {
           (mul binary64 (numbers.number specs.half) (numbers.number (numbers.item now.args.candidate.old k)));
     later : (k : ℕ) → now.j ≤ k → numbers.item now.candidate.old k ≡ numbers.item now.args.candidate.old k;
   };
+  loop-j-measure = λ now. length now.params - now.j;
 }
 
 abbrev pub search : goal.search-given {0}
@@ -172,6 +181,7 @@ search = record {
     loss : now.next ≡ specs.total_loss now.alpha now.alpha now.task now.x.now.width now.x.now.values now.y.now 0 now.candidate;
     halved : specs.Halvings (specs.total_loss now.alpha now.alpha now.task now.x.now.width now.x.now.values now.y.now 0) now.bound now.params.now now.args.first now.tries now.candidate;
   };
+  loop-tries-measure = λ now. 40 - now.tries;
 }
 
 abbrev pub multiclass-indicators : goal.multiclass-indicators-given {0}
@@ -180,6 +190,7 @@ multiclass-indicators = record {
     inside : now.i ≤ length now.y.now;
     done : now.out ≡ specs.indicators now.y.now now.label now.i;
   };
+  loop-i-measure = λ now. length now.y - now.i;
 }
 
 abbrev pub multiclass-impl-Classifier-for-OneVsRestLogistic-fit : goal.multiclass-impl-Classifier-for-OneVsRestLogistic-fit-given {0}
@@ -200,6 +211,7 @@ multiclass-impl-OneVsRestModel-scores = record {
     done : now.scores ≡ specs.margins now.self.now now.row.now now.c;
     clean : (j : ℕ) → j < now.c → is_finite (specs.margin now.self.now now.row.now j) ≡ true;
   };
+  loop-c-measure = λ now. length now.self.models - now.c;
 }
 
 abbrev pub multiclass-impl-ClassifierModel-for-OneVsRestModel-predict : goal.multiclass-impl-ClassifierModel-for-OneVsRestModel-predict-given {0}
@@ -210,6 +222,7 @@ multiclass-impl-ClassifierModel-for-OneVsRestModel-predict = record {
     done : (j : ℕ) → j < now.i → specs.Chosen now.self.now now.x.now j (get_or now.out j 0);
     clean : (j : ℕ) → j < now.i → specs.query_fault now.self.now now.x.now j ≡ None;
   };
+  loop-i-measure = λ now. now.x.height - now.i;
 }
 
 abbrev pub multiclass-impl-OneVsRestModel-from_parts : goal.multiclass-impl-OneVsRestModel-from_parts-given {0}
@@ -217,6 +230,7 @@ multiclass-impl-OneVsRestModel-from_parts = record {
   loop-i = λ now. record {
     checked : specs.Checked now.classes now.models now.i;
   };
+  loop-i-measure = λ now. length now.models - now.i;
 }
 
 abbrev pub multiclass-distribution : goal.multiclass-distribution-given {0}
@@ -233,6 +247,8 @@ multiclass-distribution = record {
     done : now.out ≡ specs.shares now.scores.now now.j;
     clean : (k : ℕ) → k < now.j → is_finite (specs.share now.scores.now k) ≡ true;
   };
+  loop-c-measure = λ now. length now.scores - now.c;
+  loop-j-measure = λ now. length now.weights - now.j;
 }
 
 abbrev pub multiclass-impl-OneVsRestModel-2-predict_proba : goal.multiclass-impl-OneVsRestModel-2-predict_proba-given {0}
@@ -242,16 +258,19 @@ multiclass-impl-OneVsRestModel-2-predict_proba = record {
     done : now.out ≡ specs.probabilities now.self.now now.x.now now.i;
     clean : (j : ℕ) → j < now.i → specs.batch_fault now.self.now now.x.now j ≡ None;
   };
+  loop-i-measure = λ now. now.x.height - now.i;
 }
 
 abbrev pub bayes-check_counts : goal.bayes-check_counts-given {0}
 bayes-check_counts = record {
   loop-i = λ now. (j : ℕ) (v : Float) → j < now.i → get_elem? now.values.now j ≡ Some v → lt v numbers.zero ≡ false;
+  loop-i-measure = λ now. length now.values - now.i;
 }
 
 abbrev pub bayes-feature : goal.bayes-feature-given {0}
 bayes-feature = record {
   loop-i = λ now. (now.i ≤ now.x.now.height) × (now.sum ≡ specs.feature now.x.now now.y.now now.label now.j now.alpha now.i);
+  loop-i-measure = λ now. now.x.height - now.i;
 }
 
 abbrev pub bayes-histogram : goal.bayes-histogram-given {0}
@@ -259,28 +278,33 @@ bayes-histogram = record {
   loop-j = λ now. (now.j ≤ now.x.now.width) × (length now.bins ≡ now.j)
     × (now.bins ≡ specs.bins now.x.now now.y.now now.label now.alpha now.j)
     × (now.mass ≡ specs.mass now.x.now now.y.now now.label now.alpha now.j);
+  loop-j-measure = λ now. now.x.width - now.j;
 }
 
 abbrev pub bayes-weights : goal.bayes-weights-given {0}
 bayes-weights = record {
   loop-j = λ now. (now.j ≤ length now.bins.now) × (length now.out ≡ now.j) × specs.LogWeights now.bins.now now.mass now.out;
+  loop-j-measure = λ now. length now.bins - now.j;
 }
 
 abbrev pub bayes-impl-Classifier-for-MultinomialNB-fit : goal.bayes-impl-Classifier-for-MultinomialNB-fit-given {0}
 bayes-impl-Classifier-for-MultinomialNB-fit = record {
   loop-i = λ now. (now.i ≤ length now.classes) × (length now.models ≡ now.i)
     × specs.Components now.x.now now.y.now now.self.now.alpha now.classes now.models;
+  loop-i-measure = λ now. length now.classes - now.i;
 }
 
 abbrev pub counts-rising : goal.counts-rising-given {0}
 counts-rising = record {
   loop-i = λ now. (1 ≤ now.i) × ((j a b : ℕ) → suc j < now.i → get_elem? now.classes.now j ≡ Some a
     → get_elem? now.classes.now (suc j) ≡ Some b → a < b);
+  loop-i-measure = λ now. length now.classes - now.i;
 }
 
 abbrev pub counts-within : goal.counts-within-given {0}
 counts-within = record {
   loop-i = λ now. (now.i ≤ length now.support.now) × ((c : ℕ) → c < now.i → get_or now.support.now c 0 ≤ now.rows);
+  loop-i-measure = λ now. length now.support - now.i;
 }
 
 abbrev pub counts-add : goal.counts-add-given {0}
@@ -291,18 +315,21 @@ counts-add = record {
       ≡ grows.plus (numbers.number (get_or now.args.cells.old j numbers.zero)) (get_or now.row.now j numbers.zero);
     still : (j : ℕ) → now.j ≤ j → get_or now.cells.old j numbers.zero ≡ get_or now.args.cells.old j numbers.zero;
   };
+  loop-j-measure = λ now. length now.row - now.j;
 }
 
 abbrev pub counts-joined : goal.counts-joined-given {0}
 counts-joined = record {
   loop-i = λ now. (now.i ≤ length now.old.now) × (length now.out ≡ now.i)
     × ((c : ℕ) → c < now.i → get_or now.out c 0 ≡ get_or now.old.now c 0 + get_or now.more.now c 0);
+  loop-i-measure = λ now. length now.old - now.i;
 }
 
 abbrev pub counts-grown : goal.counts-grown-given {0}
 counts-grown = record {
   loop-i = λ now. (now.i ≤ length now.places.now) × (length now.out ≡ length now.cells.now)
     × grows.Grown now.cells.now now.x.now now.places.now now.count now.i now.out;
+  loop-i-measure = λ now. length now.places - now.i;
 }
 
 abbrev pub counts-totals : goal.counts-totals-given {0}
@@ -310,6 +337,7 @@ counts-totals = record {
   loop-j = λ now. (now.j ≤ length now.cells.now) × (length now.bins ≡ now.j)
     × ((x : Matrix) (y : List ℕ) (label : ℕ) (alpha : _) → grows.Counted x y label alpha now.cells.now
         → (now.bins ≡ specs.bins x y label alpha now.j) × (now.mass ≡ specs.mass x y label alpha now.j));
+  loop-j-measure = λ now. length now.cells - now.j;
 }
 
 abbrev pub counts-impl-MultinomialNBCounts-model : goal.counts-impl-MultinomialNBCounts-model-given {0}
@@ -320,6 +348,7 @@ counts-impl-MultinomialNBCounts-model = record {
     seen : (c : ℕ) → c < now.i → 0 < get_or now.self.now.support c 0;
     fitted : (x : Matrix) (y : List ℕ) → grows.Holds now.self.now x y → specs.Components x y now.self.now.alpha now.self.now.classes now.models;
   };
+  loop-i-measure = λ now. length now.self.classes - now.i;
 }
 
 abbrev pub online-shift : goal.online-shift-given {0}
@@ -331,6 +360,7 @@ online-shift = record {
       ≡ online.shift now.keep now.pull (numbers.number (get_or now.args.weights.old j numbers.zero)) (get_or now.row.now j numbers.zero);
     still : (j : ℕ) → now.j ≤ j → get_or now.weights.old j numbers.zero ≡ get_or now.args.weights.old j numbers.zero;
   };
+  loop-j-measure = λ now. length now.row - now.j;
 }
 
 abbrev pub online-impl-Walker-walked : goal.online-impl-Walker-walked-given {0}
@@ -338,6 +368,7 @@ online-impl-Walker-walked = record {
   loop-i = λ now. (now.i ≤ length now.targets.now) × (length now.line.weights ≡ length now.self.now.line.weights)
     × (online.state now.line ≡ online.walk now.logistic now.self.now.sgd.rate now.self.now.sgd.alpha now.self.now.sgd.fading
         now.x.now now.targets.now now.self.now.steps (online.state now.self.now.line) now.i);
+  loop-i-measure = λ now. length now.targets - now.i;
 }
 
 abbrev pub online-sides : goal.online-sides-given {0}
@@ -345,34 +376,40 @@ online-sides = record {
   loop-i = λ now. (now.i ≤ length now.y.now) × (length now.out ≡ now.i)
     × ((i label : ℕ) → i < now.i → get_elem? now.y.now i ≡ Some label →
         ((label ≡ get_or now.classes.now 0 0) ⊎ (label ≡ get_or now.classes.now 1 0)) × (get_elem? now.out i ≡ Some (online.side now.classes.now label)));
+  loop-i-measure = λ now. length now.y - now.i;
 }
 
 abbrev pub gaussian-variance : goal.gaussian-variance-given {0}
 gaussian-variance = record {
   loop-i = λ now. (now.i ≤ now.x.now.height) × (now.sum ≡ specs.squares_for now.x.now now.y.now now.label now.j now.mean now.i);
+  loop-i-measure = λ now. now.x.height - now.i;
 }
 
 abbrev pub gaussian-group : goal.gaussian-group-given {0}
 gaussian-group = record {
   loop-j = λ now. (now.j ≤ now.x.now.width) × (length now.moments ≡ now.j)
     × specs.Moments now.x.now now.y.now now.label now.n now.floor now.moments;
+  loop-j-measure = λ now. now.x.width - now.j;
 }
 
 abbrev pub gaussian-impl-Classifier-for-GaussianNB-fit : goal.gaussian-impl-Classifier-for-GaussianNB-fit-given {0}
 gaussian-impl-Classifier-for-GaussianNB-fit = record {
   loop-i = λ now. (now.i ≤ length now.classes) × (length now.groups ≡ now.i)
     × specs.Groups now.x.now now.y.now now.self.now.floor now.classes now.groups;
+  loop-i-measure = λ now. length now.classes - now.i;
 }
 
 abbrev pub gaussian-joint : goal.gaussian-joint-given {0}
 gaussian-joint = record {
   loop-j = λ now. (now.j ≤ length now.row.now) × (now.score ≡ specs.joint now.group.now now.row.now now.j);
+  loop-j-measure = λ now. length now.row - now.j;
 }
 
 abbrev pub gaussian-impl-GaussianNBModel-joint_log_scores : goal.gaussian-impl-GaussianNBModel-joint_log_scores-given {0}
 gaussian-impl-GaussianNBModel-joint_log_scores = record {
   loop-i = λ now. (now.i ≤ length now.self.now.groups) × (length now.scores ≡ now.i)
     × specs.GaussianScores now.self.now now.row.now now.scores;
+  loop-i-measure = λ now. length now.self.groups - now.i;
 }
 
 abbrev pub gaussian-impl-ClassifierModel-for-GaussianNBModel-predict :
@@ -383,6 +420,7 @@ gaussian-impl-ClassifierModel-for-GaussianNBModel-predict = record {
     long : length now.out ≡ now.i;
     done : (j : ℕ) → j < now.i → specs.GaussianChoice now.self.now now.x.now j (get_or now.out j 0);
   };
+  loop-i-measure = λ now. now.x.height - now.i;
 }
 
 -- ---- Sparse rows
@@ -390,6 +428,7 @@ gaussian-impl-ClassifierModel-for-GaussianNBModel-predict = record {
 abbrev pub iterative-score : goal.iterative-score-given {0}
 iterative-score = record {
   loop-c = λ now. descent.added now.total (drop now.c now.row.now) now.w.now ≡ descent.scored now.row.now now.w.now;
+  loop-c-measure = λ now. length now.row - now.c;
 }
 
 abbrev pub iterative-spread : goal.iterative-spread-given {0}
@@ -398,6 +437,7 @@ iterative-spread = record {
     long : length now.out.old ≡ length now.args.out.old;
     done : descent.pushed now.out.old (drop now.c now.row.now) now.t ≡ descent.spread now.args.out.old now.row.now now.t;
   };
+  loop-c-measure = λ now. length now.row - now.c;
 }
 
 abbrev pub iterative-spread_squares : goal.iterative-spread_squares-given {0}
@@ -406,41 +446,49 @@ iterative-spread_squares = record {
     long : length now.out.old ≡ length now.args.out.old;
     done : descent.pushed_squares now.out.old (drop now.c now.row.now) now.t ≡ descent.spread_squares now.args.out.old now.row.now now.t;
   };
+  loop-c-measure = λ now. length now.row - now.c;
 }
 
 abbrev pub iterative-filled : goal.iterative-filled-given {0}
 iterative-filled = record {
   loop-j = λ now. record { inside : now.j ≤ now.n; long : length now.out ≡ now.j; done : now.out ≡ descent.filled now.j now.value; };
+  loop-j-measure = λ now. now.n - now.j;
 }
 
 abbrev pub iterative-damped : goal.iterative-damped-given {0}
 iterative-damped = record {
   loop-j = λ now. record { inside : now.j ≤ length now.w.now; long : length now.out ≡ now.j; done : now.out ≡ descent.damped now.alpha now.w.now now.j; };
+  loop-j-measure = λ now. length now.w - now.j;
 }
 
 abbrev pub iterative-eased : goal.iterative-eased-given {0}
 iterative-eased = record {
   loop-j = λ now. record { inside : now.j ≤ length now.r.now; long : length now.out ≡ now.j; done : now.out ≡ descent.eased now.r.now now.diagonal.now now.j; };
+  loop-j-measure = λ now. length now.r - now.j;
 }
 
 abbrev pub iterative-inner : goal.iterative-inner-given {0}
 iterative-inner = record {
   loop-j = λ now. record { inside : now.j ≤ length now.a.now; done : now.total ≡ descent.inner now.a.now now.b.now now.j; };
+  loop-j-measure = λ now. length now.a - now.j;
 }
 
 abbrev pub iterative-moved : goal.iterative-moved-given {0}
 iterative-moved = record {
   loop-j = λ now. record { inside : now.j ≤ length now.a.now; long : length now.out ≡ now.j; done : now.out ≡ descent.moved now.a.now now.t now.b.now now.j; };
+  loop-j-measure = λ now. length now.a - now.j;
 }
 
 abbrev pub iterative-within : goal.iterative-within-given {0}
 iterative-within = record {
   loop-j = λ now. descent.within (drop now.j now.values.now) now.limit ≡ descent.within now.values.now now.limit;
+  loop-j-measure = λ now. length now.values - now.j;
 }
 
 abbrev pub iterative-largest : goal.iterative-largest-given {0}
 iterative-largest = record {
   loop-j = λ now. descent.largest now.best (drop now.j now.values.now) ≡ descent.largest numbers.zero now.values.now;
+  loop-j-measure = λ now. length now.values - now.j;
 }
 
 abbrev pub iterative-bend : goal.iterative-bend-given {0}
@@ -450,6 +498,7 @@ iterative-bend = record {
     long : length now.out ≡ now.x.now.width + 1;
     done : now.out ≡ descent.bend now.x.now now.curve.now now.alpha now.p.now now.i;
   };
+  loop-i-measure = λ now. length now.curve - now.i;
 }
 
 abbrev pub iterative-diagonal : goal.iterative-diagonal-given {0}
@@ -459,6 +508,7 @@ iterative-diagonal = record {
     long : length now.out ≡ now.x.now.width + 1;
     done : now.out ≡ descent.diagonal now.x.now now.curve.now now.alpha now.i;
   };
+  loop-i-measure = λ now. length now.curve - now.i;
 }
 
 abbrev pub iterative-slope : goal.iterative-slope-given {0}
@@ -470,6 +520,7 @@ iterative-slope = record {
     done : now.out ≡ descent.slope now.x.now now.goal.now now.alpha now.w.now now.i;
     curved : now.curve ≡ descent.curves now.x.now now.goal.now now.w.now now.i;
   };
+  loop-i-measure = λ now. descent.height now.x - now.i;
 }
 
 abbrev pub iterative-loss : goal.iterative-loss-given {0}
@@ -478,6 +529,7 @@ iterative-loss = record {
     inside : now.i ≤ descent.height now.x.now;
     done : now.total ≡ descent.losses now.x.now now.goal.now now.alpha now.w.now now.i;
   };
+  loop-i-measure = λ now. descent.height now.x - now.i;
 }
 
 abbrev pub iterative-conjugate : goal.iterative-conjugate-given {0}
@@ -489,6 +541,7 @@ iterative-conjugate = record {
     done : descent.climb now.x.now now.curve.now now.alpha now.scale now.limit now.left now.w now.r now.p now.size
       ≡ descent.conjugate now.x.now now.curve.now now.alpha now.goal.now now.limit now.most;
   };
+  loop-left-measure = λ now. now.left;
 }
 
 abbrev pub iterative-search : goal.iterative-search-given {0}
@@ -499,6 +552,7 @@ iterative-search = record {
     done : descent.tried now.x.now now.goal.now now.alpha now.w.now now.step.now now.bound now.left now.t now.candidate
       ≡ descent.searched now.x.now now.goal.now now.alpha now.w.now now.step.now now.bound;
   };
+  loop-left-measure = λ now. now.left;
 }
 
 abbrev pub iterative-descend : goal.iterative-descend-given {0}
@@ -509,6 +563,7 @@ iterative-descend = record {
     done : descent.walk now.x.now now.goal.now now.alpha now.limit now.ease now.left now.rounds now.w now.objective
       ≡ descent.descended now.x.now now.goal.now now.alpha now.limit now.ease now.most;
   };
+  loop-pull-measure = λ now. now.left;
 }
 
 abbrev pub iterative-finished : goal.iterative-finished-given {0}
@@ -518,12 +573,14 @@ iterative-finished = record {
     long : length now.out ≡ now.j;
     done : descent.numbers_of now.out ++ drop now.j now.w.now ≡ now.w.now;
   };
+  loop-j-measure = λ now. length now.w - now.j;
 }
 
 abbrev pub iterative-plain_score : goal.iterative-plain_score-given {0}
 iterative-plain_score = record {
   loop-c = λ now. descent.weighed now.total (drop now.c now.row.now) now.coefficients.now
     ≡ descent.weighed (numbers.number now.intercept) now.row.now now.coefficients.now;
+  loop-c-measure = λ now. length now.row - now.c;
 }
 
 abbrev pub iterative-impl-RidgeModel-predict_sparse : goal.iterative-impl-RidgeModel-predict_sparse-given {0}
@@ -534,6 +591,7 @@ iterative-impl-RidgeModel-predict_sparse = record {
     clean : (k : ℕ) → k < now.i → is_finite (descent.sparse_score now.self.now now.x.now k) ≡ true;
     done : (k : ℕ) → k < now.i → numbers.number (get_or now.out k numbers.zero) ≡ descent.sparse_score now.self.now now.x.now k;
   };
+  loop-i-measure = λ now. descent.height now.x - now.i;
 }
 
 abbrev pub iterative-impl-LogisticModel-predict_proba_sparse : goal.iterative-impl-LogisticModel-predict_proba_sparse-given {0}
@@ -545,6 +603,7 @@ iterative-impl-LogisticModel-predict_proba_sparse = record {
     later : (k : ℕ) → now.i ≤ k → k < descent.height now.x.now
       → numbers.number (get_or now.scores k numbers.zero) ≡ descent.sparse_score now.self.now.linear now.x.now k;
   };
+  loop-i-measure = λ now. descent.height now.x - now.i;
 }
 
 abbrev pub iterative-impl-LogisticModel-predict_sparse : goal.iterative-impl-LogisticModel-predict_sparse-given {0}
@@ -554,4 +613,5 @@ iterative-impl-LogisticModel-predict_sparse = record {
     long : length now.labels ≡ now.i;
     done : (k : ℕ) → k < now.i → get_or now.labels k 0 ≡ specs.label now.self.now.classes (descent.sparse_score now.self.now.linear now.x.now k);
   };
+  loop-i-measure = λ now. length now.scores - now.i;
 }
