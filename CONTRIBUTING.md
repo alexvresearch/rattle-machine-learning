@@ -47,7 +47,7 @@ that fit or predict with your own estimator can panic if it does.
 
 `holdout`, `counting`, `numeric`, `tables`, `scaling`, `column_stats`, `newton_steps`,
 `wire`, `digests`, `manifests`, `scores`, `column_choice`, `joint_models`,
-`calibration`, `discriminants`, `neighbor_models`, `reductions`, `projections`, `draws`,
+`calibration`, `discriminants`, `cluster_models`, `neighbor_models`, `reductions`, `projections`, `draws`,
 `linear_models`, `pipelines`, `elastic_net`, `early_stopping` and `tree_models`
 use `#![total]` to check termination. The [holdout crate](holdout/src/lib.rt) covers fold positions.
 
@@ -152,6 +152,17 @@ does not supply a termination proof for its triangular solver.
 
 [Draws](draws/src/lib.rt) proves termination for initialization and the next
 number. An index draw can reject a sample and retry, so it is excluded.
+
+The [clustering crate](cluster_models/src/lib.rt) checks termination for
+`KMeans::fit_from`, farthest-first seeding, Lloyd iterations, prediction,
+batch updates, snapshots, silhouette scoring and DBSCAN. Each DBSCAN stack
+push labels a previously unlabelled row. Each pop therefore reduces the
+sum of pending and unlabelled rows over a full loop iteration.
+`KMeans::fit` also proves termination when `with_farthest_first()` selects
+deterministic seeding. The default k-means++ path can retry an index draw
+in `plus_plus` or `weighted`. Both helpers retain their panic and result
+guarantees.
+
 The [linear models](linear_models/src/lib.rt) prove termination for prediction,
 snapshots, naive Bayes, sparse fitting and online updates. Dense ridge and
 logistic fitting, including one-vs-rest, still depend on the pinned

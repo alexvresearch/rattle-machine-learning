@@ -6,7 +6,7 @@ use Rattle.cluster_models.specs.Density as density
 use Rattle.numeric.specs as numbers
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.cluster_models.crate.proofs.Growth use
-    begun-end, begun-next, begun-skip, begun-start, crowd-grows, dense-inside, flood-end, flood-pop, flood-skip, flood-start, flood-take,
+    begun-end, begun-next, begun-skip, begun-start, crowd-grows, dense-inside, fills-one, flood-end, flood-pop, flood-skip, flood-start, flood-take,
     grouped-same, lowest-same, lowest-skip, lowest-start, lowest-take, near-sym, outside
 from Rattle.cluster_models.crate.proofs.Lists use read, snoc-any, snoc-here
 from Rattle.core.specs.Lemmas.Auto use auto
@@ -163,6 +163,19 @@ density-visit-returns-clause-walked known =
         known.args.labels.old known.args.stack.old known.requires.labels known.requires.here core_ none
         (sym known.near.ensures.value ∙ known.if-not-near.is))
 
+pub density-visit-returns-clause-pending : goal.density-visit-returns-clause-pending-goal
+density-visit-returns-clause-pending known =
+    let j = known.args.j in
+    let none = read known.args.labels.old j known.element-value.value None (ap (λ it. get_elem? it j) (sym known.deref.ensures.value) ∙ known.element-value.is)
+      ∙ free-is known.element-value.value (sym known.is_some.ensures.value ∙ known.if-is_some.is) in
+    let changed = sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it j (Some known.args.number)) known.deref_mut.ensures.before in
+    let long = known.requires.labels in
+    let here = known.requires.here in
+    let one = fills-one known.args.labels.old j known.args.number known.args.x.now.height (omega only (long, here)) here none in
+    let after = ap (λ it. density.vacancies it known.args.x.now.height) changed in
+    let pushed = ap length known.push.ensures.value ∙ length-append known.args.stack.old [ j ] in
+    omega only (one, after, pushed)
+
 popped : (old new : List ℕ) (last : ℕ) → get_elem? old (length old - 1) ≡ Some last → new ≡ take (length old - 1) old → old ≡ new ++ [ last ]
 popped [] new last is _ = absurd (grind only is)
 popped (first ∷ []) new last is rest =
@@ -260,6 +273,15 @@ density-flood-loop-stack-preserved known =
         known.requires.cores known.requires.free (within cores x.height known.requires.cores seed known.requires.core)
         (known.spread.ensures.walked seed base all);
     }
+
+pub density-flood-loop-stack-smaller : goal.density-flood-loop-stack-smaller-goal
+density-flood-loop-stack-smaller known =
+    let last = known.in-Some.field-0 in
+    let rest = known.borrow-pop.new in
+    let split = popped known.loop-stack.stack rest last (sym known.pop.ensures.last ∙ known.in-Some.is) known.pop.ensures.rest in
+    let shorter = ap length split ∙ length-append rest [ last ] in
+    let pending = known.spread.ensures.pending in
+    omega only (shorter, pending)
 
 empty-is : (list : List ℕ) → length list ≡ 0 → list ≡ []
 empty-is [] _ = refl

@@ -2,7 +2,7 @@
 mod Growth where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.cluster_models.crate.proofs.Lists use snoc
-from Rattle.cluster_models.specs.Density use at, Begun, Chain, Closed, core, crowd, Fits, Flood, Filled, Grouped, Grown, Linked, lower, Lowest, near
+from Rattle.cluster_models.specs.Density use vacant, vacancies, at, Begun, Chain, Closed, core, crowd, Fits, Flood, Filled, Grouped, Grown, Linked, lower, Lowest, near
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
 from Rattle.counting.specs use Among
 from Rattle.numeric.specs use row_of
@@ -119,6 +119,36 @@ write labels j value inside =
         | inl same ↦ inl same
         | inr apart ↦ inr (get_or-set-ne labels j q value None (λ same. apart (sym same)))
         ] )
+
+vacancies-before : (old new : List (Option ℕ)) (n : ℕ)
+    → ((i : ℕ) → i < n → at new i ≡ at old i) → vacancies new n ≡ vacancies old n
+vacancies-before old new zero same = refl
+vacancies-before old new (suc n) same =
+    ap₂ (λ x y. x + y)
+      (vacancies-before old new n (λ i less. same i (omega only less)))
+      (ap vacant (same n (omega)))
+
+pub fills-one : (labels : List (Option ℕ)) (j number n : ℕ)
+    → j < length labels → j < n → at labels j ≡ None
+    → vacancies (set labels j (Some number)) n + 1 ≡ vacancies labels n
+fills-one labels j number zero inside less free = absurd (omega only less)
+fills-one labels j number (suc n) inside less free =
+    let new = set labels j (Some number) in
+    let change = write labels j (Some number) inside in
+    elim (same_or_not n j) [
+      | inl same ↦
+          let prior = vacancies-before labels new n (λ i before. elim (change.1 i) [
+            | inl eq_ ↦ absurd (omega only (before, eq_, same))
+            | inr kept ↦ kept ]) in
+          let filled : vacant (at new n) ≡ 0 = ap vacant (ap (at new) same ∙ change.0) in
+          let empty : vacant (at labels n) ≡ 1 = ap vacant (ap (at labels) same ∙ free) in
+          omega only (prior, filled, empty)
+      | inr apart ↦
+          let kept = get_or-set-ne labels j n (Some number) None (λ same. apart (sym same)) in
+          let prior = fills-one labels j number n inside (omega only (apart, less)) free in
+          let last = ap vacant kept in
+          omega only (prior, last)
+    ]
 
 pub flood-start : (close : ℕ → ℕ → Bool) (dense : ℕ → Bool) (n seed number : ℕ) (labels : List (Option ℕ))
     → length labels ≡ n → seed < n → dense seed ≡ true → at labels seed ≡ None → Closed close dense (at labels)
