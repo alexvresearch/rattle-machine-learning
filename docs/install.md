@@ -62,7 +62,7 @@ version, use the commit pinned in [toolchain.sh](../toolchain.sh).
 
 ```sh
 git clone https://github.com/alexvresearch/rattle-linear-algebra.git
-git -C rattle-linear-algebra checkout --detach 1e594681bcc3403b2f99b8396d303d40179c842b
+git -C rattle-linear-algebra checkout --detach eb08d564bb985d5bd4e84614e75591936527bed7
 ```
 
 For the Machine Learning v0.6.0 release, use the Linear Algebra v0.2.1

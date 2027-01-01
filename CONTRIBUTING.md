@@ -141,9 +141,9 @@ measures](mixed_tables/proofs/Invariants.antt) count the columns, rows,
 labels or fields left. Sparse ridge and logistic pipelines need no further
 assumption. The generic proofs assume that every method on each trait
 bound terminates. This includes methods on estimators, models, candidates,
-`ClassifierScore` and `RegressorLoss`. A mixed pipeline around dense ridge, logistic or
-one-vs-rest fitting has no termination proof, because those fits depend on
-the pinned triangular solver.
+`ClassifierScore` and `RegressorLoss`. Dense ridge, logistic regression and
+one-vs-rest fitting also have termination proofs with the development
+[Linear Algebra dependency](docs/install.md#add-the-library-to-a-rattle-project).
 
 [Model selection](model_selection/src/lib.rt) checks termination for row
 splits, label selection, shuffled, stratified and grouped folds, time windows,
@@ -165,8 +165,7 @@ finite round limit even if its validation loss keeps improving.
 [Elastic net](elastic_net/src/lib.rt) counts down the steps left in
 coordinate descent. Termination does not guarantee convergence before the
 iteration limit. For a [pipeline](pipelines/src/lib.rt), the methods on its
-estimator and model bounds must terminate. Wrapping a dense ridge fit
-does not supply a termination proof for its triangular solver.
+estimator and model bounds must terminate.
 
 [Draws](draws/src/lib.rt) proves termination for initialization, the next
 number and index sampling for every nonzero bound. The [proof](draws/proofs/Lib.antt)
@@ -185,16 +184,19 @@ and candidate trials. Each weighted selection scans finite slices and
 every index draw terminates. The iteration limit still allows a fit
 to finish before convergence.
 
-The [linear models](linear_models/src/lib.rt) prove termination for prediction,
-snapshots, naive Bayes, sparse fitting and online updates. Dense ridge and
-logistic fitting, including one-vs-rest, still depend on the pinned
-triangular solver.
+The [linear models](linear_models/src/lib.rt) prove termination for
+dense and sparse fitting, prediction, snapshots, naive Bayes and online
+updates. Ridge and logistic regression use the triangular solver in the
+[pinned revision](https://github.com/alexvresearch/rattle-linear-algebra/commit/eb08d564bb985d5bd4e84614e75591936527bed7).
+Logistic regression bounds the remaining Newton steps. A fit can still
+reach the iteration limit before convergence. One-vs-rest fitting also
+counts down the classes remaining.
 
-The [PCA crate](reductions/src/lib.rt) proves termination for transforms,
-inverse transforms and snapshots. Fitting still calls matrix and eigenvalue
-routines whose pinned versions lack termination guarantees. Both
-[projected estimators](projections/src/lib.rt) share that fitting boundary.
-For predictions and snapshots, the underlying estimator methods must terminate.
+The [PCA crate](reductions/src/lib.rt) proves termination for fitting,
+transforms, inverse transforms and snapshots. This covers building the
+scatter matrix, extracting the principal axes and choosing their signs.
+For [projected estimators](projections/src/lib.rt), the methods on the
+underlying estimator and model bounds must also terminate.
 
 Every public function of the other crates has a contract too. Some get theirs
 from the trait that they implement.

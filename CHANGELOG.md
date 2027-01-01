@@ -143,9 +143,12 @@
 - Standardize each row with one pass over its means and scales.
   See the [office and taxi forecasts](benches/workload-rows.md).
 
-- Build the development version with the [updated QR solver](https://github.com/alexvresearch/rattle-linear-algebra/commit/1e594681bcc3403b2f99b8396d303d40179c842b).
-  Ridge training keeps the same order of rotations. See the
-  [office and taxi forecasts](benches/workload-tuning.md) for measurements.
+- Development builds now use [Linear Algebra at eb08d56](https://github.com/alexvresearch/rattle-linear-algebra/commit/eb08d564bb985d5bd4e84614e75591936527bed7).
+  Ridge, logistic regression, one-vs-rest fitting and principal component
+  analysis now have termination proofs. Projected fitting also requires
+  the wrapped estimator to terminate. The
+  [office and taxi forecasts](benches/workload-tuning.md) measured the
+  earlier [QR revision](https://github.com/alexvresearch/rattle-linear-algebra/commit/1e594681bcc3403b2f99b8396d303d40179c842b).
 
 - Store one flag per matrix so repeated validation takes constant time.
   Selection keeps the flag for finite inputs and checks the selected cells

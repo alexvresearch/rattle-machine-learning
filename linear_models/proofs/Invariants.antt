@@ -34,6 +34,7 @@ absorb = record {
     inside : now.j ≤ length now.features.now;
     done : (k : ℕ) → k ≤ now.j → numbers.item now.row.old k ≡ specs.entry now.features.now now.weight now.response k;
   };
+  loop-j-measure = λ now. length now.features - now.j;
 }
 
 abbrev pub impl-RidgeModel-scores : goal.impl-RidgeModel-scores-given {0}
@@ -58,6 +59,7 @@ impl-Regressor-for-Ridge-fit = record {
       (specs.gathered now.self.now.alpha (numbers.row_of now.x.now.width now.x.now.values) (λ _. specs.float 1)
         (λ i. numbers.number (numbers.item now.y.now i)) now.i) now.upper.cells;
   };
+  loop-i-measure = λ now. length now.y - now.i;
 }
 
 abbrev pub impl-LogisticModel-predict_proba : goal.impl-LogisticModel-predict_proba-given {0}
@@ -133,6 +135,10 @@ step = record {
     fine : (k : ℕ) → k < now.j → is_finite (numbers.item now.grad k) ≡ true;
     large : now.settled ≡ false → (k : ℕ) × (k < now.j) × (le (abs (numbers.item now.grad k)) now.tolerance ≡ false);
   };
+  loop-j-measure = λ now. now.size - now.j;
+  loop-i-measure = λ now. length now.y - now.i;
+  loop-j-2-measure = λ now. length now.row - now.j;
+  loop-j-3-measure = λ now. now.size - now.j;
 }
 
 abbrev pub impl-Classifier-for-LogisticRegression-fit : goal.impl-Classifier-for-LogisticRegression-fit-given {0}
@@ -143,6 +149,8 @@ impl-Classifier-for-LogisticRegression-fit = record {
     objective : now.objective ≡ specs.total_loss now.self.now.alpha now.self.now.tolerance now.task now.x.now.width now.x.now.values now.y.now now.self.now.max_iter now.params;
     reached : specs.Reached now.self.now.alpha now.self.now.tolerance now.task now.x.now.width now.x.now.values now.y.now now.self.now.max_iter now.rounds now.params;
   };
+  -- Each round that goes on counts one more, and none starts past max_iter.
+  loop-x-measure = λ now. now.self.max_iter + 1 - now.rounds;
 }
 
 abbrev pub loss : goal.loss-given {0}
@@ -201,6 +209,7 @@ multiclass-impl-Classifier-for-OneVsRestLogistic-fit = record {
     done : specs.Fitted now.self.now now.x.now now.y.now now.classes now.models;
     clean : (j : ℕ) → j < now.i → specs.binary_refuses now.self.now now.x.now now.y.now now.classes j None;
   };
+  loop-i-measure = λ now. length now.classes - now.i;
 }
 
 abbrev pub multiclass-impl-OneVsRestModel-scores : goal.multiclass-impl-OneVsRestModel-scores-given {0}
