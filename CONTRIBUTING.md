@@ -46,7 +46,7 @@ an integer and not to panic. `Matrix::row(i)` requires `i < rows()`. Functions
 that fit or predict with your own estimator can panic if it does.
 
 `holdout`, `counting`, `numeric`, `tables`, `scaling`, `column_stats`, `newton_steps`,
-`wire`, `digests`, `manifests`, `scores` and `column_choice`
+`wire`, `digests`, `manifests`, `scores`, `column_choice` and `joint_models`
 use `#![total]` to check termination. The [holdout crate](holdout/src/lib.rt) covers fold positions.
 
 | Function | What its contract covers |
@@ -96,9 +96,11 @@ The [column scans](column_stats/proofs/Invariants.antt) and [Newton vector
 operations](newton_steps/proofs/Invariants.antt) count the elements left.
 Conjugate gradients, line search and Newton descent count remaining steps.
 The termination proof for `descend` assumes that all six `Objective` methods
-terminate. Termination of the concrete softmax and margin implementations
-remains open. Exhausting the step budget can leave the gradient outside the
-requested tolerance.
+terminate. The [built-in objectives](joint_models/proofs/Invariants.antt)
+prove termination for softmax and margin training, including the six
+methods on each implementation. Custom objectives need their own guarantees.
+Exhausting the step budget can leave the gradient outside the requested
+tolerance.
 
 The [wire format](wire/proofs/Invariants.antt), [digests](digests/proofs/Invariants.antt)
 and [manifests](manifests/proofs/Invariants.antt) cover in-memory model
