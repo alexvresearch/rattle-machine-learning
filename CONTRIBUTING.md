@@ -47,7 +47,7 @@ that fit or predict with your own estimator can panic if it does.
 
 `holdout`, `counting`, `numeric`, `tables`, `scaling`, `column_stats`, `newton_steps`,
 `wire`, `digests`, `manifests`, `scores`, `column_choice`, `joint_models`,
-`calibration`, `discriminants` and `neighbor_models`
+`calibration`, `discriminants`, `neighbor_models`, `reductions` and `projections`
 use `#![total]` to check termination. The [holdout crate](holdout/src/lib.rt) covers fold positions.
 
 | Function | What its contract covers |
@@ -118,6 +118,12 @@ The [neighbor index](neighbor_models/proofs/Invariants.antt) can split one
 pending range into two. A range of `n` rows accounts for `2n − 1` units
 of remaining work. Splitting it reduces the total by one even as the stack
 grows. Finishing a leaf removes its whole contribution.
+
+The [PCA crate](reductions/src/lib.rt) proves termination for transforms,
+inverse transforms and snapshots. Fitting still calls matrix and eigenvalue
+routines whose pinned versions lack termination guarantees. Both
+[projected estimators](projections/src/lib.rt) share that fitting boundary.
+For predictions and snapshots, the underlying estimator methods must terminate.
 
 Every public function of the other crates has a contract too. Some get theirs
 from the trait that they implement.
