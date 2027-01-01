@@ -48,8 +48,8 @@ that fit or predict with your own estimator can panic if it does.
 `holdout`, `counting`, `numeric`, `tables`, `scaling`, `column_stats`, `newton_steps`,
 `wire`, `digests`, `manifests`, `scores`, `column_choice`, `joint_models`,
 `calibration`, `discriminants`, `cluster_models`, `neighbor_models`, `reductions`, `projections`, `draws`,
-`linear_models`, `pipelines`, `elastic_net`, `model_selection`, `early_stopping` and `tree_models`
-use `#![total]` to check termination. The [holdout crate](holdout/src/lib.rt) covers fold positions.
+`linear_models`, `pipelines`, `elastic_net`, `model_selection`, `early_stopping`, `tree_models`
+and `mixed_tables` use `#![total]` to check termination. The [holdout crate](holdout/src/lib.rt) covers fold positions.
 
 | Function | What its contract covers |
 | --- | --- |
@@ -133,9 +133,16 @@ pending range into two. A range of `n` rows accounts for `2n − 1` units
 of remaining work. Splitting it reduces the total by one even as the stack
 grows. Finishing a leaf removes its whole contribution.
 
-The [mixed table module](mixed_tables/src/table.rt) proves termination for
-column construction, name checks, row and column selection, and numeric
-conversion. Other mixed-table modules have separate contracts.
+The [mixed table crate](mixed_tables/src/lib.rt) checks termination for
+tables, schema fitting, dense and sparse encoding, snapshots, prediction,
+cross-validation, backtesting and search. Its [loop
+measures](mixed_tables/proofs/Invariants.antt) count the columns, rows,
+labels or fields left. Sparse ridge and logistic pipelines need no further
+assumption. The generic proofs assume that every method on each trait
+bound terminates. This includes methods on estimators, models, candidates,
+`ClassifierScore` and `RegressorLoss`. A mixed pipeline around dense ridge, logistic or
+one-vs-rest fitting has no termination proof, because those fits depend on
+the pinned triangular solver.
 
 [Model selection](model_selection/src/lib.rt) checks termination for row
 splits, label selection, shuffled, stratified and grouped folds, time windows,

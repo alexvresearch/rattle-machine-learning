@@ -38,6 +38,8 @@ fitting-learn = record {
     same : (j : ℕ) (text : texts.Text) → j < now.i
       → (get_elem? now.labels j ≡ Some (record { now = text })) ↔ (get_elem? now.values.now j ≡ Some text);
   };
+  loop-c-measure = λ now. length now.columns - now.c;
+  loop-i-measure = λ now. length now.values - now.i;
 }
 
 abbrev pub saved-impl-Snapshot-for-FittedMixed-M-from_bytes :
@@ -55,6 +57,7 @@ saved-impl-Snapshot-for-FittedMixed-M-from_bytes generics = record {
     paired : length now.vocabularies ≡ now.c;
     held : now.r-initial.left.now ≡ specs.columns_bytes now.names now.vocabularies ++ now.r.left.now;
   };
+  loop-c-measure = λ now. now.cols - now.c;
 }
 
 abbrev pub saved-put_columns : goal.saved-put_columns-given {0}
@@ -65,17 +68,20 @@ saved-put_columns = record {
       ≡ now.args.bytes.old ++ specs.columns_bytes now.names.now now.vocabularies.now;
     fit : specs.ColumnsFit (drop now.c now.names.now) (drop now.c now.vocabularies.now) → specs.ColumnsFit now.names.now now.vocabularies.now;
   };
+  loop-c-measure = λ now. length now.names - now.c;
 }
 
 abbrev pub schema-usable : goal.schema-usable-given {0}
 schema-usable = record {
   loop-i = λ now. (j : ℕ) (x : Float) → j < now.i → get_elem? now.values.now j ≡ Some x → is_finite x ≡ true;
+  loop-i-measure = λ now. length now.values - now.i;
 }
 
 abbrev pub schema-impl-MixedSchema-fits : goal.schema-impl-MixedSchema-fits-given {0}
 schema-impl-MixedSchema-fits = record {
   loop-c = λ now. specs.same_kinds now.x.now.columns now.self.now.vocabularies
     ≡ specs.same_kinds (drop now.c now.x.now.columns) (drop now.c now.self.now.vocabularies);
+  loop-c-measure = λ now. length now.x.columns - now.c;
 }
 
 abbrev pub schema-rising : goal.schema-rising-given {0}
@@ -85,6 +91,7 @@ schema-rising = record {
     climbs : (j : ℕ) (x y : texts.Text) → j + 1 < now.i → get_elem? now.labels.now j ≡ Some x
       → get_elem? now.labels.now (j + 1) ≡ Some y → text_cmp x y ≡ Less;
   };
+  loop-i-measure = λ now. length now.labels - now.i;
 }
 
 abbrev pub schema-put_numbers : goal.schema-put_numbers-given {0}
@@ -98,6 +105,7 @@ schema-put_numbers = record {
     others : (a j : ℕ) → j < now.width → (j ≡ now.offset → ⊥)
       → get_or now.table.old (a * now.width + j) zero ≡ get_or now.args.table.old (a * now.width + j) zero;
   };
+  loop-i-measure = λ now. now.numbers.height - now.i;
 }
 
 abbrev pub schema-put_labels : goal.schema-put_labels-given {0}
@@ -116,6 +124,7 @@ schema-put_labels = record {
     known : now.ignore ≡ false → (a : ℕ) (word : texts.Text) → a < now.i → get_elem? now.words.now a ≡ Some word
       → texts.Listed word now.labels.now;
   };
+  loop-i-measure = λ now. length now.words - now.i;
 }
 
 abbrev pub schema-impl-MixedSchema-from_parts : goal.schema-impl-MixedSchema-from_parts-given {0}
@@ -132,6 +141,7 @@ schema-impl-MixedSchema-from_parts = record {
     ordered : (d : ℕ) (labels : List texts.Text) → d < now.c → get_elem? now.vocabularies d ≡ Some (Some labels)
       → texts.Alphabetical labels;
   };
+  loop-c-measure = λ now. length now.vocabularies - now.c;
 }
 
 abbrev pub schema-impl-MixedSchema-encode : goal.schema-impl-MixedSchema-encode-given {0}
@@ -152,6 +162,7 @@ schema-impl-MixedSchema-encode = record {
       → get_elem? now.x.now.columns d ≡ Some column → get_elem? now.self.now.vocabularies d ≡ Some word
       → specs.Covered column word;
   };
+  loop-c-measure = λ now. length now.x.columns - now.c;
 }
 
 abbrev pub table-valid_names : goal.table-valid_names-given {0}
@@ -288,17 +299,20 @@ schema-impl-MixedSchema-2-sparse_row = record {
       → specs.Sparse column word now.row now.self.now.ignore_unknown (specs.offset now.self.now.vocabularies c) entry
         × ((pair : ℕ × Float) → entry ≡ Some pair → pair.0 < now.self.now.width);
   };
+  loop-c-measure = λ now. length now.x.columns - now.c;
 }
 
 abbrev pub sparse-dot : goal.sparse-dot-given {0}
 sparse-dot = record {
   loop-c = λ now. (now.c ≤ length now.entries.now)
     × (now.sum ≡ specs.sparse_sum now.intercept now.weights.now now.entries.now now.c);
+  loop-c-measure = λ now. length now.entries - now.c;
 }
 
 abbrev pub schema-stored : goal.schema-stored-given {0}
 schema-stored = record {
   loop-c = λ now. now.out ++ specs.stored (drop now.c now.fields.now) ≡ specs.stored now.fields.now;
+  loop-c-measure = λ now. length now.fields - now.c;
 }
 
 abbrev pub schema-impl-MixedSchema-2-sparse_rows : goal.schema-impl-MixedSchema-2-sparse_rows-given {0}
@@ -309,6 +323,7 @@ schema-impl-MixedSchema-2-sparse_rows = record {
     long : length now.out.starts ≡ now.i + 1;
     done : (k : ℕ) → k < now.i → (fields : specs.Entries) × specs.Fields now.self.now now.x.now k fields × (sparse_row now.out k ≡ specs.stored fields);
   };
+  loop-i-measure = λ now. specs.height now.x.columns - now.i;
 }
 
 -- ---- Columns with gaps, and columns by name
