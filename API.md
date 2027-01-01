@@ -77,9 +77,10 @@ let predicted = model.predict(&curve.transform(&new_rows)?)?;
 
 Nothing is learned from the rows, so it is safe to transform them before
 splitting. Scale columns with large values first, since powers grow quickly.
-A product beyond the range of an `f64` returns `Error::NonFinite`. No columns,
-a degree of zero, or more than 1,000,000 output columns return
-`Error::InvalidParameter`.
+A product beyond the range of an `f64` returns `Error::NonFinite`. The
+constructors return `Error::InvalidParameter` for zero columns, degree zero
+or more than 1,000,000 generated terms. Each later call to `with_ones()`
+adds a column outside that construction limit.
 
 The proof covers which terms there are, their order, every product and every
 refusal. The order is scikit-learn's, and so is each product to the last bit

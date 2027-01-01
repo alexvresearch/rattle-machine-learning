@@ -45,7 +45,8 @@ requirements, the library is proved to stay inside its slices, not to overflow
 an integer and not to panic. `Matrix::row(i)` requires `i < rows()`. Functions
 that fit or predict with your own estimator can panic if it does.
 
-`holdout`, `counting`, `numeric`, `tables`, `scaling`, `column_stats` and `newton_steps`
+`holdout`, `counting`, `numeric`, `tables`, `scaling`, `column_stats`, `newton_steps`,
+`wire`, `digests` and `manifests`
 use `#![total]` to check termination. The [holdout crate](holdout/src/lib.rt) covers fold positions.
 
 | Function | What its contract covers |
@@ -98,6 +99,12 @@ The termination proof for `descend` assumes that all six `Objective` methods
 terminate. Termination of the concrete softmax and margin implementations
 remains open. Exhausting the step budget can leave the gradient outside the
 requested tolerance.
+
+The [wire format](wire/proofs/Invariants.antt), [digests](digests/proofs/Invariants.antt)
+and [manifests](manifests/proofs/Invariants.antt) cover in-memory model
+data. `Manifest::new` calls `to_bytes` and `keeps_rows`. Its generic proof
+assumes all four `Snapshot` methods terminate, including `input_width`
+and `from_bytes`. Concrete model implementations need separate termination proofs.
 
 Every public function of the other crates has a contract too. Some get theirs
 from the trait that they implement.
