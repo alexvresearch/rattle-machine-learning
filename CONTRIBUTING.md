@@ -47,8 +47,8 @@ that fit or predict with your own estimator can panic if it does.
 
 `holdout`, `counting`, `numeric`, `tables`, `scaling`, `column_stats`, `newton_steps`,
 `wire`, `digests`, `manifests`, `scores`, `column_choice`, `joint_models`,
-`calibration`, `discriminants`, `neighbor_models`, `reductions`, `projections`, `draws`
-and `linear_models`
+`calibration`, `discriminants`, `neighbor_models`, `reductions`, `projections`, `draws`,
+`linear_models`, `pipelines` and `elastic_net`
 use `#![total]` to check termination. The [holdout crate](holdout/src/lib.rt) covers fold positions.
 
 | Function | What its contract covers |
@@ -119,6 +119,12 @@ The [neighbor index](neighbor_models/proofs/Invariants.antt) can split one
 pending range into two. A range of `n` rows accounts for `2n − 1` units
 of remaining work. Splitting it reduces the total by one even as the stack
 grows. Finishing a leaf removes its whole contribution.
+
+[Elastic net](elastic_net/src/lib.rt) counts down the steps left in
+coordinate descent. Termination does not guarantee convergence before the
+iteration limit. For a [pipeline](pipelines/src/lib.rt), the methods on its
+estimator and model bounds must terminate. Wrapping a dense ridge fit
+does not supply a termination proof for its triangular solver.
 
 [Draws](draws/src/lib.rt) proves termination for initialization and the next
 number. An index draw can reject a sample and retry, so it is excluded.
