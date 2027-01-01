@@ -46,7 +46,7 @@ an integer and not to panic. `Matrix::row(i)` requires `i < rows()`. Functions
 that fit or predict with your own estimator can panic if it does.
 
 `holdout`, `counting`, `numeric`, `tables`, `scaling`, `column_stats`, `newton_steps`,
-`wire`, `digests` and `manifests`
+`wire`, `digests`, `manifests` and `scores`
 use `#![total]` to check termination. The [holdout crate](holdout/src/lib.rt) covers fold positions.
 
 | Function | What its contract covers |
@@ -105,6 +105,9 @@ and [manifests](manifests/proofs/Invariants.antt) cover in-memory model
 data. `Manifest::new` calls `to_bytes` and `keeps_rows`. Its generic proof
 assumes all four `Snapshot` methods terminate, including `input_width`
 and `from_bytes`. Concrete model implementations need separate termination proofs.
+
+The [scores crate](scores/proofs/Invariants.antt) proves termination for
+classification, regression and ranking metrics, including ties.
 
 Every public function of the other crates has a contract too. Some get theirs
 from the trait that they implement.

@@ -6,7 +6,7 @@ use Rattle.scores.crate.proofs.Cuts as cuts
 use Rattle.counting.specs as counts
 use Rattle.numeric.specs as numbers
 use Rattle.tables.specs as faults
-from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use Some
 from native.List use drop, get_elem?, length, take
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
@@ -25,6 +25,7 @@ balanced_accuracy = record {
     used : now.classes ≡ specs.represented now.found.support now.i;
     recalled : now.total ≡ specs.recall_sum now.found.support now.found.hits now.i;
   };
+  loop-i-measure = λ now. length now.found.labels - now.i;
 }
 
 abbrev pub classification_report : goal.classification_report-given {0}
@@ -38,6 +39,7 @@ classification_report = record {
     recall : now.recall ≡ specs.total (λ row. row.recall) numbers.zero now.classes;
     f1 : now.f1 ≡ specs.total (λ row. row.f1) numbers.zero now.classes;
   };
+  loop-i-measure = λ now. length now.found.labels - now.i;
 }
 
 abbrev pub label_pair : goal.label_pair-given {0}
@@ -50,6 +52,7 @@ label_pair = record {
     seen : (j value : ℕ) → j < now.i → get_elem? now.actual.now j ≡ Some value
       → (value ≡ now.first) ⊎ (value ≡ now.second);
   };
+  loop-i-measure = λ now. length now.actual - now.i;
 }
 
 abbrev pub two_labels : goal.two_labels-given {0}
@@ -59,6 +62,7 @@ two_labels = record {
     clean : faults.finite_fault (drop now.i now.scores.now) ≡ faults.finite_fault now.scores.now;
     checked : (j : ℕ) (x : _) → j < now.i → get_elem? now.scores.now j ≡ Some x → is_finite x ≡ true;
   };
+  loop-i-measure = λ now. length now.scores - now.i;
 }
 
 abbrev pub roc_auc_score : goal.roc_auc_score-given {0}
@@ -69,11 +73,13 @@ roc_auc_score = record {
     rows : now.order ++ specs.marked now.positive (drop now.i now.actual.now) (drop now.i now.scores.now)
       ≡ specs.marked now.positive now.actual.now now.scores.now;
   };
+  loop-i-measure = λ now. length now.scores - now.i;
   loop-i-2 = λ now. record {
     inside : now.i ≤ length now.order;
     few : now.negatives ≤ now.i;
     ranked : specs.Ranked now.order now.i now.wins now.negatives;
   };
+  loop-i-2-measure = λ now. length now.order - now.i;
   loop-i-3 = λ now. record {
     from : now.i-initial ≤ now.i;
     inside : now.i ≤ length now.order;
@@ -83,6 +89,7 @@ roc_auc_score = record {
     misses : now.misses ≡ specs.tally (specs.miss now.score) (take now.i now.order);
     lower : now.negatives ≡ specs.tally (specs.lower now.score) (take now.i now.order);
   };
+  loop-i-3-measure = λ now. length now.order - now.i;
 }
 
 abbrev pub log_loss : goal.log_loss-given {0}
@@ -93,6 +100,7 @@ log_loss = record {
     same : specs.surprises now.positive now.loss (drop now.i now.actual.now) (drop now.i now.probabilities.now)
       ≡ specs.surprises now.positive numbers.zero now.actual.now now.probabilities.now;
   };
+  loop-i-measure = λ now. length now.probabilities - now.i;
 }
 
 abbrev pub errors : goal.errors-given {0}
@@ -104,12 +112,14 @@ errors = record {
     same : specs.peak now.scale (specs.gaps (drop now.i now.actual.now) (drop now.i now.predicted.now))
       ≡ specs.peak numbers.zero (specs.gaps now.actual.now now.predicted.now);
   };
+  loop-i-measure = λ now. length now.actual - now.i;
   loop-i-2 = λ now. record {
     inside : now.i ≤ length now.actual.now;
     same : specs.parts now.squared (numbers.number now.scale) now.sum
         (specs.gaps (drop now.i now.actual.now) (drop now.i now.predicted.now))
       ≡ specs.parts now.squared (numbers.number now.scale) numbers.zero (specs.gaps now.actual.now now.predicted.now);
   };
+  loop-i-2-measure = λ now. length now.actual - now.i;
 }
 
 abbrev pub spread : goal.spread-given {0}
@@ -121,12 +131,14 @@ spread = record {
     same : specs.peak now.scale (specs.away now.origin now.offset (drop now.i now.values.now))
       ≡ specs.peak numbers.zero (specs.away now.origin now.offset now.values.now);
   };
+  loop-i-measure = λ now. length now.values - now.i;
   loop-i-2 = λ now. record {
     inside : now.i ≤ length now.values.now;
     same : specs.parts true (numbers.number now.scale) now.sum
         (specs.away now.origin now.offset (drop now.i now.values.now))
       ≡ specs.parts true (numbers.number now.scale) numbers.zero (specs.away now.origin now.offset now.values.now);
   };
+  loop-i-2-measure = λ now. length now.values - now.i;
 }
 
 abbrev pub r2_score : goal.r2_score-given {0}
@@ -136,6 +148,7 @@ r2_score = record {
     same : specs.shares now.origin (length now.actual.now) now.offset (drop now.i now.actual.now)
       ≡ specs.shares now.origin (length now.actual.now) numbers.zero now.actual.now;
   };
+  loop-i-measure = λ now. length now.actual - now.i;
 }
 
 abbrev pub chances-chances : goal.chances-chances-given {0}
@@ -144,6 +157,7 @@ chances-chances = record {
     inside : now.i ≤ length now.probabilities.now;
     clean : specs.chance_fault (drop now.i now.probabilities.now) ≡ specs.chance_fault now.probabilities.now;
   };
+  loop-i-measure = λ now. length now.probabilities - now.i;
 }
 
 abbrev pub chances-mark : goal.chances-mark-given {0}
@@ -154,6 +168,7 @@ chances-mark = record {
     rows : now.rows ++ specs.marked now.positive (drop now.i now.actual.now) (drop now.i now.probabilities.now)
       ≡ specs.marked now.positive now.actual.now now.probabilities.now;
   };
+  loop-i-measure = λ now. length now.probabilities - now.i;
 }
 
 abbrev pub chances-brier_score : goal.chances-brier_score-given {0}
@@ -163,6 +178,7 @@ chances-brier_score = record {
     same : specs.strayed now.positive now.total (drop now.i now.actual.now) (drop now.i now.probabilities.now)
       ≡ specs.strayed now.positive numbers.zero now.actual.now now.probabilities.now;
   };
+  loop-i-measure = λ now. length now.probabilities - now.i;
 }
 
 abbrev pub chances-positives : goal.chances-positives-given {0}
@@ -172,6 +188,7 @@ chances-positives = record {
     few : now.found ≤ now.i;
     same : now.found + specs.tally (λ row. row.1) (drop now.i now.rows.now) ≡ specs.tally (λ row. row.1) now.rows.now;
   };
+  loop-i-measure = λ now. length now.rows - now.i;
 }
 
 abbrev pub chances-best_cutoff : goal.chances-best_cutoff-given {0}
@@ -183,6 +200,7 @@ chances-best_cutoff = record {
     under : now.under ≡ specs.tally specs.yes (take now.i now.order);
     chosen : cuts.Chosen now.goal now.order now.i now.cutoff now.best;
   };
+  loop-i-measure = λ now. length now.order - now.i;
 }
 
 abbrev pub chances-reliability : goal.chances-reliability-given {0}
@@ -191,6 +209,7 @@ chances-reliability = record {
     inside : now.b ≤ now.bins;
     made : specs.Binned now.rows now.bins now.b now.out;
   };
+  loop-b-measure = λ now. now.bins - now.b;
 }
 
 abbrev pub chances-gather : goal.chances-gather-given {0}
@@ -205,4 +224,5 @@ chances-gather = record {
     sum : specs.gathered now.bins now.b now.sum (drop now.i now.rows.now)
       ≡ specs.gathered now.bins now.b numbers.zero now.rows.now;
   };
+  loop-i-measure = λ now. length now.rows - now.i;
 }

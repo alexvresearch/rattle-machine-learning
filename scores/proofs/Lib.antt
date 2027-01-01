@@ -329,8 +329,10 @@ roc_auc_score-sort_unstable_by-requires known state x y _ first second =
     record { lower = ( finite-real x.0 (finite first.0 x.0 (marked-at high actual scores first.0 x (ap (λ it. get_elem? it first.0) (sym start) ∙ first.1)))
     , finite-real y.0 (finite second.0 y.0 (marked-at high actual scores second.0 y (ap (λ it. get_elem? it second.0) (sym start) ∙ second.1))) ); }
 
-pub roc_auc_score-loop-i-2-preserved : goal.roc_auc_score-loop-i-2-preserved-goal
-roc_auc_score-loop-i-2-preserved known =
+ranked-group : (known : goal.roc_auc_score-at-loop-i-2-preserved)
+    → (known.loop-i-2.i < known.loop-i-3.i)
+      × specs.Ranked known.borrow-deref_mut.new known.loop-i-3.i known.wins.result known.negatives.result
+ranked-group known =
     let rows = known.borrow-deref_mut.new in
     let i = known.loop-i-2.i in
     let j = known.loop-i-3.i in
@@ -368,19 +370,32 @@ roc_auc_score-loop-i-2-preserved known =
           absurd (grind only (never, self))
       ] in
     let sum = known.negatives.is in
-    let few = inner.few in
     let ranked = ranked-next rows i j known.loop-i-2.negatives known.loop-i-3.hits known.loop-i-3.misses
       known.loop-i-2.wins first facts.0 facts.1 at more inner.tied next inner.hits inner.misses inner.lower outer.ranked in
-    record {
-      inside = inner.inside;
-      few = omega only (few, sum);
-      ranked = subst (λ it. specs.Ranked rows j it known.negatives.result)
+    ( more
+    , subst (λ it. specs.Ranked rows j it known.negatives.result)
         (sym (known.wins.is
           ∙ ap₂ (λ a b. add binary64 known.loop-i-2.wins (mul binary64 a b)) known.count.ensures.value
               (ap₂ (add binary64) known.count-2.ensures.value
                 (ap₂ (mul binary64) known.float.ensures.value known.count-3.ensures.value))))
-        (subst (specs.Ranked rows j _) (sym sum) ranked);
+        (subst (specs.Ranked rows j _) (sym sum) ranked) )
+
+pub roc_auc_score-loop-i-2-preserved : goal.roc_auc_score-loop-i-2-preserved-goal
+roc_auc_score-loop-i-2-preserved known =
+    let inner = known.loop-i-3.invariant in
+    let few = inner.few in
+    let sum = known.negatives.is in
+    record {
+      inside = inner.inside;
+      few = omega only (few, sum);
+      ranked = (ranked-group known).1;
     }
+
+pub roc_auc_score-loop-i-2-smaller : goal.roc_auc_score-loop-i-2-smaller-goal
+roc_auc_score-loop-i-2-smaller known =
+    let more = (ranked-group known).0 in
+    let inside = known.loop-i-3.invariant.inside in
+    omega only (more, inside)
 
 pub roc_auc_score-loop-i-2-init : goal.roc_auc_score-loop-i-2-init-goal
 roc_auc_score-loop-i-2-init known = record {
