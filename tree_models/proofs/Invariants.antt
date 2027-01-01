@@ -348,6 +348,7 @@ forest-impl-RegressorModel-for-RegressionForest-predict = record {
 abbrev pub forest-impl-Classifier-for-RandomForestClassifier-fit :
     goal.forest-impl-Classifier-for-RandomForestClassifier-fit-given {0}
 forest-impl-Classifier-for-RandomForestClassifier-fit = record {
+  loop-trees-measure = λ now. now.self.options.n - length now.trees;
   loop-trees = λ now. specs.Kept now.x.now.width now.x.now.values now.x.now.height now.orders
     × (length now.trees ≤ now.self.now.options.n)
     × ((t : ℕ) (tree : types.classifier-ClassificationTree) → get_elem? now.trees t ≡ Some tree
@@ -360,6 +361,7 @@ forest-impl-Classifier-for-RandomForestClassifier-fit = record {
 abbrev pub forest-impl-Regressor-for-RandomForestRegressor-fit :
     goal.forest-impl-Regressor-for-RandomForestRegressor-fit-given {0}
 forest-impl-Regressor-for-RandomForestRegressor-fit = record {
+  loop-trees-measure = λ now. now.self.options.n - length now.trees;
   loop-trees = λ now. specs.Kept now.x.now.width now.x.now.values now.x.now.height now.orders
     × (length now.trees ≤ now.self.now.options.n)
     × ((t : ℕ) (tree : types.regressor-RegressionTree) → get_elem? now.trees t ≡ Some tree
@@ -384,12 +386,14 @@ grow-every_row = record {
 
 abbrev pub grow-impl-Sample-new : goal.grow-impl-Sample-new-given {0}
 grow-impl-Sample-new = record {
+  loop-rows-measure = λ now. now.x.height - length now.rows;
   loop-rows = λ now. (length now.rows ≤ now.x.now.height) × specs.Below now.x.now.height now.rows
     × specs.Drew now.x.now.height now.draws-initial.field-0 now.rows now.draws.field-0;
 }
 
 abbrev pub grow-find : (generics : _) → goal.grow-find-given {0} generics
 grow-find generics = record {
+  loop-j-measure = λ now. now.x.width - now.j;
   loop-j = λ now. record {
     wide : length now.columns.old.order ≡ now.x.now.width;
     search : now.search.width ≡ now.x.now.width;
@@ -440,8 +444,16 @@ grow-part = record {
   };
 }
 
+-- A range of n rows can yield at most 2n - 1 nodes, including its root. This
+-- adds that up over the queued ranges, leaving out the first `done` of them.
+abbrev pub pending-cost : ℕ → List (ℕ × ℕ × ℕ) → ℕ
+pending-cost done [] = 0
+pending-cost zero (range ∷ rest) = (2 * (range.1 - range.0) - 1) + pending-cost zero rest
+pending-cost (suc done) (range ∷ rest) = pending-cost done rest
+
 abbrev pub grow-grow : (generics : _) → goal.grow-grow-given {0} generics
 grow-grow generics = record {
+  loop-nodes-measure = λ now. pending-cost (length now.nodes) now.pending;
   loop-nodes = λ now. record {
     order : length now.nodes ≤ length now.pending;
     some : 0 < length now.pending;
@@ -751,6 +763,7 @@ boosting-update = record {
 abbrev pub boosting-impl-Regressor-for-GradientBoostingRegressor-fit :
     goal.boosting-impl-Regressor-for-GradientBoostingRegressor-fit-given {0}
 boosting-impl-Regressor-for-GradientBoostingRegressor-fit = record {
+  loop-trees-measure = λ now. now.self.n - length now.trees;
   loop-trees = λ now. record {
     kept : specs.Kept now.x.now.width now.x.now.values now.x.now.height now.orders;
     bound : length now.trees ≤ now.self.now.n;
@@ -845,6 +858,7 @@ logloss-among = record {
 abbrev pub logloss-impl-Classifier-for-GradientBoostingClassifier-fit :
     goal.logloss-impl-Classifier-for-GradientBoostingClassifier-fit-given {0}
 logloss-impl-Classifier-for-GradientBoostingClassifier-fit = record {
+  loop-trees-measure = λ now. now.self.n - length now.trees;
   loop-trees = λ now. record {
     kept : specs.Kept now.x.now.width now.x.now.values now.x.now.height now.orders;
     bound : length now.trees ≤ now.self.now.n;
@@ -858,6 +872,7 @@ logloss-impl-Classifier-for-GradientBoostingClassifier-fit = record {
 abbrev pub logloss-impl-GradientBoostingClassifier-fit_watched :
     goal.logloss-impl-GradientBoostingClassifier-fit_watched-given {0}
 logloss-impl-GradientBoostingClassifier-fit_watched = record {
+  loop-trees-measure = λ now. now.self.n - length now.trees;
   loop-trees = λ now. record {
     kept : specs.Kept now.x.now.width now.x.now.values now.x.now.height now.orders;
     bound : length now.trees ≤ now.self.now.n;

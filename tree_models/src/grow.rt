@@ -192,8 +192,6 @@ impl Sample {
         Sample { rows: every_row(x.rows()), max_features: x.cols(), draws: Draws::new(0) }
     }
 
-    // Each index draw terminates. The bootstrap loop still needs its own proof.
-    #[partial]
     #[never_panics]
     pub(crate) fn new(x: &Matrix, seed: u64, index: usize, bootstrap: bool, max_features: usize) -> Self
         ensures long { length result.rows ≡ x.now.height }
@@ -231,8 +229,6 @@ struct Columns {
 impl Columns {
     /// The column to try at place `j`. When only some are wanted, draw it
     /// from those that this node has not tried.
-    // The optional index draw terminates. This method still has a partial contract.
-    #[partial]
     #[never_panics]
     fn pick(&mut self, j: usize) -> usize
         requires { j < length self.old.order }
@@ -254,8 +250,6 @@ impl Columns {
 }
 
 /// The best cut of these rows, if there is a legal one.
-// Columns::pick lacks a termination contract.
-#[partial]
 #[never_panics]
 fn find<T: Target>(
     x: &Matrix, rows: &[usize], min_leaf: usize, columns: &mut Columns, target: &mut T,
@@ -336,8 +330,6 @@ fn part(x: &Matrix, rows: &mut [usize], start: usize, stop: usize, feature: usiz
     cut
 }
 
-// The search for a split lacks a termination contract.
-#[partial]
 #[never_panics]
 pub(crate) fn grow<T: Target>(
     x: &Matrix, max_depth: usize, min_leaf: usize, sample: Sample, target: &mut T, orders: &mut Orders,
@@ -368,6 +360,8 @@ pub(crate) fn grow<T: Target>(
     let mut nodes = Vec::new();
     let mut depth = 0usize;
     // Queue row ranges in node order. Even an unbalanced tree uses no recursion.
+    // A range of n rows accounts for at most 2n - 1 nodes, and each pass lowers
+    // that sum over the ranges still waiting.
     let mut pending = vec![(0usize, x.rows(), 0usize)];
     while nodes.len() < pending.len() {
         let (start, stop, level) = pending[nodes.len()];

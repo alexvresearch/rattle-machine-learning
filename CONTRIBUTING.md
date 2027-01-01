@@ -65,11 +65,12 @@ counts each pending visit according to how far its node is from the end.
 Both children come later, so the total drops even after adding the steps
 that restore the path.
 
-The 21 explicit exceptions keep their panic and result guarantees. They
-cover sampling and tree growth, including the training routines that call
-them. The index draws now have a termination proof. The loops that
-use them and the shared growth routine still need their own proofs.
-This includes watched boosting.
+The training proof covers sampling, feature selection, tree growth,
+forests and boosting. For each unprocessed range of n rows, the
+[proof](tree_models/proofs/Lib.antt) allows at most 2n − 1 more nodes.
+A leaf removes the range. A split replaces it with two nonempty ranges
+whose combined allowance is one smaller. This also covers unbalanced
+trees. Generic target methods must terminate.
 
 The [counting crate](counting/src/lib.rt) covers labels and row plans.
 
@@ -157,9 +158,9 @@ This includes timestamp comparisons, sample selection, estimation,
 prediction, scoring and refitting. A concrete estimator or callback needs
 its own termination proof.
 
-[Early stopping](early_stopping/src/lib.rt) checks termination for its
-constructor and split preparation. Fitting remains panic-free and still
-needs a termination guarantee from `fit_watched`.
+[Early stopping](early_stopping/src/lib.rt) checks termination for
+construction, split preparation and fitting. Watched boosting has a
+finite round limit even if its validation loss keeps improving.
 
 [Elastic net](elastic_net/src/lib.rt) counts down the steps left in
 coordinate descent. Termination does not guarantee convergence before the
@@ -178,10 +179,11 @@ The [clustering crate](cluster_models/src/lib.rt) checks termination for
 batch updates, snapshots, silhouette scoring and DBSCAN. Each DBSCAN stack
 push labels a previously unlabelled row. Each pop therefore reduces the
 sum of pending and unlabelled rows over a full loop iteration.
-`KMeans::fit` also proves termination when `with_farthest_first()` selects
-deterministic seeding. The default k-means++ path still needs termination
-proofs for `plus_plus` and `weighted`. Both helpers retain their panic
-and result guarantees.
+`KMeans::fit` proves termination with both default k-means++ and
+farthest-first seeding. The proof bounds the number of starts, centers
+and candidate trials. Each weighted selection scans finite slices and
+every index draw terminates. The iteration limit still allows a fit
+to finish before convergence.
 
 The [linear models](linear_models/src/lib.rt) prove termination for prediction,
 snapshots, naive Bayes, sparse fitting and online updates. Dense ridge and

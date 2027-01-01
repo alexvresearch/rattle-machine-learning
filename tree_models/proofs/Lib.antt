@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.tree_models.crate.needs {𝓁} as goal
-from Rattle.tree_models.crate.invariants {𝓁} use path-cost, step-cost, work-left
+from Rattle.tree_models.crate.invariants {𝓁} use path-cost, pending-cost, step-cost, work-left
 use Rattle.tree_models.specs as specs
 use Rattle.tree_models.types as types
 use Rattle.wire.specs as wire
@@ -4214,6 +4214,74 @@ grow-grow-loop-nodes-init generics known =
     first-only (suc i) only it at = absurd (grind only at)
     nothing : (i : ℕ) (node : numbers-types.Node generics.T-Leaf.Value) → get_elem? [] i ≡ Some node → ⊥
     nothing i node at = grind only at
+
+-- The range at the head of the queue, then the ranges after it.
+pending-cost-head : (queue : List (ℕ × ℕ × ℕ)) (done : ℕ) (range : ℕ × ℕ × ℕ) → get_elem? queue done ≡ Some range
+    → pending-cost done queue ≡ (2 * (range.1 - range.0) - 1) + pending-cost (suc done) queue
+pending-cost-head [] done range at = absurd (grind only at)
+pending-cost-head (first ∷ rest) zero range at =
+    let same : first ≡ range = grind only at in
+    ap (λ (it : ℕ × ℕ × ℕ). (2 * (it.1 - it.0) - 1) + pending-cost zero rest) same
+pending-cost-head (first ∷ rest) (suc done) range at = pending-cost-head rest done range at
+
+pending-cost-more : (queue more : List (ℕ × ℕ × ℕ)) (done : ℕ) → done ≤ length queue
+    → pending-cost done (queue ++ more) ≡ pending-cost done queue + pending-cost zero more
+pending-cost-more [] more zero short = omega
+pending-cost-more [] more (suc done) short = absurd (omega only short)
+pending-cost-more (first ∷ rest) more zero short =
+    let tail = pending-cost-more rest more zero omega in omega only tail
+pending-cost-more (first ∷ rest) more (suc done) short = pending-cost-more rest more done (omega only short)
+
+-- A split trades a range for two that together can yield one node fewer.
+pub grow-grow-loop-nodes-smaller : goal.grow-grow-loop-nodes-smaller-goal
+grow-grow-loop-nodes-smaller generics known =
+    let before = known.loop-nodes.invariant in
+    let n = length known.loop-nodes.nodes in
+    let start = known.element-value.value.0 in
+    let end = known.element-value.value.1 in
+    let level = known.element-value.value.2 in
+    let cut = known.part-cut.result in
+    let next = level + 1 in
+    let place : known.len-start.result ≡ n = known.len-start.ensures.value in
+    let at : get_elem? known.loop-nodes.pending n ≡ Some (start, end, level) =
+      ap (get_elem? known.loop-nodes.pending) (sym place)
+        ∙ ap (λ it. get_elem? it known.len-start.result) (sym known.deref-start.ensures.value) ∙ known.element-value.is in
+    let more-pending = (start, cut, next) ∷ (cut, end, next) ∷ [] in
+    let pending-is : known.borrow-push-then-cut-stop-2.new ≡ known.loop-nodes.pending ++ more-pending =
+      known.push-then-cut-stop-2.ensures.value ∙ ap (λ it. it ++ [ (cut, end, next) ]) known.push-then-cut-stop.ensures.value
+        ∙ append_assoc known.loop-nodes.pending [ (start, cut, next) ] [ (cut, end, next) ] in
+    let after : length known.borrow-push.new ≡ suc n =
+      ap length known.push.ensures.value ∙ snoc-long known.loop-nodes.nodes _ ∙ suc-next n in
+    let found = at_bound known.loop-nodes.pending n at in
+    let old = pending-cost-head known.loop-nodes.pending n (start, end, level) at in
+    let new : pending-cost (length known.borrow-push.new) known.borrow-push-then-cut-stop-2.new
+        ≡ pending-cost (suc n) known.loop-nodes.pending + pending-cost zero more-pending =
+      ap₂ pending-cost after pending-is ∙ pending-cost-more known.loop-nodes.pending more-pending (suc n) (omega only found) in
+    let halves : pending-cost zero more-pending ≡ (2 * (cut - start) - 1) + (2 * (end - cut) - 1) = omega in
+    let low = known.if-start-cut.is in
+    let high = known.if-cut-stop.is in
+    omega only (old, new, halves, low, high)
+
+-- A leaf takes a nonempty range off the queue.
+pub grow-grow-loop-nodes-smaller-2 : goal.grow-grow-loop-nodes-smaller-2-goal
+grow-grow-loop-nodes-smaller-2 generics known =
+    let before = known.loop-nodes.invariant in
+    let n = length known.loop-nodes.nodes in
+    let start = known.element-value.value.0 in
+    let end = known.element-value.value.1 in
+    let level = known.element-value.value.2 in
+    let place : known.len-start.result ≡ n = known.len-start.ensures.value in
+    let at : get_elem? known.loop-nodes.pending n ≡ Some (start, end, level) =
+      ap (get_elem? known.loop-nodes.pending) (sym place)
+        ∙ ap (λ it. get_elem? it known.len-start.result) (sym known.deref-start.ensures.value) ∙ known.element-value.is in
+    let some = (before.ranges n (start, end, level) at).0 in
+    let after : length known.borrow-push-2.new ≡ suc n =
+      ap length known.push-2.ensures.value ∙ snoc-long known.loop-nodes.nodes _ ∙ suc-next n in
+    let old = pending-cost-head known.loop-nodes.pending n (start, end, level) at in
+    let new : pending-cost (length known.borrow-push-2.new) known.loop-nodes.pending
+        ≡ pending-cost (suc n) known.loop-nodes.pending =
+      ap (λ it. pending-cost it known.loop-nodes.pending) after in
+    omega only (old, new, some)
 
 pub grow-grow-loop-nodes-preserved : goal.grow-grow-loop-nodes-preserved-goal
 grow-grow-loop-nodes-preserved generics known =
