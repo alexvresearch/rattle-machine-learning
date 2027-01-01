@@ -45,8 +45,8 @@ requirements, the library is proved to stay inside its slices, not to overflow
 an integer and not to panic. `Matrix::row(i)` requires `i < rows()`. Functions
 that fit or predict with your own estimator can panic if it does.
 
-`holdout`, `counting`, `numeric` and `tables` use `#![total]`, so they are also
-proved to finish. The [holdout crate](holdout/src/lib.rt) covers fold positions.
+`holdout`, `counting`, `numeric`, `tables` and `scaling` use `#![total]`, so they
+are also proved to finish. The [holdout crate](holdout/src/lib.rt) covers fold positions.
 
 | Function | What its contract covers |
 | --- | --- |
@@ -81,13 +81,22 @@ accepts only finite cells. [Sparse rows](tables/src/sparse.rt) store finite
 values in strictly increasing feature order. Each [loop measure](tables/proofs/Invariants.antt)
 counts the cells, rows or indices left to visit.
 
+The [scaling crate](scaling/src/lib.rt) specifies the learned means, scales
+and categories and every cell of a transform. Means and scales are finite
+and scales are positive. Sparse one-hot rows preserve input length and
+identify the fitted column or an unseen label. Dense transforms and `expand`
+put a one in the selected column and zeros elsewhere. A `None` row is all
+zeros. For [polynomial features](scaling/src/products.rt), the
+[loop measures](scaling/proofs/Invariants.antt) count remaining degrees,
+terms, candidate columns and factors. The number of terms can grow as
+the number of remaining degrees falls.
+
 Every public function of the other crates has a contract too. Some get theirs
 from the trait that they implement.
 
 | Crate | What its contracts cover |
 | --- | --- |
 | [draws](draws/src/lib.rt) | Each number is the one that SplitMix64 gives for the seed. |
-| [scaling](scaling/src/lib.rt) | The learned means, scales and categories, and every cell of a transform. Means and scales are finite and scales are above zero. Sparse one-hot rows preserve input length and identify the fitted column or an unseen label. Both dense transforms and `expand` give one exactly in the selected column and zero elsewhere, including every cell of a `None` row. |
 | [scores](scores/src/lib.rt) | Every metric equals its formula. Balanced accuracy includes only labels observed in the actual rows. ROC AUC is the share of pairs that the positives win, where a tie counts half. |
 | [linear_models](linear_models/src/lib.rt) | Ridge coefficients are what the stated Givens rotations and back substitution give. Logistic loss and its gradient use the stated fixed or fold-specific weights. Convergence means every gradient component is within the tolerance. Predictions and probabilities follow from the coefficients. |
 | [Sparse fits](linear_models/src/iterative.rt) | Ridge and logistic weights are what the stated Newton steps, conjugate gradients and line search give on the stored cells. A fit that reports it settled has every gradient component within its limit. Predictions sum the stored cells of each row. Every row of a mixed table has the fields that the schema states, without zeros. Runtime tests compare the fits with the dense solvers. |

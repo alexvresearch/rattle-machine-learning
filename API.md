@@ -46,6 +46,8 @@ An estimator that uses these tables needs its own termination proof.
 | `validate()`, `check_width(cols)`, `check_fit(len)` | Require finite values. The last two also check prediction width or nonempty training data and target length. |
 
 [Preprocessing](scaling/src/lib.rt) functions return fitted objects.
+The termination guarantee covers fitting and applying these transforms,
+including [polynomial features](scaling/src/products.rt).
 
 | Fit | Apply |
 | --- | --- |
