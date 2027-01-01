@@ -48,7 +48,7 @@ that fit or predict with your own estimator can panic if it does.
 `holdout`, `counting`, `numeric`, `tables`, `scaling`, `column_stats`, `newton_steps`,
 `wire`, `digests`, `manifests`, `scores`, `column_choice`, `joint_models`,
 `calibration`, `discriminants`, `neighbor_models`, `reductions`, `projections`, `draws`,
-`linear_models`, `pipelines`, `elastic_net` and `early_stopping`
+`linear_models`, `pipelines`, `elastic_net`, `early_stopping` and `tree_models`
 use `#![total]` to check termination. The [holdout crate](holdout/src/lib.rt) covers fold positions.
 
 | Function | What its contract covers |
@@ -57,6 +57,19 @@ use `#![total]` to check termination. The [holdout crate](holdout/src/lib.rt) co
 | `fold_bounds` | Specify the endpoints of each balanced validation block, including the first and last boundaries, nonempty valid blocks and invalid requests. |
 | `fold_for_row` | Map a valid position to a fold whose endpoints contain it, and use a sentinel for invalid inputs. |
 | `split_rows` | Return exactly the rows of the interval, and exactly the others in order. |
+
+The [tree models](tree_models/src/lib.rt) check termination for prediction,
+forest assembly and snapshot loading. While checking a saved tree, visiting a
+split puts more work on the stack. The [measure](tree_models/proofs/Invariants.antt)
+counts each pending visit according to how far its node is from the end.
+Both children come later, so the total drops even after adding the steps
+that restore the path.
+
+The 21 explicit exceptions keep their panic and result guarantees. They
+cover sampling and tree growth, including the training routines that call
+them. Bootstrap draws and random feature selection can retry. Fitting with
+all features can skip those draws, but still uses the shared growth routine.
+This includes watched boosting.
 
 The [counting crate](counting/src/lib.rt) covers labels and row plans.
 

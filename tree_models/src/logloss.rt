@@ -177,6 +177,9 @@ impl GradientBoostingClassifier {
     }
 
     /// The tree for these scores.
+    // grow lacks a termination contract.
+    #[partial]
+    #[never_panics]
     fn round(&self, x: &Matrix, y: &[usize], positive: usize, values: &[f64], orders: &mut Orders) -> RegressionTree
         requires some { 0 < x.now.height }
         requires labels { length y.now ≡ x.now.height }
@@ -196,6 +199,9 @@ impl GradientBoostingClassifier {
     /// Fit on some rows and watch the log loss of others. The model keeps the
     /// trees up to the first of the smallest losses. Training ends once
     /// `patience` rounds in a row had no smaller loss, or after all rounds.
+    // Each round calls round, which lacks a termination contract.
+    #[partial]
+    #[never_panics]
     pub fn fit_watched(&self, x: &Matrix, y: &[usize], watched: &Matrix, labels: &[usize], patience: usize)
         -> Result<BoostedClassifier, Error>
         ensures fitted {
@@ -252,6 +258,9 @@ impl Classifier for GradientBoostingClassifier {
     ghost fits = { loss.Fits };
     ghost refuses = { loss.Refuses };
 
+    // round lacks a termination contract.
+    #[partial]
+    #[never_panics]
     fn fit(&self, x: &Matrix, y: &[usize]) -> Result<BoostedClassifier, Error> {
         let (negative, positive, initial) = self.start(x, y)?;
         let mut values = vec![initial; x.rows()];

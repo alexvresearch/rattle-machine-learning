@@ -14,28 +14,47 @@ from Rattle.tables.types use Matrix
 use Rattle.numeric.specs as numbers
 from Rattle.core.specs.Traits.Cmp use IsAtMost
 from RattleIeee.Float use Float, is_nan
-from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.numeric.types use Leaf, Node, Split
+from Rattle.tree_models.types use Set, Visit
 from RattleGenerated.Prelude use Ok, Option, None, Some, ⊤
 from native.List use drop, get_elem?, get_or, length, take
 from RattleIeee.Arithmetic use add, div
 from RattleIeee.Compare use eq, lt
 from RattleIeee.Float use binary64
 from std.Bool use cond, false, true
-from std.List use List, Perm, [], ◌++◌
+from std.List use List, Perm, [], ◌∷◌, ◌++◌
 from std.Logic use ◌⊎◌, ◌≢◌
 from std.Path use ◌≡◌
+
+-- ---- Work left on a saved tree's paths
+
+-- Visiting a node costs this much when the node is this far from the end. A
+-- split leaves two visits of nodes that are nearer to the end, and three
+-- restores that cost one each.
+abbrev pub path-cost : ℕ → ℕ
+path-cost zero = 1
+path-cost (suc far) = path-cost far + path-cost far + 4
+
+abbrev pub step-cost : ℕ → types.saved-Step → ℕ
+step-cost n (Visit i) = path-cost (n - i)
+step-cost n (Set feature low high) = 1
+
+abbrev pub work-left : ℕ → List types.saved-Step → ℕ
+work-left n [] = 0
+work-left n (step ∷ rest) = step-cost n step + work-left n rest
 
 -- Totals
 
 abbrev pub regressor-finite : goal.regressor-finite-given {0}
-regressor-finite = record { loop-i = λ now. faults.finite_fault (drop now.i now.values.now) ≡ faults.finite_fault now.values.now; }
+regressor-finite = record { loop-i-measure = λ now. length now.values - now.i; loop-i = λ now. faults.finite_fault (drop now.i now.values.now) ≡ faults.finite_fault now.values.now; }
 
 abbrev pub total : goal.total-given {0}
-total = record { loop-i = λ now. (now.i ≤ length now.values.now) × (now.sum ≡ specs.total now.values.now now.i); }
+total = record { loop-i-measure = λ now. length now.values - now.i; loop-i = λ now. (now.i ≤ length now.values.now) × (now.sum ≡ specs.total now.values.now now.i); }
 
 abbrev pub normalize : goal.normalize-given {0}
 normalize = record {
+  loop-i-measure = λ now. length now.values - now.i;
   loop-i = λ now. record {
     long : length now.values.old ≡ length now.args.values.old;
     done : (k : ℕ) → k < now.i → k < length now.args.values.old → numbers.number (numbers.item now.values.old k)
@@ -48,6 +67,7 @@ normalize = record {
 
 abbrev pub classifier-impl-Answer-for-Vote-read : goal.classifier-impl-Answer-for-Vote-read-given {0}
 classifier-impl-Answer-for-Vote-read = record {
+  loop-probabilities-measure = λ now. now.n - length now.probabilities;
   loop-probabilities = λ now. record {
     winner : now.winner < now.classes;
     named : specs.Labels now.classes now.probabilities;
@@ -66,6 +86,7 @@ classifier-impl-Answer-for-Vote-read = record {
 
 abbrev pub classifier-impl-Answer-for-Vote-write : goal.classifier-impl-Answer-for-Vote-write-given {0}
 classifier-impl-Answer-for-Vote-write = record {
+  loop-i-measure = λ now. length now.entries - now.i;
   loop-i = λ now. record {
     inside : now.i ≤ length now.entries;
     done : now.out.old ++ specs.shares (drop now.i now.entries) ≡ now.out-initial.old ++ specs.shares now.entries;
@@ -74,12 +95,15 @@ classifier-impl-Answer-for-Vote-write = record {
 
 abbrev pub classifier-impl-Target-for-Gini-a-pure : goal.classifier-impl-Target-for-Gini-a-pure-given {0}
 classifier-impl-Target-for-Gini-a-pure = record {
+  loop-i-measure = λ now. length now.rows - now.i;
   loop-i = λ now. (1 ≤ now.i) × ((j row : ℕ) → 1 ≤ j → j < now.i → get_elem? now.rows.now j ≡ Some row
     → get_or now.self.now.labels.now row 0 ≡ now.first);
 }
 
 abbrev pub classifier-impl-Target-for-Gini-a-leaf : goal.classifier-impl-Target-for-Gini-a-leaf-given {0}
 classifier-impl-Target-for-Gini-a-leaf = record {
+  loop-i-measure = λ now. length now.rows - now.i;
+  loop-i-2-measure = λ now. length now.rows - now.i;
   loop-i = λ now. record {
     winner : now.winner < length now.args.self.old.left;
     long : length now.self.old.votes ≡ length now.args.self.old.left;
@@ -109,6 +133,9 @@ classifier-impl-Target-for-Gini-a-leaf = record {
 
 abbrev pub classifier-impl-Target-for-Gini-a-score : goal.classifier-impl-Target-for-Gini-a-score-given {0}
 classifier-impl-Target-for-Gini-a-score = record {
+  loop-i-measure = λ now. now.n - now.i;
+  loop-i-2-measure = λ now. now.n - now.i;
+  loop-i-3-measure = λ now. now.n - now.i;
   loop-i = λ now. record {
     inside : now.i ≤ length now.sorted.now;
     right : length now.self.old.right ≡ length now.args.self.old.left;
@@ -144,6 +171,8 @@ classifier-impl-Target-for-Gini-a-score = record {
 
 abbrev pub classifier-two : goal.classifier-two-given {0}
 classifier-two = record {
+  loop-i-measure = λ now. now.n - now.i;
+  loop-i-2-measure = λ now. now.n - now.i;
   loop-i = λ now. (now.i ≤ length now.sorted.now) × (now.ones ≡ specs.ones now.labels.now now.sorted.now now.i);
   loop-i-2 = λ now. record {
     past : 1 ≤ now.i;
@@ -159,6 +188,7 @@ classifier-two = record {
 abbrev pub classifier-impl-ClassifierModel-for-ClassificationTree-predict :
     goal.classifier-impl-ClassifierModel-for-ClassificationTree-predict-given {0}
 classifier-impl-ClassifierModel-for-ClassificationTree-predict = record {
+  loop-i-measure = λ now. now.x.height - now.i;
   loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.labels ≡ now.i)
     × ((i : ℕ) → i < now.i
         → (leaf : types.classifier-Vote)
@@ -169,6 +199,7 @@ classifier-impl-ClassifierModel-for-ClassificationTree-predict = record {
 abbrev pub classifier-impl-ClassificationTree-add_probabilities :
     goal.classifier-impl-ClassificationTree-add_probabilities-given {0}
 classifier-impl-ClassificationTree-add_probabilities = record {
+  loop-i-measure = λ now. length now.shares - now.i;
   loop-i = λ now. (length now.values.old ≡ length now.args.values.old)
     × ((c : ℕ) → c < length now.args.values.old → numbers.number (numbers.item now.values.old c)
         ≡ specs.added (take now.i now.shares.now) c (numbers.number (numbers.item now.args.values.old c)));
@@ -177,6 +208,7 @@ classifier-impl-ClassificationTree-add_probabilities = record {
 abbrev pub classifier-impl-ClassificationTree-predict_proba :
     goal.classifier-impl-ClassificationTree-predict_proba-given {0}
 classifier-impl-ClassificationTree-predict_proba = record {
+  loop-i-measure = λ now. now.x.height - now.i;
   loop-i = λ now. (length now.votes ≡ length now.self.now.classes) × (length now.data ≡ now.i * length now.self.now.classes)
     × ((i : ℕ) → i < now.i
         → (leaf : types.classifier-Vote)
@@ -191,12 +223,14 @@ classifier-impl-ClassificationTree-predict_proba = record {
 
 abbrev pub forest-root : goal.forest-root-given {0}
 forest-root = record {
+  loop-low-measure = λ now. now.high - now.low;
   loop-low = λ now. (now.low < 4294967296) × (now.high ≤ 4294967296) × (now.low < now.high)
     × (now.low * now.low ≤ now.n) × (now.n < now.high * now.high);
 }
 
 abbrev pub forest-add : goal.forest-add-given {0}
 forest-add = record {
+  loop-i-measure = λ now. length now.gains - now.i;
   loop-i = λ now. (length now.sum.old ≡ length now.args.sum.old)
     × ((k : ℕ) → k < now.i → k < length now.args.sum.old → numbers.number (numbers.item now.sum.old k)
         ≡ add binary64 (numbers.number (numbers.item now.args.sum.old k)) (numbers.number (numbers.item now.gains.now k)))
@@ -206,6 +240,9 @@ forest-add = record {
 -- Each job that was read or is still to come is one of the given jobs.
 abbrev pub forest-impl-Options-ordered : (generics : _) → goal.forest-impl-Options-ordered-given {0} generics
 forest-impl-Options-ordered generics = record {
+  -- Each successful step appends one element, and there are n jobs in all.
+  loop-job-measure = λ now. now.self.n - length now.done;
+  loop-job-2-measure = λ now. now.self.n - length now.trees;
   loop-job = λ now. record {
     done : (i : ℕ) (job : _) → get_elem? now.done i ≡ Some job → (k : ℕ) × (get_elem? now.args.jobs k ≡ Some (Ok job));
     rest : (i : ℕ) (job : _) → get_elem? now.job-iterator i ≡ Some job → (k : ℕ) × (get_elem? now.args.jobs k ≡ Some job);
@@ -226,6 +263,7 @@ forest-impl-Options-ordered generics = record {
 
 abbrev pub forest-impl-ClassificationForest-from_trees : goal.forest-impl-ClassificationForest-from_trees-given {0}
 forest-impl-ClassificationForest-from_trees = record {
+  loop-i-measure = λ now. length now.trees - now.i;
   loop-i = λ now. record {
     same : (i : ℕ) (tree : types.classifier-ClassificationTree) → i < now.i → get_elem? now.trees i ≡ Some tree
       → (tree.classes ≡ now.classes) × (length tree.tree.importances ≡ length now.sum);
@@ -238,6 +276,8 @@ forest-impl-ClassificationForest-from_trees = record {
 abbrev pub forest-impl-ClassificationForest-probabilities :
     goal.forest-impl-ClassificationForest-probabilities-given {0}
 forest-impl-ClassificationForest-probabilities = record {
+  loop-i-measure = λ now. length now.self.trees - now.i;
+  loop-i-2-measure = λ now. length now.votes - now.i;
   loop-i = λ now. (length now.votes.old ≡ length now.args.votes.old) × (now.i ≤ length now.self.now.trees)
     × (found : List types.classifier-Vote)
     × specs.Answers (λ tree. tree.tree.nodes) (take now.i now.self.now.trees) now.row.now found
@@ -251,6 +291,7 @@ forest-impl-ClassificationForest-probabilities = record {
 abbrev pub forest-impl-ClassificationForest-predict_proba :
     goal.forest-impl-ClassificationForest-predict_proba-given {0}
 forest-impl-ClassificationForest-predict_proba = record {
+  loop-i-measure = λ now. now.x.height - now.i;
   loop-i = λ now. (length now.votes ≡ length now.self.now.classes) × (length now.data ≡ now.i * length now.self.now.classes)
     × ((i : ℕ) → i < now.i
         → (found : List types.classifier-Vote)
@@ -263,6 +304,7 @@ forest-impl-ClassificationForest-predict_proba = record {
 abbrev pub forest-impl-ClassifierModel-for-ClassificationForest-predict :
     goal.forest-impl-ClassifierModel-for-ClassificationForest-predict-given {0}
 forest-impl-ClassifierModel-for-ClassificationForest-predict = record {
+  loop-i-measure = λ now. now.x.height - now.i;
   loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.labels ≡ now.i) × (length now.votes ≡ length now.self.now.classes)
     × ((i : ℕ) → i < now.i
         → (found : List types.classifier-Vote) × (best : ℕ)
@@ -274,6 +316,7 @@ forest-impl-ClassifierModel-for-ClassificationForest-predict = record {
 
 abbrev pub forest-impl-RegressionForest-from_trees : goal.forest-impl-RegressionForest-from_trees-given {0}
 forest-impl-RegressionForest-from_trees = record {
+  loop-i-measure = λ now. length now.trees - now.i;
   loop-i = λ now. record {
     same : (i : ℕ) (tree : types.regressor-RegressionTree) → i < now.i → get_elem? now.trees i ≡ Some tree
       → length tree.tree.importances ≡ length now.sum;
@@ -285,6 +328,7 @@ forest-impl-RegressionForest-from_trees = record {
 
 abbrev pub forest-impl-RegressionForest-value : goal.forest-impl-RegressionForest-value-given {0}
 forest-impl-RegressionForest-value = record {
+  loop-j-measure = λ now. length now.self.trees - now.j;
   loop-j = λ now. (1 ≤ now.j) × (now.j ≤ length now.self.now.trees) × (found : List Float)
     × specs.Answers (λ tree. tree.tree.nodes) (take now.j now.self.now.trees) now.row.now found
     × (numbers.number now.mean ≡ specs.mean_of (numbers.item found) (now.j - 1));
@@ -293,6 +337,7 @@ forest-impl-RegressionForest-value = record {
 abbrev pub forest-impl-RegressorModel-for-RegressionForest-predict :
     goal.forest-impl-RegressorModel-for-RegressionForest-predict-given {0}
 forest-impl-RegressorModel-for-RegressionForest-predict = record {
+  loop-i-measure = λ now. now.x.height - now.i;
   loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.values ≡ now.i)
     × ((i : ℕ) → i < now.i
         → (found : List Float)
@@ -326,11 +371,13 @@ forest-impl-Regressor-for-RandomForestRegressor-fit = record {
 
 abbrev pub grow-impl-Tree-L-leaf_count : (generics : _) → goal.grow-impl-Tree-L-leaf_count-given {0} generics
 grow-impl-Tree-L-leaf_count generics = record {
+  loop-i-measure = λ now. length now.self.nodes - now.i;
   loop-i = λ now. (now.i ≤ length now.self.now.nodes) × (now.leaves ≡ specs.leaves (take now.i now.self.now.nodes));
 }
 
 abbrev pub grow-every_row : goal.grow-every_row-given {0}
 grow-every_row = record {
+  loop-i-measure = λ now. now.rows - now.i;
   loop-i = λ now. (now.i ≤ now.rows) × (length now.all ≡ now.i) × specs.Below now.rows now.all
     × ((i row : ℕ) → get_elem? now.all i ≡ Some row → row ≡ i) × (now.all ≡ specs.upto now.i);
 }
@@ -372,6 +419,7 @@ grow-find generics = record {
 
 abbrev pub grow-part : goal.grow-part-given {0}
 grow-part = record {
+  loop-i-measure = λ now. now.stop - now.i;
   loop-i = λ now. record {
     ahead : now.start ≤ now.cut;
     behind : now.cut ≤ now.i;
@@ -441,6 +489,8 @@ grow-grow generics = record {
 
 abbrev pub order-impl-Ranks-build : goal.order-impl-Ranks-build-given {0}
 order-impl-Ranks-build = record {
+  loop-i-measure = λ now. now.x.height - now.i;
+  loop-i-2-measure = λ now. length now.pairs - now.i;
   loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.pairs ≡ now.i) × specs.Named now.x.now.height now.pairs
     × ((i : ℕ) (x : Float × ℕ) → get_elem? now.pairs i ≡ Some x
         → (x.1 ≡ i) × (x.0 ≡ specs.cell now.x.now.width now.x.now.values now.feature i));
@@ -464,11 +514,14 @@ order-impl-Ranks-build = record {
 
 abbrev pub order-impl-Orders-forest : goal.order-impl-Orders-forest-given {0}
 order-impl-Orders-forest = record {
+  loop-orders-measure = λ now. now.x.width - length now.orders.columns;
   loop-orders = λ now. (i : ℕ) (it : _) → get_elem? now.orders.columns i ≡ Some it → it ≡ None;
 }
 
 abbrev pub order-starts : goal.order-starts-given {0}
 order-starts = record {
+  loop-i-measure = λ now. length now.rows - now.i;
+  loop-d-measure = λ now. length now.out - now.d;
   loop-i = λ now. record {
     inside : now.i ≤ length now.rows.now;
     long : length now.out.old ≡ now.buckets;
@@ -493,6 +546,7 @@ order-starts = record {
 
 abbrev pub order-pass : goal.order-pass-given {0}
 order-pass = record {
+  loop-i-measure = λ now. length now.rows - now.i;
   loop-i = λ now. record {
     inside : now.i ≤ length now.rows.now;
     counts : length now.counts.old ≡ now.buckets;
@@ -511,6 +565,7 @@ order-pass = record {
 
 abbrev pub order-pairs : goal.order-pairs-given {0}
 order-pairs = record {
+  loop-i-measure = λ now. length now.rows - now.i;
   loop-i = λ now. (now.i ≤ length now.rows.now) × (length now.out.old ≡ now.i) × specs.Named now.x.now.height now.out.old
     × (now.out.old ≡ specs.valued now.x.now.width now.x.now.values now.feature (take now.i now.rows.now));
 }
@@ -519,6 +574,8 @@ order-pairs = record {
 
 abbrev pub regressor-impl-SquaredError-a-new : goal.regressor-impl-SquaredError-a-new-given {0}
 regressor-impl-SquaredError-a-new = record {
+  loop-i-measure = λ now. length now.rows - now.i;
+  loop-i-2-measure = λ now. length now.targets - now.i;
   loop-i = λ now. (now.i ≤ length now.rows.now) × (now.low ≡ specs.lowest now.targets.now now.rows.now now.i)
     × (now.high ≡ specs.highest now.targets.now now.rows.now now.i);
   loop-i-2 = λ now. (now.i ≤ length now.targets.now) × (length now.scaled ≡ now.i)
@@ -527,18 +584,22 @@ regressor-impl-SquaredError-a-new = record {
 
 abbrev pub regressor-impl-Target-for-SquaredError-a-pure : goal.regressor-impl-Target-for-SquaredError-a-pure-given {0}
 regressor-impl-Target-for-SquaredError-a-pure = record {
+  loop-i-measure = λ now. length now.rows - now.i;
   loop-i = λ now. (1 ≤ now.i) × ((j row : ℕ) → 1 ≤ j → j < now.i → get_elem? now.rows.now j ≡ Some row
     → eq (get_or now.self.now.targets.now row numbers.zero) now.first ≡ true);
 }
 
 abbrev pub regressor-impl-Target-for-SquaredError-a-leaf : goal.regressor-impl-Target-for-SquaredError-a-leaf-given {0}
 regressor-impl-Target-for-SquaredError-a-leaf = record {
+  loop-i-measure = λ now. length now.rows - now.i;
   loop-i = λ now. (1 ≤ now.i) × (now.i ≤ length now.rows.now)
     × (numbers.number now.mean ≡ specs.mean_of (specs.target_of now.args.self.old.targets.now now.rows.now) (now.i - 1));
 }
 
 abbrev pub regressor-impl-Target-for-SquaredError-a-score : goal.regressor-impl-Target-for-SquaredError-a-score-given {0}
 regressor-impl-Target-for-SquaredError-a-score = record {
+  loop-i-measure = λ now. now.i;
+  loop-i-2-measure = λ now. now.n - now.i;
   loop-i = λ now. record {
     inside : now.i ≤ length now.sorted.now;
     some : 1 ≤ now.i;
@@ -561,6 +622,7 @@ regressor-impl-Target-for-SquaredError-a-score = record {
 abbrev pub regressor-impl-RegressorModel-for-RegressionTree-predict :
     goal.regressor-impl-RegressorModel-for-RegressionTree-predict-given {0}
 regressor-impl-RegressorModel-for-RegressionTree-predict = record {
+  loop-i-measure = λ now. now.x.height - now.i;
   loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.values ≡ now.i)
     × ((i : ℕ) → i < now.i
         → specs.Reached now.self.now.tree.nodes (numbers.row_of now.x.now.width now.x.now.values i) (numbers.item now.values i));
@@ -570,6 +632,7 @@ regressor-impl-RegressorModel-for-RegressionTree-predict = record {
 
 abbrev pub saved-check_paths : (generics : _) → goal.saved-check_paths-given {0} generics
 saved-check_paths generics = record {
+  loop-work-measure = λ now. work-left (length now.nodes) now.work;
   loop-work = λ now. record {
     long : length now.limits ≡ now.width;
     steps : (i : ℕ) (step : types.saved-Step) → get_elem? now.work i ≡ Some step
@@ -580,7 +643,8 @@ saved-check_paths generics = record {
 }
 
 abbrev pub saved-read_classes : goal.saved-read_classes-given {0}
-saved-read_classes = record { 
+saved-read_classes = record {
+  loop-classes-measure = λ now. now.count - length now.classes;
   loop-classes = λ now. (length now.classes ≤ now.count)
     × (now.args.r.old.left.now ≡ wire.words now.classes ++ now.r.old.left.now)
     × (more : ℕ) × (least : ℕ) × (length now.classes + more ≡ now.count)
@@ -589,10 +653,13 @@ saved-read_classes = record {
 }
 
 abbrev pub saved-read_shares : goal.saved-read_shares-given {0}
-saved-read_shares = record { loop-i = λ now. specs.all_shares now.shares ≡ specs.all_shares (drop now.i now.shares); }
+saved-read_shares = record { loop-i-measure = λ now. length now.shares - now.i; loop-i = λ now. specs.all_shares now.shares ≡ specs.all_shares (drop now.i now.shares); }
 
 abbrev pub saved-decode : (generics : _) → goal.saved-decode-given {0} generics
 saved-decode generics = record {
+  -- Every node that is read takes at least its tag byte.
+  loop-nodes-measure = λ now. length now.r.left.now;
+  loop-j-measure = λ now. now.width - now.j;
   loop-nodes = λ now. record {
     order : length now.nodes ≤ now.next;
     some : 0 < now.next;
@@ -617,6 +684,7 @@ saved-decode generics = record {
 
 abbrev pub saved-encode : (generics : _) → goal.saved-encode-given {0} generics
 saved-encode generics = record {
+  loop-i-measure = λ now. length now.tree.nodes - now.i;
   loop-i = λ now. record {
     inside : now.i ≤ length now.tree.now.nodes;
     done : (own : List ℕ) × specs.NodesSaved generics.L-Answer.saves 1 (take now.i now.tree.now.nodes) own
@@ -626,6 +694,7 @@ saved-encode generics = record {
 
 abbrev pub saved-encode_all : (generics : _) → goal.saved-encode_all-given {0} generics
 saved-encode_all generics = record {
+  loop-i-measure = λ now. length now.trees - now.i;
   loop-i = λ now. record {
     inside : now.i ≤ length now.trees.now;
     done : (own : List ℕ) × specs.TreesSaved generics.M-Snapshot.saves (take now.i now.trees.now) own
@@ -635,6 +704,7 @@ saved-encode_all generics = record {
 
 abbrev pub saved-decode_all : (generics : _) → goal.saved-decode_all-given {0} generics
 saved-decode_all generics = record {
+  loop-trees-measure = λ now. now.count - length now.trees;
   loop-trees = λ now. record {
     few : length now.trees ≤ now.count;
     held : (own : List ℕ) × specs.TreesSaved generics.M-Member.keeps now.trees own
@@ -647,6 +717,7 @@ saved-decode_all generics = record {
 
 abbrev pub order-real : goal.order-real-given {0}
 order-real = record {
+  loop-i-measure = λ now. length now.pairs - now.i;
   loop-i = λ now. record {
     inside : now.i ≤ length now.pairs.now;
     numbers : (i : ℕ) (pair : _) → i < now.i → get_elem? now.pairs.now i ≡ Some pair → is_nan pair.0 ≡ false;
@@ -657,18 +728,21 @@ order-real = record {
 
 abbrev pub boosting-mean : goal.boosting-mean-given {0}
 boosting-mean = record {
+  loop-i-measure = λ now. length now.y - now.i;
   loop-i = λ now. (1 ≤ now.i) × (now.i ≤ length now.y.now)
     × (numbers.number now.value ≡ specs.mean_of (numbers.item now.y.now) (now.i - 1));
 }
 
 abbrev pub boosting-residuals : goal.boosting-residuals-given {0}
 boosting-residuals = record {
+  loop-i-measure = λ now. length now.y - now.i;
   loop-i = λ now. (now.i ≤ length now.y.now) × (length now.out ≡ now.i)
     × ((i : ℕ) → i < now.i → numbers.number (numbers.item now.out i) ≡ specs.difference now.y.now now.values.now i);
 }
 
 abbrev pub boosting-update : goal.boosting-update-given {0}
 boosting-update = record {
+  loop-i-measure = λ now. now.x.height - now.i;
   loop-i = λ now. (length now.values.old ≡ now.x.now.height)
     × ((i : ℕ) → i < now.i → specs.Corrected now.x.now now.rate now.args.values.old now.tree.now i (numbers.item now.values.old i))
     × ((i : ℕ) → now.i ≤ i → numbers.item now.values.old i ≡ numbers.item now.args.values.old i);
@@ -690,6 +764,7 @@ boosting-impl-Regressor-for-GradientBoostingRegressor-fit = record {
 abbrev pub boosting-impl-GradientBoostingModel-predict_after :
     goal.boosting-impl-GradientBoostingModel-predict_after-given {0}
 boosting-impl-GradientBoostingModel-predict_after = record {
+  loop-i-measure = λ now. now.count - now.i;
   loop-i = λ now. record {
     bound : now.i ≤ now.count;
     rows : length now.values ≡ now.x.now.height;
@@ -703,17 +778,20 @@ Voted {A} Says x n votes = (i : ℕ) → i < n → (vote : A) × (get_or votes i
 
 abbrev pub forest-omitted : goal.forest-omitted-given {0}
 forest-omitted = record {
+  loop-i-measure = λ now. now.x.height - now.i;
   loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.votes ≡ now.i)
     × Voted (specs.Reached now.tree.now.tree.nodes) now.x.now now.i now.votes;
 }
 
 abbrev pub forest-omitted_labels : goal.forest-omitted_labels-given {0}
 forest-omitted_labels = record {
+  loop-i-measure = λ now. now.x.height - now.i;
   loop-i = λ now. (now.i ≤ now.x.now.height) × (length now.votes ≡ now.i) × Voted (specs.Labelled now.tree.now) now.x.now now.i now.votes;
 }
 
 abbrev pub forest-forget : (T : _) → goal.forest-forget-given {0} T
 forest-forget T = record {
+  loop-j-measure = λ now. length now.rows - now.j;
   loop-j = λ now. (now.j ≤ length now.rows.now) × (length now.votes ≡ length now.args.votes)
     × specs.Forgotten now.args.votes now.rows.now now.j now.votes;
 }
@@ -722,12 +800,14 @@ forest-forget T = record {
 
 abbrev pub logloss-newton : goal.logloss-newton-given {0}
 logloss-newton = record {
+  loop-i-measure = λ now. length now.rows - now.i;
   loop-i = λ now. (now.i ≤ length now.rows.now) × (now.top ≡ loss.part now.slopes.now now.rows.now now.i)
     × (now.bottom ≡ loss.part now.curves.now now.rows.now now.i);
 }
 
 abbrev pub logloss-slopes : goal.logloss-slopes-given {0}
 logloss-slopes = record {
+  loop-i-measure = λ now. length now.y - now.i;
   loop-i = λ now. record {
     inside : now.i ≤ length now.y.now;
     sloped : length now.slopes ≡ now.i;
@@ -741,11 +821,13 @@ logloss-slopes = record {
 
 abbrev pub logloss-mean_cost : goal.logloss-mean_cost-given {0}
 logloss-mean_cost = record {
+  loop-i-measure = λ now. length now.y - now.i;
   loop-i = λ now. (now.i ≤ length now.y.now) × (now.sum ≡ loss.costs now.positive now.y.now now.values.now now.i);
 }
 
 abbrev pub logloss-tally : goal.logloss-tally-given {0}
 logloss-tally = record {
+  loop-i-measure = λ now. length now.y - now.i;
   loop-i = λ now. record {
     inside : now.i ≤ length now.y.now;
     few : now.found ≤ now.i;
@@ -755,6 +837,7 @@ logloss-tally = record {
 
 abbrev pub logloss-among : goal.logloss-among-given {0}
 logloss-among = record {
+  loop-i-measure = λ now. length now.labels - now.i;
   loop-i = λ now. (now.i ≤ length now.labels.now)
     × ((k label : ℕ) → k < now.i → get_elem? now.labels.now k ≡ Some label → (label ≡ now.low) ⊎ (label ≡ now.high));
 }
@@ -792,6 +875,7 @@ logloss-impl-GradientBoostingClassifier-fit_watched = record {
 
 abbrev pub logloss-impl-BoostedClassifier-predict_proba : goal.logloss-impl-BoostedClassifier-predict_proba-given {0}
 logloss-impl-BoostedClassifier-predict_proba = record {
+  loop-i-measure = λ now. length now.scores - now.i;
   loop-i = λ now. record {
     inside : now.i ≤ length now.scores;
     long : length now.out ≡ now.i;
@@ -802,6 +886,7 @@ logloss-impl-BoostedClassifier-predict_proba = record {
 abbrev pub logloss-impl-ClassifierModel-for-BoostedClassifier-predict :
     goal.logloss-impl-ClassifierModel-for-BoostedClassifier-predict-given {0}
 logloss-impl-ClassifierModel-for-BoostedClassifier-predict = record {
+  loop-i-measure = λ now. length now.values - now.i;
   loop-i = λ now. record {
     inside : now.i ≤ length now.values;
     long : length now.out ≡ now.i;
@@ -812,6 +897,7 @@ logloss-impl-ClassifierModel-for-BoostedClassifier-predict = record {
 
 abbrev pub saved_boosting-one_width : goal.saved_boosting-one_width-given {0}
 saved_boosting-one_width = record {
+  loop-i-measure = λ now. length now.trees - now.i;
   loop-i = λ now. (now.i ≤ length now.trees.now)
     × (saved.one_width now.width (drop now.i now.trees.now) ≡ saved.one_width now.width now.trees.now);
 }

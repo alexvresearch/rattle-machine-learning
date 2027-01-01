@@ -192,6 +192,9 @@ impl Sample {
         Sample { rows: every_row(x.rows()), max_features: x.cols(), draws: Draws::new(0) }
     }
 
+    // A bootstrap draws indices, and Draws::index may reject a number and retry.
+    #[partial]
+    #[never_panics]
     pub(crate) fn new(x: &Matrix, seed: u64, index: usize, bootstrap: bool, max_features: usize) -> Self
         ensures long { length result.rows ≡ x.now.height }
         ensures all { «bootstrap» ≡ false → result.rows ≡ specs.upto x.now.height }
@@ -228,6 +231,9 @@ struct Columns {
 impl Columns {
     /// The column to try at place `j`. When only some are wanted, draw it
     /// from those that this node has not tried.
+    // Subsampling calls Draws::index, which lacks a termination contract.
+    #[partial]
+    #[never_panics]
     fn pick(&mut self, j: usize) -> usize
         requires { j < length self.old.order }
         ensures inside { result < length self.old.order }
@@ -248,6 +254,9 @@ impl Columns {
 }
 
 /// The best cut of these rows, if there is a legal one.
+// Columns::pick lacks a termination contract.
+#[partial]
+#[never_panics]
 fn find<T: Target>(
     x: &Matrix, rows: &[usize], min_leaf: usize, columns: &mut Columns, target: &mut T,
     orders: &mut Orders, sorted: &mut Vec<(f64, usize)>,
@@ -327,6 +336,9 @@ fn part(x: &Matrix, rows: &mut [usize], start: usize, stop: usize, feature: usiz
     cut
 }
 
+// The search for a split lacks a termination contract.
+#[partial]
+#[never_panics]
 pub(crate) fn grow<T: Target>(
     x: &Matrix, max_depth: usize, min_leaf: usize, sample: Sample, target: &mut T, orders: &mut Orders,
 ) -> Tree<T::Leaf>

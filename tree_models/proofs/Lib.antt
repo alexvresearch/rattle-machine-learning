@@ -1,6 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.tree_models.crate.needs {𝓁} as goal
+from Rattle.tree_models.crate.invariants {𝓁} use path-cost, step-cost, work-left
 use Rattle.tree_models.specs as specs
 use Rattle.tree_models.types as types
 use Rattle.wire.specs as wire
@@ -3197,6 +3198,21 @@ grow-impl-Tree-L-leaf_count-returns generics known =
     let long = known.len.ensures.value in
     known.loop-i.invariant.1 ∙ ap specs.leaves (take-all known.loop-i.i known.args.self.now.nodes (omega only (test, long)))
 
+-- The middle is strictly inside, so either half is narrower.
+pub forest-root-loop-low-smaller : goal.forest-root-loop-low-smaller-goal
+forest-root-loop-low-smaller known =
+    let low = known.loop-low.low in
+    let high = known.loop-low.high in
+    let middle = known.middle.result in
+    let is = known.middle.is in
+    let test = known.loop-low-test.is in
+    let over : low < middle = omega only (is, test) in
+    let under : middle < high = omega only (is, test) in
+    elim known.if-middle-n.branch [
+      | inl way ↦ let new-low = way.low-is in let new-high = way.high-is in omega only (new-low, new-high, over, under)
+      | inr way ↦ let new-low = way.low-is in let new-high = way.high-is in omega only (new-low, new-high, over, under)
+      ]
+
 pub forest-root-loop-low-preserved : goal.forest-root-loop-low-preserved-goal
 forest-root-loop-low-preserved known =
     let before = known.loop-low.invariant in
@@ -3270,6 +3286,18 @@ forest-impl-Options-ordered-loop-job-init generics known =
       split = sym (ap₂ (λ a b. specs.all_ok a ++ b) known.with_capacity-done.ensures.value start);
     }
 
+-- A job is still to come, so fewer than n have been kept.
+pub forest-impl-Options-ordered-loop-job-smaller : goal.forest-impl-Options-ordered-loop-job-smaller-goal
+forest-impl-Options-ordered-loop-job-smaller generics known =
+    let steps : known.loop-job.job-iterator ≡ known.in-Some.field-0 ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let count = ap length steps in
+    let long = known.loop-job.invariant.long in
+    let grown = ap length known.push.ensures.value ∙ snoc-long known.loop-job.done _ in
+    let all = known.len.ensures.value in
+    let right = known.if-len-n.is in
+    omega only (count, long, grown, all, right)
+
 pub forest-impl-Options-ordered-loop-job-preserved : goal.forest-impl-Options-ordered-loop-job-preserved-goal
 forest-impl-Options-ordered-loop-job-preserved generics known =
     let before = known.loop-job.invariant in
@@ -3328,6 +3356,17 @@ forest-impl-Options-ordered-loop-job-2-init generics known =
           (omega only (same, long, over, count, right)) how rising good i job (ap (λ it. get_elem? it i) (sym start) ∙ at) in
         (is.0, is.1 ∙ (omega only empty));
     }
+
+pub forest-impl-Options-ordered-loop-job-2-smaller : goal.forest-impl-Options-ordered-loop-job-2-smaller-goal
+forest-impl-Options-ordered-loop-job-2-smaller generics known =
+    let steps : known.loop-job-2.job-iterator ≡ known.in-Some-next.field-0 ∷ known.borrow-next-2.new =
+      rw known.in-Some-next.is at known.next-2.ensures.value.lower in
+    let count = ap length steps in
+    let long = known.loop-job-2.invariant.long in
+    let grown = ap length known.push-2.ensures.value ∙ snoc-long known.loop-job-2.trees _ in
+    let all = known.len.ensures.value in
+    let right = known.if-len-n.is in
+    omega only (count, long, grown, all, right)
 
 pub forest-impl-Options-ordered-loop-job-2-preserved : goal.forest-impl-Options-ordered-loop-job-2-preserved-goal
 forest-impl-Options-ordered-loop-job-2-preserved generics known =
@@ -3853,6 +3892,98 @@ first-only (suc i) step only at = absurd (grind only at)
 or-same : {A : Type 0} {R : A → A → Type 0} → IsEquality R → IsEquality (or_itself R)
 or-same exact a b (inl same) = same
 or-same exact a b (inr same) = exact a b same
+
+-- Each step taken off the work list costs more than the steps it adds.
+path-cost-some : (far : ℕ) → 0 < path-cost far
+path-cost-some zero = let one : path-cost zero ≡ 1 = refl in omega only one
+path-cost-some (suc far) = let more : path-cost (suc far) ≡ path-cost far + path-cost far + 4 = refl in omega only more
+
+path-cost-mono : (near far : ℕ) → near ≤ far → path-cost near ≤ path-cost far
+path-cost-mono zero zero le = omega
+path-cost-mono zero (suc far) le =
+    let one : path-cost zero ≡ 1 = refl in
+    let more : path-cost (suc far) ≡ path-cost far + path-cost far + 4 = refl in
+    omega only (one, more)
+path-cost-mono (suc near) zero le = absurd (omega only le)
+path-cost-mono (suc near) (suc far) le =
+    let below = path-cost-mono near far (omega only le) in
+    let one : path-cost (suc near) ≡ path-cost near + path-cost near + 4 = refl in
+    let two : path-cost (suc far) ≡ path-cost far + path-cost far + 4 = refl in
+    omega only (below, one, two)
+
+visit-pushed : (n : ℕ) (work : List types.saved-Step) (i : ℕ)
+    → work-left n (work ++ [ Visit i ]) ≡ work-left n work + path-cost (n - i)
+visit-pushed n [] i = omega
+visit-pushed n (first ∷ rest) i = let tail = visit-pushed n rest i in omega only tail
+
+set-pushed : (n : ℕ) (work : List types.saved-Step) (feature : ℕ) (low high : Float)
+    → work-left n (work ++ [ Set feature low high ]) ≡ work-left n work + 1
+set-pushed n [] feature low high = omega
+set-pushed n (first ∷ rest) feature low high = let tail = set-pushed n rest feature low high in omega only tail
+
+work-last : (n : ℕ) (work : List types.saved-Step) (i : ℕ) (step : types.saved-Step)
+    → length work ≡ i + 1 → get_elem? work i ≡ Some step
+    → work-left n work ≡ work-left n (take i work) + step-cost n step
+work-last n [] i step long at = absurd (omega only long)
+work-last n (first ∷ []) zero step long at =
+    let same : first ≡ step = grind only at in
+    let cost = ap (step-cost n) same in omega only cost
+work-last n (first ∷ second ∷ rest) zero step long at = absurd (omega only long)
+work-last n (first ∷ rest) (suc i) step long at =
+    let tail = work-last n rest i step (omega only long) at in omega only tail
+
+pub saved-check_paths-loop-work-smaller : goal.saved-check_paths-loop-work-smaller-goal
+saved-check_paths-loop-work-smaller generics known =
+    let n = length known.args.nodes.now in
+    let work = known.loop-work.work in
+    let last = sym known.pop.ensures.last ∙ known.in-Some.is in
+    let some = at_bound work (length work - 1) last in
+    let before = work-last n work (length work - 1) known.in-Some.field-0 (omega only some) last in
+    let kept = ap (work-left n) known.pop.ensures.rest in
+    elim known.match-step.branch [
+      | inl way ↦
+          let taken : step-cost n known.in-Some.field-0 ≡ 1 = ap (step-cost n) way.in-Set.is in
+          let after = ap (work-left n) way.work-is in
+          omega only (before, kept, taken, after)
+      | inr way ↦
+          let i = way.in-Visit.field-0 in
+          let taken : step-cost n known.in-Some.field-0 ≡ path-cost (n - i) = ap (step-cost n) way.in-Visit.is in
+          elim way.after-match-nodes.branch [
+            | inl split ↦
+                let at = way.element-nodes.is ∙ ap (λ it. Some it) split.in-Split.is in
+                let tree = known.requires.tree.1 i split.in-Split.feature split.in-Split.left split.in-Split.threshold at in
+                let below = tree.1 in
+                let inside = tree.2 in
+                let left = split.in-Split.left in
+                let far = n - i - 1 in
+                let same : n - i ≡ suc far = omega only (below, inside) in
+                let here : path-cost (n - i) ≡ path-cost far + path-cost far + 4 = ap path-cost same in
+                let low = path-cost-mono (n - left) far (omega only below) in
+                -- The right child is two or more nodes past this one, so its visit costs strictly less.
+                let nearer = far - 1 in
+                let farther : far ≡ suc nearer = omega only (below, inside) in
+                let there : path-cost far ≡ path-cost nearer + path-cost nearer + 4 = ap path-cost farther in
+                let high = path-cost-mono (n - (left + 1)) nearer (omega only below) in
+                let spare = path-cost-some nearer in
+                let one : work-left n split.borrow-push.new ≡ work-left n known.borrow-pop.new + 1 =
+                  ap (work-left n) split.push.ensures.value ∙ set-pushed n known.borrow-pop.new _ _ _ in
+                let two : work-left n split.borrow-push-in-Split.new
+                    ≡ work-left n split.borrow-push.new + path-cost (n - (left + 1)) =
+                  ap (work-left n) split.push-in-Split.ensures.value ∙ visit-pushed n split.borrow-push.new (left + 1) in
+                let three : work-left n split.borrow-push-in-Split-2.new ≡ work-left n split.borrow-push-in-Split.new + 1 =
+                  ap (work-left n) split.push-in-Split-2.ensures.value ∙ set-pushed n split.borrow-push-in-Split.new _ _ _ in
+                let four : work-left n split.borrow-push-in-Split-3.new
+                    ≡ work-left n split.borrow-push-in-Split-2.new + path-cost (n - left) =
+                  ap (work-left n) split.push-in-Split-3.ensures.value ∙ visit-pushed n split.borrow-push-in-Split-2.new left in
+                let after = ap (work-left n) (way.work-is ∙ split.work-is ∙ split.push-in-Split-4.ensures.value)
+                  ∙ set-pushed n split.borrow-push-in-Split-3.new _ _ _ in
+                omega only (before, kept, taken, here, there, low, high, spare, one, two, three, four, after)
+            | inr leaf ↦
+                let after = ap (work-left n) (way.work-is ∙ leaf.work-is) in
+                let paid = path-cost-some (n - i) in
+                omega only (before, kept, taken, paid, after)
+            ]
+      ]
 
 pub saved-check_paths-loop-work-init : goal.saved-check_paths-loop-work-init-goal
 saved-check_paths-loop-work-init generics known =
@@ -4805,6 +4936,22 @@ saved-decode-loop-nodes-init generics known =
         ∙ ap (λ (it : List (numbers-types.Node generics.L.Value)). specs.levels (length it) 1 1 0 rest) (sym empty);
       marks = λ feature less. ap (λ it. get_or it feature false) used ∙ blank width feature ∙ ap (specs.splits_on feature) (sym empty);
     }
+
+pub saved-decode-loop-nodes-smaller : goal.saved-decode-loop-nodes-smaller-goal
+saved-decode-loop-nodes-smaller generics known =
+    let byte-long = ap length (known.byte.ensures.held known.in_ok-byte.field-0 known.in_ok-byte.is) in
+    elim known.match-byte.branch [
+      | inl way ↦
+          let (own, wrote, read) = way.read-leaf.ensures.loaded way.in_ok-leaf.field-0 way.in_ok-leaf.is in
+          let long = ap length read ∙ length-append own way.borrow-read.new.left.now in
+          subst (λ it. length it.now < length known.loop-nodes.r.left.now) (sym way.r-left-is) (omega only (long, byte-long))
+      | inr way ↦
+          let one = ap length (way.size-feature.ensures.held way.in_ok-feature.field-0 way.in_ok-feature.is)
+            ∙ length-append (wire.word way.in_ok-feature.field-0) way.borrow-size-in_1.new.left.now in
+          let two = ap length (way.number-threshold.ensures.held way.in_ok-threshold.field-0 way.in_ok-threshold.is)
+            ∙ length-append (wire.word (to_bits way.in_ok-threshold.field-0)) way.borrow-number.new.left.now in
+          subst (λ it. length it.now < length known.loop-nodes.r.left.now) (sym way.r-left-is) (omega only (one, two, byte-long))
+      ]
 
 pub saved-decode-loop-nodes-preserved : goal.saved-decode-loop-nodes-preserved-goal
 saved-decode-loop-nodes-preserved generics known =
