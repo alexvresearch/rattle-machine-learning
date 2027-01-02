@@ -187,7 +187,7 @@ to finish before convergence.
 The [linear models](linear_models/src/lib.rt) prove termination for
 dense and sparse fitting, prediction, snapshots, naive Bayes and online
 updates. Ridge and logistic regression use the triangular solver in the
-[pinned revision](https://github.com/alexvresearch/rattle-linear-algebra/commit/eb08d564bb985d5bd4e84614e75591936527bed7).
+[pinned revision](https://github.com/alexvresearch/rattle-linear-algebra/commit/d467fbb43415aa5d49e37642741016e75b3da45e).
 Logistic regression bounds the remaining Newton steps. A fit can still
 reach the iteration limit before convergence. One-vs-rest fitting also
 counts down the classes remaining.

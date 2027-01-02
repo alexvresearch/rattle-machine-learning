@@ -23,6 +23,8 @@ inside each validation fold so it learns scales and categories only from
 training rows. Save those transformations with the model and reuse them
 on new data without Python.
 
+[Version 0.7.0](CHANGELOG.md) includes the features marked as available on main.
+
 ## Installation
 
 [Add the library to a Rattle project](docs/install.md#add-the-library-to-a-rattle-project)
@@ -33,7 +35,7 @@ You can also [use a compiler that you built](docs/install.md#use-a-compiler-that
 from Anthropic's source, without Docker.
 
 ```sh
-git clone --branch v0.6.0 https://github.com/alexvresearch/rattle-machine-learning.git
+git clone --branch v0.7.0 https://github.com/alexvresearch/rattle-machine-learning.git
 cd rattle-machine-learning
 ./run
 ```

@@ -2,7 +2,7 @@
 
 [Installation](docs/install.md) · [User guide](docs/README.md) · [Roadmap](ROADMAP.md) · [Project history](docs/history.md)
 
-## Unreleased
+## 0.7.0
 
 - Classify with a normal distribution per class, with [linear or quadratic discriminant analysis](API.md#discriminant-analysis).
 
@@ -143,7 +143,7 @@
 - Standardize each row with one pass over its means and scales.
   See the [office and taxi forecasts](benches/workload-rows.md).
 
-- Development builds now use [Linear Algebra at eb08d56](https://github.com/alexvresearch/rattle-linear-algebra/commit/eb08d564bb985d5bd4e84614e75591936527bed7).
+- Development builds now use [Linear Algebra at d467fbb](https://github.com/alexvresearch/rattle-linear-algebra/commit/d467fbb43415aa5d49e37642741016e75b3da45e).
   Ridge, logistic regression, one-vs-rest fitting and principal component
   analysis now have termination proofs. Projected fitting also requires
   the wrapped estimator to terminate. The
